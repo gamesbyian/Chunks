@@ -123,6 +123,51 @@ class WebDavPieceDeliveryTest {
         assertEquals((large.size + small.size).toLong(), transport.uploaded)
     }
 
+    @Test fun aForgottenUploadStartsAgainAndABusyServerIsAskedLater() {
+        assumeTrue("Only with the disposable Nextcloud", key.isNotEmpty())
+        val before = interrupted(name)
+        transport.failPieces = 1
+        delivery().run(members, before) {}
+        assertDelivered()
+        assertEquals("sent again in pieces", (large.size + small.size).toLong(), transport.uploaded)
+        assertFalse(pieces(before.part).exists())
+
+        // A first piece that fails for now is not a server without pieces.
+        for (answer in listOf(503, 423)) {
+            val busy = "busy-$answer-$name"
+            saved = State()
+            transport.pieceAnswer = answer
+            transport.failPieces = 1
+            assertThrows(IOException::class.java) { delivery(busy).run(members, State()) {} }
+            assertTrue(saved.appends && pieces().isDirectory)
+            transport.verbs.clear()
+            delivery(busy).run(members, saved) {}
+            assertDelivered(busy)
+            assertEquals("three pieces and the small file", 4, transport.verbs.count { it == "PUT" })
+        }
+    }
+
+    @Test fun aFileContinuedByRangesIsNotMistakenForPieces() {
+        val root = System.getenv("CHUNKS_WEBDAV_APACHE_ROOT").orEmpty()
+        val apache = System.getenv("CHUNKS_WEBDAV_APACHE_PORT")?.toIntOrNull()
+        assumeTrue("Only with the disposable Apache server", root.isNotEmpty() && apache != null)
+        // Apache behind an address like Nextcloud's, without an upload area.
+        val files = File(root, "collection/remote.php/dav/files/fixture").apply { mkdirs() }
+        generateSequence(files) { it.parentFile }.take(4).forEach { it.setWritable(true, false) }
+        val ranged = WebDavLoopback(requireNotNull(apache)).apply { cutRangeAfter = 3_000_000 }
+        fun run(from: State) = WebDavFolderDelivery(WebDavDelivery({ listOf(pin) }, ranged),
+            place("https://cloud.example/collection/remote.php/dav/files/fixture/", "unused"), name, { true }) { saved = it }.run(members, from) {}
+        assertThrows(IOException::class.java) { run(State()) }
+        assertTrue(saved.appends)
+        Thread.sleep(500)
+        val held = File(files, "$name/${saved.part}").length()
+        assertTrue("$held", held > 1_100_000)
+        ranged.uploaded = 0
+        run(saved)
+        assertArrayEquals(large, File(files, "$name/${members[0].key}").readBytes())
+        assertEquals("only the missing bytes were sent", large.size - held + small.size, ranged.uploaded)
+    }
+
     @Test fun endingRemovesOnlyItsOwnPieces() {
         assumeTrue("Only with the disposable Nextcloud", key.isNotEmpty())
         val other = interrupted("other-$name")
@@ -133,13 +178,23 @@ class WebDavPieceDeliveryTest {
         assertEquals(listOf("Show"), File(data, "files/$name").list()!!.toList())
         delivery("other-$name").run(members, other) {}
         assertDelivered("other-$name")
+
+        // Pieces the server was asked to join are only called gone on a second look.
+        val joining = interrupted("joining-$name").copy(joining = true)
+        assertThrows(IOException::class.java) { delivery("joining-$name").discard(joining) }
+        assertFalse(pieces(joining.part).exists())
+        delivery("joining-$name").discard(joining)
     }
 
     @Test fun withoutPiecesTheWholeFileIsSent() {
         assumeTrue("Only with the disposable Nextcloud", key.isNotEmpty())
-        transport.refusePieces = true
-        delivery().run(members, State()) {}
-        assertDelivered()
+        for (answer in listOf(403, 405)) {
+            transport.refusePieces = answer
+            saved = State()
+            delivery("$answer-$name").run(members, State()) {}
+            assertDelivered("$answer-$name")
+        }
+        transport.refusePieces = null
         // The older address has no upload area beside it.
         val legacy = place("https://cloud.example/remote.php/webdav/")
         saved = State()

@@ -302,20 +302,35 @@ internal class WebDavDelivery(
             mapOf("Destination" to below(place, to, false).toASCIIString(), "Overwrite" to "F"), current)
             .use { it.status == 201 || it.status == 204 }
 
-    /** Makes the private folder in [area] that collects the pieces of the caller's file at [path]. */
-    fun openPieces(area: WebDavPlace, folder: String, place: WebDavPlace, path: List<String>, current: () -> Boolean): Boolean =
-        command(area, below(area, listOf(folder), true), "MKCOL",
-            mapOf("Destination" to below(place, path, false).toASCIIString()), current).use { it.status == 201 }
+    /** Whether [area] holds the caller's private [folder]. An area the server refuses to show holds nothing of ours. */
+    fun holdsPieces(area: WebDavPlace, folder: String, current: () -> Boolean): Boolean =
+        plain(area, below(area, listOf(folder), false), "PROPFIND", mapOf("Depth" to "0"), TIMEOUT, current).let { status ->
+            if (status == 207 || status == 301) true else if (refused(status)) false
+            else throw IOException("The server did not say what is there ($status).")
+        }
 
-    /** Sends one piece under a new name. False when the server refuses it. */
+    /** Makes the private folder in [area] that collects the pieces of the caller's file at [path]. Returns the status. */
+    fun openPieces(area: WebDavPlace, folder: String, place: WebDavPlace, path: List<String>, current: () -> Boolean): Int =
+        plain(area, below(area, listOf(folder), true), "MKCOL",
+            mapOf("Destination" to below(place, path, false).toASCIIString()), TIMEOUT, current)
+
+    /** The status alone: about this one address, a 403 does not say that the account may not write anywhere. */
+    private fun plain(area: WebDavPlace, uri: URI, method: String, headers: Map<String, String>, timeout: Int,
+                      current: () -> Boolean): Int =
+        transport.davCommand(uri, addresses(uri, current), timeout, area.authorization, method, headers, current).use {
+            if (it.status == 401) throw SignInRefused()
+            it.status
+        }
+
+    /** Sends one piece under a new name. Returns the status. */
     fun putPiece(area: WebDavPlace, folder: String, piece: String, place: WebDavPlace, path: List<String>, source: InputStream,
-                 length: Long, total: Long, progress: (Long) -> Unit, current: () -> Boolean): Boolean {
+                 length: Long, total: Long, progress: (Long) -> Unit, current: () -> Boolean): Int {
         val uri = below(area, listOf(folder, piece), false)
         return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, area.authorization, length, source, progress,
             headers = mapOf("Destination" to below(place, path, false).toASCIIString(), "OC-Total-Length" to "$total"),
             current = current).use {
-            refuse(it.status)
-            it.status == 201
+            if (it.status == 401) throw SignInRefused()
+            it.status
         }
     }
 
@@ -325,9 +340,9 @@ internal class WebDavDelivery(
      */
     fun joinPieces(area: WebDavPlace, folder: String, place: WebDavPlace, path: List<String>, total: Long,
                    current: () -> Boolean): Int =
-        command(area, below(area, listOf(folder, ".file"), false), "MOVE",
+        plain(area, below(area, listOf(folder, ".file"), false), "MOVE",
             mapOf("Destination" to below(place, path, false).toASCIIString(), "Overwrite" to "F",
-                "OC-Total-Length" to "$total"), current, JOIN_TIMEOUT).use { it.status }
+                "OC-Total-Length" to "$total"), JOIN_TIMEOUT, current)
 
     /** For the caller's own unfinished upload only. */
     fun delete(place: WebDavPlace, path: List<String>, current: () -> Boolean): Boolean =
@@ -390,8 +405,8 @@ internal class WebDavDelivery(
     }
 
     private fun command(place: WebDavPlace, uri: URI, method: String, headers: Map<String, String>,
-                        current: () -> Boolean, timeout: Int = TIMEOUT): io.github.gamesbyian.chunks.TorrentLinkHop {
-        val response = transport.davCommand(uri, addresses(uri, current), timeout, place.authorization, method,
+                        current: () -> Boolean): io.github.gamesbyian.chunks.TorrentLinkHop {
+        val response = transport.davCommand(uri, addresses(uri, current), TIMEOUT, place.authorization, method,
             headers, current)
         try { refuse(response.status) } catch (refused: Exception) {
             response.close()
@@ -626,6 +641,9 @@ internal class WebDavDelivery(
         private const val JOIN_TIMEOUT = 180_000
         private const val MAX_PROPFIND = 64 * 1024
         private const val MAX_LISTING = 4 * 1024 * 1024
+
+        /** The server's own no, which asking again would not change, unlike a busy, locked or failing server. */
+        internal fun refused(status: Int) = status in 400..499 && status !in setOf(408, 423, 425, 429) || status == 501
 
         internal fun strongEtag(value: String?): String? = value?.takeIf {
             it.length in 3..128 && it.first() == '"' && it.last() == '"' &&

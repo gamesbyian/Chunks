@@ -28,9 +28,11 @@ internal class WebDavFolderDelivery(
     /** Removes only the unfinished private file [from] recorded, for a delivery that will not continue. */
     fun discard(from: State) {
         val path = listOf(name, from.part ?: return)
-        pieces.drop(path)
+        val dropped = pieces.drop(path)
         when (entry(path)) {
-            null -> Unit
+            // The server may have been joining them just now. Without its pieces it cannot finish, but the end of an
+            // almost finished one could still appear, so only the next look can say that nothing is left.
+            null -> if (dropped && from.joining) throw IOException("The unfinished file may still appear.")
             Entry.FILE -> if (!server.delete(place, path, current)) throw IOException("The unfinished file was not removed.")
             Entry.FOLDER -> throw Conflict("${from.part} is no longer the file Chunks was writing.")
         }
@@ -82,19 +84,19 @@ internal class WebDavFolderDelivery(
         pieces.drop(listOf(name, old))
         if (entry(listOf(name, old)) == Entry.FILE && !server.delete(place, listOf(name, old), current))
             throw IOException("An unfinished upload could not be removed.")
-        record(state.copy(part = null, partOf = null, appends = false))
+        record(state.copy(part = null, partOf = null, appends = false, joining = false))
     }
 
     private fun begin(member: Member) {
         val part = ".chunks-" + UUID.randomUUID().toString().replace("-", "") + PRIVATE_SUFFIX
-        record(state.copy(part = part, partOf = member.key, appends = false))
+        record(state.copy(part = part, partOf = member.key, appends = false, joining = false))
     }
 
     private fun upload(member: Member, target: List<String>, progress: (Long) -> Unit) {
         while (pieces.suits(member.size) || ranges.suits(member.size)) {
             var sent = false
             member.read { input, sha256 ->
-                sent = if (pieces.suits(member.size)) inPieces(member, input, sha256, progress) else inRanges(member, input, progress)
+                sent = if (pieces.suits(member.size) && !inRangesAlready()) inPieces(member, input, sha256, progress) else inRanges(member, input, progress)
                 if (sent) named(member, target, sha256)
             }
             if (sent) return
@@ -116,8 +118,12 @@ internal class WebDavFolderDelivery(
         record(state.copy(sent = state.sent + (member.key to sha256)))
         if (!server.move(place, listOf(name, requireNotNull(state.part)), target, current))
             throw IOException("The server did not give the file its name.")
-        record(state.copy(part = null, partOf = null, appends = false))
+        record(state.copy(part = null, partOf = null, appends = false, joining = false))
     }
+
+    /** An unfinished file at its private name was continued by ranges; pieces are kept elsewhere until all are there. */
+    private fun inRangesAlready() = state.part != null && state.appends && !state.joining &&
+        server.size(place, partPath(), current) != null
 
     /** False when the file has to be sent again from its start. */
     private fun inRanges(member: Member, input: InputStream, progress: (Long) -> Unit): Boolean {
@@ -131,7 +137,8 @@ internal class WebDavFolderDelivery(
     /** False when the file has to be sent again from its start. */
     private fun inPieces(member: Member, input: InputStream, sha256: String, progress: (Long) -> Unit): Boolean {
         if (state.part == null) begin(member)
-        return when (pieces.send(partPath(), input, member.size, state.appends, { record(state.copy(appends = true)) }, progress)) {
+        return when (pieces.send(partPath(), input, member.size, state.appends, { record(state.copy(appends = true)) },
+            { record(state.copy(joining = true)) }, progress)) {
             WebDavPieceUpload.Sent.WHOLE -> true
             WebDavPieceUpload.Sent.CONTINUED -> server.digest(place, partPath(), member.size, current) == sha256
             WebDavPieceUpload.Sent.NO -> false

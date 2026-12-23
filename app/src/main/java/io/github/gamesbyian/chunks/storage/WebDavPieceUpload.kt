@@ -20,82 +20,88 @@ internal class WebDavPieceUpload(
         WHOLE,
         /** The file is there, and an earlier run sent some of it. */
         CONTINUED,
-        /** The file has to be sent another way. */
+        /** The file has to be started again, in pieces if [suits] still says so. */
         NO
     }
 
     fun suits(size: Long) = supported && size >= WebDavRangedUpload.FROM
 
+    /** Whether the server still keeps pieces of the private file at [path]. */
+    fun holds(path: List<String>): Boolean = area?.let { server.holdsPieces(it, folder(path), current) } == true
+
     /**
-     * Creates the file at [path], whose name is private to the caller. [proven] says that an earlier run already sent
-     * a piece of it, and [onProven] is called when the first one has arrived.
+     * Creates the file at [path], whose name is private to the caller. [begun] says that an earlier run opened its
+     * folder of pieces, [onBegun] is called once this one has, and [onJoin] before the server is asked to join them.
      */
-    fun send(path: List<String>, input: InputStream, size: Long, proven: Boolean, onProven: () -> Unit,
+    fun send(path: List<String>, input: InputStream, size: Long, begun: Boolean, onBegun: () -> Unit, onJoin: () -> Unit,
              progress: (Long) -> Unit): Sent {
         val area = requireNotNull(area)
         val folder = folder(path)
         // Joined after all, although the answer never arrived. Otherwise its pieces are still there or have expired.
-        if (proven && server.size(place, path, current) == size) {
+        if (begun && server.size(place, path, current) == size) {
             drop(path)
             return Sent.CONTINUED
         }
-        val opened = proven && server.entry(area, listOf(folder), current) == WebDavDelivery.Entry.FOLDER
-        if (!opened && !unless(proven) { server.openPieces(area, folder, place, path, current) }) return Sent.NO
-        val held = if (!opened) emptyMap() else server.list(area, listOf(folder), MAX_PIECES + 10, current).let { found ->
+        val kept = begun && holds(path)
+        if (!kept) {
+            val status = server.openPieces(area, folder, place, path, current)
+            if (WebDavDelivery.refused(status)) { supported = false; return Sent.NO }
+            if (status != 201) throw IOException("The server did not open the upload ($status).")
+            onBegun()
+        }
+        // By number: some servers list a piece without the zeros it was sent with.
+        val held = if (!kept) emptyMap() else server.list(area, listOf(folder), MAX_PIECES + 10, current).let { found ->
             if (found.truncated) throw IOException("The unfinished upload could not be read.")
-            found.rows.associate { it.name to it.size }
+            found.rows.mapNotNull { row -> row.name.toLongOrNull()?.let { it to row } }.toMap()
         }
         val each = pieceSize(size)
         var continued = false
-        var works = proven
+        var sent = false
         var at = 0L
         while (at < size) {
             active()
             val length = minOf(size - at, each)
-            val name = "%05d".format(java.util.Locale.ROOT, at / each + 1)
-            if (held[name] == length) {
+            val number = at / each + 1
+            val name = "%05d".format(java.util.Locale.ROOT, number)
+            val old = held[number]
+            if (old != null && old.size == length) {
                 skip(input, length)
                 continued = true
             } else {
                 // An interrupted piece is sent again from its start.
-                if (name in held && !server.delete(area, listOf(folder, name), current))
+                if (old != null && old.name == name && !server.delete(area, listOf(folder, name), current))
                     throw IOException("An unfinished piece could not be removed.")
                 val start = at
-                if (!unless(works) { server.putPiece(area, folder, name, place, path, input, length, size,
-                        { progress(start + it) }, current) }) return Sent.NO
-                if (!works) { works = true; onProven() }
+                val status = server.putPiece(area, folder, name, place, path, input, length, size, { progress(start + it) }, current)
+                if (status != 201 && status != 204) {
+                    // The server may have forgotten a kept upload, or take no pieces at all. Once it has taken one
+                    // just now, starting again could go on without end.
+                    if (sent || !WebDavDelivery.refused(status)) throw IOException("The server did not accept the upload ($status).")
+                    if (!kept) supported = false
+                    return Sent.NO
+                }
+                sent = true
             }
             at += length
             progress(at)
         }
         active()
-        when (val status = server.joinPieces(area, folder, place, path, size, current)) {
-            201, 204 -> Unit
-            // The pieces do not add up or cannot be joined here, which sending them again would not change.
-            400, 405, 501 -> { supported = false; return Sent.NO }
-            else -> throw IOException("The server did not join the upload ($status).")
+        onJoin()
+        val status = server.joinPieces(area, folder, place, path, size, current)
+        if (status != 201 && status != 204) {
+            if (!WebDavDelivery.refused(status)) throw IOException("The server did not join the upload ($status).")
+            if (!continued) supported = false
+            return Sent.NO
         }
         return if (continued) Sent.CONTINUED else Sent.WHOLE
     }
 
-    /** Removes the pieces kept for the private file at [path], which only this upload can have made. */
-    fun drop(path: List<String>) {
-        val area = area ?: return
-        val folder = listOf(folder(path))
-        if (server.entry(area, folder, current) == WebDavDelivery.Entry.FOLDER && !server.delete(area, folder, current))
+    /** Removes the pieces kept for the private file at [path], which only this upload can have made. True if any were. */
+    fun drop(path: List<String>): Boolean {
+        if (!holds(path)) return false
+        if (!server.delete(requireNotNull(area), listOf(folder(path)), current))
             throw IOException("An unfinished upload could not be removed.")
-    }
-
-    /** Before a piece has worked, any failure only means that this server takes files another way. */
-    private fun unless(works: Boolean, step: () -> Boolean): Boolean {
-        val done = try { step() } catch (error: Exception) {
-            if (works || error is WebDavDelivery.SignInRefused || error !is IOException && error !is SftpFolderDelivery.Conflict) throw error
-            active()
-            false
-        }
-        if (!done && works) throw IOException("The server did not accept the upload.")
-        if (!done) supported = false
-        return done
+        return true
     }
 
     private fun skip(input: InputStream, length: Long) {

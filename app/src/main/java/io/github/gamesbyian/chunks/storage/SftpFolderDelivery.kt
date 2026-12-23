@@ -39,7 +39,9 @@ internal class SftpFolderDelivery(
         val sent: Map<String, String> = emptyMap(),
         val verified: Set<String> = emptySet(),
         /** WebDAV only: this server was seen to continue [part], so an interrupted one is worth keeping. */
-        val appends: Boolean = false
+        val appends: Boolean = false,
+        /** WebDAV only: the server was asked to join the pieces of [part], and may have done so. */
+        val joining: Boolean = false
     ) {
         init { require(part == null || part.startsWith(".chunks-") && '/' !in part &&
             (part.endsWith(".part") || part.endsWith(WebDavFolderDelivery.PRIVATE_SUFFIX))) }

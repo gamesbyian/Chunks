@@ -29,7 +29,10 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
     /** The next join of pieces happens, but its answer is lost. */
     @Volatile var loseJoin = false
     /** Refuses the folder that would collect pieces, as a server without them does. */
-    var refusePieces = false
+    var refusePieces: Int? = null
+    /** Answers this many uploads of a piece with [pieceAnswer]. */
+    var failPieces = 0
+    var pieceAnswer = 412
     val ranges = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
 
@@ -89,8 +92,7 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
     override fun davCommand(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                             method: String, headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop {
         check(current())
-        if (refusePieces && method == "MKCOL" && "/uploads/" in uri.rawPath)
-            return send(uri, "DELETE", mapOf("Authorization" to authorization), null)
+        refusePieces?.let { if ("/uploads/" in uri.rawPath) return answer(it) }
         if (loseJoin && method == "MOVE" && uri.rawPath.endsWith("/.file")) {
             loseJoin = false
             check(send(uri, method, mapOf("Authorization" to authorization) + headers, null).status == 201)
@@ -100,11 +102,23 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
             PROPERTIES.takeIf { method == "PROPFIND" })
     }
 
+    private fun answer(code: Int) = object : TorrentLinkHop {
+        override val status = code
+        override val contentLength = 0L
+        override fun header(name: String): String? = null
+        override fun body() = InputStream.nullInputStream()
+        override fun close() = Unit
+    }
+
     override fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                                  size: Long, source: InputStream, progress: (Long) -> Unit,
                                  range: io.github.gamesbyian.chunks.DavRange?, headers: Map<String, String>,
                                  current: () -> Boolean): TorrentLinkHop {
         check(current())
+        if (failPieces > 0 && "/uploads/" in uri.rawPath) {
+            failPieces--
+            return answer(pieceAnswer)
+        }
         if (cutPiece != null && uri.rawPath.endsWith("/$cutPiece")) {
             cutPiece = null
             source.readNBytes((size / 2).toInt())
@@ -113,13 +127,7 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
         verbs += if (range == null) "PUT" else "PUT-RANGE"
         if (range != null) rangeAnswer?.let { answer ->
             if (answer == 0) throw IOException("Connection reset")
-            return object : TorrentLinkHop {
-                override val status = answer
-                override val contentLength = 0L
-                override fun header(name: String): String? = null
-                override fun body() = InputStream.nullInputStream()
-                override fun close() = Unit
-            }
+            return answer(answer)
         }
         val connection = local(uri).toURL().openConnection() as HttpURLConnection
         connection.requestMethod = "PUT"
