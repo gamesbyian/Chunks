@@ -150,7 +150,9 @@ internal fun LocalToClientFillControl(
     fun run(work: suspend () -> Unit) {
         busy = true
         scope.launch {
-            try { work() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
+            try { work() } catch (cancel: CancellationException) { throw cancel } catch (refused: ClientRefusedException) {
+                message = refused.message
+            } catch (_: Exception) {
                 message = "$clientLabel could not be read. Refresh, then check again."
             } finally { busy = false }
         }
