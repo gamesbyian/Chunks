@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.interop
 
+import io.github.gamesbyian.chunks.rpc.ClientAddSource
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.removeSelectedJobs
 import io.github.gamesbyian.chunks.TypedRemoveTarget
 import io.github.gamesbyian.chunks.RoutingHistory
@@ -225,6 +227,19 @@ class FullIdentityJobInteropTest {
         val lines = removeSelectedJobs(context, rows, targets) { true }
         ids.forEach { assertNull("$lines", a.fullJob(it)) }
         assertTrue("$lines", lines.all { it.endsWith("Removed from qB; files kept.") })
+
+        // A v1 job takes the same selection path through the shared typed operations.
+        val hash = java.security.MessageDigest.getInstance("SHA-1").digest(java.util.UUID.randomUUID().toString()
+            .encodeToByteArray()).joinToString("") { "%02x".format(it) }
+        val added = withContext(RemoteWriteOwnerFence { true }) {
+            ClientOperations(a).add(ClientAddRequest(ClientAddSource.Magnet("magnet:?xt=urn:btih:$hash"), null, false))
+        }
+        assertTrue("$added", added is ClientOperationOutcome.Verified)
+        val job = requireNotNull(a.torrent(hash))
+        val row = UnifiedTransferObservation(UnifiedTransferKey.of(EnvironmentId(id), hash), job.name, job.name,
+            null, null, false, null, null, null)
+        val removed = removeSelectedJobs(context, listOf(row), targets) { true }
+        assertNull("$removed", a.torrent(hash))
     }
 
     @Test fun aReviewedBatchStartsAndStopsFullIdentityAndV1JobsOnASavedClient() = runBlocking {
