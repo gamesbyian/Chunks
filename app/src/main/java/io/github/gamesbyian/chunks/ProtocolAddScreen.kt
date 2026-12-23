@@ -577,6 +577,13 @@ internal fun ProtocolAddScreen(
                 if (placeOwner.current() && mine && !attempt.busy && !unresolved) customFolder = it
             }
         }
+        if (useCustom && capabilities.customFolder && session?.browsesDirectories == true && mine &&
+            !attempt.busy && !unresolved) {
+            BrowseAddFolders(placeOwner, start = folder?.takeIf { folderValid } ?: defaultFolder ?: "/",
+                read = { operations.client.childDirectories(it) }) {
+                if (placeOwner.current() && mine && !attempt.busy && !unresolved) customFolder = it
+            }
+        }
         if (useCustom && capabilities.customFolder && defaultFolder != null &&
             protocolFolderSeed(customFolder, defaultFolder) != null) {
             OutlinedButton(enabled = !attempt.busy && mine && !unresolved,

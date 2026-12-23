@@ -58,8 +58,11 @@ class ProtocolAddSourceParityTest {
         var writes = 0
         var loseReply = false
         var layout = emptyList<io.github.gamesbyian.chunks.rpc.ClientFile>()
+        var folders: Map<String, List<String>>? = null
         override suspend fun session() = ClientSessionInfo(kind, "4.0", "/srv/dl",
-            ClientCapability.entries.toSet(), ClientFilePriority.entries.toSet())
+            ClientCapability.entries.toSet(), ClientFilePriority.entries.toSet(),
+            browsesDirectories = folders != null)
+        override suspend fun childDirectories(path: String) = folders!!.getValue(path)
         override suspend fun torrents() = listOfNotNull(added?.let { torrent(it.source.infoHash) })
         override suspend fun torrent(hash: String): ClientTorrent? = added?.takeIf { it.source.infoHash == hash }?.let {
             if (loseReply) null else ClientTorrent(hash, "x", ClientRunState.STOPPED, null, null, null, null,
@@ -238,6 +241,24 @@ class ProtocolAddSourceParityTest {
         assertEquals("Finish in Order is on for 2 files.", attempt.orderNote)
         assertEquals(ClientFilePriority.HIGH, fake.layout[0].priority)
         assertEquals(1, fake.writes)
+    }
+
+    @Test fun aBrowsedServerFolderBecomesTheAddsExactPlace() {
+        val fake = Fake().apply {
+            folders = mapOf("/srv/dl" to listOf("/srv/dl/tv"), "/srv/dl/tv" to emptyList())
+        }
+        val attempt = ProtocolAddAttempt()
+        render(fake, attempt, mutableStateOf(""),
+            mutableStateOf(PendingLocalAdd(TorrentMetainfoReader.preview(torrentBytes), torrentBytes)))
+        rule.onNodeWithText("Change folder").performScrollTo().performClick()
+        rule.onNodeWithText("Browse folders").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Open tv")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Open tv").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("No subfolders reported.")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Use this folder").performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.waitUntil(5_000) { attempt.outcome != null }
+        assertEquals("/srv/dl/tv", fake.added!!.directory)
     }
 
     @Test fun aChosenSeedingRuleIsFrozenForTheVerifiedNewRegistration() {

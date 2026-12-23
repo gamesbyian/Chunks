@@ -3829,8 +3829,9 @@ internal fun LocalEngineScreen(
                 .testTag("chunks.options.discover")) { Text("Discover: feeds and Enable Discovery…") }
         var defaultHandling by remember { mutableStateOf<OriginalTorrentHandling?>(null) }
         LaunchedEffect(optionsCategory) {
-            if (optionsCategory == OptionsCategory.DOWNLOADS) defaultHandling =
-                withContext(Dispatchers.IO) { OriginalTorrentHandlingStore(context).default }
+            if (optionsCategory == OptionsCategory.DOWNLOADS) DevicePreferences.revision.collect {
+                defaultHandling = withContext(Dispatchers.IO) { OriginalTorrentHandlingStore(context).default }
+            }
         }
         defaultHandling?.let { shown ->
             Text("Add & files", style = MaterialTheme.typography.titleMedium,
