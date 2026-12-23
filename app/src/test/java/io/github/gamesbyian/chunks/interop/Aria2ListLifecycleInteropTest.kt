@@ -53,6 +53,17 @@ class Aria2ListLifecycleInteropTest {
         }
         assertEquals(LifecycleReply.VERIFIED, step(true))
         assertEquals(LifecycleReply.VERIFIED, step(false))
+        val read = rpc.inspectForLifecycle()
+        val job = read.snapshot.torrents.single { it.name == name }
+        val environment = io.github.gamesbyian.chunks.model.EnvironmentId("a".repeat(64))
+        val listed = UnifiedTransferObservation(
+            io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(environment, job.infoHash),
+            name, name, null, null, false, null, null, null)
+        val lines = io.github.gamesbyian.chunks.removeSelectedJobs(ApplicationProvider.getApplicationContext<Context>(),
+            listOf(listed), mapOf(environment to io.github.gamesbyian.chunks.TypedRemoveTarget("aria2",
+                { read.operations(it) }) { true })) { true }
+        assertEquals("$lines", listOf("$name: Removed from aria2; files kept."), lines)
+        assertEquals(emptyList<String>(), rpc.inspectForLifecycle().snapshot.torrents.map { it.name }.filter { it == name })
         Unit
     }
 }
