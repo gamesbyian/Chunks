@@ -165,7 +165,7 @@ internal fun LocalArchiveInventoryPanel(
                             LocalArchiveTransferActions(shown, candidate, engine, copyOwner,
                                 encrypted = structure == RarVolumeStructure.ENCRYPTED_ENTRIES ||
                                     structure == RarVolumeStructure.ENCRYPTED_HEADERS)
-                            if (shown.full == null && candidate.volumes.size >= 2) LocalArchiveSourceCleanupAction(shown, candidate, engine)
+                            LocalArchiveSourceCleanupAction(shown, candidate, engine)
                         }
                     }
                 }

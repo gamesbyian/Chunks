@@ -329,8 +329,8 @@ public final class SftpDelivery {
         return connect(host, port, user, pin, route, login, current, true);
     }
 
-    /** One pinned sign-in. Reads whose bytes are checked elsewhere may use any SFTP server. */
-    static SSHClient connect(String host, int port, String user, String pin, Route route, Login login,
+    /** One pinned sign-in. Only callers whose bytes are checked elsewhere may use another SFTP server. */
+    public static SSHClient connect(String host, int port, String user, String pin, Route route, Login login,
                              BooleanSupplier current, boolean requireOpenSsh) throws IOException {
         check(current.getAsBoolean());
         SSHClient ssh = new SSHClient();

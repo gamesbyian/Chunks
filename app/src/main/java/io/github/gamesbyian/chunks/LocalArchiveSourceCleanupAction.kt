@@ -103,10 +103,10 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
             }
         }
         eligible?.let { found ->
-            if (origin is LocalArchiveSourceCleanup.Origin.Zip && origin.review.full != null) {
-                Text("ZIP · ${origin.file.path}\nFolder · ${origin.savePath}")
-                origin.review.full.v1?.let { Text("v1 · $it") }
-                Text("v2 · ${origin.review.full.v2}")
+            origin.full?.let { full ->
+                Text("${cleanupOriginLabel(origin)}\nFolder · ${origin.savePath}")
+                full.v1?.let { Text("v1 · $it") }
+                Text("v2 · ${full.v2}")
             }
             ArchiveSpaceReview(found)
             val count = found.volumes.size

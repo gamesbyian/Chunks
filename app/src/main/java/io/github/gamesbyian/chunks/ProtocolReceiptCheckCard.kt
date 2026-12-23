@@ -124,6 +124,7 @@ internal fun ProtocolAbsentReceiptsCard(
         return
     }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val busy = remember { mutableStateMapOf<ProtocolOperationReceiptOwner.Key, Boolean>() }
     val current by rememberUpdatedState(sources)
     val pending = sources.flatMap { source ->
@@ -178,7 +179,10 @@ internal fun ProtocolAbsentReceiptsCard(
                                     ProtocolReceiptCheck.OWNER_CHANGED, ProtocolReceiptCheck.NOT_CHECKABLE ->
                                         "The connection changed. Nothing was checked; try again."
                                 }
-                                if (outcome == ProtocolReceiptCheck.RELEASED) onChecked(source.profileId)
+                                if (outcome == ProtocolReceiptCheck.RELEASED) {
+                                    forgetMovesFromAbsentJob(context, owner, key)
+                                    onChecked(source.profileId)
+                                }
                             } finally {
                                 busy.remove(key)
                             }

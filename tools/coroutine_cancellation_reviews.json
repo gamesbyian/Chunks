@@ -694,5 +694,13 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Blocking reads of saved storage limits and mounted volumes with no suspension point. A failed read shows the limits as unknown; the loop's delay still observes cancellation."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/create/RemoteCreateSeed.kt",
+  "kind": "broad-catch",
+  "fingerprint": "2fb7c9af709a238aa62a0648",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "CancellationException is caught first and ensureActive rethrows the caller's own cancellation. Only the write-owner fence ending this run becomes a result: refused before Add, review needed after it. Nothing is resent."
  }
 ]

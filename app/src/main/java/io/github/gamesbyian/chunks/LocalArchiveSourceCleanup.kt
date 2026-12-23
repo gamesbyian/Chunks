@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import java.io.File
 import java.nio.ByteBuffer
@@ -34,22 +35,26 @@ internal object LocalArchiveSourceCleanup {
     data class Volume(val index: Int, val path: String, val sha256: String, val identity: LocalExclusiveRename.Identity,
         val parent: LocalExclusiveRename.Folder? = null)
 
-    /** What was extracted: a multi-volume RAR group, one complete ZIP, or a 7z volume group. */
+    /** What was extracted: a RAR volume or volume group, one complete ZIP, or a 7z volume group. */
     sealed interface Origin {
+        val full: TorrentIdentity?
         val infoHash: String
         val nativeToken: String
         val savePath: String
         data class Rar(val review: LocalArchiveInventory.Review, val candidate: RarVolumeCandidates.Candidate) : Origin {
+            override val full get() = review.full
             override val infoHash get() = review.infoHash
             override val nativeToken get() = review.nativeToken
             override val savePath get() = review.savePath
         }
         data class Zip(val review: LocalZipTransferExtraction.Review, val file: LocalTransferFile) : Origin {
+            override val full get() = review.full
             override val infoHash get() = review.hash
             override val nativeToken get() = review.token
             override val savePath get() = review.place
         }
         data class SevenZip(val review: LocalSevenZipInventory.Review, val group: SevenZipVolumeReview.Group) : Origin {
+            override val full get() = review.full
             override val infoHash get() = review.hash
             override val nativeToken get() = review.token
             override val savePath get() = review.place
@@ -86,14 +91,16 @@ internal object LocalArchiveSourceCleanup {
     ): Check = try {
         fun current() {
             val now = LocalArchiveInventory.review(engine, review.infoHash) ?: fail("The transfer's files cannot be confirmed")
-            if (now.nativeToken != review.nativeToken || now.savePath != review.savePath || candidate !in now.candidates)
+            if (now.nativeToken != review.nativeToken || now.savePath != review.savePath ||
+                now.full != review.full || candidate !in now.candidates)
                 fail("The transfer changed since review")
         }
         current()
         if (!LocalArchiveInventory.canInspectHeaders(candidate) || candidate.form == RarVolumeCandidates.Form.MIXED ||
-            candidate.volumes.size !in 2..LocalArchiveOutputManifest.MAX_RAR_VOLUMES)
+            candidate.volumes.size !in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES)
             fail("Only a complete, unambiguous RAR volume set can be checked")
-        stopped(engine, review.infoHash, review.nativeToken, review.savePath)
+        owned(context, candidate.volumes.map { it.file }, review.full, review.nativeToken, review.savePath)
+        stopped(engine, review.infoHash, review.nativeToken, review.savePath, review.full)
         val volumes = candidate.volumes.map { hashVolume(File(review.savePath), it.file, cancelled) }
         val key = LocalRarDownloadsExtraction.operationId(context, review, candidate, volumes.map { it.sha256 })
         val verified = OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED
@@ -119,11 +126,7 @@ internal object LocalArchiveSourceCleanup {
         }
         current()
         if (!LocalZipTransferExtraction.complete(file)) fail("Only a complete ZIP can be checked")
-        if (review.full != null) {
-            val owner = file.registration
-            if (owner == null || owner.identity != review.full || owner.token != review.token || owner.place != review.place ||
-                !appStorage(context, review.place)) fail("This ZIP needs its original app storage and registration")
-        }
+        owned(context, listOf(file), review.full, review.token, review.place)
         stopped(engine, review.hash, review.token, review.place, review.full)
         val volume = hashVolume(File(review.place), file, cancelled)
         val key = LocalZipTransferExtraction.groupId(context, review, file, volume.sha256)
@@ -142,9 +145,10 @@ internal object LocalArchiveSourceCleanup {
             if (!LocalSevenZipInventory.matches(engine, review, group)) fail("The transfer changed since review")
         }
         current()
-        if (review.full != null || !group.canExtract || group.files.size > SevenZipVolumeReview.MAX_LARGE_VOLUMES)
-            fail("Only a complete 7z volume set of a version 1 torrent can be checked")
-        stopped(engine, review.hash, review.token, review.place)
+        if (!group.canExtract || group.files.size > SevenZipVolumeReview.MAX_LARGE_VOLUMES)
+            fail("Only a complete 7z volume set can be checked")
+        owned(context, group.files, review.full, review.token, review.place)
+        stopped(engine, review.hash, review.token, review.place, review.full)
         val volumes = group.files.map { hashVolume(File(review.place), it, cancelled) }
         val key = LocalSevenZipDownloadsPublication.groupId(context, review, group, volumes.map { it.sha256 })
         val (outputName, outputBytes) = groupOutputs(context, key, cancelled)
@@ -152,6 +156,14 @@ internal object LocalArchiveSourceCleanup {
         if (cancelled()) fail("Check stopped")
         Check.Eligible(Origin.SevenZip(review, group), volumes, key, outputName, outputBytes)
     } catch (stop: Stop) { Check.NotEligible(stop.reason) }
+
+    /** A v2 or hybrid job's files must belong to exactly this registration, in app storage. */
+    private fun owned(context: Context, files: List<LocalTransferFile>, full: TorrentIdentity?, token: String, place: String) {
+        if (full != null && (!appStorage(context, place) || files.any {
+                val owner = it.registration
+                owner == null || owner.identity != full || owner.token != token || owner.place != place
+            })) fail("This archive needs its original app storage and registration")
+    }
 
     private fun appStorage(context: Context, place: String): Boolean = try {
         val path = File(place).canonicalFile.toPath()
@@ -161,7 +173,7 @@ internal object LocalArchiveSourceCleanup {
     } catch (_: Exception) { false }
 
     private fun stopped(engine: LocalTorrentEngine, infoHash: String, token: String, savePath: String,
-                        full: io.github.gamesbyian.chunks.model.TorrentIdentity? = null) {
+                        full: TorrentIdentity?) {
         val stopped = engine.readStoppedFilePriorities(infoHash, full) ?: fail("Stop the transfer to check its archive")
         if (stopped.registration != token || stopped.place != canonicalPlace(savePath)) fail("The transfer changed since review")
     }
@@ -239,7 +251,7 @@ internal object LocalArchiveSourceCleanup {
         }
         if (fresh !is Check.Eligible) return Removal.Refused((fresh as Check.NotEligible).reason + "; nothing was deleted")
         if (fresh != reviewed) return Removal.Refused("The archive changed since it was checked; nothing was deleted")
-        val full = (origin as? Origin.Zip)?.review?.full
+        val full = origin.full
         val parents = reviewed.volumes.associate { it.index to (it.parent
             ?: return Removal.Refused("The archive folder could not be confirmed")) }
         val priorities = engine.readStoppedFilePriorities(origin.infoHash, full)

@@ -367,12 +367,14 @@ class ProtocolClientOperationsPanelTest {
         var shown by mutableStateOf(true)
         rule.setContent {
             ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (shown) ProtocolClientOperationsPanel(
                     hash = hash, clientLabel = "Source", sourceClientId = "copy-source",
                     observedStarted = false, current = true,
                     createOperations = { ClientOperations(source, 3, 1) }, onChanged = {},
                     moveTargets = listOf(destination), sourceGeneration = "g1", receiptOwner = receipts
                 )
+                }
             }
         }
         rule.waitForIdle()
@@ -391,7 +393,7 @@ class ProtocolClientOperationsPanelTest {
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(copyTag).assertIsNotEnabled()
-        rule.onNodeWithText("Check job on Destination").performClick()
+        rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
         rule.waitUntil(5_000) { receipts.receipt(targetKey)?.phase == ProtocolOperationReceiptOwner.Phase.RECONCILED_PRESENT }
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
         assertEquals(1, target.adds)
@@ -435,8 +437,9 @@ class ProtocolClientOperationsPanelTest {
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
-        rule.waitUntil(5_000) { target.present }
-        rule.waitForIdle()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+        }
         rule.onNodeWithText("Job copied to Box Deluge (confirmed). Its files download there separately.").assertExists()
         assertEquals(1, target.adds)
         assertEquals("source untouched until the second tap", true, fake.present)
@@ -458,11 +461,13 @@ class ProtocolClientOperationsPanelTest {
         val targets = listOf(ProtocolMoveTarget("t", "Destination") { ClientOperations(target, 3, 1) })
         rule.setContent {
             ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                 ProtocolClientOperationsPanel(
                     hash = hash, clientLabel = "Source", sourceClientId = "source", observedStarted = false,
                     current = true, sourceGeneration = "fixture-generation", receiptOwner = testReceipts,
                     createOperations = { operations }, onChanged = {}, moveTargets = targets
                 )
+                }
             }
         }
         rule.waitForIdle()
@@ -470,11 +475,11 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Check job on Destination").fetchSemanticsNodes().size == 1 }
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
-        rule.onNodeWithText("Check job on Destination").performClick()
+        rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
         rule.runOnIdle { allowClear = true }
-        rule.onNodeWithText("Check job on Destination").performClick()
+        rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
         }
@@ -570,8 +575,9 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_REMOVE).assertDoesNotExist()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".other-deluge").performClick()
-        rule.waitUntil(5_000) { destination.present }
-        rule.waitForIdle()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+        }
         assertEquals("Only an explicit second tap retires the source job", true, source.present)
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).performClick()
         rule.waitUntil(5_000) { !source.present }

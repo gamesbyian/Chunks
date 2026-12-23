@@ -2040,6 +2040,9 @@ internal fun ChunksApp(
                     if (createRequest === shownCreateRequest) createRequest = null
                 },
                 retainedSourceState = retainedAddOwner.createSource,
+                seedTargets = remember(server, aliasScope, combinedProtocolProfiles) {
+                    io.github.gamesbyian.chunks.create.createSeedTargets(context, remoteSession.server, aliasScope, combinedProtocolProfiles)
+                },
                 isSourceCurrent = {
                     section == Section.CREATE && (createRequest == null || createRequest === shownCreateRequest)
                 }

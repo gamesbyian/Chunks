@@ -44,11 +44,13 @@ internal fun SelectedFileSearchSection(
     targets: List<SelectedFileSearch.Target>,
     viewWitness: Any,
     viewCurrent: () -> Boolean,
+    priorityRun: SelectedFilePriorityRun? = null,
+    onPriority: (List<SelectedFileSearch.Match>, ClientFilePriority) -> Unit = { _, _ -> },
     onOpen: (UnifiedTransferKey) -> Unit
 ) {
     // A selection/session/visibility change disposes the coroutine and all private results.
     key(viewWitness, targets.map { it.key }) {
-        ScopedSelectedFileSearch(targets, viewCurrent, onOpen)
+        ScopedSelectedFileSearch(targets, viewCurrent, priorityRun, onPriority, onOpen)
     }
 }
 
@@ -56,6 +58,8 @@ internal fun SelectedFileSearchSection(
 private fun ScopedSelectedFileSearch(
     targets: List<SelectedFileSearch.Target>,
     viewCurrent: () -> Boolean,
+    priorityRun: SelectedFilePriorityRun?,
+    onPriority: (List<SelectedFileSearch.Match>, ClientFilePriority) -> Unit,
     onOpen: (UnifiedTransferKey) -> Unit
 ) {
     if (targets.isEmpty()) return
@@ -222,6 +226,11 @@ private fun ScopedSelectedFileSearch(
                         result === current && latestView.value() && only.authorized()
                     }
                 }
+                val writable = remember(targets) { targets.filter { it.writer != null }.map { it.key }.toSet() }
+                val picks = remember(current.identity) { SelectedFilePicks(current.matches) }
+                val choosable = priorityRun != null && current.matches.any { it.key in writable }
+                if (choosable) SelectedFilePriorityReview(picks, writable, priorityRun?.running == true,
+                    current = { result === current && latestView.value() }, onApply = onPriority)
                 var order by remember(current.identity) { mutableStateOf(SelectedFileSearch.Order.SOURCE) }
                 if (current.matches.size > 1) FileResultOrder(order, query.isNotBlank()) {
                     order = it
@@ -269,6 +278,7 @@ private fun ScopedSelectedFileSearch(
                                 it.key == match.key && it.authorized()
                             }
                         }
+                        if (choosable && !selecting) FileSearchPick(picks, match, priorityRun?.running != true)
                         FileSearchMatchRow(match, selecting, stillCurrent, { selecting }) {
                             if (!selecting && stillCurrent()) onOpen(match.key)
                         }
@@ -299,6 +309,13 @@ private fun coverageLabel(coverage: SelectedFileSearch.Coverage): String = when 
     SelectedFileSearch.Coverage.UNAVAILABLE -> "File list unavailable"
     SelectedFileSearch.Coverage.LIMITED -> "Search limit reached"
     SelectedFileSearch.Coverage.INVALID -> "Ambiguous or invalid file metadata"
+}
+
+@Composable
+private fun FileSearchPick(picks: SelectedFilePicks, match: SelectedFileSearch.Match, enabled: Boolean) {
+    val chosen = (match.key to match.index) in picks.chosen
+    androidx.compose.material3.FilterChip(chosen, { picks.toggle(match) },
+        { Text(if (chosen) "Chosen" else "Choose file") }, enabled = enabled)
 }
 
 @Composable
@@ -342,13 +359,6 @@ private fun FileSearchMatchFacts(match: SelectedFileSearch.Match) {
     Text("Reported priority · ${match.priority.label()}", style = MaterialTheme.typography.bodySmall)
     Text("Observed " + DateFormat.getDateTimeInstance().format(Date(match.observedAtMillis)),
         style = MaterialTheme.typography.bodySmall)
-}
-
-private fun ClientFilePriority.label() = when (this) {
-    ClientFilePriority.SKIP -> "Skip"
-    ClientFilePriority.LOW -> "Low"
-    ClientFilePriority.NORMAL -> "Normal"
-    ClientFilePriority.HIGH -> "High"
 }
 
 @Composable

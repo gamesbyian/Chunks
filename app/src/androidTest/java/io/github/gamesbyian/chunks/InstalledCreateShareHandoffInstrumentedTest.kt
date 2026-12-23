@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.DocumentsContract
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onNodeWithText
@@ -181,6 +182,10 @@ class InstalledCreateShareHandoffInstrumentedTest {
                     }
                 }
                 activate("Share or save .torrent file")
+                // The tracker and web seed are disclosed before anything is exported.
+                waitText("Review .torrent disclosure")
+                assertEquals(before, exportFolder.list()?.toSet().orEmpty())
+                compose.onNodeWithText("Share or save reviewed file").performClick()
                 compose.waitUntil(15_000) {
                     val new = exportFolder.listFiles().orEmpty().filter {
                         it.name !in before && it.name.startsWith("chunks-created-") && it.extension == "torrent"

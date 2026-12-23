@@ -126,8 +126,10 @@ class TransferActionHistoryTest {
         rule.waitUntil(5_000) { shown("Stop · requested by Smart Seeding · confirmed.") == 1 && shown("(2)") == 1 }
         assertEquals(0, shown("Recheck · requested by you"))
         rule.onNodeWithTag("$ACTION_HISTORY_TAG.enabled").performScrollTo().assertIsOn().performClick()
-        rule.waitUntil(5_000) { !shared.enabled }
-        rule.onNodeWithTag("$ACTION_HISTORY_TAG.enabled").assertIsOff()
+        // The switch follows the saved choice, a moment after the store does.
+        rule.waitUntil(5_000) {
+            !shared.enabled && runCatching { rule.onNodeWithTag("$ACTION_HISTORY_TAG.enabled").assertIsOff() }.isSuccess
+        }
         rule.onNodeWithTag("$ACTION_HISTORY_TAG.clear").performScrollTo().performClick()
         assertEquals(2, shared.read().size)
         rule.onNodeWithText("Clear history").performScrollTo().performClick()

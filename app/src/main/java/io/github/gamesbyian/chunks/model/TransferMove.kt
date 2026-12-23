@@ -3,7 +3,8 @@ package io.github.gamesbyian.chunks.model
 import java.util.Locale
 
 /**
- * Move Transfer between the local device engine and one rTorrent account moves the
+ * Move Transfer between the local device engine and one rTorrent account, or between
+ * any two exact clients that share the typed Copy workflow, moves the
  * torrent **job**, never downloaded files (owner contract,
  * docs/CROSS-ENGINE-TRANSFER-JOBS.md):
  *
@@ -18,7 +19,11 @@ import java.util.Locale
  * Source payload is never transferred, modified or deleted by this flow.
  */
 internal object TransferMove {
-    enum class Direction { LOCAL_TO_SERVER, SERVER_TO_LOCAL }
+    enum class Direction {
+        LOCAL_TO_SERVER, SERVER_TO_LOCAL,
+        /** Two exact clients named by [Record.serverScopeDigest] (source) and [Record.targetScopeDigest]. */
+        CLIENT_TO_CLIENT
+    }
 
     enum class Stage {
         /** Handoff opened; destination job not yet observed. */
@@ -35,15 +40,17 @@ internal object TransferMove {
         val direction: Direction,
         val infoHash: String,
         val name: String,
-        /** Opaque digest of the rTorrent endpoint + account; never the URL itself. */
+        /** Opaque digest of the rTorrent endpoint + account, or of the source client; never the URL itself. */
         val serverScopeDigest: String,
-        /** Host only, for "connect to …" guidance. */
+        /** Host only, empty for a client-to-client Move; for "connect to …" guidance. */
         val serverLabel: String,
         val stage: Stage,
         /** Local-only native Add generation captured before destination handoff. */
         val sourceReviewToken: String? = null,
         /** Remote-only original save directory; never a command or deletion path. */
-        val sourceDirectory: String? = null
+        val sourceDirectory: String? = null,
+        /** Client-to-client only: opaque digest of the exact destination client. */
+        val targetScopeDigest: String? = null
     ) {
         init {
             require(Regex("[0-9a-f]{40}").matches(infoHash)) { "Move needs an exact v1 identity" }
@@ -52,6 +59,11 @@ internal object TransferMove {
                 Regex("[A-Za-z0-9:.-]{1,120}").matches(sourceReviewToken)) {
                 "Invalid original local transfer identity"
             }
+            require((direction == Direction.CLIENT_TO_CLIENT) == (targetScopeDigest != null)) {
+                "Only a client-to-client Move names its destination client"
+            }
+            require(targetScopeDigest == null || (targetScopeDigest != serverScopeDigest &&
+                Regex("[0-9a-f]{64}").matches(targetScopeDigest))) { "Invalid destination scope" }
             require(sourceDirectory == null || (sourceDirectory.startsWith("/") &&
                 sourceDirectory.length <= 4096 &&
                 sourceDirectory.none { it.isISOControl() })) {
@@ -62,14 +74,16 @@ internal object TransferMove {
         fun encode(): String {
             val legacy = sourceReviewToken == null && sourceDirectory == null
             val fields = listOf(
-                if (legacy) "v1" else "v3",
+                if (targetScopeDigest != null) "v4" else if (legacy) "v1" else "v3",
                 direction.name, infoHash, serverScopeDigest, stage.name,
                 escape(serverLabel), escape(name)
             )
             // Tilde cannot be a native token or absolute directory. Keep the
             // last field unambiguous even on decoders that trim empty lines.
-            return (if (legacy) fields else
-                fields + escape(sourceReviewToken ?: "~") + escape(sourceDirectory ?: "~"))
+            val source = listOf(escape(sourceReviewToken ?: "~"), escape(sourceDirectory ?: "~"))
+            return (if (targetScopeDigest != null)
+                fields + source + targetScopeDigest
+                else if (legacy) fields else fields + source)
                 .joinToString("\n")
         }
     }
@@ -108,6 +122,8 @@ internal object TransferMove {
     fun hasReviewedSourceIdentity(record: Record): Boolean = when (record.direction) {
         Direction.LOCAL_TO_SERVER -> record.sourceReviewToken != null
         Direction.SERVER_TO_LOCAL -> record.sourceDirectory != null
+        // Finishing always reads the source again and asks about that exact job.
+        Direction.CLIENT_TO_CLIENT -> true
     }
 
     fun sourceIdentityMatches(record: Record, currentName: String, currentToken: String?,
@@ -127,6 +143,9 @@ internal object TransferMove {
                     currentDirectory != null &&
                     currentDirectory.length < 4096 &&
                     record.sourceDirectory == currentDirectory
+            // Says whether the job still looks as it did when it was copied. Not removal authority:
+            // names settle with metadata, folders move, and local registrations end with the process.
+            Direction.CLIENT_TO_CLIENT -> record.sourceDirectory == currentDirectory
         }
 
     /** A process death mid-removal leaves REQUESTED: treat it as unknown. */
@@ -180,11 +199,16 @@ internal object TransferMove {
         else -> Next.Keep("Still unable to check the original job. Nothing was changed.")
     }
 
-    fun destination(record: Record) =
-        if (record.direction == Direction.LOCAL_TO_SERVER) "remote client" else "local"
+    fun destination(record: Record) = when (record.direction) {
+        Direction.LOCAL_TO_SERVER -> "remote client"
+        Direction.SERVER_TO_LOCAL -> "local"
+        Direction.CLIENT_TO_CLIENT -> "destination client"
+    }
 
     private fun doneMessage(record: Record) =
-        if (record.direction == Direction.LOCAL_TO_SERVER)
+        if (record.direction == Direction.CLIENT_TO_CLIENT)
+            "Moved: the job now lives on the destination client. Downloaded files remain on the original client and still use its storage."
+        else if (record.direction == Direction.LOCAL_TO_SERVER)
             "Moved: the job now lives on the remote client. Downloaded files remain on this device and still use its storage."
         else "Moved: the job now lives on this device. Downloaded files remain on the remote client and still use its storage."
 
@@ -192,13 +216,15 @@ internal object TransferMove {
         val parts = text.split('\n')
         val hasSourceToken = parts.size == 8 && parts[0] == "v2"
         val hasBoundSource = parts.size == 9 && parts[0] == "v3"
-        require((parts.size == 7 && parts[0] == "v1") || hasSourceToken || hasBoundSource)
-        val token = if (hasSourceToken) unescape(parts[7]) else if (hasBoundSource)
+        val hasTarget = parts.size == 10 && parts[0] == "v4"
+        require((parts.size == 7 && parts[0] == "v1") || hasSourceToken || hasBoundSource || hasTarget)
+        val token = if (hasSourceToken) unescape(parts[7]) else if (hasBoundSource || hasTarget)
             unescape(parts[7]).takeUnless { it == "~" } else null
-        val directory = if (hasBoundSource)
+        val directory = if (hasBoundSource || hasTarget)
             unescape(parts[8]).takeUnless { it == "~" } else null
         recovered(Record(Direction.valueOf(parts[1]), parts[2], unescape(parts[6]), parts[3],
-            unescape(parts[5]), Stage.valueOf(parts[4]), token, directory))
+            unescape(parts[5]), Stage.valueOf(parts[4]), token, directory,
+            if (hasTarget) parts[9] else null))
     } catch (_: Exception) { null }
 
     private fun escape(value: String) = value.replace("\\", "\\\\").replace("\n", "\\n")

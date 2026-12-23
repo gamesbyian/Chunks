@@ -56,7 +56,12 @@ class InstalledArchiveSourceCleanupTest {
         throw AssertionError(reason)
     }
 
-    @Test fun verifiedExtractionAllowsDeletingOnlyItsExactVolumesAndTheyStaySkipped() {
+    @Test fun verifiedExtractionAllowsDeletingOnlyItsExactVolumesAndTheyStaySkipped() = journey(hybrid = false, single = false)
+
+    @Test fun oneVolumeOfAHybridTransferIsCheckedAndDeletedUnderItsFullIdentity() = journey(hybrid = true, single = true)
+
+    private fun journey(hybrid: Boolean, single: Boolean) {
+        val names = if (single) listOf("release.rar") else listOf("release.part1.rar", "release.part2.rar")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val place = Files.createTempDirectory(context.filesDir.toPath(), "archive-cleanup-").toFile()
         val state = Files.createTempDirectory(context.cacheDir.toPath(), "archive-cleanup-state-").toFile()
@@ -65,11 +70,11 @@ class InstalledArchiveSourceCleanupTest {
         val part1 = Random(541).nextBytes(64 * 1024 + 17)
         val part2 = Random(542).nextBytes(40 * 1024 + 5)
         val sample = Random(543).nextBytes(120 * 1024 + 9)
-        File(source, "release.part1.rar").writeBytes(part1)
-        File(source, "release.part2.rar").writeBytes(part2)
+        val parts = listOf(part1, part2).take(names.size)
+        names.zip(parts).forEach { (name, bytes) -> File(source, name).writeBytes(bytes) }
         File(source, "release.sample.bin").writeBytes(sample)
         val definition = TorrentBuilder().path(source).pieceSize(16 * 1024)
-            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            .apply { if (!hybrid) flags(TorrentBuilder.V1_ONLY) }.generate().entry().bencode()
         source.copyRecursively(File(place, "Release"))
         val member = "release-notes-${System.nanoTime()}.txt"
         val extracted = "Extracted notes for O054\n".toByteArray()
@@ -87,12 +92,16 @@ class InstalledArchiveSourceCleanupTest {
         var output: android.net.Uri? = null
         try {
             val device = requireNotNull(opened)
-            val hash = (device.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped).status.infoHash
-            assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+            val identity = if (hybrid) io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(definition).identity else null
+            val added = ((if (identity == null) device.addStoppedChecked(definition, place)
+                else device.addStoppedChecked(definition, place, identity)) as LocalAddResult.AddedStopped).status
+            val hash = added.infoHash
+            assertEquals(LocalCommandOutcome.VERIFIED, device.setRegisteredStarted(added, true).outcome)
             wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
-            assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
-            wait(10_000) { device.readStoppedFilePriorities(hash) != null }
+            assertEquals(LocalCommandOutcome.VERIFIED, device.setRegisteredStarted(added, false).outcome)
+            wait(10_000) { device.readStoppedFilePriorities(hash, identity) != null }
             val review = requireNotNull(LocalArchiveInventory.review(device, hash))
+            assertEquals(identity, review.full)
             val group = review.candidates.single()
 
             // Before any extraction the group is not eligible.
@@ -100,7 +109,7 @@ class InstalledArchiveSourceCleanupTest {
             assertTrue("$before", before is LocalArchiveSourceCleanup.Check.NotEligible)
 
             val worker = LocalRarDownloadsExtraction.Worker { _, inputs, stage, _ ->
-                assertEquals(listOf(part1.size.toLong(), part2.size.toLong()), inputs.map { it.size })
+                assertEquals(parts.map { it.size.toLong() }, inputs.map { it.size })
                 FileOutputStream(stage.fileDescriptor).use { it.write(extracted) }
                 "${extracted.size}:$member:${sha256(extracted)}\n"
             }
@@ -110,7 +119,7 @@ class InstalledArchiveSourceCleanupTest {
 
             // Each precondition of the check on its own line in the receipt.
             assertTrue("still stopped", device.status(hash)?.stopped == true)
-            assertTrue("priority review offered", device.readStoppedFilePriorities(hash) != null)
+            assertTrue("priority review offered", device.readStoppedFilePriorities(hash, identity) != null)
             for (volume in group.volumes) {
                 val path = File(review.savePath).toPath().resolve(volume.file.path)
                 val seen = LocalExclusiveRename.observe(path)
@@ -128,13 +137,12 @@ class InstalledArchiveSourceCleanupTest {
                 eligible.outputName.endsWith(".txt"))
             assertEquals(receipt.operationId, eligible.operationId)
             assertEquals(extracted.size.toLong(), eligible.outputBytes)
-            assertEquals(listOf("Release/release.part1.rar", "Release/release.part2.rar"), eligible.volumes.map { it.path })
-            assertEquals(listOf(sha256(part1), sha256(part2)), eligible.volumes.map { it.sha256 })
+            assertEquals(names.map { "Release/$it" }, eligible.volumes.map { it.path })
+            assertEquals(parts.map(::sha256), eligible.volumes.map { it.sha256 })
 
             val removed = LocalArchiveSourceCleanup.remove(context, device, eligible)
-            assertEquals(LocalArchiveSourceCleanup.Removal.Removed(2, (part1.size + part2.size).toLong()), removed)
-            assertFalse(File(place, "Release/release.part1.rar").exists())
-            assertFalse(File(place, "Release/release.part2.rar").exists())
+            assertEquals(LocalArchiveSourceCleanup.Removal.Removed(names.size, parts.sumOf { it.size.toLong() }), removed)
+            names.forEach { assertFalse(File(place, "Release/$it").exists()) }
             assertArrayEquals("the transfer's other file is kept", sample, File(place, "Release/release.sample.bin").readBytes())
             assertArrayEquals("the extracted file is kept", extracted,
                 context.contentResolver.openInputStream(requireNotNull(output))!!.use { it.readBytes() })
@@ -144,11 +152,12 @@ class InstalledArchiveSourceCleanupTest {
             opened = null
             val again = engine().also { reopened = it }
             assertTrue(again.restoreProblems.toString(), again.restoreProblems.isEmpty())
-            assertEquals(listOf(0, 0), again.readFilePriorities(hash, 16)!!
+            assertEquals(names.map { 0 }, again.readFilePriorities(hash, 16)!!
                 .filter { it.path.endsWith(".rar") }.map { it.priority })
-            assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
+            assertEquals(LocalCommandOutcome.VERIFIED,
+                again.setRegisteredStarted(requireNotNull(if (identity == null) again.exactStatus(hash) else again.exactStatus(identity)), true).outcome)
             Thread.sleep(1_000)
-            assertFalse("a deleted volume is never recreated", File(place, "Release/release.part1.rar").exists())
+            names.forEach { assertFalse("a deleted volume is never recreated", File(place, "Release/$it").exists()) }
             assertArrayEquals(sample, File(place, "Release/release.sample.bin").readBytes())
         } finally {
             opened?.close()

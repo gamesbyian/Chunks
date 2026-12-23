@@ -940,6 +940,52 @@ class RealClientInteropTest {
     }
 
     /**
+     * The Copy's own adapters, session and grant are discarded, as after a process death.
+     * A fresh review binds the exact source job as the real client reports it now. A different
+     * source folder or an unsaved journal writes nothing, the request is recorded before the
+     * one removal, and the target job is left alone.
+     */
+    @Test fun restoredMoveReviewRetiresOnlyTheExactRealSourceJob() = runBlocking {
+        val ring = listOf(RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT,
+            RemoteBackendKind.RTORRENT, RemoteBackendKind.DELUGE).filter {
+            envOf(it, "URL").isNotBlank() && envOf(it, "PAYLOAD_DIR").isNotBlank()
+        }
+        assumeTrue("Needs two local real clients", ring.size >= 2)
+        for (index in ring.indices) {
+            val from = ring[index]
+            val to = ring[(index + 1) % ring.size]
+            kind = from
+            val fx = fixture()
+            val hash = fx.result.infoHashV1
+            val tag = "$from->$to restored"
+            fun operations(kind: RemoteBackendKind) = ClientOperations(clientOf(kind), 40, 500)
+            operations(from).let { src ->
+                val dst = operations(to)
+                assertVerified("$tag source_add_stopped", src.add(ClientAddRequest(
+                    ClientAddSource.TorrentFile(fx.result.torrent), null, startNow = false)))
+                val transfer = ClientJobTransfer(src, src.client, dst, dst.client, "$tag-source", "$tag-target")
+                val copied = transfer.copy(hash, targetDirectory = null, startOnTarget = false)
+                assertTrue("$tag copy: $copied", copied is ClientJobTransfer.CopyResult.Copied)
+            }
+            val src = operations(from)
+            val dst = operations(to)
+            val restored = ClientJobTransfer(src, src.client, dst, dst.client, "$tag-source", "$tag-target")
+            var journaled = 0
+            val reviewed = requireNotNull(src.client.torrent(hash))
+            val moved = reviewed.copy(downloadDirectory = reviewed.downloadDirectory + "-other")
+            assertTrue(restored.retireReviewed(hash, moved, { journaled++; true }) { true } is ClientOperationOutcome.Refused)
+            assertTrue(restored.retireReviewed(hash, reviewed, { journaled++; false }) { true } is ClientOperationOutcome.Refused)
+            assertEquals("only the exact job reaches the journal", 1, journaled)
+            assertNotNull(src.client.torrent(hash))
+            assertVerified("$tag retire_source", restored.retireReviewed(hash, reviewed, { journaled++; true }) { true })
+            assertEquals(2, journaled)
+            assertEquals(null, src.client.torrent(hash))
+            assertNotNull(dst.client.torrent(hash))
+            assertVerified("$tag target_fixture_cleanup", dst.remove(hash, deleteData = false))
+        }
+    }
+
+    /**
      * Protected live variant (no payload on the server): a unique fixture job
      * is added STOPPED to CHUNKS_INTEROP_MOVE_FROM, copied job-only to
      * CHUNKS_INTEROP_MOVE_TO through ClientJobTransfer (verified stopped
