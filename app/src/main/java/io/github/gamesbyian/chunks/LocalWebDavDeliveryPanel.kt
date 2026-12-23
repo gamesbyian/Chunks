@@ -148,7 +148,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
             text = { Text("Read up to ${shownRequest.size} bytes from ${shownRequest.name}. Verify SHA-256 " +
                 "${shownRequest.digest} before creating a new WebDAV-….bin file in Downloads/Chunks Exports. " +
                 "Other apps may see it. " + (if (shownRequest.size > MAX_DAV_UPLOAD_BYTES)
-                    "A file this large is read whole into private cache first, needs twice its size free, and starts over if interrupted. "
+                    "A file this large is read into private cache first and needs twice its size free. An interrupted read continues next time. "
                 else "Interrupted reads can resume from a private cache after checking the Local source. ") +
                 "Previous publications are checked only. No seeding files change.") },
             confirmButton = {
@@ -326,11 +326,11 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Retrieve ${record.name} to Downloads…")
                         }
+                        ReviewReadCache(record, enabled && !busy, {
+                            !busy && startCurrent() && review?.first === source && review?.second === destination &&
+                                history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
+                        }) { RetrievalCheckpoint.dav(context, source, destination, record) }
                         if (holdable) {
-                            ReviewReadCache(record, enabled && !busy, {
-                                !busy && startCurrent() && review?.first === source && review?.second === destination &&
-                                    history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
-                            }) { RetrievalCheckpoint.dav(context, source, destination, record) }
                             DeliveryMediaReview(source, record, "${destination.place.collection} · ${destination.place.principal}",
                                 WebTraffic.DELIVERY, enabled && !busy, current = {
                                     !busy && startCurrent() && review?.first === source && review?.second === destination &&

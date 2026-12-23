@@ -12,6 +12,8 @@ import io.github.gamesbyian.chunks.storage.sha256
 internal object WebDavRetrieval {
     data class Copy(val name: String, val uri: android.net.Uri, val recovered: Boolean, val priorBytes: Long = 0)
 
+    private const val MIN_FREE_AFTER_FAILURE = 256L * 1024 * 1024
+
     @Synchronized fun copy(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
              record: LocalWebDavReceiptJournal.Pending, checkpoint: (Long) -> Unit = {}, current: () -> Boolean): Copy? {
         val journal = LocalWebDavReceiptJournal(context)
@@ -53,29 +55,34 @@ internal object WebDavRetrieval {
     }
 
     /**
-     * A file too large to hold: the whole object goes to [stage] in private cache, and stays only when its digest
-     * matches. Nothing is published from a partial read, so an interrupted one can simply be tried again.
+     * A file too large to hold: the whole object goes to [stage] in private cache. An interrupted read stays there and
+     * the next attempt asks only for the rest; nothing is used until the complete file matches its digest, and a
+     * stage that cannot match is removed.
      */
-    internal fun download(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
+    @Synchronized internal fun download(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
         record: LocalWebDavReceiptJournal.Pending, stage: File, checkpoint: (Long) -> Unit,
         current: () -> Boolean): Boolean {
         if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return false
-        stage.delete()
-        // Room for this file and for the copy published from it.
-        if (stage.parentFile?.let { it.usableSpace / 2 > record.size } != true) return false
+        if (stage.length() >= record.size) stage.delete()
+        // Room for the rest of this file and for the copy published from it.
+        if (stage.parentFile?.let { it.usableSpace > record.size - stage.length() + record.size } != true) return false
         if (LocalWebDavDelivery.localDigest(source, current) != record.digest) return false
         fun saved() = current() && LocalWebDavDelivery.matches(source) &&
             record in LocalWebDavReceiptJournal(context).verified(source.scope, place.place.scope) && current()
         if (!saved()) return false
-        var complete = false
-        try {
-            // The receipt check is not repeated for every block; [current] is.
-            complete = java.io.FileOutputStream(stage).use {
-                place.owner.download(place, record.name, record.size, record.digest, record.etag, it, checkpoint,
-                    current) == WebDavDelivery.Readback.MATCH
-            } && saved()
-        } finally { if (!complete) stage.delete() }
-        return complete
+        // The receipt check is not repeated for every block; [current] is.
+        val result = try {
+            place.owner.download(place, record.name, record.size, record.digest, record.etag, stage, checkpoint, current)
+        } catch (failure: java.io.IOException) {
+            // A partial that filled the device goes; one cut off by the network stays for the next attempt.
+            if (stage.parentFile?.let { it.usableSpace < MIN_FREE_AFTER_FAILURE } == true) stage.delete()
+            throw failure
+        }
+        // A changed or wrong object leaves nothing worth continuing. A lost connection or a sign-in problem does.
+        if (result != WebDavDelivery.Readback.MATCH && result != WebDavDelivery.Readback.UNKNOWN &&
+            result != WebDavDelivery.Readback.DENIED) stage.delete()
+        if (result != WebDavDelivery.Readback.MATCH) return false
+        return saved().also { if (!it) stage.delete() }
     }
 
     /** Private prefix per reviewed source and relay destination. Only a fresh full digest can authorize PUT. */

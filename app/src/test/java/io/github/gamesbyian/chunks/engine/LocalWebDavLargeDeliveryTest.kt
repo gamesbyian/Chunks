@@ -104,6 +104,21 @@ class LocalWebDavLargeDeliveryTest {
             assertTrue(!fetch() && !stage.exists())
             saved.writeBytes(original)
 
+            // A dropped connection keeps what arrived, and the next attempt asks only for the rest.
+            transport.cutDownloadAfter = 3 * 1024 * 1024
+            assertTrue(runCatching { fetch() }.getOrDefault(false).not())
+            assertArrayEquals(bytes.copyOf(3 * 1024 * 1024), stage.readBytes())
+            transport.ranges.clear()
+            assertTrue(fetch())
+            assertEquals(listOf("bytes=${3 * 1024 * 1024}-"), transport.ranges)
+            assertArrayEquals(bytes, stage.readBytes())
+
+            // Kept bytes that are wrong can never verify; they are dropped and the next attempt starts over.
+            stage.writeBytes(ByteArray(1024 * 1024))
+            assertTrue(!fetch() && !stage.exists())
+            transport.ranges.clear()
+            assertTrue(fetch() && transport.ranges.isEmpty())
+
             // Folder review takes a large member beside a small one instead of failing the page.
             val folder = io.github.gamesbyian.chunks.DeliveryFolderCheck(LocalWebDavReceiptJournal(context), place.place.scope)
             val rows = folder.plan(listOf(io.github.gamesbyian.chunks.DeliveryFolderCheck.Member(source.scope, source.size),

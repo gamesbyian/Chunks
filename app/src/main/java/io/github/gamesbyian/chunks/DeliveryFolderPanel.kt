@@ -315,7 +315,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 }
                 Text("Copy all ${eligible.size} saved WebDAV files shown above to shared Downloads as separate .bin files. " +
                     "Other apps may read these copies. Up to ${eligible.sumOf { it.size }} bytes. " +
-                    "Recheck Local files. Reads of files up to 8 MiB resume from private cache; larger ones start over and need twice their size free. " +
+                    "Recheck Local files. Reads of files up to 8 MiB resume from private cache; larger ones continue an interrupted read and need twice their size free. " +
                     "Check previous copies and stop on the first uncertain result. WebDAV and seeding stay unchanged.")
                 FolderNetworkReview()
                 FolderConditions(requirements, busy) { requirements = it }

@@ -27,10 +27,22 @@ internal class RetrievalCheckpoint private constructor(
         if (!current() || !valid() || !current() || !file.exists()) return null
         val st = Os.lstat(file.path)
         if (!OsConstants.S_ISREG(st.st_mode) || st.st_nlink != 1L ||
-            st.st_uid != android.os.Process.myUid() || st.st_size !in 0L..(8388608L + 65537)) return null
-        val bytes = file.readBytes()
-        if (bytes.size.toLong() != st.st_size || !current()) return null
-        return Review(this, st.st_size, st.st_dev, st.st_ino, st.st_mtime, sha256(bytes))
+            st.st_uid != android.os.Process.myUid() || st.st_size !in 0L..MAX_DAV_STREAM_BYTES) return null
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        var length = 0L
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                if (!current()) return null
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+                length += count
+            }
+        }
+        if (length != st.st_size || !current()) return null
+        return Review(this, st.st_size, st.st_dev, st.st_ino, st.st_mtime,
+            digest.digest().joinToString("") { "%02x".format(it) })
     }
 
     fun review(current: () -> Boolean) = synchronized(owner) { read(current) }
