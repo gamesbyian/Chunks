@@ -5,8 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,17 +35,21 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalFileRelink
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.engine.LocalRenameJournal
 import io.github.gamesbyian.chunks.engine.LocalRenameSource
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * O103: rename one complete file of a STOPPED Local transfer within its own folder, through the
- * engine (LocalTorrentEngine.renameFile). The person picks the file and types the new name; a
- * Plex suggestion is offered only when it changes the file name alone. Nothing is renamed until
+ * O103/O140: rename complete files of a STOPPED Local transfer within their own folders, through
+ * the engine (LocalTorrentEngine.renameFiles). The person picks one file and types its new name,
+ * with its matching subtitles, or reviews a list of Plex suggestions, original names or the last
+ * rename's previous names. A Plex suggestion is offered only when it changes the file name alone. Nothing is renamed until
  * the confirmation, the rename never replaces an existing file, and the transfer cannot start
  * until a stopped check has verified the renamed file.
  */
@@ -50,7 +58,57 @@ internal object LocalFileRenamePlan {
 
     class Review(val files: List<LocalTransferFile>, val sources: Map<Int, LocalRenameSource>,
                  val originalNames: Map<Int, String>, val query: String, val start: Int, val matches: Int,
-                 val total: Int, val registration: LocalFolderOwner)
+                 val total: Int, val registration: LocalFolderOwner,
+                 val companions: Map<Int, List<Companion>> = emptyMap(), val undo: List<Change> = emptyList()) {
+        /** The reviewed files a list of Plex suggestions would change, each video with its subtitles. */
+        val plex: List<Change> = files.mapNotNull { file ->
+            val leaf = plexLeaf(file.path)?.first?.takeUnless { folderDisagrees(file.path) } ?: return@mapNotNull null
+            listOf(Change(sources.getValue(file.index), leaf)) + withCompanions(this, file, leaf)
+        }.flatten().distinctBy { it.source.index }.take(LocalRenameJournal.MAX_FILES)
+        val originals: List<Change> = originalNames.mapNotNull { (index, name) -> sources[index]?.let { Change(it, name) } }
+    }
+
+    /** One reviewed file and the name it would get. */
+    class Change(val source: LocalRenameSource, val name: String)
+
+    /** A complete subtitle that carries exactly one video's name, and the language tag after it. */
+    class Companion(val source: LocalRenameSource, val tag: String)
+
+    /** The names the last rename replaced, kept while the app runs; used only while each file still has its new one. */
+    private val last = ConcurrentHashMap<Pair<TorrentIdentity, String>, Map<Int, Pair<String, String>>>()
+
+    fun remember(changes: List<Change>) {
+        val owner = changes.firstOrNull()?.source?.owner ?: return
+        last[owner.identity to owner.place] = changes.associate { change ->
+            val from = change.source.path
+            change.source.index to (from.dropLast(leaf(from).length) + change.name to leaf(from))
+        }
+    }
+
+    private fun folderDisagrees(path: String) =
+        PlexNameAnalyzer.analyze(path).reasons.any { it.code.startsWith("season-folder-") }
+
+    /** The subtitles of [review]'s [video], renamed to follow [name]; any other files are left alone. */
+    fun withCompanions(review: Review, video: LocalTransferFile, name: String): List<Change> {
+        val stem = name.removeSuffix("." + video.path.substringAfterLast('.'))
+        return review.companions[video.index].orEmpty().map {
+            Change(it.source, stem + it.tag + "." + it.source.path.substringAfterLast('.'))
+        }.filter { it.name != leaf(it.source.path) }
+    }
+
+    /** Subtitles of [video] in its own folder; one that could belong to two videos belongs to neither. */
+    fun subtitles(video: String, roster: List<LocalTransferFile>): List<Pair<LocalTransferFile, String>> {
+        fun extension(path: String) = path.substringAfterLast('.', "").lowercase()
+        if (extension(video) !in PlexNameAnalyzer.videoExtensions) return emptyList()
+        val folder = video.dropLast(leaf(video).length)
+        val siblings = roster.filter { it.path.dropLast(leaf(it.path).length) == folder }
+        val videos = siblings.map { it.path }.filter { extension(it) in PlexNameAnalyzer.videoExtensions }
+        if (videos.count { it.substringBeforeLast('.').equals(video.substringBeforeLast('.'), true) } != 1) return emptyList()
+        return siblings.filter { extension(it.path) in PlexNameAnalyzer.subtitleExtensions }.mapNotNull { file ->
+            LocalMultiLibraryMediaStoreCopy.pairing(file.path, videos)
+                ?.takeIf { it.first == video.substringBeforeLast('.') }?.let { file to it.second }
+        }
+    }
 
     /** The complete files of a stopped transfer, largest first, or the reason there are none. */
     fun capture(port: LocalDetailsPort?, infoHash: String, owner: LocalFolderOwner? = null,
@@ -66,22 +124,32 @@ internal object LocalFileRenamePlan {
         } ?: return null to "The full transfer identity could not be confirmed."
         val registration = LocalFolderOwner(proof.identity, proof.nativeRegistration, status.savePath)
         if (owner != null && owner != registration) return null to "The transfer changed since review."
-        val files = port.files(infoHash)?.filter { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes }
-            ?.sortedWith(compareByDescending<LocalTransferFile> { it.sizeBytes }.thenBy { it.index })
-            ?: return null to "The transfer's file list is unavailable."
+        val roster = port.files(infoHash) ?: return null to "The transfer's file list is unavailable."
+        val files = roster.filter { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes }
+            .sortedWith(compareByDescending<LocalTransferFile> { it.sizeBytes }.thenBy { it.index })
         if (files.isEmpty()) return null to "Only a complete file can be renamed, and none is complete."
         if (files.any { it.registration != registration } || files.distinctBy { it.index }.size != files.size)
             return null to "The file list changed. Review it again."
         val matching = files.filter { it.path.contains(query, ignoreCase = true) }
         val start = offset.takeIf { it in matching.indices && it % MAX_CHOICES == 0 } ?: 0
         val page = matching.drop(start).take(MAX_CHOICES)
-        val sources = page.mapNotNull { file ->
+        val complete = files.associateBy { it.index }
+        val paired = page.associate { it.index to subtitles(it.path, roster).filter { (file, _) -> file.index in complete } }
+        val originals = port.originalNamesForRename(registration)
+        val previous = last[proof.identity to status.savePath].orEmpty()
+            .takeIf { it.isNotEmpty() && it.all { (index, names) -> complete[index]?.path == names.first } }.orEmpty()
+        val wanted = page + (paired.values.flatten().map { it.first.index } +
+            originals.keys.take(LocalRenameJournal.MAX_FILES) + previous.keys).mapNotNull { complete[it] }
+        val sources = wanted.distinctBy { it.index }.mapNotNull { file ->
             LocalRenameSource.capture(registration, file)?.let { file.index to it }
         }.toMap()
+        val undo = previous.mapNotNull { (index, names) -> sources[index]?.let { Change(it, names.second) } }
         if (sources.isEmpty() && query.isEmpty() && files.size <= MAX_CHOICES) return null to "No complete file has an independent backing file that can be confirmed."
         if (port.verifiedInfohashes(infoHash) != proof) return null to "The transfer changed since review."
-        return Review(page.filter { it.index in sources }, sources, port.originalNamesForRename(registration),
-            query, start, matching.size, files.size, registration) to null
+        return Review(page.filter { it.index in sources }, sources, originals,
+            query, start, matching.size, files.size, registration, paired.mapValues { (_, found) ->
+                found.mapNotNull { (file, tag) -> sources[file.index]?.let { Companion(it, tag) } }
+            }, undo.takeIf { it.size == previous.size }.orEmpty()) to null
     }
 
     fun matches(port: LocalDetailsPort, infoHash: String, owner: LocalFolderOwner): Boolean {
@@ -110,6 +178,17 @@ internal object LocalFileRenamePlan {
         else -> null
     }
 
+    fun message(result: LocalFileRelink, count: Int): String = if (count == 1) message(result) else when (result) {
+        is LocalFileRelink.Relinked -> when {
+            result.verified -> "Renamed $count files. Every piece of them was checked; the transfer can start again."
+            result.check == LocalCommandOutcome.VERIFIED ->
+                "Renamed $count files, but the check did not verify them. The transfer stays stopped; use Recheck files."
+            else -> "Renamed $count files. The check is still running; the transfer stays stopped until it verifies them."
+        }
+        is LocalFileRelink.Refused -> "No file was renamed: ${result.reason.trimEnd('.')}."
+        is LocalFileRelink.Uncertain -> message(result)
+    }
+
     fun message(result: LocalFileRelink): String = when (result) {
         is LocalFileRelink.Relinked -> when {
             result.verified -> "Renamed. Every piece of the file was checked; the transfer can start again."
@@ -134,6 +213,8 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
     var chosen by remember { mutableStateOf<LocalTransferFile?>(null) }
     var name by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
+    var subtitles by remember { mutableStateOf(true) }
+    var batch by remember { mutableStateOf<Pair<String, List<LocalFileRenamePlan.Change>>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var sampledAt by remember { mutableStateOf(0L) }
@@ -142,6 +223,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
     fun begin(query: String = "", offset: Int = 0, expected: LocalFolderOwner? = owner) {
         if (busy) return
         confirm = false
+        batch = null
         search = query
         busy = true
         message = null
@@ -156,13 +238,10 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
             } finally { busy = false }
         }
     }
-    fun rename() {
-        val reviewed = review ?: return
-        val file = chosen ?: return
-        val requested = name
-        confirm = false
+    fun rename(changes: List<LocalFileRenamePlan.Change>) {
+        if (busy || changes.isEmpty()) return
         busy = true
-        message = "Renaming and checking the file…"
+        message = if (changes.size == 1) "Renaming and checking the file…" else "Renaming and checking the files…"
         scope.launch {
             try {
                 message = if (!fence.isCurrent(sampledAt) || !fence.beginMutation())
@@ -173,8 +252,10 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                         if (port == null) LocalFileRelink.Refused("The engine is not available")
                         else if (owner != null && !LocalFileRenamePlan.matches(port, infoHash, owner))
                             LocalFileRelink.Refused("The transfer changed since review")
-                        else port.renameFile(reviewed.sources.getValue(file.index), requested)
-                    })
+                        else port.renameFiles(changes.map { it.source to it.name }).also {
+                            if (it is LocalFileRelink.Relinked) LocalFileRenamePlan.remember(changes)
+                        }
+                    }, changes.size)
                 } finally { fence.settledMutation() }
                 review = null
                 chosen = null
@@ -194,6 +275,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                     begin(query, offset, reviewed.registration)
                 }
             }
+            RenameLists(reviewed, !busy) { title, changes -> batch = title to changes }
             if (search != reviewed.query) Text("Search to refresh the file list.")
             else if (reviewed.files.isEmpty()) Text("No independently backed match on this page.")
             if (search == reviewed.query) reviewed.files.forEach { file ->
@@ -220,6 +302,9 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                         Text("Use Plex suggestion (${bucket.label}): $suggested")
                     }
                 }
+                val following = LocalFileRenamePlan.withCompanions(reviewed, file, name)
+                if (following.isNotEmpty()) RenameToggle(subtitles, !busy, "$TAG.subtitles",
+                    "Also rename its matching subtitles (${following.size})") { subtitles = it }
                 val problem = LocalFileRenamePlan.nameProblem(name, current)
                 problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -232,17 +317,27 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                     onDismissRequest = { confirm = false },
                     title = { Text("Rename this file?") },
                     text = {
-                        Text("“${file.path}” becomes “$name” in the same folder. A file that already has that name is " +
+                        Text("“${file.path}” becomes “$name” in the same folder. " +
+                            (if (subtitles) following else emptyList()).joinToString("") {
+                                "“${LocalFileRenamePlan.leaf(it.source.path)}” becomes “${it.name}”. "
+                            } + "A file that already has that name is " +
                             "never replaced; nothing changes instead. Afterwards Chunks checks every piece of the " +
                             "file, and the transfer stays stopped until the check verifies it. Apps that remember " +
                             "the old name, such as a media library, will see a new file.")
                     },
                     confirmButton = {
-                        TextButton(onClick = ::rename, modifier = Modifier.testTag("$TAG.confirm")) { Text("Rename file") }
+                        TextButton(onClick = {
+                            confirm = false
+                            rename(listOf(LocalFileRenamePlan.Change(reviewed.sources.getValue(file.index), name)) +
+                                if (subtitles) following else emptyList())
+                        }, modifier = Modifier.testTag("$TAG.confirm")) { Text("Rename file") }
                     },
                     dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
                 )
             }
+        }
+        batch?.let { (title, changes) ->
+            RenameListReview(title, changes, { batch = null }) { chosenChanges -> batch = null; rename(chosenChanges) }
         }
         message?.let {
             Text(it, style = MaterialTheme.typography.bodySmall,
@@ -273,5 +368,61 @@ private fun RenamePages(page: LocalFileRenamePlan.Review, search: String, enable
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous") }
         TextButton({ load(search, end) }, enabled = enabled && end < page.matches,
             modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.next")) { Text("Next") }
+    }
+}
+
+/** Offers to rename several files at once, shown only when there is something to rename. */
+@Composable
+private fun RenameLists(review: LocalFileRenamePlan.Review, enabled: Boolean,
+                        open: (String, List<LocalFileRenamePlan.Change>) -> Unit) {
+    if (review.undo.isNotEmpty()) TextButton(onClick = { open("Undo the last rename?", review.undo) }, enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.undo")) { Text("Undo last rename (${review.undo.size})…") }
+    if (review.plex.isNotEmpty()) TextButton(onClick = { open("Use these names? Plex may already read the current ones.", review.plex) }, enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.plex")) { Text("Review names for Plex (${review.plex.size})…") }
+    if (review.originals.size > 1) TextButton(onClick = { open("Restore the original names?", review.originals) }, enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.originals")) { Text("Restore original names (${review.originals.size})…") }
+}
+
+@Composable
+private fun RenameListReview(title: String, changes: List<LocalFileRenamePlan.Change>, dismiss: () -> Unit,
+                             rename: (List<LocalFileRenamePlan.Change>) -> Unit) {
+    var left by remember(changes) { mutableStateOf(emptySet<Int>()) }
+    val chosen = changes.filter { it.source.index !in left }
+    val problem = chosen.firstNotNullOfOrNull {
+        LocalFileRenamePlan.nameProblem(it.name, LocalFileRenamePlan.leaf(it.source.path))
+    }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Each file stays in its folder, and no existing file is replaced. If any file cannot be renamed, " +
+                    "none is. Chunks then checks the transfer, which stays stopped until the check passes. Apps that " +
+                    "remember the old names will see new files.")
+                changes.forEach { change ->
+                    val index = change.source.index
+                    RenameToggle(index !in left, true, "$TAG.change.$index", "${change.source.path} → ${change.name}") { on ->
+                        left = if (on) left - index else left + index
+                    }
+                }
+                problem?.let { Text(it) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { rename(chosen) }, enabled = chosen.isNotEmpty() && problem == null,
+                modifier = Modifier.testTag("$TAG.list.confirm")) {
+                Text(if (chosen.size == 1) "Rename 1 file" else "Rename ${chosen.size} files")
+            }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun RenameToggle(on: Boolean, enabled: Boolean, tag: String, label: String, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = on, enabled = enabled, role = Role.Checkbox, onValueChange = change).testTag(tag)) {
+        Checkbox(checked = on, onCheckedChange = null, enabled = enabled)
+        Text(label, style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -10,10 +10,10 @@ import java.nio.file.StandardOpenOption
 import java.util.Base64
 
 /**
- * Durable intent for one in-flight Local file rename, kept in app-private engine state.
+ * Durable intent for one in-flight Local rename of one or more files, kept in app-private engine state.
  *
  * Written before the physical rename and removed only after the saved snapshot and the
- * file name agree. It carries the file's exact identity (device, inode, length, modification
+ * file names agree. It carries each file's exact identity (device, inode, length, modification
  * time) and its folder's identity, so recovery acts only on that exact file in that exact
  * folder. On the next admission of the same transfer, the saved
  * snapshot decides which name is correct and [LocalExclusiveRename.settle] leaves the file
@@ -28,6 +28,28 @@ internal class LocalRenameJournal(private val directory: File) {
     )
 
     fun present(key: String): Boolean = !Files.notExists(file(key).toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    /** Every file of the pending rename, or null when the intent is unreadable. */
+    fun readAll(key: String): List<Entry>? = try {
+        val path = file(key).toPath()
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) in 1..MAX_BYTES)
+        val lines = file(key).readText(Charsets.UTF_8).split('\n')
+        if (lines[0] != SEVERAL) listOfNotNull(read(key)).ifEmpty { null }
+        else {
+            val owner = requireNotNull(TorrentIdentity.decode(lines[1])).also { require(it.legacyLocator() == key) }
+            val count = lines[2].toInt()
+            require(count in 2..MAX_FILES && lines.size == 3 + count * FIELDS + 1 && lines.last().isEmpty())
+            lines.subList(3, lines.size - 1).chunked(FIELDS).map { fields ->
+                Entry(fields[0].toInt(), decode(fields[1]), decode(fields[2]),
+                    LocalExclusiveRename.Identity(LocalBackingIdentity(fields[3].toLong(), fields[4].toLong(),
+                        fields[5].toLong()), fields[6].toLong()),
+                    LocalExclusiveRename.Folder(fields[7].toLong(), fields[8].toLong()), owner)
+            }.also { entries ->
+                require(entries.all { it.index >= 0 && it.identity.backing.size >= 0 && it.from != it.to })
+                require(entries.distinctBy { it.index }.size == count)
+            }
+        }
+    } catch (_: Exception) { null }
 
     fun read(key: String): Entry? = try {
         val path = file(key).toPath()
@@ -47,19 +69,27 @@ internal class LocalRenameJournal(private val directory: File) {
     } catch (_: Exception) { null }
 
     /** False when the intent cannot be made durable or another intent is pending. */
-    fun write(key: String, entry: Entry): Boolean {
+    fun write(key: String, entry: Entry): Boolean = write(key, listOf(entry))
+
+    /** One intent for all [entries]: they are later settled together, forward or back. */
+    fun write(key: String, entries: List<Entry>): Boolean {
         if (!KEY.matches(key) || present(key)) return false
         val target = file(key)
-        if (entry.owner != null && entry.owner.legacyLocator() != key) return false
+        val owner = entries.firstOrNull()?.owner
+        if (entries.isEmpty() || entries.size > MAX_FILES || entries.any { it.owner != owner } ||
+            entries.size > 1 && owner == null || owner != null && owner.legacyLocator() != key) return false
         return try {
             directory.mkdirs()
-            val backing = entry.identity.backing
-            val fields = listOf(if (entry.owner == null) LEGACY else VERSION, entry.index.toString(),
-                encode(entry.from), encode(entry.to), backing.device.toString(), backing.inode.toString(),
-                backing.size.toString(), entry.identity.modified.toString(), entry.folder.device.toString(),
-                entry.folder.inode.toString()) + listOfNotNull(entry.owner?.encode())
+            val files = entries.flatMap { entry ->
+                val backing = entry.identity.backing
+                listOf(entry.index.toString(), encode(entry.from), encode(entry.to), backing.device.toString(),
+                    backing.inode.toString(), backing.size.toString(), entry.identity.modified.toString(),
+                    entry.folder.device.toString(), entry.folder.inode.toString())
+            }
+            val fields = if (entries.size > 1) listOf(SEVERAL, requireNotNull(owner).encode(), entries.size.toString()) + files
+                else listOf(if (owner == null) LEGACY else VERSION) + files + listOfNotNull(owner?.encode())
             val bytes = ByteBuffer.wrap(fields.joinToString("\n", postfix = "\n").encodeToByteArray())
-            require(bytes.remaining() <= 65536)
+            require(bytes.remaining() <= if (entries.size > 1) MAX_BYTES else 65536L)
             // Never truncate a bystander or replace an existing intent. A torn
             // write remains unresolved and cannot authorize a physical rename.
             FileChannel.open(target.toPath(), StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW,
@@ -69,7 +99,7 @@ internal class LocalRenameJournal(private val directory: File) {
             }
             FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
             FileChannel.open(directory.parentFile!!.toPath(), StandardOpenOption.READ).use { it.force(true) }
-            read(key) == entry
+            readAll(key) == entries
         } catch (_: Exception) { false }
     }
 
@@ -88,11 +118,16 @@ internal class LocalRenameJournal(private val directory: File) {
         return File(directory, "$key.rename")
     }
 
-    private companion object {
-        const val LEGACY = "chunks-file-rename-v3"
-        const val VERSION = "chunks-file-rename-v4"
-        val KEY = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
-        fun encode(value: String) = Base64.getUrlEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
-        fun decode(value: String) = String(Base64.getUrlDecoder().decode(value), Charsets.UTF_8)
+    companion object {
+        /** Files one rename may cover. */
+        const val MAX_FILES = 64
+        private const val MAX_BYTES = 1L shl 20
+        private const val FIELDS = 9
+        private const val SEVERAL = "chunks-file-rename-v5"
+        private const val LEGACY = "chunks-file-rename-v3"
+        private const val VERSION = "chunks-file-rename-v4"
+        private val KEY = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
+        private fun encode(value: String) = Base64.getUrlEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
+        private fun decode(value: String) = String(Base64.getUrlDecoder().decode(value), Charsets.UTF_8)
     }
 }

@@ -44,3 +44,8 @@ internal class LocalRenameSource private constructor(
         }
     }
 }
+
+/** One file of a rename about to start: its durable intent, reviewed observation and change time. */
+internal class LocalRenameMove(
+    val entry: LocalRenameJournal.Entry, val observed: LocalExclusiveRename.Observed, val changed: Instant
+)

@@ -82,12 +82,12 @@ internal interface LocalDetailsPort {
     /** Explicit recovery: restore the snapshot a pending reattachment replaced; never moves files. */
     fun restorePriorLayout(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalFileRelink =
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Restoring is unavailable")
-    /** O103: rename one complete file of a stopped transfer within its own folder; never replaces a file. */
+    /** O103: rename complete files of a stopped transfer within their own folders; never replaces a file. */
     fun fileRenamePlaceProblem(savePath: String): String? = "Renaming files is unavailable"
     fun declaredRelinkRoster(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner,
                              roster: List<LocalTransferFile>): List<LocalTransferFile>? = roster
     fun originalNamesForRename(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner): Map<Int, String> = emptyMap()
-    fun renameFile(source: io.github.gamesbyian.chunks.engine.LocalRenameSource, newName: String):
+    fun renameFiles(names: List<Pair<io.github.gamesbyian.chunks.engine.LocalRenameSource, String>>):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Renaming files is unavailable")
     /** O215: fresh native super-seeding flag; null when it cannot be read. */
@@ -280,8 +280,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
                                       roster: List<LocalTransferFile>) = engine.declaredRelinkRoster(owner, roster)
     override fun originalNamesForRename(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner) =
         engine.originalNamesForRename(owner)
-    override fun renameFile(source: io.github.gamesbyian.chunks.engine.LocalRenameSource, newName: String) =
-        engine.renameFile(source, newName)
+    override fun renameFiles(names: List<Pair<io.github.gamesbyian.chunks.engine.LocalRenameSource, String>>) =
+        engine.renameFiles(names)
     override fun superSeeding(infoHash: String) = engine.superSeeding(infoHash)
     override fun setSuperSeeding(reviewed: LocalTransferStatus, on: Boolean) = engine.setSuperSeeding(reviewed.infoHash, on, reviewed = reviewed)
     override fun uploadOnlyFlags(infoHash: String) = engine.uploadOnlyFlags(infoHash)
