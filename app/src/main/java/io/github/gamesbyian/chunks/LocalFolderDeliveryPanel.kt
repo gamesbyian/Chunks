@@ -48,7 +48,10 @@ internal fun LocalFolderDeliveryPanel(transfer: LocalTransferStatus) {
     key(owner, transfer.addedAtEpochMillis) {
         val rule = LocalFolderDeliveries.rules[owner]
         Column(Modifier.fillMaxWidth().testTag(FOLDER_DELIVERY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (rule == null) FolderDeliverySetup(transfer, owner) else FolderDeliveryStatus(rule)
+            if (rule == null) {
+                FolderDeliverySetup(transfer, owner)
+                WebDavFolderSetup(transfer, owner)
+            } else FolderDeliveryStatus(rule)
         }
     }
 }
@@ -61,14 +64,16 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
     var password by remember(rule.id) { mutableStateOf("") }
     fun act(block: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { block() } } }
     Text("Deliver to a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-    Text("${place?.label.orEmpty()} · ${place?.root.orEmpty()}/${rule.folder}")
+    val dav = remember(rule.route) { LocalFolderDeliveries.DavRoute.of(rule.route) }
+    Text(if (dav != null) "${dav.user} · ${dav.folder}${rule.folder}"
+        else "${place?.label.orEmpty()} · ${place?.root.orEmpty()}/${rule.folder}")
     val sent = LocalFolderDeliveries.sent[rule.owner]
     Text(rule.phase.label + (sent?.takeIf { rule.phase == LocalFolderDeliveries.Phase.SENDING }?.let { " · ${Units.bytes(it)} so far" } ?: "") +
         (rule.note?.let { ". $it" } ?: ""), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         color = if (rule.phase == LocalFolderDeliveries.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
     if (rule.state.verified.isNotEmpty() && rule.unfinished) Text("${rule.state.verified.size} files delivered and read back")
     if (rule.phase == LocalFolderDeliveries.Phase.SIGN_IN) {
-        DeliveryPassword(password) { password = it }
+        DeliveryPassword(password, dav != null) { password = it }
         OutlinedButton({
             val typed = password
             password = ""
@@ -103,7 +108,7 @@ private fun FolderDeliveryUpdate(rule: LocalFolderDeliveries.Rule) {
     var message by remember { mutableStateOf<String?>(null) }
     Text("Chunks reads the delivered files back again and sends any wanted file that is missing there, including files " +
         "chosen since. It never replaces or removes anything on the server.", style = MaterialTheme.typography.bodySmall)
-    DeliveryPassword(password) { password = it }
+    DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(rule.route) != null) { password = it }
     KeepPassword(keep) { keep = it }
     Button({
         val typed = password
@@ -129,8 +134,8 @@ private fun KeepPassword(keep: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun DeliveryPassword(value: String, change: (String) -> Unit) = OutlinedTextField(value, change,
-    singleLine = true, label = { Text("SFTP password") }, visualTransformation = PasswordVisualTransformation(),
+private fun DeliveryPassword(value: String, webDav: Boolean = false, change: (String) -> Unit) = OutlinedTextField(value, change,
+    singleLine = true, label = { Text(if (webDav) "WebDAV password" else "SFTP password") }, visualTransformation = PasswordVisualTransformation(),
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     modifier = Modifier.fillMaxWidth().testTag("$FOLDER_DELIVERY_TAG.password"))
 
@@ -194,4 +199,61 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
         enabled = place != null && named && password.isNotEmpty()) { Text(if (complete) "Deliver now" else "Deliver when finished") }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     OutlinedButton({ open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
+}
+
+@Composable
+private fun WebDavFolderSetup(transfer: LocalTransferStatus, owner: String) {
+    var open by remember { mutableStateOf(false) }
+    if (!open) {
+        val complete = transfer.metadataKnown && transfer.progressPpm == 1_000_000
+        OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.webdav")) {
+            Text(if (complete) "Deliver the whole folder over WebDAV…" else "Deliver over WebDAV when finished…")
+        }
+    } else WebDavFolderForm(transfer, owner) { open = false }
+}
+
+@Composable
+private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close: () -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val complete = transfer.metadataKnown && transfer.progressPpm == 1_000_000
+    val last = remember { LocalFolderDeliveries.rules.values.firstNotNullOfOrNull { LocalFolderDeliveries.DavRoute.of(it.route) } }
+    var address by remember { mutableStateOf(last?.folder.orEmpty()) }
+    var user by remember { mutableStateOf(last?.user.orEmpty()) }
+    var folder by remember { mutableStateOf(transfer.name.filter { it != '/' && it != '\\' && it.code >= 32 && it.code != 127 }.take(200)) }
+    var password by remember { mutableStateOf("") }
+    var keep by remember { mutableStateOf(false) }
+    var conditions by remember { mutableStateOf(FolderRequirements()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    Text("Deliver to WebDAV", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text("When every wanted file is complete, Chunks sends them to a new folder over HTTPS and reads every byte back. It " +
+        "never replaces anything there, sends an interrupted file again, and keeps this transfer and its files here. " +
+        "It works while Chunks is open or its transfer notification is showing.", style = MaterialTheme.typography.bodySmall)
+    DeliveryField("Existing HTTPS folder ending in /", "dav_address", address) { address = it.take(2048) }
+    DeliveryField("WebDAV account", "dav_user", user) { user = it.take(128) }
+    DeliveryField("New folder name", "dav_folder", folder) { folder = it }
+    DeliveryPassword(password, true) { password = it.take(512) }
+    FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
+    FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
+    KeepPassword(keep) { keep = it }
+    val route = LocalFolderDeliveries.DavRoute(address.trim(), user)
+    val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
+    Button({
+        val rule = LocalFolderDeliveries.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, route.encode(),
+            folder.trim(), conditions.unmetered, conditions.charging)
+        val typed = password
+        password = ""
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try { LocalFolderDeliveries.confirm(app, rule, typed, keep) } catch (_: java.io.IOException) { false }
+            }
+            if (!saved) message = "Check the HTTPS folder address and sign-in. Nothing was sent."
+            else if (complete) LocalEngineService.start(app)
+        }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.dav_confirm"),
+        enabled = address.isNotBlank() && user.isNotBlank() && named && password.isNotEmpty()) {
+        Text(if (complete) "Deliver now" else "Deliver when finished")
+    }
+    message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    OutlinedButton(close, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
 }

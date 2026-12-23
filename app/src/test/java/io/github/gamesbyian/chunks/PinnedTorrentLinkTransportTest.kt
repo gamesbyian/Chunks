@@ -175,6 +175,22 @@ class PinnedTorrentLinkTransportTest {
         }
     }
 
+    @Test fun aFolderDeliveryCommandIsOneExactRequestAndNothingElseIsAccepted() {
+        val seen = mutableListOf<String>()
+        val transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) },
+            beforeConnect = { fail("Must not connect") }, observe = { request ->
+                seen += "${request.method} ${request.url.encodedPath} ${request.header("Overwrite")}"
+                throw IOException("offline test witness")
+            })
+        val address = URI("https://dav.example/collection/a%20b/.chunks-1.part")
+        for (method in listOf("MKCOL", "MOVE", "DELETE", "PROPFIND", "PUT", "COPY")) runCatching {
+            transport.davCommand(address, listOf(publicIp), 500, "Basic fixture", method,
+                if (method == "MOVE") mapOf("Overwrite" to "F") else emptyMap()) { true }.close()
+        }
+        assertEquals(listOf("MKCOL", "MOVE", "DELETE", "PROPFIND").map {
+            "$it /collection/a%20b/.chunks-1.part ${if (it == "MOVE") "F" else "null"}" }, seen)
+    }
+
     @Test fun webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut() {
         var current = true
         var connects = 0
