@@ -155,3 +155,31 @@ internal suspend fun diskCacheEditJourney(client: TorrentClient, stage: (String)
     assertEquals(original, requireNotNull(client.nativeDiskCache()))
     stage("disk_cache_edit=verified_${edited.joinToString("+") { it.name.lowercase() }.ifEmpty { "none_editable" }}_exact_restore")
 }
+
+/**
+ * Disposable loopback daemons only: change every download switch and the default folder the daemon reports,
+ * verify each with the rest as reviewed, then restore exactly. A stale review writes nothing.
+ */
+internal suspend fun downloadsEditJourney(client: TorrentClient, stage: (String) -> Unit) {
+    val original = requireNotNull(client.nativeDownloads()) { "daemon reported no download defaults" }
+    val editor = ClientDownloadsEditor(client)
+    fun verified(outcome: SettingEditOutcome<NativeDownloads>) =
+        (outcome as? SettingEditOutcome.Verified)?.observed ?: error("$outcome")
+    var current = original
+    for (field in DownloadsField.entries) {
+        val on = ClientDownloadsEditor.valueOf(current, field) ?: continue
+        for (target in listOf(!on, on)) current = verified(editor.apply(current, field, target))
+    }
+    if (client.kind == TorrentClientKind.RTORRENT) {
+        val folders = ClientDefaultFolderEditor(client)
+        val folder = requireNotNull(original.defaultDirectory)
+        current = verified(folders.apply(current, "$folder/chunks probe"))
+        current = verified(folders.apply(current, folder))
+    }
+    val stale = if (original.addPaused != null) editor.apply(original.copy(addPaused = !original.addPaused),
+        DownloadsField.ADD_PAUSED, true)
+    else editor.apply(original.copy(preallocate = !requireNotNull(original.preallocate)), DownloadsField.PREALLOCATE, true)
+    assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
+    assertEquals(original, requireNotNull(client.nativeDownloads()))
+    stage("downloads_edit=verified_with_exact_restore")
+}

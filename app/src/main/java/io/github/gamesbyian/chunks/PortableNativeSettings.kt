@@ -37,6 +37,7 @@ internal object PortableNativeSettings {
         TRANSMISSION_DOWNLOADS("transmission-downloads", "Transmission download defaults"),
         QBITTORRENT_DOWNLOADS("qbittorrent-downloads", "qBittorrent download defaults"),
         DELUGE_DOWNLOADS("deluge-downloads", "Deluge download defaults"),
+        RTORRENT_DOWNLOADS("rtorrent-downloads", "rTorrent download defaults"),
         TRANSMISSION_SCHEDULE("transmission-schedule", "Transmission speed schedule"),
         QBITTORRENT_SCHEDULE("qbittorrent-schedule", "qBittorrent speed schedule"),
         TRANSMISSION_DISK("transmission-disk", "Transmission disk and cache"),
@@ -73,7 +74,8 @@ internal object PortableNativeSettings {
         Client.RTORRENT_TRANSFER -> RTorrentTransferField.entries.associate { field ->
             field.method to Field(field.label, { it in field.range }, Long::toString)
         }
-        Client.TRANSMISSION_DOWNLOADS, Client.QBITTORRENT_DOWNLOADS, Client.DELUGE_DOWNLOADS ->
+        Client.TRANSMISSION_DOWNLOADS, Client.QBITTORRENT_DOWNLOADS, Client.DELUGE_DOWNLOADS,
+        Client.RTORRENT_DOWNLOADS ->
             PortableDownloadSettings.fields(client).associate { field ->
                 field.name.lowercase() to Field(downloadsFieldName(field),
                     { it in 0L..1L }, { if (it == 1L) "On" else "Off" })

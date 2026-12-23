@@ -73,6 +73,8 @@ internal class ClientOperations(
     ): ClientOperationOutcome {
         val expectedDirectory = request.directory ?: reviewedDefaultDirectory
         return when {
+            request.seeding != null && client !is Aria2Rpc.AddClient -> ClientOperationOutcome.Refused(request.source.infoHash,
+                "This client does not take seeding limits with an Add; nothing was added")
             beforeStart != null && request.hasFileChoices -> ClientOperationOutcome.Refused(request.source.infoHash,
                 "File choices and a pre-Start setup cannot be combined; nothing was added")
             beforeStart != null -> addThenPrepare(request, expectedDirectory, beforeAdd, beforeStart)

@@ -322,6 +322,7 @@ private fun RegisteredFinishInOrderPanel(
     val current = record
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (current == null) {
+            OrderNotFound(store, owner)
             if (!reviewing) {
                 OutlinedButton(onClick = { reviewing = true }, enabled = !busy && !working,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {

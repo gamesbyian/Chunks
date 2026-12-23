@@ -49,6 +49,7 @@ internal fun FullIdentityFinishInOrder(
             null // Without a confirmed file list the control is not offered.
         }
     }
+    ClientOrderWaiting(registration.receiptHash, FinishInOrderScopes.protocol(profileId))
     val shown = files?.takeIf { rows -> rows.size > 1 && rows.none { it.completedBytes == null } } ?: return
     ServerFinishInOrderPanel(
         hash = registration.receiptHash, scope = FinishInOrderScopes.protocol(profileId),

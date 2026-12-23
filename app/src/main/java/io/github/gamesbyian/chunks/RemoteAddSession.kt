@@ -21,6 +21,11 @@ class RemoteAddSession(val accountScope: String?, initialDestination: String = "
     internal var useFile by mutableStateOf(false)
     internal var fromLocal by mutableStateOf(false)
     internal val finishInOrder = mutableStateOf(false)
+    /** [AddFinishOrder] text for [finishInOrderHash]. */
+    internal var arrangedOrder by mutableStateOf<String?>(null)
+    /** The "once the file list arrives" choice: the magnet it was made for, then the choice. */
+    internal var orderLater by mutableStateOf<Pair<String, Boolean>?>(null)
+    internal var frozenOrderLater = false
     /** The "Seeding rule" choice: the reviewed source it was made for, then the rule ID. */
     internal var seedingRule by mutableStateOf<Pair<String, String?>?>(null)
     /** The choice frozen with the Add click. */
@@ -104,6 +109,7 @@ class RemoteAddSession(val accountScope: String?, initialDestination: String = "
         attemptSource = null
         frozenAlias = null
         frozenSeedingRule = null
+        frozenOrderLater = false
         attemptTicket?.let(coordinator::refusedBeforeAnyWrite)
         attemptTicket = null
         uncertain = false
@@ -153,6 +159,7 @@ class RemoteAddSession(val accountScope: String?, initialDestination: String = "
         reportedVerifiedHash = null
         frozenAlias = null
         frozenSeedingRule = null
+        frozenOrderLater = false
         submittedDisplayName = null
         resetArtworkAfterVerification = true
         observedProgress = null

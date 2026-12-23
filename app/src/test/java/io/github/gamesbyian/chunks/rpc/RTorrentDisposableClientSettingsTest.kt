@@ -47,4 +47,8 @@ class RTorrentDisposableClientSettingsTest {
     @Test fun pieceMemoryAndOpenFileLimitsVerifyAndRestoreExactly() = runBlocking {
         diskCacheEditJourney(client(), stage)
     }
+
+    @Test fun downloadDefaultsVerifyAndRestoreExactly() = runBlocking {
+        downloadsEditJourney(client(), stage)
+    }
 }

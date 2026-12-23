@@ -350,30 +350,6 @@ class RealClientInteropTest {
 
 
 
-    /** Disposable loopback daemons only: flip each download-default switch both ways and restore exactly. */
-    private suspend fun downloadsEditJourney(client: TorrentClient) {
-        val original = client.nativeDownloads()
-        if (kind == RemoteBackendKind.RTORRENT) {
-            assertEquals(null, original)
-            return
-        }
-        val reviewed: NativeDownloads = requireNotNull(original)
-        val editor = ClientDownloadsEditor(client)
-        var current = reviewed
-        for (field in DownloadsField.entries) {
-            val on = ClientDownloadsEditor.valueOf(current, field) ?: continue
-            for (target in listOf(!on, on)) {
-                val outcome = editor.apply(current, field, target)
-                current = (outcome as? SettingEditOutcome.Verified)?.observed ?: error("$field $target: $outcome")
-            }
-        }
-        val stale = editor.apply(reviewed.copy(addPaused = !requireNotNull(reviewed.addPaused)),
-            DownloadsField.ADD_PAUSED, true)
-        assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
-        assertEquals(reviewed, requireNotNull(client.nativeDownloads()))
-        stage("downloads_edit=verified_switches_with_exact_restore")
-    }
-
     /** Disposable loopback daemons only: flip the speed-schedule switch both ways and restore exactly. */
     private suspend fun scheduleEditJourney(client: TorrentClient) {
         val original = client.nativeSchedule()
@@ -554,7 +530,7 @@ class RealClientInteropTest {
         if (disposableLoopback) networkEditJourney(client, ::stage)
         if (disposableLoopback) connectionPresetJourney(client, ::stage)
         if (disposableLoopback) diskCacheEditJourney(client, ::stage)
-        if (disposableLoopback) downloadsEditJourney(client)
+        if (disposableLoopback) downloadsEditJourney(client, ::stage)
         if (disposableLoopback) scheduleEditJourney(client)
         if (disposableLoopback) scheduleEffectJourney(client)
         val directory: String = if (payloadRoot != null) {

@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.ProtocolOperationKind
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
 import io.github.gamesbyian.chunks.applyAria2Admission
 import java.io.IOException
+import java.math.BigDecimal
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -440,6 +441,50 @@ class Aria2ReadOnlyRpcTest {
             } else assertTrue(scenario, outcome is ClientOperationOutcome.Pending || outcome is ClientOperationOutcome.Uncertain)
             assertEquals(scenario, if (rejected) 0 else 1, writes)
             assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
+    @Test fun seedingLimitsAreSentWithTheAddAndConfirmedOnTheSameRegistration() = runBlocking {
+        val source = ClientAddSource.Magnet("magnet:?xt=urn:btih:$hash&dn=x")
+        fun limits(ratio: String?, seconds: Long?, upload: Long?) =
+            ClientSeedingLimits(ratio?.let(::BigDecimal), seconds, upload)
+        for ((case, limits, expected) in listOf(
+            Triple("all", limits("1.50", 7200, 2048), mapOf("seed-ratio" to "1.5", "seed-time" to "120", "max-upload-limit" to "2048")),
+            Triple("forever", limits(null, null, null), mapOf("seed-ratio" to "0")),
+            Triple("ignored", limits("2", null, null), mapOf("seed-ratio" to "2")),
+            Triple("daemon-time", limits("2", null, null), null),
+            Triple("daemon-time-replaced", limits("2", 60, null), mapOf("seed-ratio" to "2", "seed-time" to "1")),
+            Triple("inexact-ratio", limits("1.005", null, null), null),
+            Triple("seconds", limits(null, 90, null), null))) {
+            val row = job(gid, "paused", false)
+            val fixture = Fixture(row, job("b123000000000001", "paused", false))
+            fixture.options = JSONObject().put("dir", "/fixture").apply { if (case.startsWith("daemon-time")) put("seed-time", "5") }
+            var sent: JSONObject? = null
+            val client = Aria2Rpc(endpoint, secret) { url, body ->
+                val call = JSONObject(body.decodeToString())
+                if (call.getString("method") != "aria2.addUri") fixture.wire.exchange(url, body)
+                else {
+                    val options = call.getJSONArray("params").getJSONObject(2)
+                    sent = JSONObject(options.toString())
+                    row.put("gid", options.getString("gid")).put("infoHash", hash).put("dir", "/chosen")
+                        .put("bittorrent", JSONObject()).put("numPieces", "0").put("totalLength", "0")
+                        .put("completedLength", "0").put("seeder", "false")
+                    fixture.jobOptions = options.apply { if (case == "ignored") put("seed-ratio", "1.0") }
+                    Aria2Rpc.Reply(200, JSONObject().put("id", call.getString("id")).put("jsonrpc", "2.0")
+                        .put("result", options.getString("gid")).toString())
+                }
+            }.AddClient("aria") { true }
+            val result = ClientOperations(client, 1, 0).add(ClientAddRequest(source, "/chosen", false, seeding = limits))
+            assertEquals(case, expected != null && case != "ignored", result is ClientOperationOutcome.Verified)
+            if (expected == null) {
+                assertTrue(case, result is ClientOperationOutcome.Refused)
+                assertNull(case, sent)
+            } else {
+                val options = requireNotNull(sent)
+                assertEquals(case, expected, listOf("seed-ratio", "seed-time", "max-upload-limit")
+                    .filter(options::has).associateWith(options::getString))
+                assertEquals(options.getString("gid"), client.registration(hash))
+            }
         }
     }
 

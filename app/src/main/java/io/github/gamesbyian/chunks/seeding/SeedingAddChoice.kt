@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.seeding
 
 import android.content.Context
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.ClientSeedingLimits
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 
 /**
@@ -17,7 +19,41 @@ internal object SeedingAddChoice {
     }
 
     /** One choice on the Add form, with the limits it would apply. */
-    data class Option(val id: String?, val name: String, val limits: String)
+    data class Option(val id: String?, val name: String, val limits: String, val refusal: String? = null)
+
+    /** Choices for a client that enforces the limits itself; a rule it cannot hold exactly says why. */
+    fun nativeOptions(context: Context, environment: String): List<Option> {
+        val rules = rulesFor(context, environment)
+        if (rules.isEmpty()) return emptyList()
+        return listOf(Option(null, "aria2’s own settings", "aria2’s defaults for new transfers apply.")) + rules.map {
+            Option(it.id, it.name, it.policy.describe(), nativeRefusal(it.policy))
+        }
+    }
+
+    fun nativeRefusal(policy: SeedingPolicy): String? = when {
+        policy.minSeedSeconds?.let { it > 0 } == true -> "aria2 has no minimum seeding time"
+        policy.combine == SeedingPolicy.Combine.ALL && policy.ratioGoal != null && policy.maxSeedSeconds != null ->
+            "aria2 stops at whichever limit comes first, not when both are reached"
+        else -> Aria2Rpc.seedingRefusal(limits(policy))
+    }
+
+    private fun limits(policy: SeedingPolicy) =
+        ClientSeedingLimits(policy.ratioGoal, policy.maxSeedSeconds, policy.uploadLimit?.bytesPerSecond)
+
+    /** The limits of rule [ruleId] as aria2 takes them; null when it is gone or cannot be held exactly. */
+    fun nativeLimits(context: Context, environment: String, ruleId: String): ClientSeedingLimits? =
+        rulesFor(context, environment).firstOrNull { it.id == ruleId }?.policy
+            ?.takeIf { nativeRefusal(it) == null }?.let(::limits)
+
+    internal fun nativeStore(context: Context, profileId: String) =
+        PreferencesAssignmentStore(context, "aria2-chosen-at-add:$profileId")
+
+    /** Keep Smart Seeding off a job whose limits were chosen at Add and are already confirmed by aria2. */
+    fun keepNative(context: Context, profileId: String, hash: String, gid: String): String =
+        if (nativeStore(context, profileId).put("$hash:$gid", SeedingController.Assignment(null,
+                SeedingResolution.Source.OVERRIDE, null, listOf("Chosen for this transfer at Add"))))
+            "aria2 confirmed the seeding rule and enforces it itself."
+        else "aria2 confirmed the seeding rule. Smart Seeding upload limits, if on, may still replace its upload limit."
 
     /**
      * Automatic first, then every rule that applies to [environment]; empty when none does.
