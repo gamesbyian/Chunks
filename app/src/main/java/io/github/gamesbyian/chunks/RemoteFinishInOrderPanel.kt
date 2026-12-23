@@ -92,6 +92,40 @@ internal suspend fun enableRemoteFinishInOrderAfterAdd(
         step = { stepRemoteFinishInOrder(remote, store, hash) })
 }
 
+/**
+ * Turns a saved magnet choice into an ordinary Balanced policy once the client reports files.
+ * [listed] is this client's complete v1 inventory; a transfer no longer in it drops its request.
+ * Saves a policy only: the caller's ordinary step writes priorities.
+ */
+internal suspend fun planClientOrderRequests(
+    operations: io.github.gamesbyian.chunks.rpc.ClientOperations, store: FinishInOrderStore,
+    listed: Set<String>, ownerCurrent: () -> Boolean
+) {
+    for (hash in store.clientOrderRequests()) {
+        if (!ownerCurrent()) return
+        if (hash !in listed || !store.absent(hash)) {
+            store.clearClientOrder(hash)
+            continue
+        }
+        val files = try {
+            operations.files(hash).map(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort::asPlannerFile)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            continue
+        }
+        if (files.isEmpty() || !ownerCurrent()) continue
+        val suggestion = FinishInOrderPlanner.suggest(files)
+        if (suggestion != null) {
+            val policy = FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.BALANCED, files, suggestion.order)
+            if (!FinishInOrderController.exclusive {
+                    withContext(Dispatchers.IO) { store.saveNew(hash, FinishInOrderRecord(policy)) }
+                }) continue
+        }
+        store.clearClientOrder(hash)
+    }
+}
+
 /** The same option for a saved Transmission, qBittorrent or Deluge client, over the shared operations. */
 internal suspend fun enableClientFinishInOrderAfterAdd(
     context: android.content.Context, operations: io.github.gamesbyian.chunks.rpc.ClientOperations,
