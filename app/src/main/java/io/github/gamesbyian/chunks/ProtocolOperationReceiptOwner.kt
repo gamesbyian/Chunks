@@ -294,8 +294,11 @@ internal object ProtocolOperationReceipts {
     val owner = ProtocolOperationReceiptOwner()
 
     /** Idempotent; call from every entry point that can start a typed command in a fresh process. */
-    fun install(context: android.content.Context) =
+    fun install(context: android.content.Context) {
         owner.attach(SharedPreferencesReceiptJournal(context.applicationContext))
+        if (movesNoted.compareAndSet(false, true)) TransferMoveStore(context).noteClientMoves()
+    }
+    private val movesNoted = java.util.concurrent.atomic.AtomicBoolean()
 }
 
 /** Device-local journal of unresolved typed-command receipts. Holds no credentials, names, paths or replies. */

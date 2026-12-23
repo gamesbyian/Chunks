@@ -264,10 +264,13 @@ internal class ClientOperations(
             removeReviewed(hash, true, it)
         }
 
-    suspend fun removeJob(hash: String, original: LocalJobRegistration?, beforeWrite: () -> Unit): ClientOperationOutcome {
+    /** [reviewed] judges the same exact pre-read that authorizes the write. */
+    suspend fun removeJob(hash: String, original: LocalJobRegistration?, reviewed: (ClientTorrent) -> Boolean = { true },
+        beforeWrite: () -> Unit): ClientOperationOutcome {
         val context = currentCoroutineContext()
         var dispatched = false
-        val outcome = removeChecked(hash, deleteData = false, dispatchInAdapter = true) {
+        val outcome = removeChecked(hash, deleteData = false, dispatchInAdapter = true) { row ->
+            if (!reviewed(row)) throw ClientRefusedException("The source job changed since you reviewed it; source kept")
             client.removeCopiedJob(hash, original) {
                 context.ensureActive()
                 context[RemoteWriteOwnerFence]?.ensureCurrent()

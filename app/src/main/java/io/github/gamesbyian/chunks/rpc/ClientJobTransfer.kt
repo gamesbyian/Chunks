@@ -45,11 +45,18 @@ internal class ClientJobTransfer(
     private val attemptLock = Mutex()
     /** The exact *object* returned by the last verified Copy; not a forgeable data-class value. */
     private class Retirement(val receipt: CopyResult.Copied,
-        val source: LocalJobRegistration?, val target: LocalJobRegistration?)
+        val job: ClientTorrent, val target: LocalJobRegistration?) {
+        val source get() = job.localRegistration
+    }
     private var pendingRetirement: Retirement? = null
 
     suspend fun localOrigin(receipt: CopyResult.Copied): LocalJobRegistration? = attemptLock.withLock {
         pendingRetirement?.takeIf { it.receipt === receipt }?.source
+    }
+
+    /** The source job a verified Copy read, for a durable Move journal. Grants no authority itself. */
+    suspend fun sourceOf(receipt: CopyResult.Copied): ClientTorrent? = attemptLock.withLock {
+        pendingRetirement?.takeIf { it.receipt === receipt }?.job
     }
 
     suspend fun copy(
@@ -120,7 +127,7 @@ internal class ClientJobTransfer(
                 "Connection changed after registration. Check the original destination. The source job was kept"))
 
         CopyResult.Copied(exact, recreate is ClientAddSource.TorrentFile).also {
-            pendingRetirement = Retirement(it, present.localRegistration, outcome.observed?.localRegistration)
+            pendingRetirement = Retirement(it, present, outcome.observed?.localRegistration)
         }
     }
 
@@ -139,6 +146,8 @@ internal class ClientJobTransfer(
     suspend fun retireSource(
         hash: String,
         confirmedCopy: CopyResult.Copied,
+        /** Durable before the one removal request; asked once. */
+        journal: () -> Boolean = { true },
         stillAuthorized: () -> Boolean = { true }
     ): ClientOperationOutcome = attemptLock.withLock {
         val exact = ClientHashes.requireHash(hash)
@@ -147,17 +156,49 @@ internal class ClientJobTransfer(
             return@withLock ClientOperationOutcome.Refused(exact,
                 "No verified Copy for this exact client and transfer; source kept")
         pendingRetirement = null
+        retire(exact, receipt.source, { true }, { it.localRegistration == receipt.target }, journal, stillAuthorized)
+    }
+
+    /**
+     * The same second step for a Move journaled by an earlier verified Copy, after
+     * navigation, reconnection or process death. [reviewed] is the source job as it
+     * was just read and shown for this consent. Both sides are read again: the
+     * destination must hold the exact job and the source must still be [reviewed].
+     */
+    suspend fun retireReviewed(
+        hash: String,
+        reviewed: ClientTorrent,
+        journal: () -> Boolean,
+        stillAuthorized: () -> Boolean
+    ): ClientOperationOutcome = attemptLock.withLock {
+        val exact = ClientHashes.requireHash(hash)
+        pendingRetirement = null
+        // A reported BEP 52 job never grants a v1 operation.
+        if (!reviewed.hash.equals(exact, ignoreCase = true) || reviewed.reportedBep52 != null)
+            return@withLock ClientOperationOutcome.Refused(exact, "This job cannot be identified exactly; source kept")
+        retire(exact, reviewed.localRegistration, { row ->
+            row.reportedBep52 == null && row.name == reviewed.name &&
+                row.downloadDirectory == reviewed.downloadDirectory && row.localRegistration == reviewed.localRegistration
+        }, { it.reportedBep52 == null }, journal, stillAuthorized)
+    }
+
+    private suspend fun retire(
+        exact: String, sourceOwner: LocalJobRegistration?, sourceReviewed: (ClientTorrent) -> Boolean,
+        targetReviewed: (ClientTorrent) -> Boolean, journal: () -> Boolean, stillAuthorized: () -> Boolean
+    ): ClientOperationOutcome {
         val connectionChanged = "The selected connection changed; source job kept"
-        if (!stillAuthorized()) return@withLock ClientOperationOutcome.Refused(exact, connectionChanged)
+        if (!stillAuthorized()) return ClientOperationOutcome.Refused(exact, connectionChanged)
         val stillOnTarget = try { targetClient.torrent(exact) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
-        if (stillOnTarget?.hash?.equals(exact, ignoreCase = true) != true ||
-            stillOnTarget.localRegistration != receipt.target)
-            return@withLock ClientOperationOutcome.Refused(exact,
+        if (stillOnTarget?.hash?.equals(exact, ignoreCase = true) != true || !targetReviewed(stillOnTarget))
+            return ClientOperationOutcome.Refused(exact,
                 "The target no longer shows this job; source kept")
-        source.removeJob(exact, receipt.source) {
+        var journaled = false
+        return source.removeJob(exact, sourceOwner, sourceReviewed) {
             if (!stillAuthorized()) throw ClientRefusedException(connectionChanged)
+            // A protocol challenge can dispatch twice; the durable record is written once.
+            if (!journaled && !journal().also { journaled = it }) throw ClientRefusedException("The move could not be saved on this phone; source job kept")
         }
     }
 }

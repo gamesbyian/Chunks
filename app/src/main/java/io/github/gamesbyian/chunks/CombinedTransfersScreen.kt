@@ -1496,9 +1496,10 @@ internal fun CombinedTransfersScreen(
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
                     // A queue command temporarily invalidates inventory. Keep its exact-session
                     // host and registration-scoped result across that refresh, even after settlement.
+                    val unfinishedMove = rememberUnfinishedClientMove(EnvironmentSnapshots.LOCAL.value, focusedKey.infoHash)
                     val legacyQueueRegistration = localQueueRegistration.takeIf { focusedKey.identity.v2 == null }
                     if (legacyQueueRegistration != null || (localMoveSession && moveReceipt != null) ||
-                        (localMoveReadable && current && outbound.isNotEmpty())) {
+                        (localMoveReadable && current && (outbound.isNotEmpty() || unfinishedMove))) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
                             clientLabel = "this device",
@@ -1613,9 +1614,10 @@ internal fun CombinedTransfersScreen(
                     // Use the exact same Copy/Move receipt controller as the
                     // other protocols. Existing rTorrent lifecycle/Remove/Files
                     // controls remain authoritative and are never duplicated.
+                    val unfinishedMove = rememberUnfinishedClientMove(requireNotNull(serverId).value, focusedKey.infoHash)
                     val connectedTargets = protocolMoveTargets.filter { it.id != requireNotNull(serverId).value } +
                         listOfNotNull(localMoveTarget)
-                    if ((connectedTargets.isNotEmpty() && !operationsStale) ||
+                    if (((connectedTargets.isNotEmpty() || unfinishedMove) && !operationsStale) ||
                         (moveReceipt != null && serverMoveSession)) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
@@ -2571,6 +2573,7 @@ private fun rememberCombinedObservedInventory(
     val sources = remember(rawSources, aliasScopes, currentAliases) {
         CombinedAliasProjection.apply(rawSources, aliasScopes, currentAliases)
     }
+    SettleAbsentClientMoves(sources)
     // All currently observed, unlocked local + remote jobs enter one backend, independent
     // of the chosen tab, search/filter or composed LazyColumn rows. Exact owner scope,
     // observation generation and transfer identity are captured with each inventory.
