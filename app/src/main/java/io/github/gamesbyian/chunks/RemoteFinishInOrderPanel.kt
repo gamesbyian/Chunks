@@ -51,11 +51,12 @@ internal suspend fun stepRemoteFinishInOrder(
 internal suspend fun stepClientFinishInOrder(
     operations: io.github.gamesbyian.chunks.rpc.ClientOperations,
     storedLevels: Set<io.github.gamesbyian.chunks.rpc.ClientFilePriority>,
-    store: FinishInOrderStore, hash: String, ownerCurrent: () -> Boolean = { true }
+    store: FinishInOrderStore, hash: String, ownerCurrent: () -> Boolean = { true },
+    environment: String? = null
 ): FinishInOrderRunner.Step? = FinishInOrderController.exclusive {
     if (!ownerCurrent()) return@exclusive null
     store.get(hash)?.let { record ->
-        FinishInOrderRunner(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort(operations, storedLevels) { h, r ->
+        FinishInOrderRunner(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort(operations, storedLevels, environment) { h, r ->
             ownerCurrent() && store.update(h, r)
         }).step(hash, record)
     }

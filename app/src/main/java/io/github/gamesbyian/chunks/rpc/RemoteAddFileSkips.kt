@@ -52,6 +52,13 @@ internal object RemoteAddFileSkips {
         startRequested: Boolean,
         /** Wanted files the person raised to High in the same review. */
         high: List<DeclaredAddFile> = emptyList()
+    ): RemotePreStartSetup = io.github.gamesbyian.chunks.model.TransferActionLog.batch({ it.startAllowed }) {
+        applyEach(remote, hash, skipped, startRequested, high)
+    }
+
+    private suspend fun applyEach(
+        remote: RTorrentRemote, hash: String, skipped: List<DeclaredAddFile>, startRequested: Boolean,
+        high: List<DeclaredAddFile>
     ): RemotePreStartSetup {
         if (skipped.isEmpty() && high.isEmpty()) return RemotePreStartSetup(null)
         require(high.none { h -> skipped.any { it.index == h.index } }) { "A file is either skipped or High" }

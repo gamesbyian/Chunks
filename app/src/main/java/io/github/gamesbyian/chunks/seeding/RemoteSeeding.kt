@@ -1,5 +1,10 @@
 package io.github.gamesbyian.chunks.seeding
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.model.TransferActionRule
 import android.content.Context
 import io.github.gamesbyian.chunks.ProtocolOperationKind
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
@@ -76,7 +81,7 @@ internal class RTorrentSeedingPort(
 
     override fun pause(infoHash: String): Boolean {
         stopAttempted = true
-        return runBlocking(RemoteWriteOwnerFence(ownerCurrent)) {
+        return runBlocking(RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.SEEDING)) {
             if (!ownerCurrent()) return@runBlocking false
             remote.setStarted(infoHash, desiredStarted = false) == LifecycleOutcome.Verified(false)
         }
@@ -103,6 +108,7 @@ internal class ProtocolSeedingPort(
     private val inventory: List<ClientTorrent>? = null,
     private val ownerCurrent: () -> Boolean = { true },
     private val reservePolicy: ((String) -> AutoCloseable?)? = null,
+    private val environment: String? = null,
     private val nowMs: () -> Long = System::currentTimeMillis
 ) : StopTrackingPort {
     override fun mayMutate() = ownerCurrent()
@@ -174,12 +180,17 @@ internal class ProtocolSeedingPort(
         val bytes = bytesPerSecond ?: return false
         if (!uploadCapRepresentable(bytes)) return false
         stopAttempted = true
-        return runBlocking(RemoteWriteOwnerFence(ownerCurrent)) {
+        return runBlocking(RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.SEEDING)) {
             if (!ownerCurrent()) return@runBlocking false
-            try { operations.client.setUploadCapBytesPerSecond(infoHash, bytes) }
-            catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { return@runBlocking false }
-            readCapOrNull { operations.client.uploadCapBytesPerSecond(infoHash) } == bytes
+            TransferActionLog.remote(environment, infoHash, TransferActionKind.LIMIT,
+                { if (it) TransferActionResult.VERIFIED else TransferActionResult.UNCERTAIN }) { beforeWrite ->
+                beforeWrite()
+                try {
+                    operations.client.setUploadCapBytesPerSecond(infoHash, bytes)
+                    readCapOrNull { operations.client.uploadCapBytesPerSecond(infoHash) } == bytes
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { false }
+            }
         }
     }
 
@@ -197,7 +208,9 @@ internal class ProtocolSeedingPort(
         stopAttempted = true
         return runBlocking(RemoteWriteOwnerFence(ownerCurrent)) {
             if (!ownerCurrent()) return@runBlocking false
-            operations.setStarted(infoHash, false) is io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Verified
+            io.github.gamesbyian.chunks.rpc.recordedRule(environment, infoHash, TransferActionKind.STOP,
+                TransferActionOrigin.SEEDING) { operations.setStarted(infoHash, false) } is
+                io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Verified
         }
     }
 }
@@ -279,7 +292,8 @@ internal object RemoteSeeding {
         receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner
     ): Tick = run(context, protocolEnvironment(profileId), nowMs) { baseline, enabled ->
         ProtocolSeedingPort(operations, baseline, inventory, { ownerCurrent() && enabled() },
-            reservePolicy = { hash -> receipts.reservePolicy(profileId, hash, ProtocolOperationKind.SMART_SEEDING) }
+            reservePolicy = { hash -> receipts.reservePolicy(profileId, hash, ProtocolOperationKind.SMART_SEEDING) },
+            environment = profileId
         ) { nowMs }
     }
 

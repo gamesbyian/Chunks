@@ -15,6 +15,8 @@ import java.util.concurrent.Executors
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.LocalServicePrivacyPolicy
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -108,7 +110,7 @@ class LocalEngineService : Service() {
                     val waitMs = timeoutBudget?.nextReadbackTimeoutMs() ?: 2_000L
                     // Stop is session-wide. Metadata may finish on this registration during the
                     // pass, but a new registration at its locator must never inherit the command.
-                    val result = engine.pauseIfMatching(transfer, waitMs) { true }
+                    val result = TransferActionLog.by(TransferActionOrigin.SERVICE) { engine.pauseIfMatching(transfer, waitMs) { true } }
                     val stopped = result.status
                     if (result.outcome == LocalCommandOutcome.VERIFIED && stopped != null && stopped.stopped &&
                         stopped.nativeReviewToken == transfer.nativeReviewToken)
@@ -299,23 +301,24 @@ class LocalEngineService : Service() {
                 LocalArchiveAutomaticRunner.observe(this, engine, observed) { !stopping }
                 try { LocalFolderDeliveryRunner.observe(this, engine, observed) { !stopping } } catch (_: Exception) {}
             }
-            try { FinishInOrderController.tick(this, observed) }
+            try { TransferActionLog.by(TransferActionOrigin.ORDER) { FinishInOrderController.tick(this, observed) } }
             catch (_: Exception) {}
             // Smart Seeding: snapshots for transfers added after it was first
             // enabled; verified caps and pauses only, never removal.
-            try { LocalEngineHolder.current()?.let { io.github.gamesbyian.chunks.seeding.LocalSeeding.tick(this, it) } }
+            try { LocalEngineHolder.current()?.let { TransferActionLog.by(TransferActionOrigin.SEEDING) {
+                io.github.gamesbyian.chunks.seeding.LocalSeeding.tick(this, it) } } }
             catch (_: Exception) {}
             // Low-storage hold (opt-in): one journaled Pause per incomplete download, never a resume.
             try {
                 liveEngine?.let { engine ->
                     val store = LocalSpaceGuardStore(this)
                     val limits = storageLimits.read(this, engine, store.read(), observed)
-                    val held = LocalSpaceGuard.tick(store, LocalSpaceGuard.Port { reviewed ->
+                    val held = TransferActionLog.by(TransferActionOrigin.STORAGE) { LocalSpaceGuard.tick(store, LocalSpaceGuard.Port { reviewed ->
                         engine.pauseIfMatching(reviewed, readbackTimeoutMs = 2_000L) { latest ->
                             !stopping && LocalEngineHolder.current() === engine && LocalSpaceGuard.mayPause(store, latest,
                                 overLimit = { storageLimits.over(this, it) })
                         }.outcome
-                    }, observed, limits)
+                    }, observed, limits) }
                     if (held.newlyHeld > 0) postSpaceHoldNotice(held)
                 }
             } catch (_: Exception) {}
@@ -328,12 +331,12 @@ class LocalEngineService : Service() {
             try {
                 liveEngine?.let { engine ->
                     val store = LocalDataBudgetStore(this)
-                    val result = LocalDataBudget.tick(store, LocalDataBudget.Port { reviewed ->
+                    val result = TransferActionLog.by(TransferActionOrigin.DATA_LIMIT) { LocalDataBudget.tick(store, LocalDataBudget.Port { reviewed ->
                         engine.pauseIfMatching(reviewed, readbackTimeoutMs = 2_000L) { latest ->
                             !stopping && LocalEngineHolder.current() === engine &&
                                 LocalDataBudget.mayPause(store, latest, System.currentTimeMillis(), LocalDataBudget.metered(this))
                         }.outcome
-                    }, observed, System.currentTimeMillis(), LocalDataBudget.metered(this))
+                    }, observed, System.currentTimeMillis(), LocalDataBudget.metered(this)) }
                     if (result.newlyHeld > 0) postDataLimitNotice(result)
                 }
             } catch (_: Exception) {}
@@ -345,9 +348,11 @@ class LocalEngineService : Service() {
                 fresh = liveEngine::status,
                 pause = { current ->
                     runCatching {
-                        liveEngine.pauseIfMatching(current, readbackTimeoutMs = 500L) { latest ->
-                            latest.canPauseForConditions() && !stopping && localConditionsPermitActivity(this) == false
-                        }.outcome
+                        TransferActionLog.by(TransferActionOrigin.CONDITIONS) {
+                            liveEngine.pauseIfMatching(current, readbackTimeoutMs = 500L) { latest ->
+                                latest.canPauseForConditions() && !stopping && localConditionsPermitActivity(this) == false
+                            }.outcome
+                        }
                     }.getOrDefault(LocalCommandOutcome.UNCERTAIN)
                 }
             )
@@ -364,10 +369,10 @@ class LocalEngineService : Service() {
         if (observed != null && speedConfirmed) try {
             LocalEngineHolder.current()?.let { engine ->
                 val result = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { reviewed, networkPermits ->
-                    engine.resumeAfterWatchdogError(reviewed, readbackTimeoutMs = 2_000L) {
+                    TransferActionLog.by(TransferActionOrigin.RETRY) { engine.resumeAfterWatchdogError(reviewed, readbackTimeoutMs = 2_000L) {
                         !stopping && LocalEngineHolder.current() === engine && LocalWatchdog.online(this) &&
                             localConditionsPermitActivity(this) == true && networkPermits()
-                    }?.outcome
+                    } }?.outcome
                 }, observed, System.currentTimeMillis(),
                     LocalWatchdog.online(this) && localConditionsPermitActivity(this) == true) {
                     LocalWatchdog.unmetered(this)

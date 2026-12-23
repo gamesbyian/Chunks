@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
@@ -25,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 internal class ClientFinishInOrderPort(
     private val operations: ClientOperations,
     storedLevels: Set<ClientFilePriority>,
+    private val environment: String? = null,
     private val saveRecord: (String, FinishInOrderRecord) -> Boolean
 ) : FinishInOrderRunner.Port {
     override val twoBands: Boolean = ClientFilePriority.LOW !in storedLevels
@@ -48,7 +51,8 @@ internal class ClientFinishInOrderPort(
             changes.any { it.index !in reviewed }) return LocalFileBatchOutcome.STALE_REVIEW
 
         val wanted = changes.associate { it.index to toClient(it.requestedPriority) }
-        return when (operations.setFilePrioritiesChecked(infoHash, wanted,
+        return when (recordedRule(environment, infoHash, TransferActionKind.FILE_PRIORITY, TransferActionOrigin.ORDER) {
+            operations.setFilePrioritiesChecked(infoHash, wanted,
             layoutValid = { files ->
                 // These paths came from this adapter. Check the whole reviewed
                 // order at the write boundary and on independent readback.
@@ -64,7 +68,7 @@ internal class ClientFinishInOrderPort(
                     val now = byIndex.getValue(change.index)
                     now.priority != ClientFilePriority.SKIP && toPlanner(now.priority) == change.expectedPriority
                 }
-            })) {
+            }) }) {
             is ClientOperationOutcome.Verified -> LocalFileBatchOutcome.VERIFIED
             // A definite refusal sent nothing.
             is ClientOperationOutcome.Refused -> LocalFileBatchOutcome.STALE_REVIEW

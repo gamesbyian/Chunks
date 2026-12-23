@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -281,12 +282,16 @@ class UniversalAddSourcePrecedenceTest {
      * when the text is unchanged since that choice.
      */
     @Test fun explicitFileChoiceOverSameTextSurvivesTargetRoundTrip() {
+        connect()
+        // Smart Routing suggests only a target whose folder it has read. The write check for a folder on
+        // this device cannot run on the JVM, so the rule names the connected client, which reports one.
+        val client = requireNotNull(EnvironmentSnapshots.serverId(
+            "http://127.0.0.1:${requireNotNull(listening).localPort}/RPC2", "")).value
         val store = SmartRoutingPolicyStore(rule.activity)
         val saved = store.read() as SmartRoutingPolicyStore.Read.Ready
-        val movieRule = SmartRoutingPreview.Rule("movie", 1, SmartRoutingPreview.Kind.MOVIE, 60, "local")
+        val movieRule = SmartRoutingPreview.Rule("movie", 1, SmartRoutingPreview.Kind.MOVIE, 60, client)
         assertEquals(SmartRoutingPolicyStore.Save.SAVED,
             store.save(saved.revision, SmartRoutingPolicyStore.Policy(enabled = true, rules = listOf(movieRule))))
-        connect()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_REMOTE).performScrollTo().performClick()
         rule.waitForIdle()

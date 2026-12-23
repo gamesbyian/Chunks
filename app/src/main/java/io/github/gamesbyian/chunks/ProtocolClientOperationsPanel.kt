@@ -791,7 +791,7 @@ internal fun ProtocolClientOperationsPanel(
                     step = { store ->
                         action.get()?.let { active ->
                             withContext(RemoteWriteOwnerFence(active.ownerCurrent)) {
-                                stepClientFinishInOrder(operations, levelsNow, store, hash, active.ownerCurrent)
+                                stepClientFinishInOrder(operations, levelsNow, store, hash, active.ownerCurrent, sourceClientId)
                             }
                         }
                     },

@@ -17,6 +17,11 @@ import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
 import io.github.gamesbyian.chunks.model.LocalReachability
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.localRecordIdentity
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import io.github.gamesbyian.chunks.rpc.QueueOrderTarget
 import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
@@ -3287,6 +3292,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun rebindStoppedFolder(
         infoHash: String, reviewed: LocalMovedFolderFinder.Candidate, readbackTimeoutMs: Long,
         originalMayRemain: Boolean, approved: () -> Boolean = { true }
+    ): LocalMovedFolderRebind =
+        recorded(infoHash, TransferActionKind.LOCATION, LocalMovedFolderRebind::recorded) {
+            rebindStoppedFolderNow(infoHash, reviewed, readbackTimeoutMs, originalMayRemain, approved)
+        }
+
+    private fun rebindStoppedFolderNow(
+        infoHash: String, reviewed: LocalMovedFolderFinder.Candidate, readbackTimeoutMs: Long,
+        originalMayRemain: Boolean, approved: () -> Boolean
     ): LocalMovedFolderRebind {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -3565,7 +3578,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * single-link file that was copied, and no job may claim its path. Folders on the way are
      * removed only when empty; the Place root never is.
      */
-    internal fun removeOriginalFiles(copy: LocalRelocationCopy, checkTimeoutMs: Long = 600_000): LocalOriginalRemoval {
+    internal fun removeOriginalFiles(copy: LocalRelocationCopy, checkTimeoutMs: Long = 600_000): LocalOriginalRemoval =
+        recorded(copy.infoHash, TransferActionKind.DELETE_FILES, LocalOriginalRemoval::recorded) {
+            removeOriginalFilesNow(copy, checkTimeoutMs)
+        }
+
+    private fun removeOriginalFilesNow(copy: LocalRelocationCopy, checkTimeoutMs: Long): LocalOriginalRemoval {
         val key = normal(copy.infoHash)
         val review = copy.candidate.rebindReview
         if (review == null || review.identity.legacyLocator() != key || review.original != copy.original ||
@@ -3677,6 +3695,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         items: Map<Int, LocalExclusiveRename.Identity>,
         full: TorrentIdentity? = null,
         parents: Map<Int, LocalExclusiveRename.Folder>? = null
+    ): LocalOriginalRemoval =
+        recorded(infoHash, TransferActionKind.DELETE_FILES, LocalOriginalRemoval::recorded) {
+            removeSkippedStoppedFilesNow(infoHash, reviewToken, savePath, items, full, parents)
+        }
+
+    private fun removeSkippedStoppedFilesNow(
+        infoHash: String, reviewToken: String, savePath: String, items: Map<Int, LocalExclusiveRename.Identity>,
+        full: TorrentIdentity?, parents: Map<Int, LocalExclusiveRename.Folder>?
     ): LocalOriginalRemoval {
         val key = normal(infoHash)
         if (items.isEmpty()) return LocalOriginalRemoval.Refused("Nothing was selected")
@@ -3853,6 +3879,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String, reviewToken: String, savePath: String, requested: Map<Int, String>,
         expected: Map<Int, LocalBackingIdentity>, rename: Pair<LocalRenameSource, String>?, drainTimeoutMs: Long, checkTimeoutMs: Long,
         reviewCurrent: () -> Boolean = { true }
+    ): LocalFileRelink =
+        recorded(infoHash, if (rename == null) TransferActionKind.LOCATION else TransferActionKind.RENAME_FILE, LocalFileRelink::recorded) {
+            replaceLayoutNow(infoHash, reviewToken, savePath, requested, expected, rename, drainTimeoutMs, checkTimeoutMs, reviewCurrent)
+        }
+
+    private fun replaceLayoutNow(
+        infoHash: String, reviewToken: String, savePath: String, requested: Map<Int, String>,
+        expected: Map<Int, LocalBackingIdentity>, rename: Pair<LocalRenameSource, String>?, drainTimeoutMs: Long,
+        checkTimeoutMs: Long, reviewCurrent: () -> Boolean
     ): LocalFileRelink {
         require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..600_000L)
         val key = normal(infoHash)
@@ -4365,7 +4400,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
-    private fun recheckStopped(infoHash: String, timeoutMs: Long, registration: LocalTransferStatus?): LocalCommandResult {
+    private fun recheckStopped(infoHash: String, timeoutMs: Long, registration: LocalTransferStatus?): LocalCommandResult =
+        recorded(infoHash, TransferActionKind.RECHECK, { it.outcome.recorded() }) {
+            recheckStoppedNow(infoHash, timeoutMs, registration)
+        }
+
+    private fun recheckStoppedNow(
+        infoHash: String, timeoutMs: Long, registration: LocalTransferStatus?
+    ): LocalCommandResult {
         require(timeoutMs in 0L..600_000L)
         val key = normal(infoHash)
         val returning: Boolean
@@ -4568,6 +4610,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         reviewed: LocalTransferStatus,
         readbackTimeoutMs: Long = 5_000,
         mayPause: (LocalTransferStatus) -> Boolean
+    ): LocalCommandResult =
+        recorded(reviewed.infoHash, TransferActionKind.STOP, { it.outcome.recorded() }) {
+            pauseIfMatchingNow(reviewed, readbackTimeoutMs, mayPause)
+        }
+
+    private fun pauseIfMatchingNow(
+        reviewed: LocalTransferStatus, readbackTimeoutMs: Long, mayPause: (LocalTransferStatus) -> Boolean
     ): LocalCommandResult {
         val key = normal(reviewed.infoHash)
         val token = reviewed.nativeReviewToken
@@ -4584,7 +4633,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Enrol a paused download in place, without issuing Resume or changing any position. */
-    internal fun enqueuePausedDownload(reviewed: LocalTransferStatus, authorize: () -> Boolean): LocalCommandOutcome {
+    internal fun enqueuePausedDownload(reviewed: LocalTransferStatus, authorize: () -> Boolean): LocalCommandOutcome =
+        recorded(reviewed.infoHash, TransferActionKind.QUEUE, LocalCommandOutcome::recorded) {
+            enqueuePausedDownloadNow(reviewed, authorize)
+        }
+
+    private fun enqueuePausedDownloadNow(reviewed: LocalTransferStatus, authorize: () -> Boolean): LocalCommandOutcome {
         val key = reviewed.infoHash
         val result = command(key, wantStopped = false, 5_000, startHold = ::effectiveStartHold) { handle ->
             val row = snapshot(key, handle) ?: return@command false
@@ -4614,6 +4668,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * A paused automatic transfer remains eligible and is never a stopped-file witness. */
     internal fun returnToQueueIfMatching(
         reviewed: LocalTransferStatus, authorize: () -> Boolean
+    ): LocalCommandOutcome =
+        recorded(reviewed.infoHash, TransferActionKind.QUEUE, LocalCommandOutcome::recorded) {
+            returnToQueueIfMatchingNow(reviewed, authorize)
+        }
+
+    private fun returnToQueueIfMatchingNow(
+        reviewed: LocalTransferStatus, authorize: () -> Boolean
     ): LocalCommandOutcome {
         val key = reviewed.infoHash
         val result = command(key, wantStopped = false, 5_000, startHold = ::effectiveStartHold) { handle ->
@@ -4641,6 +4702,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         handle.pause()
     }
 
+    /** F13.14: report the outermost command for one proven transfer. Observes only; the outcome is returned unchanged. */
+    private fun <T> recorded(infoHash: String, kind: TransferActionKind, result: (T) -> TransferActionResult,
+                             command: () -> T): T =
+        TransferActionLog.blocking(EnvironmentSnapshots.LOCAL.value, kind, {
+            status(infoHash)?.takeIf { it.metadataKnown && !it.identityUnresolved }?.localRecordIdentity()
+        }, result, command)
+
     private class StartHeld(val reason: String) : RuntimeException()
 
     private fun command(
@@ -4648,6 +4716,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         wantStopped: Boolean,
         readbackTimeoutMs: Long,
         startHold: (() -> String?)? = null,
+        action: (TorrentHandle) -> Boolean
+    ): LocalCommandResult =
+        recorded(infoHash, if (wantStopped) TransferActionKind.STOP else TransferActionKind.START, { it.outcome.recorded() }) {
+            commandNow(infoHash, wantStopped, readbackTimeoutMs, startHold, action)
+        }
+
+    private fun commandNow(
+        infoHash: String, wantStopped: Boolean, readbackTimeoutMs: Long, startHold: (() -> String?)?,
         action: (TorrentHandle) -> Boolean
     ): LocalCommandResult {
         require(readbackTimeoutMs in 0..60_000)
@@ -5041,6 +5117,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** [apply] makes one native change and returns the expected whole list, or a refusal before any change. */
     private fun editWebSeeds(
         infoHash: String, readbackTimeoutMs: Long, apply: (Set<String>, TorrentHandle) -> Any
+    ): LocalWebSeedEditOutcome =
+        recorded(infoHash, TransferActionKind.WEB_SEEDS, LocalWebSeedEditOutcome::recorded) {
+            editWebSeedsNow(infoHash, readbackTimeoutMs, apply)
+        }
+
+    private fun editWebSeedsNow(
+        infoHash: String, readbackTimeoutMs: Long, apply: (Set<String>, TorrentHandle) -> Any
     ): LocalWebSeedEditOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -5374,6 +5457,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun editTrackers(
         infoHash: String, readbackTimeoutMs: Long, review: LocalTrackerEditReview? = null,
         plan: (List<Pair<String, Int>>) -> Any
+    ): LocalTrackerEditOutcome =
+        recorded(infoHash, TransferActionKind.TRACKERS, LocalTrackerEditOutcome::recorded) {
+            editTrackersNow(infoHash, readbackTimeoutMs, review, plan)
+        }
+
+    private fun editTrackersNow(
+        infoHash: String, readbackTimeoutMs: Long, review: LocalTrackerEditReview?,
+        plan: (List<Pair<String, Int>>) -> Any
     ): LocalTrackerEditOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -5452,6 +5543,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * minute per transfer. A stopped transfer is not announced.
      */
     internal fun requestReannounce(infoHash: String, nowMs: Long = System.currentTimeMillis()): LocalTrackerRequestOutcome =
+        recorded(infoHash, TransferActionKind.ANNOUNCE, LocalTrackerRequestOutcome::recorded) {
+            requestReannounceNow(infoHash, nowMs)
+        }
+
+    private fun requestReannounceNow(infoHash: String, nowMs: Long): LocalTrackerRequestOutcome =
         manualTrackerRequest(infoHash, "announce", nowMs, needsRunning = true) { handle, count ->
             for (index in 0 until count) handle.forceReannounce(0, index)
         }
@@ -6205,7 +6301,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalFileBatchOutcome.UNCERTAIN -> LocalCommandOutcome.UNCERTAIN
         }
 
-    fun setFileWanted(infoHash: String, index: Int, wanted: Boolean, readbackTimeoutMs: Long = 5_000): LocalCommandOutcome {
+    fun setFileWanted(infoHash: String, index: Int, wanted: Boolean, readbackTimeoutMs: Long = 5_000): LocalCommandOutcome =
+        recorded(infoHash, TransferActionKind.FILE_PRIORITY, LocalCommandOutcome::recorded) {
+            setFileWantedNow(infoHash, index, wanted, readbackTimeoutMs)
+        }
+
+    private fun setFileWantedNow(
+        infoHash: String, index: Int, wanted: Boolean, readbackTimeoutMs: Long
+    ): LocalCommandOutcome {
         require(readbackTimeoutMs in 0..60_000)
         val key = normal(infoHash)
         val dispatched: TorrentHandle
@@ -6247,6 +6350,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun applyPriorityVector(
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?
+    ): LocalFileBatchOutcome =
+        recorded(infoHash, TransferActionKind.FILE_PRIORITY, LocalFileBatchOutcome::recorded) {
+            applyPriorityVectorNow(infoHash, reviewed, changes, added)
+        }
+
+    private fun applyPriorityVectorNow(
         infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?
     ): LocalFileBatchOutcome {
         val key = normal(infoHash)
@@ -6308,6 +6418,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         readbackTimeoutMs: Long = 5_000L,
         registration: LocalTransferStatus? = null,
         checkpoint: Boolean = false
+    ): LocalFileBatchOutcome =
+        recorded(infoHash, TransferActionKind.FILE_PRIORITY, LocalFileBatchOutcome::recorded) {
+            setFilePriorityNow(infoHash, reviewed, requestedPriority, readbackTimeoutMs, registration, checkpoint)
+        }
+
+    private fun setFilePriorityNow(
+        infoHash: String, reviewed: LocalTransferFile, requestedPriority: Int, readbackTimeoutMs: Long,
+        registration: LocalTransferStatus?, checkpoint: Boolean
     ): LocalFileBatchOutcome {
         require(requestedPriority in setOf(1, 4, 7)) {
             "Only explicit Low, Normal and High native priorities are supported"
@@ -6429,6 +6547,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         changes: List<FinishInOrderPlanner.Change>,
         readbackTimeoutMs: Long = 5_000L,
         registration: LocalTransferStatus? = null
+    ): LocalFileBatchOutcome =
+        recorded(infoHash, TransferActionKind.FILE_PRIORITY, LocalFileBatchOutcome::recorded) {
+            applyFinishInOrderNow(infoHash, record, changes, readbackTimeoutMs, registration)
+        }
+
+    private fun applyFinishInOrderNow(
+        infoHash: String, record: FinishInOrderRecord, changes: List<FinishInOrderPlanner.Change>,
+        readbackTimeoutMs: Long, registration: LocalTransferStatus?
     ): LocalFileBatchOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         if (changes.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
@@ -6515,7 +6641,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalTransferCap(owner, handle.downloadLimit.coerceAtLeast(0), rateLimits().downloadBytesPerSecond)
     }
 
-    internal fun applyTransferCap(reviewed: LocalTransferCap, target: Int, current: () -> Boolean): LocalCapResult {
+    internal fun applyTransferCap(reviewed: LocalTransferCap, target: Int, current: () -> Boolean): LocalCapResult =
+        recorded(reviewed.owner.identity.legacyLocator(), TransferActionKind.LIMIT, LocalCapResult::recorded) {
+            applyTransferCapNow(reviewed, target, current)
+        }
+
+    private fun applyTransferCapNow(reviewed: LocalTransferCap, target: Int, current: () -> Boolean): LocalCapResult {
         if (target !in 0..LocalTransferCap.MAX || target % 1024 != 0) return LocalCapResult.REFUSED
         val owner = reviewed.owner
         val key = owner.identity.legacyLocator()
@@ -6548,7 +6679,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * after a readback shows exactly the requested value. Never pauses, removes
      * or reprioritises anything.
      */
-    internal fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
+    internal fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean =
+        recorded(infoHash, TransferActionKind.LIMIT, ::recordedFlag) { setUploadLimitNow(infoHash, bytesPerSecond) }
+
+    private fun setUploadLimitNow(infoHash: String, bytesPerSecond: Long?): Boolean {
         val wanted = (bytesPerSecond ?: 0L).also { require(it in 0..Int.MAX_VALUE) }.toInt()
         try {
             synchronized(this) {
@@ -6630,7 +6764,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * requested state; touches no file priority, selection or payload.
      */
     internal fun setSequentialDownload(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L,
-        registration: LocalTransferStatus? = null): Boolean {
+        registration: LocalTransferStatus? = null): Boolean =
+        recorded(infoHash, TransferActionKind.OPTION, ::recordedFlag) {
+            setSequentialDownloadNow(infoHash, on, readbackTimeoutMs, registration)
+        }
+
+    private fun setSequentialDownloadNow(
+        infoHash: String, on: Boolean, readbackTimeoutMs: Long, registration: LocalTransferStatus?
+    ): Boolean {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
         try {
@@ -6688,7 +6829,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * payload, file priority, queue position, rate limit or Start/Stop state.
      */
     internal fun setSuperSeeding(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L,
-        reviewed: LocalTransferStatus? = null): LocalSuperSeedingOutcome {
+        reviewed: LocalTransferStatus? = null): LocalSuperSeedingOutcome =
+        recorded(infoHash, TransferActionKind.OPTION, LocalSuperSeedingOutcome::recorded) {
+            setSuperSeedingNow(infoHash, on, readbackTimeoutMs, reviewed)
+        }
+
+    private fun setSuperSeedingNow(
+        infoHash: String, on: Boolean, readbackTimeoutMs: Long, reviewed: LocalTransferStatus?
+    ): LocalSuperSeedingOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
         val owner: SourceRegistration
@@ -6865,6 +7013,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     internal fun setUploadOnly(
         infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L, reviewed: LocalTransferStatus? = null
+    ): LocalUploadOnlyOutcome =
+        recorded(infoHash, TransferActionKind.OPTION, LocalUploadOnlyOutcome::recorded) {
+            setUploadOnlyNow(infoHash, on, readbackTimeoutMs, reviewed)
+        }
+
+    private fun setUploadOnlyNow(
+        infoHash: String, on: Boolean, readbackTimeoutMs: Long, reviewed: LocalTransferStatus?
     ): LocalUploadOnlyOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -7014,6 +7169,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         readbackTimeoutMs: Long = 5_000L,
         registration: LocalTransferStatus? = null,
         checkpoint: Boolean = false
+    ): LocalFileBatchOutcome =
+        recorded(infoHash, TransferActionKind.FILE_PRIORITY, LocalFileBatchOutcome::recorded) {
+            setFilesWantedBatchNow(infoHash, reviewed, wanted, readbackTimeoutMs, registration, checkpoint)
+        }
+
+    private fun setFilesWantedBatchNow(
+        infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean, readbackTimeoutMs: Long,
+        registration: LocalTransferStatus?, checkpoint: Boolean
     ): LocalFileBatchOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -7403,6 +7566,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * The filesystem operation is asynchronous, so dispatch != completion.
      */
     private fun retireNativeTransfer(
+        key: String, handle: TorrentHandle, deletePayload: Boolean
+    ): LocalDeleteDataDispatch =
+        recorded(key, if (deletePayload) TransferActionKind.REMOVE_DATA else TransferActionKind.REMOVE, LocalDeleteDataDispatch::recorded) {
+            retireNativeTransferNow(key, handle, deletePayload)
+        }
+
+    private fun retireNativeTransferNow(
         key: String, handle: TorrentHandle, deletePayload: Boolean
     ): LocalDeleteDataDispatch {
         val store = resumeEvents
@@ -7861,6 +8031,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** O044: hand this download's slot to a waiting one. Only this job moves; libtorrent decides who runs next. */
     @Synchronized
     internal fun requeueStalled(reviewed: LocalTransferStatus, authorize: () -> Boolean): LocalCommandOutcome =
+        recorded(reviewed.infoHash, TransferActionKind.QUEUE, LocalCommandOutcome::recorded) {
+            requeueStalledNow(reviewed, authorize)
+        }
+
+    @Synchronized
+    private fun requeueStalledNow(reviewed: LocalTransferStatus, authorize: () -> Boolean): LocalCommandOutcome =
         synchronized(handles) {
             val key = reviewed.infoHash
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return@synchronized LocalCommandOutcome.NOT_FOUND

@@ -196,6 +196,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                     ownerCurrent = { latestWitness.value == boundWitness },
                     presetJournalKey = boundWitness) { client.nativeNetwork() }
                 if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
+                ClientPortTestPanel(client, kind) { latestWitness.value == boundWitness }
                 ForegroundTrafficPanel(client, kind, { latestWitness.value == boundWitness }, client::trafficTotals)
                 NativeScheduleSettings(profile.label, kind, scheduleEditor,
                     refreshBandwidth = { if (latestWitness.value == boundWitness) scheduleRevision++ },
@@ -207,6 +208,9 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                 if (client is QBittorrentClient) io.github.gamesbyian.chunks.snapshots.QBittorrentSnapshotExport(profile, client) {
                     latestWitness.value == boundWitness
                 } else if (client is TransmissionClient || client is DelugeClient) {
+                    io.github.gamesbyian.chunks.snapshots.ListedClientInventory(client, kind) {
+                        latestWitness.value == boundWitness
+                    }
                     io.github.gamesbyian.chunks.snapshots.PublicTransferSnapshot(client, profile.aliasScope) {
                         latestWitness.value == boundWitness
                     }

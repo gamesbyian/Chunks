@@ -51,6 +51,13 @@ internal class TransmissionClient(
         return ClientTrafficTotals(down, up, ClientTrafficTotals.Scope.ALL_TIME)
     }
 
+    override val portTestService = "portcheck.transmissionbt.com"
+
+    // Transmission may test a mapped port other than its configured one, so no number is claimed.
+    override suspend fun testIncomingPort(): ClientPortTest? =
+        (call("port-test", JSONObject(), mutating = false, exactResponse = true).opt("port-is-open") as? Boolean)
+            ?.let { ClientPortTest(it, null) }
+
     suspend fun authenticatedNativeBandwidth(): NativeBandwidth? = readNativeBandwidth(requireChallenge = true)
 
     private suspend fun readNativeBandwidth(requireChallenge: Boolean): NativeBandwidth? {
@@ -411,6 +418,25 @@ internal class TransmissionClient(
         if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet)) return null
         // Transmission's own magnet carries this job's trackers and name.
         return runCatching { ClientAddSource.Magnet(magnet) }.getOrNull()?.takeIf { it.infoHash == exact }
+    }
+
+    override suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit): Set<String> {
+        val exact = hashes.map(ClientHashes::requireHash)
+        if (exact.isEmpty()) return emptySet()
+        val rows = call("torrent-get", JSONObject().put("ids", JSONArray(exact))
+            .put("fields", JSONArray(listOf("hashString", "magnetLink", "metadataPercentComplete"))),
+            mutating = false, exactDecimals = true)
+            .optJSONArray("torrents") ?: throw IOException("Transmission identities unavailable")
+        val proven = (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: throw IOException("Invalid Transmission identity row")
+            val hash = row.opt("hashString") as? String
+            val magnet = row.opt("magnetLink") as? String
+            // Until its metadata arrives, a hybrid job added by its v1 hash looks like a plain one.
+            val described = exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) == 0
+            hash?.takeIf { described && it in exact && magnet != null && ReviewedQueueRoster.hasOnlyReportedV1Topic(it, magnet) }
+        }
+        progress(exact.size)
+        return proven.toSet()
     }
 
     override suspend fun torrents(): List<ClientTorrent> = get(null).map(::torrentOf)

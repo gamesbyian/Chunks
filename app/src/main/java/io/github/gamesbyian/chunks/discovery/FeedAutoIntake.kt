@@ -484,7 +484,11 @@ internal object FeedAutoIntake {
                                 if (!eligible()) throw IntakeRevoked()
                                 true
                             }) {
-                                ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
+                                io.github.gamesbyian.chunks.rpc.recordedRule(profileId, request.source.infoHash,
+                                    io.github.gamesbyian.chunks.model.TransferActionKind.ADD,
+                                    io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED) {
+                                    ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
+                                }
                             }
                         } catch (_: IntakeRevoked) {
                             if (approved) ClientOperationOutcome.Uncertain(request.source.infoHash, "Authorization ended during Add")

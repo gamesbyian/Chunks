@@ -32,7 +32,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private class MonitorRow(val id: String, val label: String, val binding: String?, val entry: RemoteBackgroundMonitor.Entry?,
-                         val automatable: Boolean = false)
+                         val automatable: Boolean = false, val handsOff: Boolean = false, val traffic: Boolean = false,
+                         val overhead: Boolean = false)
 
 private class MonitorView(val rows: List<MonitorRow>, val readable: Boolean, val notificationsAllowed: Boolean)
 
@@ -54,9 +55,11 @@ internal fun RemoteBackgroundMonitorSection() {
             // Keep the schedule in step with the saved choices, including after an app update.
             RemoteBackgroundMonitor.sync(context)
             val saved = try {
-                RememberedRemoteProtocolProfiles(context).list().filter(RemoteBackgroundMonitor::eligible).map { p ->
+                RemoteBackgroundMonitor.savedClients(context).filter(RemoteBackgroundMonitor::eligible).map { p ->
                     MonitorRow(p.id, p.label, CompletionHandoff.clientBinding(p), entries?.firstOrNull { it.profileId == p.id },
-                        RemoteBackgroundMonitor.automatable(p))
+                        RemoteBackgroundMonitor.automatable(p), RemoteBackgroundMonitor.handsOff(p),
+                        RemoteBackgroundMonitor.tracksTraffic(p),
+                        p.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT)
                 }
             } catch (_: Exception) { emptyList() }
             // Monitoring left on for a client that is no longer listed stays visible so it can be turned off.
@@ -87,6 +90,13 @@ internal fun RemoteBackgroundMonitorSection() {
             refresh++
         }
     }
+    fun setPhone(row: MonitorRow, unmetered: Boolean, charging: Boolean) {
+        scope.launch {
+            notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).setPhone(row.id, unmetered, charging) }) ""
+                else "Could not save the phone conditions."
+            refresh++
+        }
+    }
     fun setTraffic(row: MonitorRow, on: Boolean) {
         scope.launch {
             notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).setTraffic(row.id, on) }) ""
@@ -105,7 +115,7 @@ internal fun RemoteBackgroundMonitorSection() {
         Text("Background monitoring", style = MaterialTheme.typography.titleSmall)
         Text("Off by default. Android checks a chosen client about every 30 minutes when a network is available, and " +
             "may delay or skip checks to save battery. A check only reads the transfer list and notifies you of finished " +
-            "transfers and new errors. It never changes a transfer unless you also allow automatic intake and handoffs " +
+            "transfers, and of new errors where the client lists them. It never changes a transfer unless you also allow automatic intake and handoffs " +
             "for that client in the background.", style = MaterialTheme.typography.bodySmall)
         if (!current.readable) {
             Text("Chunks cannot read its background monitoring choices, so no client is checked.",
@@ -143,7 +153,7 @@ internal fun RemoteBackgroundMonitorSection() {
                 if (entry.problem != null && entry.lastSuccessMillis > 0)
                     Text("Last successful check ${format.format(Date(entry.lastSuccessMillis))}: ${entry.summary}",
                         style = MaterialTheme.typography.bodySmall)
-                if (row.binding != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                if (row.binding != null && row.handsOff) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(entry.automation, enabled = current.readable, role = Role.Switch) {
                         if (it) automating = row else setAutomation(row, false)
                     }, verticalAlignment = Alignment.CenterVertically) {
@@ -152,14 +162,16 @@ internal fun RemoteBackgroundMonitorSection() {
                         style = MaterialTheme.typography.bodyMedium)
                     Switch(entry.automation, onCheckedChange = null)
                 }
-                if (row.binding != null && row.automatable) {
+                if (row.binding != null && row.handsOff && entry.automation)
+                    MonitorPhoneConditions(entry, current.readable) { unmetered, charging -> setPhone(row, unmetered, charging) }
+                if (row.binding != null && row.traffic) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .toggleable(entry.traffic, enabled = current.readable, role = Role.Switch) { setTraffic(row, it) },
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Keep a traffic history from these checks", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Switch(entry.traffic, onCheckedChange = null)
                     }
-                    if (entry.traffic) RemoteTrafficSummary(row.id, row.binding, entry.lastAttemptMillis)
+                    if (entry.traffic) RemoteTrafficSummary(row.id, row.binding, entry.lastAttemptMillis, row.overhead)
                 }
             }
         }
@@ -188,9 +200,30 @@ internal fun RemoteBackgroundMonitorSection() {
     }
 }
 
+/** O040: explicit phone conditions for one client's background automation. */
+@Composable
+private fun MonitorPhoneConditions(entry: RemoteBackgroundMonitor.Entry, enabled: Boolean, save: (Boolean, Boolean) -> Unit) {
+    Column {
+        listOf(
+            Triple("Only while this phone is on an unmetered network", entry.phoneUnmetered) { on: Boolean -> save(on, entry.phoneCharging) },
+            Triple("Only while this phone is charging", entry.phoneCharging) { on: Boolean -> save(entry.phoneUnmetered, on) }
+        ).forEach { (label, on, change) ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Switch(on, onCheckedChange = null)
+            }
+        }
+        if (entry.phone.enabled) Text("This depends on this phone and on Android running the check. The client's own " +
+            "transfers continue either way." + (entry.waitingFor?.let { " At the last check, automation waited for $it." } ?: ""),
+            style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 /** O080: this client's own counters over the last day and week, with what the checks could not cover. */
 @Composable
-private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: Long) {
+private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: Long, overhead: Boolean) {
     val context = LocalContext.current
     var lines by remember(profileId, binding) { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(profileId, binding, checkedAt) {
@@ -202,7 +235,8 @@ private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: 
                 RemoteTrafficHistory.describe("Last 7 days", RemoteTrafficHistory.report(samples, now, 7 * day)))
         }
     }
-    Text("Saved on this device from this client's own payload counters at each background check, for up to 35 days. " +
+    Text("Saved on this device from this client's own " + (if (overhead) "total traffic counters, which include protocol " +
+        "overhead," else "payload counters") + " at each background check, for up to 35 days. " +
         "Other clients are never added in. Turning this off deletes it.", style = MaterialTheme.typography.bodySmall)
     lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
 }

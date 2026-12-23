@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 
 /**
  * The one engine-neutral execution and observation lifecycle for an
@@ -19,12 +20,16 @@ import kotlinx.coroutines.CancellationException
  * Call from one serialized (main) lane, like the coordinator itself. Executors
  * move their own IO off it. No source, credential or path is logged here.
  */
-internal class UniversalAddWriteBoundary {
+internal class UniversalAddWriteBoundary(private val onEnter: () -> Unit = {}) {
     @Volatile private var crossed = false
     val entered: Boolean get() = crossed
 
     /** Call immediately before the first non-idempotent native/RPC command. */
-    fun enter() { crossed = true }
+    fun enter() {
+        val first = !crossed
+        crossed = true
+        if (first) onEnter()
+    }
 }
 
 /** How one completed, boundary-crossing execution settles its ticket. */
@@ -100,11 +105,44 @@ internal object UniversalAddLifecycle {
         ticket: UniversalAddCoordinator.Ticket,
         executor: UniversalAddExecutor<R>
     ): UniversalAddRun<R> {
+        val rule = currentCoroutineContext()[TransferActionRule]?.origin
+        // F13.14: one record from the write boundary on. It only observes; any end without proof is unconfirmed.
+        val boundary = UniversalAddWriteBoundary {
+            val environment = ticket.intent.target.environment
+            val source = ticket.intent.source
+            // The local engine names a hybrid job by both hashes, and so do the steps inside this Add.
+            val identity = source.reviewedIdentity?.takeIf { environment == EnvironmentSnapshots.LOCAL }
+                ?.let { UnifiedTransferKey.verified(environment, it).storedIdentity() } ?: source.expectedInfoHash
+            ticket.action = TransferActionLog.begin(environment.value, identity, TransferActionKind.ADD, rule)
+        }
+        var recorded = TransferActionResult.UNCERTAIN
+        try {
+            return runNow(coordinator, ticket, executor, boundary).also { run ->
+                val done = run as? UniversalAddRun.Completed ?: return@also
+                recorded = when (done.settlement) {
+                    UniversalAddSettlement.KnownNoWrite -> TransferActionResult.REFUSED
+                    UniversalAddSettlement.ReadbackRequired -> TransferActionResult.UNCERTAIN
+                    is UniversalAddSettlement.Observed ->
+                        if (done.readback == UniversalAddCoordinator.Readback.VERIFIED) TransferActionResult.VERIFIED
+                        else TransferActionResult.ACCEPTED
+                }
+            }
+        } finally {
+            ticket.action?.settled(recorded)
+            if (recorded == TransferActionResult.VERIFIED || recorded == TransferActionResult.REFUSED) ticket.action = null
+        }
+    }
+
+    private suspend fun <R : Any> runNow(
+        coordinator: UniversalAddCoordinator,
+        ticket: UniversalAddCoordinator.Ticket,
+        executor: UniversalAddExecutor<R>,
+        boundary: UniversalAddWriteBoundary
+    ): UniversalAddRun<R> {
         require(coordinator.retainedTicket === ticket &&
             coordinator.phase == UniversalAddCoordinator.Phase.WRITE_ATTEMPTED) {
             "Only a freshly minted ticket can be executed, and only once"
         }
-        val boundary = UniversalAddWriteBoundary()
         val result = try {
             executor.execute(ticket, boundary)
         } catch (cancel: CancellationException) {
@@ -151,7 +189,18 @@ internal object UniversalAddLifecycle {
         val observation = observer.observe(ticket) ?: return null
         // The ticket may have been resolved while the read was in flight.
         if (coordinator.retainedTicket !== ticket) return null
-        return coordinator.reconcileExactSession(ticket, observation)
+        return coordinator.reconcileExactSession(ticket, observation).also { readback ->
+            when (readback) {
+                UniversalAddCoordinator.Readback.VERIFIED -> {
+                    ticket.action?.settled(TransferActionResult.VERIFIED)
+                    ticket.action = null
+                }
+                // The job is there; who registered it is not proven.
+                UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED ->
+                    ticket.action?.settled(TransferActionResult.FOUND_PRESENT)
+                else -> Unit
+            }
+        }
     }
 
     private fun interrupted(

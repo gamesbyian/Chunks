@@ -119,7 +119,8 @@ internal class LocalFeedTarget(
             val inventory = engine.completeIdentityInventory() ?: return defer()
             if (hash in inventory) return refused("Already in this client")
             val session = LocalAddAttemptSession()
-            val submission = withContext(Dispatchers.Main.immediate) {
+            val submission = withContext(Dispatchers.Main.immediate +
+                io.github.gamesbyian.chunks.model.TransferActionRule(io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED)) {
                 UniversalAddSubmission.admitAndRun(controller, session.coordinator, intent,
                     EnvironmentCapabilities.local(), EnvironmentAvailability.LIVE, { true },
                     System.currentTimeMillis(), freeze = { ticket ->

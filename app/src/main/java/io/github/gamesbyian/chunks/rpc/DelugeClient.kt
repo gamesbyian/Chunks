@@ -64,6 +64,8 @@ internal class DelugeClient(
         routed { core.setNativeBandwidth(reviewed, field, target) }
     override suspend fun nativeQueue() = routed { core.nativeQueue() }
     override suspend fun trafficTotals() = routed { core.trafficTotals() }
+    override val portTestService get() = core.portTestService
+    override suspend fun testIncomingPort() = routed { core.testIncomingPort() }
     suspend fun queueLimitActivity(): DelugeQueueActivity? = routed {
         val first = core.queueLimitActivity()
         first.takeIf { it == core.queueLimitActivity() }
@@ -113,6 +115,14 @@ internal class DelugeClient(
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) =
         routed { core.setNativeQueue(reviewed, field, target) }
     override suspend fun transferSource(hash: String) = routed { core.transferSource(hash) }
+    /** A short turn at a time, so a long list never holds up this client's other commands. */
+    override suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit): Set<String> {
+        val proven = LinkedHashSet<String>()
+        hashes.chunked(8).forEachIndexed { index, part ->
+            proven += routed { core.provenV1(part) { progress(index * 8 + it) } }
+        }
+        return proven
+    }
     override suspend fun torrents() = routed { core.torrents() }
     override suspend fun torrent(hash: String) = routed { core.torrent(hash) }
     override suspend fun files(hash: String) = routed { core.files(hash) }
@@ -220,6 +230,23 @@ internal class DelugeClientCore(
         if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet)) return null
         val after = read() ?: return null
         return before.second.takeIf { before.first == after.first && it.uri == after.second.uri }
+    }
+
+    override suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit): Set<String> {
+        connect()
+        if (!daemonMethods.orEmpty().containsAll(setOf("core.get_magnet_uri", "core.get_torrents_status"))) return emptySet()
+        val proven = LinkedHashSet<String>()
+        val exact = hashes.map(ClientHashes::requireHash)
+        val rows = call("core.get_torrents_status", JSONArray().put(JSONObject().put("id", JSONArray(exact)))
+            .put(JSONArray(listOf("num_pieces")))) as? JSONObject ?: throw IOException("Deluge identities unavailable")
+        exact.forEachIndexed { index, hash ->
+            // Until its metadata arrives, a hybrid job added by its v1 hash looks like a plain one.
+            val described = (rows.optJSONObject(hash)?.exactFileInteger("num_pieces") ?: 0L) > 0L
+            val magnet = if (!described) null else call("core.get_magnet_uri", JSONArray().put(hash), searchBounded = true) as? String
+            if (magnet != null && ReviewedQueueRoster.hasOnlyReportedV1Topic(hash, magnet)) proven += hash
+            progress(index + 1)
+        }
+        return proven
     }
 
     override suspend fun torrents(): List<ClientTorrent> = status(JSONObject())
@@ -684,6 +711,19 @@ internal class DelugeClientCore(
         val rows = call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
             searchBounded = true) as? JSONObject ?: throw IOException("Deluge activity unavailable")
         return DelugeQueueActivity.read(rows)
+    }
+
+    override val portTestService = "deluge-torrent.org"
+
+    /** Deluge answers null when its own request to the service failed. */
+    override suspend fun testIncomingPort(): ClientPortTest? {
+        connect()
+        if (!daemonMethods.orEmpty().containsAll(setOf("core.get_listen_port", "core.test_listen_port"))) return null
+        suspend fun port() = exactWireInteger(call("core.get_listen_port", JSONArray()))
+            ?.takeIf { it in 1..65535 }?.toInt()
+        val before = port() ?: return null
+        val open = call("core.test_listen_port", JSONArray()) as? Boolean ?: return null
+        return if (port() == before) ClientPortTest(open, before) else null
     }
 
     /** The daemon's session payload counters; they restart with the daemon. */

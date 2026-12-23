@@ -73,6 +73,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "clients client connections connection server remote local account accounts login endpoint profile profiles password authentication"),
     REMOTE_INVENTORY_REFRESH("Remote transfer refresh", "Foreground inventory reads · in Privacy & network",
         "remote foreground inventory refresh polling update interval adaptive manual automatic reconnect list"),
+    COMMAND_HISTORY("Command history", "What Chunks asked each client to do · in Privacy & network",
+        "command commands history audit log record action actions activity requested confirmed clear export"),
     REMOTE_CLIENT_SETTINGS("Remote client settings",
         "Bandwidth, speed schedule, queue, seeding limits, network and download defaults of a verified remote client · opens the connected client's settings, or Connections",
         "remote client server settings setting native bandwidth speed limit limits queue queueing active slots checking " +
@@ -89,7 +91,7 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     SERVER_BACKUP("Remote inventory backup", "Export the authenticated remote inventory · opens Inventory backup",
         "remote client connection server snapshot backup export inventory"),
     SPEED_LIMITS("Speed limits", "Download and upload limits for this device · in Options",
-        "speed limit limits bandwidth throttle rate download upload kib mib unlimited schedule calendar alternate overnight timezone override low traffic"),
+        "speed limit limits bandwidth throttle rate download upload kib mib unlimited schedule calendar alternate overnight timezone override low traffic network mobile data cellular metered wifi vpn"),
     QUEUE_ACTIVITY("Queue activity", "Native limits and observed activity on this device · in Seeding & limits",
         "local device queue queueing downloads seeding checking slots active limits automatic management slow transfers exemptions queue next prefer seeds priority thresholds inactivity delay queue interval reassessment checking memory disk read file checking blocks recheck"),
     CONNECTION_PRESET("Connection preset", "Connection preset for this device · in Seeding & limits",

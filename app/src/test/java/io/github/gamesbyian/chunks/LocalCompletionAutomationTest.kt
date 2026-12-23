@@ -46,7 +46,7 @@ class LocalCompletionAutomationTest {
                 Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions(null) }
             }
             awaitText("Rules still waiting at the last saved check: 2", true)
-            awaitText("No active download rules.")
+            awaitText("No active session rules.")
             assertTrue(store.read().isEmpty())
             compose.onNodeWithText("Clear rule history").performScrollTo().performClick()
             awaitText("No recent rule activity.")

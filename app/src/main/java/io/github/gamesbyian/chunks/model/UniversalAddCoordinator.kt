@@ -208,6 +208,8 @@ internal class UniversalAddCoordinator {
     ) {
         // A reported pair is scoped to this registration receipt. It never authorizes file operations.
         internal var stoppedMetadataIdentity: TorrentIdentity? = null
+        /** This Add in the command history until its result is confirmed. Never authority for anything. */
+        internal var action: TransferActionLog.Pending? = null
         override fun toString(): String = "UniversalAddTicket(private)"
     }
 

@@ -37,6 +37,9 @@ internal object SnapshotManifestV1 {
         val publicMagnetOnly get() = this == TRANSMISSION || this == DELUGE || this == BIGLYBT_MAGNET
 
         val inventoryOnly get() = this == ARIA2 || this == BIGLYBT
+
+        /** Besides one public magnet, these can record names and proven v1 hashes of many transfers. */
+        val listsInventory get() = this == TRANSMISSION || this == DELUGE
     }
 
     enum class Recovery(val wire: String) {
@@ -290,15 +293,17 @@ internal object SnapshotManifestV1 {
     private fun verify(
         manifest: Manifest, metainfo: Map<String, ByteArray>
     ): Map<String, List<SnapshotFilePriorities.Mapping>> {
-        if (manifest.source.inventoryOnly) {
-            require(metainfo.isEmpty() && manifest.bep52.isEmpty() && manifest.items.size == 1 &&
+        val listed = manifest.source.listsInventory && manifest.items.none { it.recovery == Recovery.MAGNET }
+        if (manifest.source.inventoryOnly || listed) {
+            require(metainfo.isEmpty() && manifest.bep52.isEmpty() &&
+                (if (listed) manifest.items.isNotEmpty() else manifest.items.size == 1) &&
                 manifest.items.all { it.infoHashV1 != "0".repeat(40) &&
                     it.recovery == Recovery.INVENTORY && it.settings == null &&
                     it.magnet == null && it.sourceDirectoryHint == null }) {
                 "This client supports only names and verified v1 inventory identifiers"
             }
         }
-        if (manifest.source.publicMagnetOnly) {
+        if (manifest.source.publicMagnetOnly && !listed) {
             val item = requireNotNull(manifest.items.singleOrNull())
             require(manifest.bep52.isEmpty() && metainfo.isEmpty() && item.recovery == Recovery.MAGNET &&
                 item.infoHashV1 != "0".repeat(40) && item.settings?.filePriorities == null && item.sourceDirectoryHint == null &&

@@ -46,7 +46,7 @@ internal suspend fun tickProtocolRemotePolicies(
         if (transfer.runState.started != true || !record.isScheduled()) continue
         val lease = receipts.reservePolicy(profileId, transfer.hash, ProtocolOperationKind.FINISH_IN_ORDER) ?: continue
         lease.use {
-            stepClientFinishInOrder(ops, session.filePriorities, store, transfer.hash, ownerCurrent)
+            stepClientFinishInOrder(ops, session.filePriorities, store, transfer.hash, ownerCurrent, profileId)
         }
     }
 }

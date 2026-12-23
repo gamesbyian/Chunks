@@ -38,6 +38,9 @@ internal class RememberedRemoteProtocolProfiles(
     private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var unreadableRoster = false
 
+    /** The last [list] was empty because it could not be read, not because nothing is saved. */
+    internal val unreadable: Boolean get() = synchronized(RemoteCredentialLock.monitor) { unreadableRoster }
+
     companion object {
         internal const val MAX_PROFILES = 12
         private const val MAX_ENCODED = 196_608

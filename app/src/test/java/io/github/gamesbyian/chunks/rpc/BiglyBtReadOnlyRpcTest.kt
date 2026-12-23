@@ -39,6 +39,24 @@ class BiglyBtReadOnlyRpcTest {
         assertEquals(listOf("session-get", "session-get", "session-get", "torrent-get"), calls)
     }
 
+    @Test fun monitoringSeesPrivateAndErroredJobsAndCanOnlyList() = runBlocking {
+        fun job(n: Int, left: Int, status: Int, error: Int) = JSONObject(row("%040x".format(n), n))
+            .put("sizeWhenDone", 1024).put("leftUntilDone", left).put("status", status).put("error", error).put("isPrivate", true)
+        val jobs = listOf(job(1, 0, 6, 0), job(2, 256, 4, 0), job(3, 0, 6, 3), job(4, 0, 2, 0),
+            JSONObject(row("E".repeat(40), 5, partial = true)).put("error", 0))
+        val client = io.github.gamesbyian.chunks.BiglyMonitorClient(adapter(mutableListOf(), inventory = """{"torrents":$jobs}"""))
+        val listed = client.torrents()
+        assertEquals("a job without metadata is left out", listOf(ClientRunState.SEEDING, ClientRunState.DOWNLOADING,
+            ClientRunState.ERROR, ClientRunState.CHECKING), listed.map { it.runState })
+        assertEquals("%040x".format(1), listed.single {
+            io.github.gamesbyian.chunks.media.CompletionHandoff.finished(it, client.kind) }.hash)
+        assertNull(client.trafficTotals())
+        assertTrue(runCatching { client.setStarted(listed.first().hash, false) }.exceptionOrNull() is ClientRefusedException)
+        val unknown = job(6, 0, 6, 9)
+        assertRefused { io.github.gamesbyian.chunks.BiglyMonitorClient(
+            adapter(mutableListOf(), inventory = """{"torrents":[$unknown]}""")).torrents() }
+    }
+
     @Test fun refusesTransmissionLookalikesAndMixedOrAmbiguousInventory() = runBlocking {
         val versionCalls = mutableListOf<String>()
         assertRefused {
