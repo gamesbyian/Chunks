@@ -25,6 +25,48 @@ class WebDavSeedUploadTest {
     private fun parts(vararg files: Pair<List<String>, ByteArray>) =
         files.map { (path, data) -> SeedUpload.Part(path, data.size.toLong()) { data.inputStream() } }
 
+    /** Apache accepts ranged uploads (tools/interop/start_apache_dav.sh). */
+    @Test fun aLargeFileContinuesAfterEachCutAndDamagedBytesAreSentAgain() {
+        val apache = System.getenv("CHUNKS_WEBDAV_APACHE_ROOT").orEmpty()
+        val port = System.getenv("CHUNKS_WEBDAV_APACHE_PORT")?.toIntOrNull()
+        assumeTrue("Only with the disposable Apache server", apache.isNotEmpty() && port != null)
+        val transport = WebDavLoopback(requireNotNull(port))
+        val server = WebDavDelivery({ listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))) }, transport)
+        val place = requireNotNull(WebDavPlace.review("https://dav.interop.example/collection/", "fixture", "unused"))
+        val large = bytes(3, 9_000_001)
+        val name = "chunks-seed-" + System.nanoTime()
+        fun folder(suffix: String) = File(apache, "collection/$name$suffix")
+
+        // More cuts than the retries allowed without progress: each one gets further.
+        var opened = 0
+        val source = SeedUpload.Part(listOf("film.mkv"), large.size.toLong()) {
+            if (opened++ in 0..3) transport.cutRangeAfter = 1_500_000
+            large.inputStream()
+        }
+        WebDavSeedUpload(server, place, name, listOf(600L, 600L)) { true }.send(listOf(source)) {}
+        assertArrayEquals(large, File(folder(""), "film.mkv").readBytes())
+        assertEquals(listOf("film.mkv"), folder("").list()!!.toList())
+        assertEquals("the first megabyte was sent once", 1, transport.verbs.count { it == "PUT" })
+        assertTrue(transport.verbs.none { it == "DELETE" })
+        assertEquals(5, opened)
+
+        // Bytes changed on the server are not continued.
+        transport.verbs.clear()
+        opened = 0
+        val damaged = SeedUpload.Part(listOf("film.mkv"), large.size.toLong()) {
+            if (opened++ == 0) transport.cutRangeAfter = 1_500_000
+            else if (opened == 2) java.io.RandomAccessFile(folder("-damaged").listFiles()!!.single(), "rw").use {
+                it.seek(700_000); it.write(large[700_000].inc().toInt())
+            }
+            large.inputStream()
+        }
+        WebDavSeedUpload(server, place, "$name-damaged", listOf(600L)) { true }.send(listOf(damaged)) {}
+        assertArrayEquals(large, File(folder("-damaged"), "film.mkv").readBytes())
+        assertEquals(1, folder("-damaged").list()!!.size)
+        assertEquals(1, transport.verbs.count { it == "DELETE" })
+        println("CHUNKS_WEBDAV_SEED_RANGED: continued=4 damaged=resent")
+    }
+
     @Test fun aNewFolderIsFilledResentAfterACutAndOnlyItsOwnFilesAreRemoved() {
         assumeTrue("Only with the disposable WebDAV process", root.isNotEmpty() && password.isNotEmpty())
         val place = requireNotNull(WebDavPlace.review("https://dav.interop.example/collection/", "fixture", password))

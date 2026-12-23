@@ -2,13 +2,14 @@ package io.github.gamesbyian.chunks.storage
 
 import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 
 /**
  * The WebDAV counterpart of [SftpSeedUpload]. The folder is new. Each file is uploaded under a private name that
  * nothing else uses and moved to its own name without replacing, so only what this upload made is ever removed.
- * WebDAV cannot continue a file: an interrupted one is sent again. A folder is never deleted, because that would
- * take whatever anyone else put inside it.
+ * A large file interrupted here continues on servers that take ranges, after its bytes there are compared; elsewhere
+ * it is sent again. A folder is never deleted, because that would take whatever anyone else put inside it.
  */
 internal class WebDavSeedUpload(
     private val server: WebDavDelivery, private val place: WebDavPlace, private val name: String,
@@ -27,6 +28,12 @@ internal class WebDavSeedUpload(
     /** A move whose answer did not arrive: the file's name and the private name it had. */
     private val moving = HashMap<List<String>, List<String>>()
     private var unsure: List<String>? = null
+    private val ranges = WebDavRangedUpload(server, place, current)
+    /** A file's name and the private name of its unfinished upload, once a range of it has worked. */
+    private var unfinished: Pair<List<String>, List<String>>? = null
+    /** Bytes of it found on the server, so a long upload that keeps getting further is not given up. */
+    private var kept = 0L
+    private var advanced = false
 
     override fun send(parts: List<SeedUpload.Part>, progress: (Long) -> Unit) {
         var failures = 0
@@ -35,8 +42,9 @@ internal class WebDavSeedUpload(
             try { return pass(parts, progress) } catch (failure: SftpFolderDelivery.Conflict) {
                 throw Changed(failure.message ?: "The server refused the upload")
             } catch (failure: IOException) {
-                if (files.size > done) failures = 0
+                if (files.size > done || advanced) failures = 0
                 done = files.size
+                advanced = false
                 if (failure is Changed || failure is WebDavDelivery.SignInRefused || !current() ||
                     failures >= waitsMillis.size) throw failure
                 pause(waitsMillis[failures++])
@@ -86,9 +94,54 @@ internal class WebDavSeedUpload(
                 return
             }
         }
+        val private = largeFile(path, part, progress) ?: wholeFile(path, part, progress)
+        if (server.entry(place, path, current) != null) throw Changed("Something else is already on the server there")
+        moving[path] = private
+        if (!server.move(place, private, path, current)) {
+            moving -= path
+            throw Changed("The server did not move the file into place")
+        }
+        moving -= path
+        partial -= private
+        files += path
+    }
+
+    private fun privateName(path: List<String>) =
+        (path.dropLast(1) + ".chunks-${UUID.randomUUID()}.part").also { partial += it }
+
+    /** The private name of the finished upload, or null when the file has to be sent whole. */
+    private fun largeFile(path: List<String>, part: SeedUpload.Part, progress: (Long) -> Unit): List<String>? {
+        while (ranges.suits(part.size)) {
+            val old = unfinished?.takeIf { it.first == path }?.second
+            if (old == null) { removePartial(current); kept = 0 }
+            val sent = reading(part) { source ->
+                val held = old?.let { server.size(place, it, current) ?: -1L }
+                if (old != null && held != null) {
+                    if (held !in 1..part.size || !ranges.matches(old, source, held)) return@reading null
+                    if (held > kept) { kept = held; advanced = true }
+                }
+                val private = old ?: privateName(path)
+                private.takeIf { ranges.send(private, source, part.size, held, old != null,
+                    { unfinished = path to private }, progress) }
+            }
+            unfinished = null
+            if (sent != null) return sent
+        }
+        return null
+    }
+
+    private fun wholeFile(path: List<String>, part: SeedUpload.Part, progress: (Long) -> Unit): List<String> {
         removePartial(current)
-        val private = path.dropLast(1) + ".chunks-${UUID.randomUUID()}.part"
-        partial += private
+        val private = privateName(path)
+        reading(part) { source ->
+            if (!server.put(place, private, source, part.size, progress, current))
+                throw IOException("The server did not confirm the upload")
+        }
+        return private
+    }
+
+    /** Exactly the declared bytes of the source file, which must end there. */
+    private fun <T : Any> reading(part: SeedUpload.Part, use: (InputStream) -> T?): T? =
         part.open().use { source ->
             val exact = object : FilterInputStream(source) {
                 private var left = part.size
@@ -101,20 +154,10 @@ internal class WebDavSeedUpload(
                     return read
                 }
             }
-            if (!server.put(place, private, exact, part.size, progress, current))
-                throw IOException("The server did not confirm the upload")
-            if (source.read() != -1) throw Changed("A source file is longer than when the torrent was created")
+            use(exact)?.also {
+                if (source.read() != -1) throw Changed("A source file is longer than when the torrent was created")
+            }
         }
-        if (server.entry(place, path, current) != null) throw Changed("Something else is already on the server there")
-        moving[path] = private
-        if (!server.move(place, private, path, current)) {
-            moving -= path
-            throw Changed("The server did not move the file into place")
-        }
-        moving -= path
-        partial -= private
-        files += path
-    }
 
     private fun removePartial(allowed: () -> Boolean) = partial.toList().forEach { path ->
         when (server.entry(place, path, allowed)) {

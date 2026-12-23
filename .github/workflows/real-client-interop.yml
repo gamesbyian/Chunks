@@ -450,5 +450,6 @@ jobs:
           seed = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavSeedUploadTest.xml')).getroot()
           assert not any(case.find(tag) is not None for case in seed.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_SEED:' in (seed.findtext('system-out') or '')
+          assert 'CHUNKS_WEBDAV_SEED_RANGED:' in (seed.findtext('system-out') or '')
           print('CHUNKS_WEBDAV_DELIVERY_INTEROP_REQUIRED ran with reopened folder and changed version')
           PY

@@ -7,7 +7,6 @@ import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Entry
 import java.io.IOException
 import java.io.InputStream
-import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -21,8 +20,7 @@ internal class WebDavFolderDelivery(
     private val current: () -> Boolean, private val save: (State) -> Unit
 ) {
     private var state = State()
-    /** False once this server refused or ignored a range. */
-    private var ranges = true
+    private val ranges = WebDavRangedUpload(server, place, current)
 
     private fun record(next: State) { save(next); state = next }
 
@@ -90,7 +88,7 @@ internal class WebDavFolderDelivery(
     }
 
     private fun upload(member: Member, target: List<String>, progress: (Long) -> Unit) {
-        while (ranges && member.size >= RANGED_FROM) {
+        while (ranges.suits(member.size)) {
             var sent = false
             member.read { input, sha256 ->
                 sent = inRanges(member, input, progress)
@@ -118,59 +116,16 @@ internal class WebDavFolderDelivery(
         record(state.copy(part = null, partOf = null, appends = false))
     }
 
-    /** False when the file has to be sent again from its start, with [ranges] cleared if ranges are the reason. */
+    /** False when the file has to be sent again from its start. */
     private fun inRanges(member: Member, input: InputStream, progress: (Long) -> Unit): Boolean {
         val held = if (state.part == null) null else server.size(place, partPath(), current) ?: return false
-        var at = held ?: 0L
-        if (held != null) {
-            if (held !in 1..member.size || server.digest(place, partPath(), held, current) != digest(input, held))
-                return false
-        } else {
-            begin(member)
-            if (!server.put(place, partPath(), input, FIRST, progress, current))
-                throw IOException("The server did not accept the upload.")
-            at = FIRST
-        }
-        while (at < member.size) {
-            active()
-            // A small range first: a server that ignores ranges would replace the file with whatever it is sent.
-            val length = minOf(member.size - at, if (state.appends) RANGE else PROBE)
-            val start = at
-            val accepted = try {
-                server.append(place, partPath(), input, at, length, member.size, { progress(start + it) }, current)
-            } catch (error: IOException) {
-                // Some servers fail or hang up on a range. Before one has worked, send the whole file instead.
-                if (state.appends || error is WebDavDelivery.SignInRefused) throw error
-                active()
-                false
-            }
-            // After one has worked, an error is not a reason to give up the bytes already there.
-            if (!accepted && state.appends) throw IOException("The server did not accept the upload.")
-            if (!accepted || server.size(place, partPath(), current) != at + length) {
-                ranges = false
-                return false
-            }
-            at += length
-            if (!state.appends) record(state.copy(appends = true))
-        }
-        return true
+        if (held == null) begin(member)
+        else if (held !in 1..member.size || !ranges.matches(partPath(), input, held)) return false
+        return ranges.send(partPath(), input, member.size, held, state.appends,
+            { record(state.copy(appends = true)) }, progress)
     }
 
     private fun partPath() = listOf(name, requireNotNull(state.part))
-
-    private fun digest(input: InputStream, length: Long): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val block = ByteArray(64 * 1024)
-        var left = length
-        while (left > 0) {
-            active()
-            val count = input.read(block, 0, minOf(left, block.size.toLong()).toInt())
-            if (count <= 0) throw IOException("The file on this device changed")
-            digest.update(block, 0, count)
-            left -= count
-        }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-    }
 
     private fun parents(target: List<String>, known: MutableSet<List<String>>) {
         for (depth in 2 until target.size) {
@@ -191,12 +146,4 @@ internal class WebDavFolderDelivery(
     }
 
     private fun active() { if (!current()) throw IOException("Delivery paused") }
-
-    private companion object {
-        /** Sent whole, because a server can drop everything of an interrupted new file. */
-        const val FIRST = 1L shl 20
-        const val PROBE = 64L * 1024
-        const val RANGE = 64L shl 20
-        const val RANGED_FROM = 4L shl 20
-    }
 }
