@@ -1983,12 +1983,34 @@ internal class QBittorrentClient(
 
     override suspend fun seedingFacts(hash: String): ClientSeedingFacts? {
         val exact = ClientHashes.requireHash(hash)
+        return seedingFacts(exact, exact) { v1PolicyRow(it, exact) }
+    }
+
+    /** The same facts for one v2 or hybrid registration; [ClientSeedingFacts.hash] is its complete identity. */
+    suspend fun reportedSeedingFacts(expected: QBittorrentReportedIdentity): ClientSeedingFacts? {
+        if (request("GET", "app/version", maxResponseBytes = 64).trim() !in setOf("v5.1.0", "v5.3.1")) return null
+        return seedingFacts(expected.locator, expected.receiptHash) { rows ->
+            exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, expected.locator) { it.optString("hash") }
+                ?.takeIf { QBittorrentReportedIdentity.read(it, expected.locator) == expected }
+        }
+    }
+
+    /** This registration's own upload limit; null when it is no longer the same job. */
+    suspend fun reportedUploadCap(expected: QBittorrentReportedIdentity): Long? {
+        val generation = loginGeneration
+        suspend fun registered() = info(null).singleOrNull { it.reportedBep52 == expected } != null
+        if (!registered()) return null
+        val value = readTransferCap(expected.locator, CapDirection.UPLOAD)
+        return value.takeIf { registered() && generation === loginGeneration }
+    }
+
+    private suspend fun seedingFacts(exact: String, owner: String, row: (JSONArray) -> JSONObject?): ClientSeedingFacts? {
         val rows = try { ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")) } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             throw IOException("Invalid qBittorrent seeding facts")
         }
-        val r = v1PolicyRow(rows, exact) ?: return null
+        val r = row(rows) ?: return null
         val generation = loginGeneration
         val pending = metadataPending(r)
         // Before metadata qBittorrent 4.x reports is_private false and the magnet's hint trackers.
@@ -2006,7 +2028,7 @@ internal class QBittorrentClient(
             // An unavailable reply must not freeze an empty tracker policy.
             if (urls == null) return null
             val fresh = optionalRead {
-                v1PolicyRow(ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")), exact)
+                row(ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")))
             } ?: return null
             if (metadataPending(fresh) != pending || fresh.has("infohash_v1") != r.has("infohash_v1") ||
                 fresh.opt("added_on") != r.opt("added_on") ||
@@ -2017,7 +2039,7 @@ internal class QBittorrentClient(
         val privateHosts = if (private == true) urls?.let(::trackerHostsOnly) else null
         fun count(key: String) = if (r.has(key)) r.optLong(key, -1).takeIf { it >= 0 } else null
         val state = r.optString("state")
-        return ClientSeedingFacts(exact, count("uploaded"), count("downloaded"), count("seeding_time"),
+        return ClientSeedingFacts(owner, count("uploaded"), count("downloaded"), count("seeding_time"),
             seeding = if (state.isBlank()) null else state in setOf("uploading", "stalledUP", "forcedUP"),
             isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending, privateTrackerHosts = privateHosts)
     }

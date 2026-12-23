@@ -25,19 +25,25 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.UnifiedBatchLifecycle
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.performFullJobRemove
 import io.github.gamesbyian.chunks.reviewClientMoves
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobPort
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobTransfer
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.seeding.RemoteSeeding
+import io.github.gamesbyian.chunks.seeding.SeedingPolicy
+import io.github.gamesbyian.chunks.seeding.SeedingRuleStore
 import io.github.gamesbyian.chunks.typedLifecycleAdapter
 import java.security.SecureRandom
 import kotlinx.coroutines.runBlocking
@@ -85,11 +91,13 @@ class FullIdentityJobInteropTest {
         }, fence = LocalWriteFence.singleWriter)
     }
 
-    private fun definition(v2Only: Boolean): ByteArray {
+    /** [payload] receives the job's files under its name, for a daemon that should already hold them. */
+    private fun definition(v2Only: Boolean, payload: java.io.File? = null): ByteArray {
         val random = SecureRandom()
         val name = "chunks-full-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
         val files = listOf("a.bin" to ByteArray(96 * 1024), "b.bin" to ByteArray(70 * 1024 + 5))
             .onEach { random.nextBytes(it.second) }
+        payload?.let { root -> files.forEach { (f, b) -> java.io.File(root, "$name/$f").apply { parentFile!!.mkdirs(); writeBytes(b) } } }
         return TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(name,
             files.map { (f, b) -> TorrentMetainfoBuilder.Entry(listOf(f), b.size.toLong()) { b.inputStream() } },
             trackerTiers = listOf(listOf("http://127.0.0.1:9/announce")), pieceLength = 16 * 1024,
@@ -212,6 +220,48 @@ class FullIdentityJobInteropTest {
         }
         withContext(RemoteWriteOwnerFence { true }) {
             identities.forEach { assertTrue(a.removeFullJob(requireNotNull(a.fullJob(it))) {} is ClientOperationOutcome.Verified) }
+        }
+    }
+
+    @Test fun smartSeedingStopsOnlyFullIdentityJobsAddedAfterItFirstSawTheAccount() = runBlocking {
+        val first = env("QB5_URL")
+        val container = env("QB5_CONTAINER")
+        assumeTrue("A disposable qBittorrent 5.x container is not configured", first.isNotEmpty() && container.isNotEmpty())
+        val a = QBittorrentClient(RemoteCredentials(first, env("QB5_USER"), env("QB5_PASS")))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ProtocolOperationReceipts.install(context)
+        val profile = RemoteBackendIdentity.of(RemoteBackendKind.QBITTORRENT, first, env("QB5_USER")).value
+        val environment = RemoteSeeding.protocolEnvironment(profile)
+        assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(emptyList(),
+            mapOf(environment to SeedingPolicy(maxSeedSeconds = 1)))))
+        suspend fun seed(v2Only: Boolean): TorrentIdentity {
+            val payload = temp.newFolder()
+            val bytes = definition(v2Only, payload)
+            val name = requireNotNull(payload.list()).single()
+            check(ProcessBuilder("docker", "cp", java.io.File(payload, name).path, "$container:/tmp/dl/$name")
+                .inheritIO().start().waitFor() == 0)
+            val id = TorrentMetainfoReader.inspectV2(bytes).identity
+            withContext(RemoteWriteOwnerFence { true }) {
+                assertTrue(a.addFullStopped(id, bytes) {} is ClientOperationOutcome.Verified)
+                repeat(40) { a.reportedMagnet(id)?.let { if (it.completedBytes != it.totalBytes) Thread.sleep(250) } }
+                val started = withContext(ClientOperationWriteBoundary {}) {
+                    a.setReportedStarted(requireNotNull(a.reportedMagnet(id)?.reportedBep52), true)
+                }
+                assertTrue("$started", started is ClientOperationOutcome.Verified)
+            }
+            return id
+        }
+        fun tick() = RemoteSeeding.tickProtocol(context, profile, ClientOperations(a))
+        val earlier = seed(false)
+        repeat(3) { tick() }
+        val later = listOf(seed(true), seed(false))
+        Thread.sleep(2500)
+        repeat(4) { tick() }
+        later.forEach { assertEquals("new job $it", ClientRunState.STOPPED, a.reportedMagnet(it)?.runState) }
+        assertEquals("present before Smart Seeding saw it", ClientRunState.SEEDING, a.reportedMagnet(earlier)?.runState)
+        withContext(RemoteWriteOwnerFence { true }) {
+            (later + earlier).forEach { assertTrue(a.removeFullJob(requireNotNull(a.fullJob(it))) {} is ClientOperationOutcome.Verified) }
         }
     }
 
