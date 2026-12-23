@@ -367,7 +367,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
     }
 }
 
-private class MergeProgress {
+private class MergeProgress(val importCount: Int? = null) {
+    var dispatched by mutableStateOf(0)
     var read by mutableStateOf(0L)
     var switching by mutableStateOf(false)
     var pause by mutableStateOf(false)
@@ -401,9 +402,13 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
     }
     val touch = Modifier.heightIn(min = 48.dp)
     if (run != null) {
-        Text(if (run.switching) "Checking the folder switch and verified pieces…"
+        if (run.importCount != null) {
+            Text("Native import · ${run.dispatched} of ${run.importCount} pieces released for writing. " +
+                "Pause or cancel takes effect before the next piece. A 30-second pause cancels the remainder.")
+            if (run.cancel) Text("Cancellation requested. Waiting for any submitted piece to finish.")
+        } else Text(if (run.switching) "Checking the folder switch and verified pieces…"
             else "Preparing independent copy · ${run.read} bytes read. A pause cancels after 30 seconds.")
-        if (!run.switching && !run.cancel) {
+        if (!run.switching && !run.cancel && (run.importCount == null || run.dispatched < run.importCount)) {
             OutlinedButton(modifier = touch, onClick = { run.pause = !run.pause }) {
                 Text(if (run.pause) "Continue merge" else "Pause merge")
             }
@@ -430,6 +435,9 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
             }
             pending = candidate
             mapped = member
+        }
+        if (ACTIVE_IMPORT_QUALIFIED && access != null) {
+            ActiveImportReceipt(engine, observation, access)
         }
         history.forEach { Text(it) }
         val interrupted = mapped
@@ -680,6 +688,11 @@ private fun SourceByteChecks(
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
         if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
             val match = verified[source]
+            if (ACTIVE_IMPORT_QUALIFIED && target == null && stop != null && report != null &&
+                selected == null && match != null && match.inProgressPieces == 0 &&
+                match.bytes == match.coverage.missing && match.stopEvidence != null) {
+                key(match) { ActivePieceImport(engine, observation, match, current) }
+            }
             if (target == null && stop != null && report != null && match != null &&
                 ((observation.completedPayloadBytes ?: 0L) > 0 || match.bytes.toLong() == observation.sizeBytes)) {
                 Text("Stop destination · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
@@ -800,4 +813,99 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
             }
         }
     }, touch, enabled = ready) { Text("Create copy and reattach this file") }
+}
+
+// Release only after installed writer, interruption and independent safety review.
+private const val ACTIVE_IMPORT_QUALIFIED = false
+
+@Composable
+private fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    row: UnifiedTransferObservation, match: LocalStoppedSwarmReview.Suggestion, current: () -> Boolean) {
+    val app = LocalContext.current.applicationContext
+    val receipt = mergeReceipt(row.key, row.localRegistration ?: return)
+    val allowed by rememberUpdatedState(current)
+    val scope = rememberCoroutineScope()
+    var task by remember { mutableStateOf<Job?>(null) }
+    var review by remember { mutableStateOf<LocalActiveMerge.Review?>(null) }
+    var notice by remember { mutableStateOf("") }
+    val ready = task == null && LocalDetailsRuns.running[receipt] != true
+    val touch = Modifier.heightIn(min = 48.dp)
+    Text("For a running destination already set to upload-only, read both files to check the remaining pieces.")
+    OutlinedButton({
+        if (ready && allowed()) {
+            review = null
+            notice = "Checking both files…"
+            task = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    review = withContext(Dispatchers.IO) {
+                        val job = currentCoroutineContext()
+                        LocalActiveMerge.review(engine, row, match) { job.isActive && allowed() }
+                    }
+                    notice = if (review == null) "Cannot verify this import. Check upload-only and refresh." else ""
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { notice = "Could not read both files." }
+                finally { task = null }
+            }
+            task?.start()
+        }
+    }, touch, enabled = ready) { Text("Check active recovery") }
+    if (task != null) OutlinedButton({ task?.cancel(); notice = "Check cancelled." }, touch) { Text("Cancel check") }
+    if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val approved = review ?: return
+    Text("Import ${match.bytes} bytes from ${match.source.key.storedIdentity()} in ${match.source.place} into ${row.key.storedIdentity()} at ${approved.file}. The running client writes ${approved.missing.size} missing pieces in place. Upload-only stays on. A submitted piece cannot be withdrawn. Cancelling leaves any verified pieces in place.")
+    OutlinedButton({
+        if (ready && allowed() && review === approved) {
+            review = null
+            val progress = MergeProgress(approved.missing.size)
+            if (!LocalDetailsRuns.run(row.key.infoHash, receipt) {
+                activeMerges[receipt] = progress
+                try {
+                    val result = LocalActiveMerge.execute(app.noBackupFilesDir.canonicalFile, engine, approved,
+                        beforePiece = { index ->
+                            if (progress.cancelled()) {
+                                progress.cancel = true
+                                false
+                            } else {
+                                progress.dispatched = index + 1
+                                true
+                            }
+                        }) { allowed() && !progress.cancel }
+                    when {
+                        result == io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED ->
+                            "Verified ${match.bytes} recovered bytes."
+                        progress.cancel -> "Import cancelled. Check verified pieces before taking further action."
+                        result == io.github.gamesbyian.chunks.engine.LocalCommandOutcome.REFUSED ->
+                            "Active recovery refused. Refresh both transfers."
+                        else -> "Active recovery unconfirmed. Recheck files. No retry occurred."
+                    }
+                } finally { activeMerges.remove(receipt) }
+            }) notice = LocalDetailsRuns.LOCKED
+        }
+    }, touch, enabled = ready) { Text("Import missing pieces while running") }
+}
+
+@Composable
+private fun ActiveImportReceipt(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    row: UnifiedTransferObservation, access: DetailCopyOwner) {
+    val app = LocalContext.current.applicationContext
+    var result by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(row.progressPpm, access.generation) {
+        result = null
+        val bytes = withContext(Dispatchers.IO) {
+            try {
+                LocalActiveMerge.recover(app.noBackupFilesDir.canonicalFile, engine, row) {
+                    access.current() && LocalEngineHolder.current() === engine
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+        if (access.current()) result = when (bytes) {
+            is LocalActiveMerge.Recovery.Partial -> "Interrupted import · ${bytes.remaining} bytes still missing. Disk and native pieces agree. No retry or recovered-byte credit."
+            LocalActiveMerge.Recovery.NeedsRecheck -> "Import unconfirmed. Stop and recheck the file. No retry occurred."
+            LocalActiveMerge.Recovery.CompleteUnattributed -> "File complete after an interrupted import. Recovered bytes unknown."
+            is LocalActiveMerge.Recovery.Verified -> "Active import · ${bytes.bytes} verified bytes"
+            null -> null
+        }
+    }
+    result?.let { Text(it) }
 }

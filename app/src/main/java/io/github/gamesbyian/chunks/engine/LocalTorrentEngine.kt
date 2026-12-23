@@ -8132,6 +8132,76 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         )
     }
 
+    /** Keep libtorrent as the sole writer. The user's durable upload-only choice must
+     * already exclude peer requests. Never set or clear that choice on their behalf. */
+    internal fun importActivePieces(
+        reviewed: LocalTransferStatus, plan: StoppedPieceComparison, missing: List<Int>,
+        image: ByteArray, authorize: (Int) -> Boolean,
+        beforePiece: (Int) -> Boolean = { true }, recordIntent: () -> Unit
+    ): LocalCommandOutcome {
+        val refused = LocalCommandOutcome.REFUSED
+        val uncertain = LocalCommandOutcome.UNCERTAIN
+        val key = reviewed.infoHash
+        if (config.stateDirectory == null || plan.identity.legacyLocator() != key ||
+            plan.firstNativePiece != 0 || missing.size !in 1..plan.count ||
+            image.size != plan.size || image.size > StoppedPieceComparison.LIMIT) return refused
+        val staged = image.copyOf()
+        if (!plan.verifiesWholeFile(staged) { false }) return refused
+        val gaps = missing.toList()
+        if (gaps.any { it !in 0 until plan.count } || gaps.zipWithNext().any { (a, b) -> a >= b }) return refused
+        val expected = MutableList(plan.count) { true }
+        gaps.forEach { expected[it] = false }
+        val handle = synchronized(this) { handles[key] } ?: return refused
+        val baseline = handle.status(TorrentHandle.QUERY_NAME).totalPayloadDownload()
+        fun current() = if (started && handles[key] === handle && handle.isValid) handle else null
+        fun eligible(): Boolean {
+            val remaining = plan.missingBytes(expected) ?: return false
+            if (current() == null || session.isPaused || !registrationCurrent(reviewed)) return false
+            val row = snapshot(key, handle) ?: return false
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            if (!reviewed.matchesRegistration(row) || row.error != null || row.identityUnresolved ||
+                row.stopped || row.automaticallyManaged || row.waitingForSlot || row.selectionHeld ||
+                row.stopsAfterCheck || !row.uploadOnly || !row.uploadOnlyChosen ||
+                row.payloadDownloadedBytes != reviewed.payloadDownloadedBytes ||
+                status.totalPayloadDownload() != baseline || row.wantedBytes != plan.size.toLong() ||
+                row.doneBytes != row.wantedBytes - remaining ||
+                !independentBacking(row, donor = false)) return false
+            if (remaining > 0 && (row.state != LocalTransferState.DOWNLOADING ||
+                    LocalNativePieceEvidence.blocks(handle, status)?.isEmpty() != true)) return false
+            val pieces = swarmSearchPieces(plan.identity, reviewed.nativeReviewToken, reviewed.savePath) ?: return false
+            return pieces == expected
+        }
+        fun flush() = pendingFlushes.flush(key, 20_000L, currentHandle = ::current,
+            isComplete = { eligible() }, requireFresh = true, invokeNative = { it.flushCache() })
+        if (!flush()) return refused
+        for ((index, piece) in gaps.withIndex()) {
+            // Pause only between native writes, outside the engine monitor. Revalidate on return.
+            if (!beforePiece(index)) return if (index == 0) refused else uncertain
+            val payload = plan.importBytes(staged, piece)
+            synchronized(this) {
+                if (index == 0) {
+                    if (!eligible() || !authorize(0)) return refused
+                    recordIntent()
+                }
+                if (!eligible() || !authorize(index) || handle.havePiece(piece))
+                    return if (index == 0) refused else uncertain
+                // No overwrite_existing. Never repeat a request after JNI entry.
+                handle.addPiece(piece, payload)
+            }
+            val deadline = System.nanoTime() + 20_000_000_000L
+            while (!synchronized(this) { current() != null && handle.havePiece(piece) }) {
+                if (System.nanoTime() >= deadline || synchronized(this) { current() == null }) return uncertain
+                Thread.sleep(30)
+            }
+            expected[piece] = true
+            // The next piece cannot inherit an earlier asynchronous cache acknowledgment.
+            if (!flush() || !saveResumeDataFor(key, 5_000L, handle)) return uncertain
+        }
+        return synchronized(this) {
+            if (eligible()) LocalCommandOutcome.VERIFIED else uncertain
+        }
+    }
+
     /** A partial reconstruction has its own exact bitmap. It grants no complete-file read permission. */
     internal fun checkpointStoppedReconstruction(reviewed: LocalTransferStatus, pieces: List<Boolean>): Boolean =
         pieces.any { it } && checkpointStoppedSwarm(reviewed, pieces)

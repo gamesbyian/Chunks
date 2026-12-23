@@ -30,7 +30,7 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
   [[ "$(adb get-serialno)" =~ ^emulator-[0-9]+$ ]]
   [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
   nonce="$(cat /proc/sys/kernel/random/uuid)"
-  for family in V1 V2 Hybrid; do
+  for family in V1 V2 Hybrid Production; do
     active="$pkg.LocalStoppedSwarmInstrumentedTest#active${family}Death"
     args=(-e class "$active" -e chunksActiveRun "$nonce")
     raw="$RUNNER_TEMP/active-death-$family.txt"
@@ -50,7 +50,7 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
     test "$status" -eq 0
     echo "Cold native recheck passed for family $family after interrupted dispatch"
   done
-  for method in activeNativePeerContention activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart \
+  for method in uploadOnlyActiveMergePreservesDonorAndPersistsCredit uploadOnlyPureV2ImportsTwoPieces uploadOnlyHybridInterruptsBetweenPieces activeNativePeerContention activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart \
       partialHybridRecoveryRetainsOnlyProvenRangesAcrossRestart activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer \
       liveHybridSeedDonatesOneMemberWithoutStoppingItsSiblings livePureV2SeedDonatesOneMemberWithoutStoppingItsSiblings \
       runningHybridMemberRequiresTwoSeparateStops runningHybridUsesRenamedMemberWhileSiblingIsMissing runningAlignedV1MemberRequiresTwoSeparateStops \
