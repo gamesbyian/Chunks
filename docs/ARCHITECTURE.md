@@ -66,10 +66,14 @@ The canonical [multi-backend adapter contract](REMOTE-BACKEND-ADAPTERS.md) defin
 
 ## Shared media interpretation and on-device relationship index (planned)
 
+**Historical design heading:** the parser, provider/matcher and MediaRelationIndex are integrated; the remaining O141 graph integration must use those owners, not start a replacement pipeline. See the convergence map above.
+
 Implement a **single** lossless, versioned `MediaNameInterpretation` feeding all Smart/Bulk/Plex rename analysis, artwork/media metadata resolver, Similar Transfers, search and duplicate candidates. Reuse the canonical per-environment shared transfer inventory with exact environment/profile/hash keys; do not build a parallel catalog or query rTorrent per recommendation. A separately rebuildable, indexed SQLite derived-data store has typed entities (work, edition, episode, issue, artist/person, topic), namespace-qualified provider IDs, member-level content identity, contributor credits with role and issue coverage, provenance-bearing relation edges and inverse indexes. The on-device query is bounded, read-only and explainable; provider enrichment is independently consented, quota-limited and asynchronous. Exact person ID crosswalks allow television-episode writer ↔ comic issue writer; weak name overlap alone does not. Missing or stale provider records remain unknown, never fabricated. Separate legal/licensing constraints per provider and field, and do not embed confidential API client secrets. No graph suggestion grants authorization to change the filesystem, torrent or remote state. [Canonical design and staged acceptance](SHARED-MEDIA-IDENTITY-AND-SIMILAR-TRANSFERS.md) · [provider API registry](MEDIA-PROVIDER-REGISTRY.md).
 
 
 ## External destination delivery seam (planned, nonblocking)
+
+**Historical design heading:** real verified DAV/SFTP retrieval, relay and publication exist. Extend actual residuals and provider capabilities through current owners; do not create a duplicate DeliveryPlan/DeliveryJournal solely to match the conceptual name below.
 
 Treat a locally running torrent, its owned staging files, and a final external Place as independent identities and authorities. Optional DeliveryPlan/DeliveryJournal coordinates verified stable source readback, separately authenticated SAF/Drive or FTP-family adapters, collision-safe temporary publication, readback/hash confirmation and durable uncertain/restart reconciliation. Reuse independent SAF library-copy semantics; do not bind provider file APIs as libtorrent's backing filesystem or treat remote torrent RPC credentials as filesystem access. Retain source through uncertain or unverified outcome; never infer cloud seeding. [Canonical delivery design and tests](EXTERNAL-DESTINATION-DELIVERY.md).
 
@@ -141,13 +145,15 @@ Separate transfer control/metadata from authorized backing-byte reads. A typed p
 
 ## Architecture: shared semantics, independent capabilities
 
-Android Compose UI and share intents → application command coordinator → Transfer / Place / Collection / Operation domain model → explicit local engine adapter OR rTorrent RPC adapter. Organization produces **proposals**, not filesystem side effects. Storage providers and the optional Companion execute only authorized, capability-proven operations.
+Android Compose UI and share intents → application command coordinator → Transfer / Place / Collection / Operation domain model → explicit local engine adapter OR capability-qualified remote adapter (legacy rTorrent or typed client-specific port). Organization produces **proposals**, not filesystem side effects. Storage providers and the optional Companion execute only authorized, capability-proven operations.
 
 Start with one Gradle :app module and pure domain boundaries. Split when substantial implementation or independent tests justify it. Android lifecycle, persistence, secrets, file permission grants, RPC transports and native torrent libraries must not leak into portable classification logic.
 
 A remote adapter must not claim parity with local Arvid libtorrent APIs. rTorrent uses the separate rakshasa libTorrent implementation. A generic RPC transport is an internal mechanism, never a user-facing arbitrary-method execution feature.
 
 ## Torrent creation and publishing boundary (planned)
+
+**Historical design heading:** the builder, Local seed copy, LAN tracker, browser bridge, hosted Atom and authenticated publisher are implemented paths. O160 remote target and exact remaining sharing/variant behavior are active; extend existing owners.
 
 [CREATE-AND-SHARE](CREATE-AND-SHARE.md) owns the behavior and acceptance contract. Architect a device-scoped metadata builder independent of the local torrent engine, a typed **SeedTarget** (exact local/server identity and verified data availability), and separately keyed **PublisherProfile** / **PublicationAttempt** entities. A service adapter declares auth, protocol, upload/index/announce/status capabilities, metadata requirements and permitted privacy mode. Do not infer indexer submission from tracker availability or DHT announcements. Route all publication mutations through an explicit consented per-service command with durable idempotency/reconciliation; network success is not proof of listing. Enforce private/public variant separation before generating share/export artifacts; use server-provided personalized .torrents when required by a tracker. Keep hashing/SAF grants, remote byte upload, torrent-job handoff and external index submission as separate transaction boundaries. Unknown remote payload or unsupported provider capability fails closed. This section is architecture intent, not evidence of code.
 
