@@ -317,8 +317,15 @@ internal data class SavedServerListing(
     val loading: Boolean = false,
     val error: String? = null,
     /** Source witness; a profile change must not reuse a previous account's rows. */
-    val sourceAliasScope: String? = null
-)
+    val sourceAliasScope: String? = null,
+    /** Failed reads in a row, for backoff. */
+    val failures: Int = if (error != null) 1 else 0,
+    val signInRefused: Boolean = false,
+    val lastAttemptAt: Long? = null
+) {
+    fun failedAgain(failure: Exception, at: Long?) = copy(loading = false, error = listingFailure(failure),
+        failures = failures + 1, signInRefused = isLoginRefused(failure), lastAttemptAt = at)
+}
 
 internal fun listingFailure(failure: Throwable): String = when (failure) {
     is kotlinx.coroutines.TimeoutCancellationException -> "did not answer in time"
@@ -371,14 +378,14 @@ internal const val SAVED_LISTING_FRESH_MS = EnvironmentSnapshots.SERVER_INVENTOR
  */
 internal object SavedProfileAutoRead {
     const val HEALTHY_REFRESH_MS = 60_000L
-    const val FAILED_RETRY_MS = RemoteInventoryRefresh.FAILURE_BACKOFF_MILLIS
     const val TICK_MS = 5_000L
 
     data class Key(val environment: EnvironmentId, val aliasScope: String)
 
     fun due(listing: SavedServerListing?, lastAttemptAt: Long?, now: Long,
         mode: RemoteInventoryRefresh = RemoteInventoryRefresh.ADAPTIVE): Boolean =
-        mode.due(listing?.loading == true, listing?.error != null, listing != null, lastAttemptAt, now)
+        mode.due(listing?.loading == true, listing?.failures ?: 0, listing != null, lastAttemptAt, now,
+            listing?.signInRefused == true)
 }
 
 /** A failed refresh invalidates live status immediately, while preserving last-known rows. */
@@ -854,11 +861,11 @@ internal fun CombinedTransfersScreen(
                         sourceAliasScope = identity)
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     if (cancel is kotlinx.coroutines.TimeoutCancellationException)
-                        previous.copy(loading = false, error = listingFailure(cancel))
+                        previous.failedAgain(cancel, autoReadAttempts[SavedProfileAutoRead.Key(id, identity)])
                     else throw cancel
                 } catch (failure: Exception) {
                     // Keep last-known rows, never claim the failed read is live.
-                    previous.copy(loading = false, error = listingFailure(failure))
+                    previous.failedAgain(failure, autoReadAttempts[SavedProfileAutoRead.Key(id, identity)])
                 }
                 // A slow response from another account or a pre-lock read may
                 // neither replace current rows nor resurrect hidden content.
@@ -2405,6 +2412,14 @@ internal fun CombinedTransfersScreen(
                     }
                     Text(labels[source.environment].orEmpty() + ": " + status + " · " +
                         source.transfers.size + " transfers", style = MaterialTheme.typography.bodySmall)
+                    refreshMode?.let { mode ->
+                        val clock = SystemClock.elapsedRealtime()
+                        protocolListing?.takeIf { it.failed }?.let {
+                            mode.retryText(it.failures, it.lastAttemptAt, clock, it.signInRefused)
+                        } ?: listing?.takeIf { it.error != null }?.let {
+                            mode.retryText(it.failures, it.lastAttemptAt, clock, it.signInRefused)
+                        }
+                    }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (source.environment != EnvironmentSnapshots.LOCAL &&
                         source.availability != EnvironmentAvailability.LOCKED) {
                         source.observedAtEpochMillis?.let { at ->

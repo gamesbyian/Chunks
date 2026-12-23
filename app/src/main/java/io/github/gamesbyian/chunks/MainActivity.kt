@@ -1735,6 +1735,15 @@ internal fun ChunksApp(
 
         LocalFeedIntakeLoop(context, retainedAddOwner.attempts, policyLifecycle) { credentialChanges.isSettled() }
 
+        ActiveRemoteRefresh(server, ActiveRemoteState(
+            loading = { loading }, failed = { error != null },
+            signInRefused = { connectionUi.loginRefusedError != null && connectionUi.loginRefusedError == error },
+            hasListing = { transfersObservedAt != null },
+            mayRead = {
+                (section == Section.COMBINED || section == Section.TRANSFERS) && expandedHash == null &&
+                    connectionUi.connectJob?.isActive != true && policiesMayRun()
+            }), latestRefresh)
+
         // The authenticated rTorrent owner shares the manual mutation gate.
         // The loop itself lives in RemotePolicyLoop.kt; this host exposes only current state.
         LaunchedEffect(server, aliasScope) {
