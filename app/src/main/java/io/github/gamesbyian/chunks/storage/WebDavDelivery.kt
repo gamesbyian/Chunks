@@ -9,6 +9,8 @@ import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import java.io.RandomAccessFile
+import java.io.File
 import java.io.ByteArrayOutputStream
 import io.github.gamesbyian.chunks.MappedTree
 import io.github.gamesbyian.chunks.RemotePaths
@@ -431,9 +433,14 @@ internal class WebDavDelivery(
     }
 
     /** The same verified read into [sink]. Only [Readback.MATCH] says what was written there may be used. */
+    /**
+     * Fills [into] with the object. Bytes already there are kept and only the rest is requested; a server that
+     * sends the whole object instead starts the file again. Only the digest of the complete file can match.
+     */
     fun download(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
-                 sink: OutputStream, progress: (Long) -> Unit, current: () -> Boolean): Readback =
-        checkBody(review, objectName, size, expected, etag, progress, current, null, sink = sink)
+                 into: File, progress: (Long) -> Unit, current: () -> Boolean): Readback =
+        checkBody(review, objectName, size, expected, etag, progress, current, null,
+            prefix = into.length().takeIf { it < size } ?: 0L, file = into)
 
     fun retrieve(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
                  current: () -> Boolean): ByteArray? {
@@ -453,9 +460,9 @@ internal class WebDavDelivery(
 
     private fun checkBody(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
                           progress: (Long) -> Unit, current: () -> Boolean, capture: ByteArray?, prefix: Long = 0,
-                          version: (String) -> Unit = {}, sink: OutputStream? = null): Readback {
+                          version: (String) -> Unit = {}, file: File? = null): Readback {
         // Only a read that hashes and keeps nothing may be larger than what fits in memory.
-        val limit = if (capture == null && prefix == 0L) MAX_DAV_STREAM_BYTES else MAX_DAV_UPLOAD_BYTES.toLong()
+        val limit = if (capture == null) MAX_DAV_STREAM_BYTES else MAX_DAV_UPLOAD_BYTES.toLong()
         require(review.owner === this && size in 1..limit && (etag == null || strongEtag(etag) != null))
         val place = review.place
         val uri = place.objectUri(objectName)
@@ -474,6 +481,7 @@ internal class WebDavDelivery(
                 401, 403 -> return Readback.DENIED
                 404, 410 -> return Readback.NOT_FOUND
                 412 -> return if (etag != null) Readback.VERSION else Readback.UNKNOWN
+                416 -> return if (prefix > 0) Readback.LENGTH else Readback.UNKNOWN
                 200 -> if (response.header("Content-Range") != null) return Readback.UNKNOWN
                 206 -> if (prefix == 0L || response.header("Content-Range") !=
                     "bytes $prefix-${size - 1}/$size") return Readback.UNKNOWN
@@ -486,9 +494,23 @@ internal class WebDavDelivery(
             if (response.contentLength >= 0 && response.contentLength != size - offset) return Readback.LENGTH
             val digest = MessageDigest.getInstance("SHA-256")
             version(observed)
-            if (offset > 0) digest.update(requireNotNull(capture), 0, offset.toInt())
+            if (offset > 0 && capture != null) digest.update(capture, 0, offset.toInt())
             val buffer = ByteArray(if (capture == null) 64 * 1024 else 8192)
+            val sink = file?.let { RandomAccessFile(it, "rw") }
+            sink.use {
             response.body().use { stream ->
+                if (sink != null) {
+                    // Hash exactly what is kept, then append the rest after it.
+                    sink.setLength(offset)
+                    var kept = 0L
+                    while (kept < offset) {
+                        if (!current()) return Readback.UNKNOWN
+                        val count = sink.read(buffer, 0, minOf(offset - kept, buffer.size.toLong()).toInt())
+                        if (count <= 0) return Readback.UNKNOWN
+                        digest.update(buffer, 0, count)
+                        kept += count
+                    }
+                }
                 var remaining = size - offset
                 while (remaining > 0) {
                     if (!current()) return Readback.UNKNOWN
@@ -507,6 +529,7 @@ internal class WebDavDelivery(
                     digest.digest().hex() != expected -> Readback.DIGEST
                     else -> Readback.MATCH
                 }
+            }
             }
         }
     }

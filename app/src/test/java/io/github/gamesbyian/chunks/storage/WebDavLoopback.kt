@@ -16,6 +16,9 @@ internal class WebDavLoopback : TorrentLinkTransport {
     val verbs = mutableListOf<String>()
     /** The next upload stops after this many bytes, leaving the server what it had received. */
     @Volatile var cutUploadAfter: Int? = null
+    /** The next download body fails after this many bytes, as after a dropped connection. */
+    @Volatile var cutDownloadAfter: Int? = null
+    val ranges = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
 
     private fun local(uri: URI) = URI("http://127.0.0.1:20896" + uri.rawPath)
@@ -51,7 +54,20 @@ internal class WebDavLoopback : TorrentLinkTransport {
         verbs += "GET"
         val connection = local(uri).toURL().openConnection() as HttpURLConnection
         headers.forEach(connection::setRequestProperty)
-        return hop(connection)
+        headers["Range"]?.let(ranges::add)
+        val answer = hop(connection)
+        val cut = cutDownloadAfter?.also { cutDownloadAfter = null } ?: return answer
+        return object : TorrentLinkHop by answer {
+            override fun body(): InputStream = object : java.io.FilterInputStream(answer.body()) {
+                private var left = cut
+                override fun read(into: ByteArray, at: Int, length: Int): Int {
+                    if (left == 0) throw java.io.IOException("Connection dropped")
+                    val count = super.read(into, at, minOf(length, left))
+                    if (count > 0) left -= count
+                    return count
+                }
+            }
+        }
     }
 
     override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,

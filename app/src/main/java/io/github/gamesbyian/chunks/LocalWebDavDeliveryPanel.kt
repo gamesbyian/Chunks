@@ -148,7 +148,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
             text = { Text("Read up to ${shownRequest.size} bytes from ${shownRequest.name}. Verify SHA-256 " +
                 "${shownRequest.digest} before creating a new WebDAV-….bin file in Downloads/Chunks Exports. " +
                 "Other apps may see it. " + (if (shownRequest.size > MAX_DAV_UPLOAD_BYTES)
-                    "A file this large is read whole into private cache first, needs twice its size free, and starts over if interrupted. "
+                    "A file this large is read into private cache first and needs twice its size free. An interrupted read continues next time. "
                 else "Interrupted reads can resume from a private cache after checking the Local source. ") +
                 "Previous publications are checked only. No seeding files change.") },
             confirmButton = {
