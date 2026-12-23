@@ -8,13 +8,17 @@ import java.io.RandomAccessFile
  * central-directory external attributes, which can mark apparently ordinary
  * files as Unix symlinks or special files. This scanner never reads payloads.
  *
- * ZIP64, split archives, encrypted members and malformed directory metadata
- * are deliberately unsupported for this conservative local preview.
+ * Split archives and malformed directory metadata are deliberately unsupported.
+ * ZIP64 totals and members are read; encrypted members are reported to the caller.
  */
 internal object ZipCentralDirectoryTypes {
-    fun rejectReason(file: File, maxEntries: Int): String? {
+    /** [reason] refuses the archive; [encrypted] says that at least one member needs a password. */
+    class Scan(val reason: String?, val encrypted: Boolean = false)
+
+    fun scan(file: File, maxEntries: Int): Scan {
         require(maxEntries > 0)
-        return RandomAccessFile(file, "r").use { input ->
+        var encrypted = false
+        val reason = RandomAccessFile(file, "r").use { input ->
             val length = input.length()
             val tailLength = minOf(length, 22L + 65535L).toInt()
             if (tailLength < 22) return@use "ZIP end record is missing"
@@ -36,18 +40,28 @@ internal object ZipCentralDirectoryTypes {
             val disk = u16(tail, endOffset + 4)
             val directoryDisk = u16(tail, endOffset + 6)
             val onDiskCount = u16(tail, endOffset + 8)
-            val count = u16(tail, endOffset + 10)
-            val directorySize = u32(tail, endOffset + 12)
-            val directoryOffset = u32(tail, endOffset + 16)
-            if (disk != 0 || directoryDisk != 0 || onDiskCount != count)
+            var total = u16(tail, endOffset + 10).toLong()
+            var directorySize = u32(tail, endOffset + 12)
+            var directoryOffset = u32(tail, endOffset + 16)
+            if (disk != 0 && disk != 0xffff || directoryDisk != 0 && directoryDisk != 0xffff || onDiskCount.toLong() != total)
                 return@use "Split or multi-volume ZIP archives are not supported"
-            if (count == 0xffff || directorySize == 0xffffffffL ||
-                directoryOffset == 0xffffffffL)
-                return@use "ZIP64 metadata needs a separate verified inspector"
-            if (count > maxEntries) return@use "ZIP entry count exceeds preview limit"
+            var recordsStart = start + endOffset
+            if (disk == 0xffff || directoryDisk == 0xffff || total == 0xffffL || directorySize == 0xffffffffL ||
+                directoryOffset == 0xffffffffL) {
+                val large = largeTotals(input, recordsStart) ?: return@use "ZIP64 end record is invalid"
+                if (total != 0xffffL && total != large.count || directorySize != 0xffffffffL && directorySize != large.size ||
+                    directoryOffset != 0xffffffffL && directoryOffset != large.offset)
+                    return@use "ZIP64 end record contradicts the ZIP end record"
+                total = large.count
+                directorySize = large.size
+                directoryOffset = large.offset
+                recordsStart = large.start
+            }
+            if (total > maxEntries) return@use "ZIP entry count exceeds preview limit"
+            val count = total.toInt()
 
             val directoryEnd = directoryOffset + directorySize
-            if (directoryEnd > start + endOffset || directoryEnd > length ||
+            if (directoryEnd > recordsStart || directoryEnd > length ||
                 directoryEnd < directoryOffset)
                 return@use "ZIP central directory extent is invalid"
             var cursor = directoryOffset
@@ -59,19 +73,21 @@ internal object ZipCentralDirectoryTypes {
                 input.readFully(fixed)
                 if (u32(fixed, 0) != 0x02014b50L)
                     return@use "ZIP central directory entry signature is invalid"
-                // ZIP64 can appear on individual members even when the EOCD
-                // contains normal 16/32-bit totals. Reject sentinel fields
-                // until a separately bounded ZIP64 extra-field parser exists.
-                if (u32(fixed, 20) == 0xffffffffL ||
-                    u32(fixed, 24) == 0xffffffffL ||
-                    u32(fixed, 42) == 0xffffffffL ||
-                    u16(fixed, 34) == 0xffff)
-                    return@use "ZIP64 member metadata needs a separate verified inspector"
+                // ZIP64 can appear on individual members even when the EOCD contains normal 16/32-bit
+                // totals. Every sentinel field needs its value in the member's own ZIP64 extra field.
+                val sentinels = listOf(24, 20, 42).count { u32(fixed, it) == 0xffffffffL }
+                val extra = ByteArray(u16(fixed, 30))
+                if (sentinels > 0) {
+                    val extraAt = cursor + fixed.size + u16(fixed, 28)
+                    if (extraAt + extra.size > directoryEnd) return@use "ZIP central directory member extent is invalid"
+                    input.seek(extraAt)
+                    input.readFully(extra)
+                    if (!hasLargeValues(extra, sentinels)) return@use "ZIP64 member metadata is missing or invalid"
+                }
                 if (u16(fixed, 34) != 0)
                     return@use "Split ZIP member disk references are unsupported"
                 val flags = u16(fixed, 8)
-                if ((flags and 1) != 0)
-                    return@use "Encrypted ZIP entries are not supported by local preflight"
+                if ((flags and 1) != 0) encrypted = true
                 val type = (u32(fixed, 38) ushr 16).toInt() and 0xf000
                 if (type == 0xa000)
                     return@use "ZIP symlink member is unsafe for extraction"
@@ -86,7 +102,47 @@ internal object ZipCentralDirectoryTypes {
                 return@use "ZIP central directory contains unrecognized trailing metadata"
             null
         }
+        return Scan(reason, encrypted)
     }
+
+    private class LargeTotals(val start: Long, val count: Long, val size: Long, val offset: Long)
+
+    /** The single-disk ZIP64 end record whose locator sits directly before the ordinary end record. */
+    private fun largeTotals(input: RandomAccessFile, end: Long): LargeTotals? {
+        if (end < 20 + 56) return null
+        val locator = ByteArray(20)
+        input.seek(end - 20)
+        input.readFully(locator)
+        if (u32(locator, 0) != 0x07064b50L || u32(locator, 4) != 0L || u32(locator, 16) > 1L) return null
+        val at = u64(locator, 8)
+        if (at < 0 || at > end - 20 - 56) return null
+        val record = ByteArray(56)
+        input.seek(at)
+        input.readFully(record)
+        val rest = u64(record, 4)
+        if (u32(record, 0) != 0x06064b50L || rest < 44 || rest != end - 20 - at - 12 || u32(record, 16) != 0L ||
+            u32(record, 20) != 0L) return null
+        val count = u64(record, 32)
+        val size = u64(record, 40)
+        val offset = u64(record, 48)
+        if (count < 0 || u64(record, 24) != count || size !in 0..at || offset !in 0..at) return null
+        return LargeTotals(at, count, size, offset)
+    }
+
+    /** Uncompressed, compressed and offset values, in that order, each present and none negative. */
+    private fun hasLargeValues(extra: ByteArray, needed: Int): Boolean {
+        var at = 0
+        while (at + 4 <= extra.size) {
+            val size = u16(extra, at + 2)
+            if (at + 4 + size > extra.size) return false
+            if (u16(extra, at) == 1)
+                return size >= needed * 8 && (0 until needed).all { u64(extra, at + 4 + it * 8) >= 0 }
+            at += 4 + size
+        }
+        return false
+    }
+
+    private fun u64(bytes: ByteArray, at: Int): Long = u32(bytes, at) or (u32(bytes, at + 4) shl 32)
 
     private fun u16(bytes: ByteArray, at: Int): Int =
         (bytes[at].toInt() and 255) or ((bytes[at + 1].toInt() and 255) shl 8)

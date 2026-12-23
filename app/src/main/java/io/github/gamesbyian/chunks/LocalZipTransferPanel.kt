@@ -105,6 +105,10 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
     var checking by remember { mutableStateOf(false) }
     var inspection by remember { mutableStateOf<LocalZipTransferExtraction.Inspection?>(null) }
     var outcome by remember { mutableStateOf<LocalZipTransferExtraction.Outcome?>(null) }
+    // Typed only when the ZIP asks for it, held only by this open card, and gone when it closes.
+    var password by remember { mutableStateOf("") }
+    val asksPassword = inspection.let { it is LocalZipTransferExtraction.Inspection.NeedsPassword ||
+        it is LocalZipTransferExtraction.Inspection.Verified && it.encrypted }
     Text(file.path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
     Text(Units.bytes(file.sizeBytes) + if (LocalZipTransferExtraction.complete(file)) " · verified complete"
         else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall)
@@ -113,36 +117,45 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
         checking = true
         inspection = null
         outcome = null
+        val secret = password.toCharArray()
         scope.launch {
             try {
                 inspection = runInterruptible(Dispatchers.IO) {
-                    engine()?.inspectZip(context, review, file, authorized)
+                    engine()?.inspectZip(context, review, file, secret, authorized)
                 } ?: LocalZipTransferExtraction.Inspection.Refused("This transfer is no longer available.")
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 inspection = LocalZipTransferExtraction.Inspection.Refused("The ZIP could not be reviewed.")
             } finally {
+                secret.fill('\u0000')
                 working(false)
                 checking = false
             }
         }
     }) { Text(if (checking) "Checking every file in the ZIP…" else "Review files inside this ZIP") }
+    if (asksPassword) LocalZipPassword(password, running) { password = it }
     when (val checked = inspection) {
         null -> Unit
+        is LocalZipTransferExtraction.Inspection.NeedsPassword ->
+            Text(if (checked.refused) "That password is wrong, or a file failed its integrity check. Nothing was saved. Enter the password again, then review the ZIP."
+                else "This ZIP has files protected by a password. Enter it, then review the ZIP again.",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         is LocalZipTransferExtraction.Inspection.Refused ->
             Text(checked.reason, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         is LocalZipTransferExtraction.Inspection.Verified -> LocalZipMembers(checked, running, outcome) { chosen ->
             working(true)
             outcome = null
+            val secret = password.toCharArray()
             scope.launch {
                 try {
                     outcome = runInterruptible(Dispatchers.IO) {
-                        engine()?.saveZipMembers(context, review, checked, chosen, authorized)
+                        engine()?.saveZipMembers(context, review, checked, chosen, secret, authorized)
                     } ?: LocalZipTransferExtraction.Outcome.Refused("This transfer is no longer available.")
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     outcome = LocalZipTransferExtraction.Outcome.Uncertain
                 } finally {
+                    secret.fill('\u0000')
                     working(false)
                 }
             }
@@ -153,11 +166,17 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
 }
 
 @Composable
+private fun LocalZipPassword(value: String, busy: Boolean, change: (String) -> Unit) = SecurePasswordInput(
+    value = value, enabled = !busy, label = "ZIP password", modifier = Modifier.testTag("chunks.local.zip.password"),
+    onValueChange = { if (it.length <= LocalZipMemberSource.MAX_PASSWORD) change(it) })
+
+@Composable
 private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Verified, busy: Boolean,
                             outcome: LocalZipTransferExtraction.Outcome?, save: (Set<String>) -> Unit) {
     val members = verified.members
     val supported = members.filter { it.supported }
-    Text("${members.size} file" + (if (members.size == 1) "" else "s") + " checked against their sizes and CRCs, " +
+    Text("${members.size} file" + (if (members.size == 1) "" else "s") + " checked against their sizes and " +
+        (if (verified.encrypted) "integrity codes, " else "CRCs, ") +
         Units.bytes(members.sumOf { it.size }) + " in total. Saving creates new files in Downloads/Chunks Exports " +
         "under each file's own name; folders inside the ZIP are not recreated and the ZIP is kept.",
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
