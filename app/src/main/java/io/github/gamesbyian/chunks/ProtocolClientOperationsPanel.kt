@@ -549,6 +549,13 @@ internal fun ProtocolClientOperationsPanel(
                     deleteData = false
                 },
                 enabled = enabled, modifier = cell.heightIn(min = 48.dp)
+                    .then(rowReviewTarget(sourceClientId, hash, TransferRowReview.REMOVE, enabled) {
+                        if (removeReview == null) {
+                            removeReview = ProtocolRemoveReview(observedDownloadDirectory
+                                ?.let { runCatching { ClientHashes.requireDirectory(it) }.getOrNull() })
+                            deleteData = false
+                        }
+                    })
                     .testTag(ChunksSemantics.PROTOCOL_REMOVE)
             ) { Text(if (removeReview != null) "Cancel remove" else "Remove…") }
         }
@@ -556,6 +563,11 @@ internal fun ProtocolClientOperationsPanel(
             OutlinedButton(onClick = { showMove = !showMove; sessionWanted = true },
                 enabled = current && !busy && !latched && (session != null || moveOnly),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .then(rowReviewTarget(sourceClientId, hash, TransferRowReview.MOVE,
+                        current && !busy && !latched && (session != null || moveOnly)) {
+                        showMove = true
+                        sessionWanted = true
+                    })
                     .testTag(ChunksSemantics.PROTOCOL_MOVE)) {
                 Text(if (showMove) "Hide copy or move" else "Copy or move job to another client…")
             }

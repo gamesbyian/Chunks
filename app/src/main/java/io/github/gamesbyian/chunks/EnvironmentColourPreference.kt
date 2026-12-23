@@ -99,7 +99,7 @@ internal fun EnvironmentColourPreference(
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 androidx.compose.foundation.layout.Box(Modifier.size(12.dp)
-                                    .clip(CircleShape).background(Color(hue.argb)))
+                                    .clip(CircleShape).background(hue.displayColor))
                                 Text(hue.label)
                             }
                         },

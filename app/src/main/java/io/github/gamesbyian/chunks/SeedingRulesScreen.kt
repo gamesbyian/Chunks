@@ -98,7 +98,7 @@ internal fun SeedingRulesScreen(
                 val palette = saved.load()
                 environments.mapNotNull { env ->
                     val id = env.id.removePrefix("remote:").takeIf { TransferListSortStore.validEnvironment(it) }
-                    id?.let { palette.hueOf(EnvironmentId(it)) }?.let { env.id to Color(it.argb) }
+                    id?.let { palette.hueOf(EnvironmentId(it)) }?.let { env.id to it.displayColor }
                 }.toMap()
             }
         } catch (cancel: CancellationException) {

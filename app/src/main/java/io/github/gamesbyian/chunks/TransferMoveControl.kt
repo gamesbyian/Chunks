@@ -79,9 +79,16 @@ internal class TransferMoveStore(context: Context) {
         if (record.targetScopeDigest == null || record.stage != Stage.TARGET_VERIFIED) return@synchronized false
         try {
             (!prefs.contains(scopedKey(record)) || stored(record) != null) &&
-                prefs.edit().putString(scopedKey(record), record.encode()).commit()
+                prefs.edit().putString(scopedKey(record), record.encode()).commit().also {
+                    if (it) mayHaveClientMoves.value = true
+                }
         } catch (_: RuntimeException) { false }
     }.also { if (it) clientRevision.value++ }
+
+    /** Inventories are only compared while a client-to-client Move exists. */
+    fun noteClientMoves() = synchronized(JOURNAL_LOCK) {
+        mayHaveClientMoves.value = all(Direction.CLIENT_TO_CLIENT).isNotEmpty()
+    }
 
     /**
      * Complete current inventories, by client, settle Moves whose original job was removed
@@ -89,10 +96,10 @@ internal class TransferMoveStore(context: Context) {
      */
     fun forgetAbsentSources(listed: Map<String, Set<String>>) {
         val records = all(Direction.CLIENT_TO_CLIENT)
-        if (records.isEmpty()) return
         val byScope = listed.mapKeys { scopeDigest(it.key) }
         records.filter { record -> byScope[record.serverScopeDigest]?.let { record.infoHash !in it } == true }
             .forEach(::remove)
+        noteClientMoves()
     }
 
     /** The original job was just confirmed gone, so no Move from it can still be finished. */
@@ -229,6 +236,9 @@ internal class TransferMoveStore(context: Context) {
 
         /** Changes whenever a client-to-client journal does. */
         val clientRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+        /** False only while no client-to-client journal is known to exist. */
+        val mayHaveClientMoves = kotlinx.coroutines.flow.MutableStateFlow(false)
 
         /** Opaque identity of one rTorrent endpoint + account; the URL is not stored. */
         fun scopeDigest(aliasScope: String): String =

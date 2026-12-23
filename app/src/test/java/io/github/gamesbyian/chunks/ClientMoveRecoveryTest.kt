@@ -130,8 +130,10 @@ class ClientMoveRecoveryTest {
         assertEquals(record, saved())
         store().forgetAbsentSources(mapOf("source" to setOf(hash), "other" to emptySet()))
         assertEquals(record, saved())
+        assertTrue(TransferMoveStore.mayHaveClientMoves.value)
         store().forgetAbsentSources(mapOf("source" to emptySet()))
         assertNull(saved())
+        assertFalse("lists are no longer compared once no Move is left", TransferMoveStore.mayHaveClientMoves.value)
     }
 
     @Test fun aLostReplyIsNeverRepeatedAndOnlyAReadSettlesIt() {

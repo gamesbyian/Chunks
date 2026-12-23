@@ -252,7 +252,8 @@ internal fun rememberUnfinishedClientMove(sourceClientId: String, hash: String):
 @Composable
 internal fun SettleAbsentClientMoves(sources: List<EnvironmentTransferSnapshot>) {
     val context = LocalContext.current.applicationContext
-    LaunchedEffect(context, sources) {
+    val needed by TransferMoveStore.mayHaveClientMoves.collectAsState()
+    if (needed) LaunchedEffect(context, sources) {
         withContext(Dispatchers.IO) {
             TransferMoveStore(context).forgetAbsentSources(sources.filter { it.canClaimCompleteLiveInventory }
                 .associate { source -> source.environment.value to

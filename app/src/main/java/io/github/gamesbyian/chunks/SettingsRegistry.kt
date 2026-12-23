@@ -33,6 +33,11 @@ internal data class SettingsPageDefinition(
 
 /** Only register settings confirmed to exist. No speculative/inactive controls. */
 internal object SettingsRegistry {
+    val appTheme = SettingDescriptor(
+        "display.appTheme", "App theme", SettingControl.CHOICE, SettingScope.GLOBAL, OptionsCategory.APPEARANCE,
+        setOf("theme", "dark", "light", "night", "day", "mode", "system", "appearance", "background", "colour", "color")
+    )
+
     val localTrackerPolicy = SettingDescriptor(
         "network.localTrackerPolicy", "Tracker announces",
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,

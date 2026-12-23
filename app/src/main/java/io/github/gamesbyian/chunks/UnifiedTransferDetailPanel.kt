@@ -95,6 +95,7 @@ internal fun UnifiedTransferDetailPanel(
             .testTag(ChunksSemantics.DETAILS_SCREEN).semantics { paneTitle = "Transfer details" },
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        TransferRowReviewNotice(detail.key)
         if (!hidden) detail.observation?.let { transfer ->
             TransferMediaDetailSection(transfer, identity = {
                 SelectableDetailText(copyOwner, listOf(transfer.displayName, transfer.originalName)) {
