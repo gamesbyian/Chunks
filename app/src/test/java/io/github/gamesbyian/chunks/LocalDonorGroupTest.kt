@@ -21,6 +21,13 @@ import org.robolectric.annotation.SQLiteMode
 class LocalDonorGroupTest {
     @get:Rule val temp = TemporaryFolder()
 
+    /** The assembled image, copied out while its originals are still pinned. */
+    private fun staged(engine: LocalTorrentEngine, review: LocalStoppedSwarmReview.Review, cancelled: () -> Boolean,
+                       progress: (Long) -> Unit): ByteArray? =
+        LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) { image ->
+            ByteArray(image.size).also { image.read(0, it, 0, image.size) }
+        }
+
     @Test fun interruptedBeforeNativeSwitchRequiresExplicitOriginalCheckpointAfterRestart() {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("app-state").canonicalFile
@@ -73,6 +80,51 @@ class LocalDonorGroupTest {
             assertEquals(receipt, log.readText())
             assertArrayEquals(original, file.readBytes())
             assertArrayEquals(bytes, staged.readBytes())
+        }
+    }
+
+    /** Far past the in-memory limit: every input is read a piece at a time and the copy is verified on disk. */
+    @Test fun rebuildsAFileTooLargeToHoldInMemoryAndKeepsBothOriginals() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("app-state").canonicalFile
+        val donorPlace = temp.newFolder("donor").canonicalFile
+        val targetPlace = temp.newFolder("target").canonicalFile
+        val bytes = kotlin.random.Random(88).nextBytes(StoppedPieceComparison.LIMIT + 3 * 65536 + 123)
+        val donorFile = File(donorPlace, "payload.bin").apply { writeBytes(bytes) }
+        val targetFile = File(targetPlace, "payload.bin").apply { writeBytes(bytes) }
+        fun definition(file: File, piece: Int) = TorrentBuilder().path(file).pieceSize(piece).generate().entry().bencode()
+        val donorDefinition = definition(donorFile, 32768)
+        val targetDefinition = definition(targetFile, 65536)
+        val donorId = TorrentMetainfoReader.inspectV2(donorDefinition).identity
+        val targetId = TorrentMetainfoReader.inspectV2(targetDefinition).identity
+        // The destination keeps only its first half on disk.
+        val partial = bytes.copyOf().apply { fill(0, size / 2) }
+        targetFile.writeBytes(partial)
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            fun add(definition: ByteArray, place: File, owner: io.github.gamesbyian.chunks.model.TorrentIdentity) =
+                requireNotNull(engine.recheckRegistration(
+                    (engine.addStoppedChecked(definition, place, owner) as LocalAddResult.AddedStopped).status).status)
+            val donor = add(donorDefinition, donorPlace, donorId)
+            val target = add(targetDefinition, targetPlace, targetId)
+            val source = requireNotNull(LocalStoppedSwarmReview.source(engine, requireNotNull(donorId.v2)))
+            val destination = requireNotNull(LocalStoppedSwarmReview.job(requireNotNull(engine.exactStatus(targetId))))
+            val review = requireNotNull(LocalStoppedSwarmReview.review(engine, source, destination, { true }) {})
+            assertTrue(review.recoverable && review.completeTarget)
+            var read = 0L
+            val result = LocalStoppedReconstruction.run(engine, review, root, LocalStoppedReconstruction.newId(),
+                { false }) { read = it }
+            assertTrue(result.message, result.recovered > 0 && "Every piece verified." in result.message)
+            assertTrue(read > bytes.size)
+            val moved = requireNotNull(engine.exactStatus(targetId))
+            assertEquals(1_000_000, moved.progressPpm)
+            assertNotEquals(targetPlace.path, moved.savePath)
+            assertArrayEquals(bytes, File(moved.savePath, "payload.bin").readBytes())
+            assertArrayEquals(partial, targetFile.readBytes())
+            assertArrayEquals(bytes, donorFile.readBytes())
+            assertTrue(engine.status(donor.infoHash)!!.stopped)
+            assertEquals(target.nativeReviewToken, moved.nativeReviewToken)
         }
     }
 
@@ -421,12 +473,12 @@ class LocalDonorGroupTest {
             val review = requireNotNull(LocalStoppedSwarmReview.review(engine, donor,
                 requireNotNull(LocalStoppedSwarmReview.job(row)), { true }) {})
             assertTrue(review.completeTarget)
-            assertArrayEquals(bytes, LocalStoppedSwarmReview.prepare(engine, review, { false }) {})
+            assertArrayEquals(bytes, staged(engine, review, { false }) {})
             assertArrayEquals(ByteArray(bytes.size), file.readBytes())
             assertArrayEquals(bytes, original.readBytes())
             java.nio.file.Files.move(original.toPath(), declared.toPath())
             original.writeBytes(bytes)
-            assertNull(LocalStoppedSwarmReview.prepare(engine, review, { false }) {})
+            assertNull(staged(engine, review, { false }) {})
             assertArrayEquals(bytes, declared.readBytes())
         }
     }
@@ -572,7 +624,7 @@ class LocalDonorGroupTest {
             assertNull(LocalStoppedSwarmReview.comparisonPair(engine, observation, hash.take(40), null))
             val stale = review()
             assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(seed.infoHash).outcome)
-            assertNull(LocalStoppedSwarmReview.prepare(engine, stale, { false }) {})
+            assertNull(staged(engine, stale, { false }) {})
             startSeed()
             val running = requireNotNull(engine.toggleReviewed(stopped).status)
             assertFalse(running.stopped)
@@ -735,7 +787,7 @@ class LocalDonorGroupTest {
             assertEquals(gap == 0, approved.completeTarget)
             assertEquals(gap, approved.remaining)
             assertEquals(needed, approved.evidence.compatible)
-            assertArrayEquals(staged, LocalStoppedSwarmReview.prepare(engine, approved, { false }) {})
+            assertArrayEquals(staged, staged(engine, approved, { false }) {})
             b.writeBytes(ByteArray(bytes.size))
             assertNull(checkGroup(first, second))
             assertArrayEquals(originals.last(), c.readBytes())
@@ -827,7 +879,7 @@ class LocalDonorGroupTest {
             fun review() = requireNotNull(LocalStoppedSwarmReview.reviewSources(engine, jobs, stopped, { true }) {})
             val previous = review()
             assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(donor.status.infoHash).outcome)
-            assertNull(LocalStoppedSwarmReview.prepare(engine, previous, { false }) {})
+            assertNull(staged(engine, previous, { false }) {})
             startSeed()
             val approved = review()
             assertTrue(approved.completeTarget)
@@ -987,21 +1039,24 @@ class LocalDonorGroupTest {
             fun pair(expected: LocalStoppedSwarmReview.Job, place: String = target.savePath) =
                 LocalStoppedSwarmReview.comparisonPair(engine, observation.copy(reportedSaveFolder = place),
                     hint.source.key.storedIdentity(), expected)
-            assertEquals(hint.source, requireNotNull(pair(hint.source)).first.single())
+            // The large sibling is selectable too; only the chosen member is ever read.
+            val offered = requireNotNull(pair(hint.source)).first
+            assertEquals(listOf("set/a.bin", "set/b.bin"), offered.map { it.member?.path })
+            assertEquals(hint.source, offered.first())
             assertNull(pair(hint.source.copy(token = "stale")))
             assertNull(pair(hint.source, source.path))
-            assertNull(pair(hint.source.copy(member = requireNotNull(hint.source.member).copy(path = "set/b.bin"))))
+            assertNull(pair(hint.source.copy(member = requireNotNull(hint.source.member).copy(path = "set/c.bin"))))
             val sourceJob = requireNotNull(LocalStoppedSwarmReview.source(engine, seed.infoHash))
-            assertEquals(listOf(hint.source), LocalStoppedSwarmReview.choices(engine, sourceJob))
+            assertEquals(offered, LocalStoppedSwarmReview.choices(engine, sourceJob))
             val job = requireNotNull(LocalStoppedSwarmReview.job(target))
             assertEquals(hint.source, requireNotNull(LocalStoppedSwarmReview.suggestions(engine, job) { true }).single().source)
             val approval = requireNotNull(LocalStoppedSwarmReview.review(engine, hint.source, job, { true }) {})
             assertTrue(approval.completeTarget)
             var progress = 0L
-            val staged = LocalStoppedSwarmReview.prepare(engine, approval, { false }) { progress = it }
+            val staged = staged(engine, approval, { false }) { progress = it }
             assertArrayEquals(bytes.copyOf(32768), staged)
             assertEquals(4L * 32768, progress)
-            assertNull(LocalStoppedSwarmReview.prepare(engine, approval, { true }) {})
+            assertNull(staged(engine, approval, { true }) {})
             val moved = File(folder, "picked.bin")
             java.nio.file.Files.move(File(folder, "a.bin").toPath(), moved.toPath())
             val index = requireNotNull(hint.source.member).index
@@ -1009,15 +1064,15 @@ class LocalDonorGroupTest {
                 mapOf(index to "set/picked.bin"), mapOf(index to requireNotNull(LocalBackingIdentity.of(moved.toPath()))))
             assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
             assertNull(pair(hint.source))
-            assertNull(LocalStoppedSwarmReview.prepare(engine, approval, { false }) {})
+            assertNull(staged(engine, approval, { false }) {})
             val selected = requireNotNull(LocalStoppedSwarmReview.suggestions(engine, job) { true }).single().source
             assertEquals("set/picked.bin", selected.member?.path)
             assertNotNull(pair(selected))
             val current = requireNotNull(LocalStoppedSwarmReview.review(engine, selected, job, { true }) {})
-            assertArrayEquals(staged, LocalStoppedSwarmReview.prepare(engine, current, { false }) {})
+            assertArrayEquals(staged, staged(engine, current, { false }) {})
             java.nio.file.Files.move(moved.toPath(), File(folder, "other.bin").toPath())
             moved.writeBytes(bytes.copyOf(32768))
-            assertNull(LocalStoppedSwarmReview.prepare(engine, current, { false }) {})
+            assertNull(staged(engine, current, { false }) {})
             assertTrue(engine.list().all { it.stopped })
             assertArrayEquals(partial, file.readBytes())
         }

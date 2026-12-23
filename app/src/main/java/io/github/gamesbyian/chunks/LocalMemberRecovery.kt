@@ -11,7 +11,6 @@ import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalPayloadCopy
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.io.File
-import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -165,12 +164,13 @@ internal object LocalMemberRecovery {
         return try {
             if (job.member != plan.file || !review.completeTarget || !plan.originalsCurrent() ||
                 plan.place.root.usableSpace < job.readSize + LocalPayloadCopy.SPACE_MARGIN_BYTES) return stopped()
-            val bytes = LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) ?: return stopped()
+            LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) { image ->
+            val imageDigest = image.sha256(cancelled)
             val directory = records(privateRoot)
             if (directory.mkdir()) sync(privateRoot)
-            if (directory.canonicalFile != directory || cancelled()) return stopped()
+            if (directory.canonicalFile != directory || cancelled()) return@prepare stopped()
             val id = plan.folder.name.removePrefix("merged-")
-            if (plan.folder != LocalStoppedReconstruction.destination(plan.place.root, id)) return stopped()
+            if (plan.folder != LocalStoppedReconstruction.destination(plan.place.root, id)) return@prepare stopped()
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
                 val owner = job.key.identity.encode()
                 val donors = review.donors.map { it.sample.job.key.identity.encode() }.distinct().joinToString("/")
@@ -178,29 +178,30 @@ internal object LocalMemberRecovery {
                 journal.append(header)
                 synchronized(engine) {
                     if (cancelled() || !plan.originalsCurrent() || engine.files(hash) != plan.roster ||
-                        !engine.availableMemberCopy(File(job.place), plan.relative)) return stopped()
+                        !engine.availableMemberCopy(File(job.place), plan.relative)) return@use stopped()
                     Files.createDirectory(plan.folder.toPath())
                     created = true
                 }
-                val folder = LocalReattachmentBackingProof.Place.observe(plan.folder) ?: return stopped()
+                val folder = LocalReattachmentBackingProof.Place.observe(plan.folder) ?: return@use stopped()
                 sync(plan.place.root)
                 FileChannel.open(plan.copy.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
                     LinkOption.NOFOLLOW_LINKS).use { out ->
-                    val data = ByteBuffer.wrap(bytes)
-                    while (data.hasRemaining()) check(!cancelled() && out.write(data) > 0)
+                    with(LocalStoppedReconstruction) { out.writeImage(image, cancelled) }
                     out.force(true)
                 }
                 sync(plan.folder)
                 val pin = LocalPinnedReadIdentity.from(Os.lstat(plan.copy.path))
                 fun current() = folder.current() && plan.originalsCurrent() &&
                     LocalReattachmentBackingProof.stillCurrent(plan.place, plan.relative, pin)
-                fun matches() = current() && LocalPinnedPayloadRead.captureForReview(plan.place.root, plan.copy, pin,
-                    { false }) {}.contentEquals(bytes) && current()
-                if (cancelled() || !matches() || !review.b.plan.verifiedMap(bytes, review.expected, cancelled) ||
-                    !LocalStoppedSwarmReview.unchanged(engine, review) || engine.files(hash) != plan.roster) return stopped()
+                fun matches() = current() && LocalPinnedPayloadRead.withPinnedBytes(plan.place.root, plan.copy, pin,
+                    { false }, {}) { copied, digest ->
+                    digest == imageDigest && review.b.plan.verifiedMap(copied, review.expected) { false }
+                } && current()
+                if (cancelled() || !matches() ||
+                    !LocalStoppedSwarmReview.unchanged(engine, review) || engine.files(hash) != plan.roster) return@use stopped()
                 val index = plan.file.index
                 val identity = LocalBackingIdentity(pin.dev, pin.inode, pin.size)
-                if (cancelled()) return stopped()
+                if (cancelled()) return@use stopped()
                 switching()
                 journal.append("ATTACH " + stamp(header, plan.copy.canonicalPath, index, pin))
                 sent = true
@@ -214,24 +215,25 @@ internal object LocalMemberRecovery {
                     })
                 if (result is LocalFileRelink.Refused) {
                     sent = false
-                    return stopped()
+                    return@use stopped()
                 }
-                if (result !is LocalFileRelink.Relinked || !result.verified) return stopped()
-                val live = engine.status(hash) ?: return stopped()
-                val proof = engine.readVerifiedInfohashes(hash) ?: return stopped()
-                val files = engine.files(hash) ?: return stopped()
-                val pieces = engine.swarmSearchPieces(job.key.identity, live.nativeReviewToken, job.place) ?: return stopped()
+                if (result !is LocalFileRelink.Relinked || !result.verified) return@use stopped()
+                val live = engine.status(hash) ?: return@use stopped()
+                val proof = engine.readVerifiedInfohashes(hash) ?: return@use stopped()
+                val files = engine.files(hash) ?: return@use stopped()
+                val pieces = engine.swarmSearchPieces(job.key.identity, live.nativeReviewToken, job.place) ?: return@use stopped()
                 if (proof.identity != job.key.identity || proof.nativeRegistration != live.nativeReviewToken ||
                     !live.stopped || live.progressPpm != 1_000_000 || live.savePath != job.place ||
                     files.size != plan.roster.size || files.zip(plan.roster).any { (file, prior) ->
                         file != prior.copy(registration = file.registration, doneBytes = prior.sizeBytes,
                             path = if (prior.index == index) plan.relative else prior.path)
                     } || !pieces.all { it } || !engine.checkpointStoppedReconstruction(live, pieces) ||
-                    !matches() || !review.originalsIntact()) return stopped()
+                    !matches() || !review.originalsIntact()) return@use stopped()
                 journal.append("VERIFIED")
                 LocalStoppedReconstruction.Result(review.evidence.compatible.toLong(),
                     "Recovered ${review.evidence.compatible} bytes in ${plan.relative}. All files verified. Transfer stopped. Existing files were kept.")
             }
+            } ?: stopped()
         } catch (_: Exception) { stopped() }
     }
 }

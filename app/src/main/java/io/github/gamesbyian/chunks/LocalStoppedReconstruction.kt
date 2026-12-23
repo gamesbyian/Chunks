@@ -50,7 +50,7 @@ internal object LocalStoppedReconstruction {
         val file = inventory.files.singleOrNull() ?: return false
         val identity = engine.readVerifiedInfohashes(hash)?.identity ?: return false
         if (identity != owner) return false
-        val plan = io.github.gamesbyian.chunks.engine.StoppedPieceComparison.review(
+        val plan = io.github.gamesbyian.chunks.engine.StoppedPieceComparison.recovery(
             engine.comparisonMetainfo(hash) ?: return false, identity) ?: return false
         if (file.path != plan.name || !file.wanted || file.priority <= 0 || file.sizeBytes != plan.size.toLong() ||
             plan.size != receipt.size || file.doneBytes != row.doneBytes ||
@@ -67,9 +67,10 @@ internal object LocalStoppedReconstruction {
         if (!matchesNative()) return false
         val backing = File(folder, file.path)
         val physical = LocalPinnedReadIdentity.from(Os.lstat(backing.absolutePath))
-        val bytes = LocalPinnedPayloadRead.captureForReview(folder, backing, physical, cancelled) {}
-        val staged = plan.stagedImage(bytes, recorded, pieces, cancelled) ?: return false
-        return digest(staged) == receipt.digest &&
+        val staged = LocalPinnedPayloadRead.withPinnedBytes(folder, backing, physical, cancelled, {}) { bytes, _ ->
+            plan.stagedImage(bytes, recorded, pieces, cancelled)?.sha256(cancelled)
+        }
+        return staged == receipt.digest &&
             matchesNative() && (!checkpoint || engine.checkpointStoppedReconstruction(row, pieces)) &&
             engine.independentStoppedBacking(row) && engine.readVerifiedInfohashes(hash)?.identity == owner
     }
@@ -100,8 +101,10 @@ internal object LocalStoppedReconstruction {
         val row = engine.status(record.target.legacyLocator()) ?: return false
         fun verified(): Boolean {
             if (!current() || !sample.unchanged(original(engine, record, token, place))) return false
-            val bytes = sample.readOriginal(cancelled) {}
-            return digest(bytes) == record.originalDigest && sample.plan.verifiedOriginalMap(bytes, sample.have, cancelled) &&
+            val matched = sample.withOriginal(cancelled, {}) { bytes, digest ->
+                digest == record.originalDigest && sample.plan.verifiedOriginalMap(bytes, sample.have, cancelled)
+            }
+            return matched &&
                 sample.unchanged(original(engine, record, token, place)) && current()
         }
         return verified() && engine.checkpointStoppedSwarm(row, sample.have) && verified()
@@ -161,6 +164,15 @@ internal object LocalStoppedReconstruction {
         if (proofs.canonicalFile != proofs || !proofs.isDirectory || !current()) return false
         ExclusiveFsyncJournal.create(proofs.toPath(), id).use { it.append(confirmation(lines)) }
         return current() && confirmed(root, id, lines)
+    }
+
+    /** Writes a new file a block at a time. */
+    fun FileChannel.writeImage(image: io.github.gamesbyian.chunks.engine.PieceBytes, cancelled: () -> Boolean) {
+        val block = ByteArray(io.github.gamesbyian.chunks.engine.PieceBytes.BLOCK)
+        image.chunks(0, image.size, block) { _, length ->
+            val data = ByteBuffer.wrap(block, 0, length)
+            while (data.hasRemaining()) check(!cancelled() && write(data) > 0)
+        }
     }
 
     /** Cold readback only. A receipt never grants access to another folder or authorizes a replay. */
@@ -244,22 +256,24 @@ internal object LocalStoppedReconstruction {
             if (!review.recoverable || cancelled() || root.canonicalFile != root || file.parentFile != folder ||
                 !Files.notExists(folder.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                 root.usableSpace < target.size + LocalPayloadCopy.SPACE_MARGIN_BYTES) return blocked(REFUSED)
-            val bytes = LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) ?: return blocked(REFUSED)
+            // Nothing escapes the pinned originals: every outcome below is reported by this block or its catch.
+            LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) { image ->
+            val imageDigest = image.sha256(cancelled)
             val left = engine.status(source.key.identity.legacyLocator())?.takeIf(source::matches)
-                ?: return blocked(REFUSED)
+                ?: return@prepare blocked(REFUSED)
             val right = engine.status(hash)?.takeIf { LocalStoppedSwarmReview.job(it) == target }
-                ?: return blocked(REFUSED)
+                ?: return@prepare blocked(REFUSED)
             val directory = records(root)
             if (directory.mkdir()) sync(root)
-            if (directory.canonicalFile != directory || !directory.isDirectory || cancelled()) return blocked(REFUSED)
+            if (directory.canonicalFile != directory || !directory.isDirectory || cancelled()) return@prepare blocked(REFUSED)
             if (!readyForNextMerge(root, engine, target.key.identity, target.token, target.place, cancelled))
-                return blocked("Review earlier stopped merge receipts first. Nothing was copied.")
+                return@prepare blocked("Review earlier stopped merge receipts first. Nothing was copied.")
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
-                val pins = "${digest(bytes)}:${originalScope(review.b)}:${review.targetDigest}"
+                val pins = "$imageDigest:${originalScope(review.b)}:${review.targetDigest}"
                 // Receipts track registrations. File pins belong only to this approval.
                 val owners = review.donors.map { it.sample.job.key.identity }.distinct()
                 val sources = owners.joinToString("/") { it.encode() }
-                val details = "$sources $receipt ${review.evidence.compatible} ${bytes.size} $pins"
+                val details = "$sources $receipt ${review.evidence.compatible} ${image.size} $pins"
                 val bitmap = review.expected.joinToString("") { if (it) "1" else "0" }
                 journal.append(when {
                     owners.size > 1 && !review.completeTarget -> "G2 $details $bitmap ${review.remaining}"
@@ -267,16 +281,13 @@ internal object LocalStoppedReconstruction {
                     review.completeTarget -> "V1 $details"
                     else -> "R2 $details $bitmap ${review.remaining}"
                 })
-                if (cancelled()) return blocked(REFUSED)
+                if (cancelled()) return@use blocked(REFUSED)
                 Files.createDirectory(folder.toPath())
                 created = true
                 sync(root)
                 FileChannel.open(file.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
                     LinkOption.NOFOLLOW_LINKS).use { out ->
-                    val buffer = ByteBuffer.wrap(bytes)
-                    while (buffer.hasRemaining()) {
-                        check(!cancelled() && out.write(buffer) > 0)
-                    }
+                    out.writeImage(image, cancelled)
                     out.force(true)
                 }
                 sync(folder)
@@ -286,12 +297,13 @@ internal object LocalStoppedReconstruction {
                 fun identical(stop: () -> Boolean): Boolean {
                     val stat = Os.lstat(file.absolutePath)
                     if (stat.st_nlink != 1L || !pin.matches(stat) || LocalExclusiveRename.observe(file.toPath()) != staged) return false
-                    val observed = LocalPinnedPayloadRead.captureForReview(folder, file, LocalPinnedReadIdentity.from(stat), stop) {}
-                    return bytes.contentEquals(observed) && review.b.plan.verifiedMap(observed, review.expected, stop)
+                    return LocalPinnedPayloadRead.withPinnedBytes(folder, file, LocalPinnedReadIdentity.from(stat), stop, {}) { observed, digest ->
+                        digest == imageDigest && review.b.plan.verifiedMap(observed, review.expected, stop)
+                    }
                 }
                 check(identical(cancelled) && LocalStoppedSwarmReview.unchanged(engine, review) && !cancelled())
                 switching()
-                if (cancelled()) return blocked("Stopped before switching. Independent copy kept at ${folder.path}.")
+                if (cancelled()) return@use blocked("Stopped before switching. Independent copy kept at ${folder.path}.")
                 journal.append("SWITCH")
                 attempted = true
                 // The switch marker must reach disk before native dispatch. Revalidate after
@@ -302,12 +314,13 @@ internal object LocalStoppedReconstruction {
                 }
                 if (result is LocalMovedFolderRebind.Refused) {
                     journal.append("REFUSED")
-                    return blocked("The folder switch was refused. Independent copy kept at ${folder.path}.")
+                    return@use blocked("The folder switch was refused. Independent copy kept at ${folder.path}.")
                 }
                 check(result is LocalMovedFolderRebind.Rebound && result.persisted && result.untouched)
                 val moved = requireNotNull(engine.status(hash))
                 check(moved.nativeReviewToken == target.token && moved.savePath == folder.path && moved.stopped)
-                val checked = engine.recheckRegistration(moved)
+                // A full check of a large copy takes proportionally longer.
+                val checked = engine.recheckRegistration(moved, 60_000 + image.size / 5_000L)
                 check(checked.outcome == LocalCommandOutcome.VERIFIED)
                 val row = requireNotNull(checked.status)
                 val expectedState = if (review.completeTarget) row.progressPpm == 1_000_000 &&
@@ -327,6 +340,7 @@ internal object LocalStoppedReconstruction {
                 Result(review.evidence.compatible.toLong(),
                     "Recovered ${review.evidence.compatible} bytes. $coverage Destination stopped in ${folder.path}. Existing originals were kept.")
             }
+            } ?: blocked(REFUSED)
         } catch (_: Exception) {
             blocked(when {
                 attempted -> "$UNCERTAIN Check ${folder.path}."
