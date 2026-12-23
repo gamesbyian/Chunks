@@ -122,7 +122,8 @@ internal fun CombinedSelectedFileSearch(
                 else -> null
             }
         val changeOperations = priorityOperations(env, exact, app, remote, profile,
-            verifiedServer = env == serverId && authenticatedExactRemovalRow(exact, server, serverId) != null)
+            verifiedServer = env == serverId && authenticatedExactRemovalRow(exact, server, serverId) != null,
+            reported = registration != null && registration.identity == exact.identity)
         SelectedFileSearch.Target(
             key = exact,
             clientLabel = labels[env] ?: "Client",
@@ -142,6 +143,7 @@ internal fun CombinedSelectedFileSearch(
                 },
                 authorized = { priorityOwnerCurrent() && ownerCheck() },
                 ready = { env != EnvironmentSnapshots.LOCAL || !LocalMutationFence.revision.blocksMutations() },
+                reported = registration?.takeIf { exact.identity.v2 != null },
                 operations = changeOperations
             ),
             authorized = {
@@ -172,17 +174,21 @@ internal fun CombinedSelectedFileSearch(
     )
 }
 
-/** The shared file-priority workflow for an exact v1 job; v2 and hybrid jobs keep their own typed reviews. */
+/**
+ * The shared file-priority workflow. A v2 or hybrid job on this device is changed under its verified identity; on
+ * qBittorrent it goes through that client's own reviewed change of one stopped registration.
+ */
 private fun priorityOperations(
     env: EnvironmentId, exact: UnifiedTransferKey, app: android.content.Context,
     remote: io.github.gamesbyian.chunks.rpc.RTorrentRemote?, profile: CombinedReadOnlyProtocolProfile?,
-    verifiedServer: Boolean
+    verifiedServer: Boolean, reported: Boolean
 ): (() -> io.github.gamesbyian.chunks.rpc.ClientOperations)? {
-    if (exact.identity.v2 != null) return null
     return when {
         env == EnvironmentSnapshots.LOCAL -> {
-            { io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(app)) }
+            { io.github.gamesbyian.chunks.rpc.ClientOperations(
+                LocalTorrentClient.forApp(app, verified = exact.identity.takeIf { it.v2 != null })) }
         }
+        exact.identity.v2 != null -> if (reported) profile?.operations else null
         verifiedServer && remote != null -> {
             { io.github.gamesbyian.chunks.rpc.ClientOperations(RTorrentClientAdapter(remote)) }
         }

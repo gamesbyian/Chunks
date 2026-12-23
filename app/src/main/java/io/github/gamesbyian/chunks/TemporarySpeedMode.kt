@@ -23,6 +23,18 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** One change to an exact saved client that Chunks settles at a chosen time; all of them share [TemporarySpeedMode]'s pass. */
+internal interface TimedClientChange {
+    val profileId: String
+    val binding: String
+    val nextTryMillis: Long
+    /** Nothing was sent; look again later. */
+    fun later(now: Long)
+    /** The saved client is gone or is another account now. */
+    fun gone(now: Long)
+    suspend fun settle(now: Long, owner: () -> Boolean, client: TorrentClient)
+}
+
 /**
  * O043: a saved client's alternative limits switched on for a chosen time. At the end, a fresh read must show the
  * alternative mode still on with every limit as it was after the switch; only then is the mode switched back. If the
@@ -199,13 +211,33 @@ internal object TemporarySpeedMode {
         return dispatched
     }
 
+    private class Change(private val store: Store, private val saved: Override) : TimedClientChange {
+        override val profileId get() = saved.profileId
+        override val binding get() = saved.binding
+        override val nextTryMillis get() = saved.nextTryMillis
+        override fun later(now: Long) { store.replace(saved, saved.copy(nextTryMillis = now + RETRY_MS)) }
+        override fun gone(now: Long) {
+            store.finish(saved, now, "This client changed or is no longer saved, so its limits were not switched back.")
+        }
+        override suspend fun settle(now: Long, owner: () -> Boolean, client: TorrentClient) { revert(store, saved, now, owner, client) }
+    }
+
+    /** Everything Chunks still has to settle: timed limits (O043) and timed peer bans (O075). */
+    private fun changes(context: Context): List<TimedClientChange> {
+        val speed = Store(context)
+        val bans = TimedPeerBans.Store(context)
+        return speed.overridesOrNull().orEmpty().map { Change(speed, it) } +
+            bans.bansOrNull().orEmpty().map { TimedPeerBans.Change(bans, it) }
+    }
+
     /** One foreground pass for an exact saved client, from the policy loop. */
     suspend fun tick(context: Context, profileId: String, binding: String, owner: () -> Boolean, client: () -> TorrentClient) {
-        val store = Store(context)
-        val o = store.overridesOrNull()?.firstOrNull { it.profileId == profileId && it.binding == binding } ?: return
-        if (System.currentTimeMillis() < o.nextTryMillis) return
+        val now = System.currentTimeMillis()
+        val due = changes(context).filter { it.profileId == profileId && it.binding == binding && now >= it.nextTryMillis }
+        if (due.isEmpty()) return
         try {
-            revert(store, o, System.currentTimeMillis(), owner, client())
+            val session = client()
+            due.forEach { it.settle(System.currentTimeMillis(), owner, session) }
         } finally {
             sync(context)
         }
@@ -214,12 +246,12 @@ internal object TemporarySpeedMode {
     /** True while the Android job runs; it reschedules itself when done, so others never restart it midway. */
     @Volatile internal var jobRunning = false
 
-    /** The one-shot Android job at the earliest due override, or none. */
+    /** The one-shot Android job at the earliest due change, or none. */
     fun sync(context: Context): Boolean {
         if (jobRunning) return true
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
         return try {
-            val next = Store(context).overridesOrNull()?.minOfOrNull { it.nextTryMillis }
+            val next = changes(context).minOfOrNull { it.nextTryMillis }
             if (next == null) { scheduler.cancel(JOB_ID); return true }
             // Never back to back, even if a pass could not record its next try.
             val delay = (next - System.currentTimeMillis()).coerceAtLeast(MIN_DELAY_MS)
@@ -232,7 +264,7 @@ internal object TemporarySpeedMode {
         } catch (_: RuntimeException) { false }
     }
 
-    /** Background pass: each due override with its saved client, under the login generation at the start. */
+    /** Background pass: each due change with its saved client, under the login generation at the start. */
     suspend fun runOnce(
         context: Context,
         cancelled: () -> Boolean = { false },
@@ -246,33 +278,31 @@ internal object TemporarySpeedMode {
         },
         now: () -> Long = System::currentTimeMillis
     ) {
-        val store = Store(context)
         val generation = RemoteCredentialLock.capture()
         val saved = profiles()
-        for (o in store.overridesOrNull().orEmpty()) {
+        for (o in changes(context)) {
             if (cancelled()) break
             if (now() < o.nextTryMillis) continue
             val profile = saved.firstOrNull { it.id == o.profileId }
             if (profile == null || !RemoteBackgroundMonitor.automatable(profile) || !RemoteBackgroundMonitor.eligible(profile) ||
                 CompletionHandoff.clientBinding(profile) != o.binding) {
-                store.finish(o, now(), "This client changed or is no longer saved, so its limits were not switched back.")
+                o.gone(now())
                 continue
             }
-            val later = o.copy(nextTryMillis = now() + RETRY_MS)
-            if (locked(profile)) { store.replace(o, later); continue }
+            if (locked(profile)) { o.later(now()); continue }
             val gate = AutomationGate.forProfile(profile.id)
             // The foreground is handling this client: look again later.
-            if (!gate.tryLock()) { store.replace(o, later); continue }
+            if (!gate.tryLock()) { o.later(now()); continue }
             try {
                 val owner = { !cancelled() && RemoteCredentialLock.current(generation) && !locked(profile) &&
                     profiles().firstOrNull { it.id == profile.id } == profile }
-                revert(store, o, now(), owner, clientFor(profile))
+                o.settle(now(), owner, clientFor(profile))
             } catch (cancel: CancellationException) {
                 // Only a stop of the job ends the pass; a changed owner affects this client only.
                 if (cancelled()) throw cancel
             } catch (_: Exception) {
-                // The client could not be created; the override stays for a later try.
-                store.replace(o, later)
+                // The client could not be created; the change stays for a later try.
+                o.later(now())
             } finally {
                 gate.unlock()
             }
@@ -280,7 +310,7 @@ internal object TemporarySpeedMode {
     }
 }
 
-/** Android-scheduled end of a timed switch to alternative limits. */
+/** Android-scheduled end of timed limits and timed peer bans. */
 class TemporarySpeedModeJobService : JobService() {
     @Volatile private var current: kotlinx.coroutines.Job? = null
 

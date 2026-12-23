@@ -1398,6 +1398,9 @@ internal fun CombinedTransfersScreen(
                     ClientToLocalCopyControl(focusedKey.infoHash, profile, details, { createOperations().client }) {
                         protocolOwnerCurrent(profile)
                     }
+                    LocalToClientFillControl(focusedKey.infoHash, profile, details, { createOperations().client }) {
+                        protocolOwnerCurrent(profile)
+                    }
                     ProtocolSeedingExplanation(focusedKey.infoHash, profile.label, profile.id) {
                         loadProtocolSeedingFacts(context, profile.id, focusedKey.infoHash, createOperations().client)
                     }
@@ -1593,6 +1596,14 @@ internal fun CombinedTransfersScreen(
                         RemotePeerDirectionsCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             current = !operationsStale, client = peerClient, copyOwner = copyOwner)
+                        RemoteDetailsPeers(boundRow.hash,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            current = !operationsStale, client = peerClient)
+                        LocalToClientFillControl(boundRow.hash,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            generation = boundRemote, current = !operationsStale,
+                            complete = boundRow.completedBytes == boundRow.sizeBytes, createClient = { peerClient },
+                            isOwnerCurrent = { copyOwner?.current() == true }) { boundRemote.peerSource(boundRow.hash) }
                         // F08.12: the same adapter, one read-only tracker read on request.
                         RemoteTrackerStatusCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",

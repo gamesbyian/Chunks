@@ -200,6 +200,26 @@ internal interface TorrentClient {
      */
     val supportsPeerBans: Boolean get() = false
 
+    /** F04.11: this client takes one exact peer for one transfer, and [connectedPeers] can show whether it connected. */
+    val supportsPeerAdd: Boolean get() = false
+
+    /** F04.11: asks this client to connect one transfer to one exact canonical address and port. Not proof that it did. */
+    suspend fun addPeer(hash: String, address: String, port: Int): Unit =
+        throw ClientRefusedException("This client does not take peers")
+
+    /** Whether the torrent itself is private; null when the client does not say or has no metadata yet. */
+    suspend fun privateTorrent(hash: String): Boolean? = seedingFacts(hash)?.takeIf { it.metadataPending != true }?.isPrivate
+
+    /**
+     * F04.11: this client can disconnect one exact peer from one transfer and keep it out of that transfer only,
+     * until the client restarts. It keeps no list to read or lift, unlike [supportsPeerBans].
+     */
+    val supportsPeerDrop: Boolean get() = false
+
+    /** F04.11: one attempt for one listed peer. Only a fresh [connectedPeers] proves that it is gone. */
+    suspend fun dropPeer(hash: String, address: String, port: Int): Unit =
+        throw ClientRefusedException("This client does not drop peers")
+
     /** F04.11: the peers this client is connected to now for one exact transfer, or null when not reported. */
     suspend fun connectedPeers(hash: String): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer>? = null
 

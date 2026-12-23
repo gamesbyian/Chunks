@@ -208,7 +208,8 @@ internal fun LocalStartReceiptReview(
             }
         }
     }) { Text(if (checking) "Checking transfer…" else if (receipt.ticket.kind == ProtocolOperationKind.START)
-        "Check transfer without starting" else "Check transfer without changing queue") }
+        "Check transfer without starting" else if (receipt.ticket.kind == ProtocolOperationKind.FILE_PRIORITIES)
+        "Check transfer without changing files" else "Check transfer without changing queue") }
     if (failed) Text("Could not confirm this registration. Refresh Transfers and check again.",
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

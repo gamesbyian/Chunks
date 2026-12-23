@@ -6,10 +6,48 @@ import java.io.*
 import java.security.MessageDigest
 import java.util.UUID
 
+/** A result Chunks itself confirmed with a fresh read. A request, an accepted command or a manual tick is never one. */
+internal enum class TaskEvidence(val label: String, vararg val kinds: TransferActionKind) {
+    LIMIT("Limit or seeding rule applied", TransferActionKind.LIMIT, TransferActionKind.SMART_SEEDING),
+    CHOICES("File choices applied", TransferActionKind.FILE_PRIORITY),
+    MOVED("Files moved", TransferActionKind.MOVE_FILES),
+    COPIED("Job copied to this client", TransferActionKind.COPY_JOB),
+    DELIVERED("Files delivered to your server", TransferActionKind.DELIVER),
+    PUBLISHED("Files copied to Downloads", TransferActionKind.PUBLISH),
+    EXTRACTED("Archive files extracted", TransferActionKind.EXTRACT)
+}
+
+/** Whether this goal needs the result, and when it was confirmed. */
+internal data class TaskResult(val required: Boolean = false, val at: Long? = null) {
+    init { require((required || at != null) && (at == null || at >= 0)) }
+}
+
 internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val verifiedAt: Long? = null,
                             val requireData: Boolean = false, val listedAt: Long? = null,
-                            val requireListing: Boolean = false) {
-    val fulfilled get() = (!requireData || verifiedAt != null) && (!requireListing || listedAt != null)
+                            val requireListing: Boolean = false,
+                            val results: Map<TaskEvidence, TaskResult> = emptyMap()) {
+    val fulfilled get() = (!requireData || verifiedAt != null) && (!requireListing || listedAt != null) &&
+        results.values.all { !it.required || it.at != null }
+    val requirement get() = requireData || requireListing || results.values.any { it.required }
+
+    /**
+     * [actions]: this exact transfer's own records, oldest first. Results from before it was last added or removed
+     * belong to an earlier job, and a saved receipt keeps its first date.
+     */
+    fun record(actions: List<TransferAction>): TaskJob {
+        val now = actions.takeLastWhile { it.kind !in RESTARTS || it.result == TransferActionResult.REFUSED }
+        val found = TaskEvidence.entries.filter { results[it]?.at == null }.mapNotNull { evidence ->
+            now.firstOrNull { it.kind in evidence.kinds && it.result == TransferActionResult.VERIFIED && it.at >= 0 }
+                ?.let { evidence to (results[evidence] ?: TaskResult(at = it.at)).copy(at = it.at) }
+        }
+        return if (found.isEmpty()) this else copy(results = results + found)
+    }
+
+    fun require(evidence: TaskEvidence, required: Boolean): TaskJob {
+        val at = results[evidence]?.at
+        return copy(results = if (required || at != null) results + (evidence to TaskResult(required, at)) else results - evidence)
+    }
+
     init {
         require(listedAt == null || listedAt >= 0)
         require(owner.matches(Regex("[0-9a-f]{64}")) && (verifiedAt == null || verifiedAt >= 0))
@@ -30,6 +68,7 @@ internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val 
     }
 
     companion object {
+        private val RESTARTS = setOf(TransferActionKind.ADD, TransferActionKind.REMOVE, TransferActionKind.REMOVE_DATA)
         fun ownerOf(scope: String): String = MessageDigest.getInstance("SHA-256")
             .digest(scope.toByteArray()).joinToString("") { "%02x".format(it) }
     }
@@ -111,7 +150,7 @@ internal data class MultiJobTask(
 
     /** New links never replace an existing job or inherit its evidence, even with the same hash. */
     fun attach(selected: List<TaskJob>, owners: Map<EnvironmentId, String>): MultiJobTask? {
-        if (paused || archived || !visible(owners) || selected.any { owners[it.key.environment] != it.owner || it.requireData || it.requireListing } ||
+        if (paused || archived || !visible(owners) || selected.any { owners[it.key.environment] != it.owner || it.requirement } ||
             selected.distinctBy { it.key }.size != selected.size) return null
         val keys = jobs.map { it.key }.toSet()
         val additions = selected.filterNot { it.key in keys }
@@ -172,6 +211,11 @@ internal data class MultiJobTask(
         return copy(jobs = jobs.map { if (job == it) it.copy(requireListing = required) else it }, marked = false)
     }
 
+    fun resultRequirement(job: TaskJob, evidence: TaskEvidence, required: Boolean): MultiJobTask {
+        require(!paused && !archived && job in jobs)
+        return copy(jobs = jobs.map { if (job == it) it.require(evidence, required) else it }, marked = false)
+    }
+
     fun receiptSummary(): String = buildString {
         appendLine("Saved task receipts · historical observations only")
         appendLine(if (marked) "Goal marked done by you" else "Goal open")
@@ -184,6 +228,10 @@ internal data class MultiJobTask(
             appendLine("Job ${index + 1} · $source · $requirement · $evidence")
             val listing = job.listedAt?.let { "listed at ${java.time.Instant.ofEpochMilli(it)}" } ?: "no receipt"
             appendLine("Job ${index + 1} · inventory · " + (if (job.requireListing) "required" else "optional") + " · $listing")
+            job.results.toSortedMap().forEach { (evidence, result) ->
+                val confirmed = result.at?.let { "confirmed at ${java.time.Instant.ofEpochMilli(it)}" } ?: "no receipt"
+                appendLine("Job ${index + 1} · ${evidence.label} · " + (if (result.required) "required" else "optional") + " · $confirmed")
+            }
         }
     }.trimEnd()
 
@@ -257,7 +305,7 @@ internal class MultiJobStore(root: File) {
         val bytes = data.copyOf(data.size - 32)
         require(MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(data.copyOfRange(bytes.size, data.size)))
         DataInputStream(bytes.inputStream()).use { input ->
-            val version = input.readInt().also { require(it in 1..9) }
+            val version = input.readInt().also { require(it in 1..10) }
             List(input.readInt().also { require(it in 0..100) }) {
                 val id = UUID.fromString(input.readUTF())
                 val title = input.readUTF()
@@ -267,7 +315,13 @@ internal class MultiJobStore(root: File) {
                     val key = UnifiedTransferKey.restore(EnvironmentId(input.readUTF()), input.readUTF())
                     TaskJob(key, input.readUTF(), input.readLong().takeUnless { it == -1L }, version >= 4 && input.readBoolean(),
                         if (version >= 9) input.readLong().takeUnless { it == -1L } else null,
-                        version >= 9 && input.readBoolean())
+                        version >= 9 && input.readBoolean(),
+                        if (version < 10) emptyMap() else buildMap {
+                            repeat(input.readUnsignedByte()) {
+                                require(put(TaskEvidence.valueOf(input.readUTF()),
+                                    TaskResult(input.readBoolean(), input.readLong().takeUnless { it == -1L })) == null)
+                            }
+                        })
                 }
                 if (version == 1) MultiJobTask(title, next, jobs, id, marked, createdAt = null)
                 else {
@@ -318,7 +372,8 @@ internal class MultiJobStore(root: File) {
         }
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { output ->
-            val listings = after.any { task -> task.jobs.any { it.listedAt != null || it.requireListing } }
+            val results = after.any { task -> task.jobs.any { it.results.isNotEmpty() } }
+            val listings = results || after.any { task -> task.jobs.any { it.listedAt != null || it.requireListing } }
             val decisions = listings || after.any { it.decision != null }
             val pausable = decisions || after.any { it.paused }
             val extended = pausable || after.any { task -> task.milestones.any { step ->
@@ -326,7 +381,7 @@ internal class MultiJobStore(root: File) {
             } }
             val retained = extended || after.any { it.priorOwners.isNotEmpty() }
             val requirements = retained || after.any { task -> task.jobs.any { it.requireData } }
-            output.writeInt(if (listings) 9 else if (decisions) 8 else if (pausable) 7 else if (extended) 6 else if (retained) 5 else if (requirements) 4 else 3)
+            output.writeInt(if (results) 10 else if (listings) 9 else if (decisions) 8 else if (pausable) 7 else if (extended) 6 else if (retained) 5 else if (requirements) 4 else 3)
             output.writeInt(after.size)
             after.forEach { task ->
                 output.writeUTF(task.id.toString())
@@ -343,6 +398,14 @@ internal class MultiJobStore(root: File) {
                     if (listings) {
                         output.writeLong(job.listedAt ?: -1L)
                         output.writeBoolean(job.requireListing)
+                    }
+                    if (results) {
+                        output.writeByte(job.results.size)
+                        job.results.forEach { (evidence, result) ->
+                            output.writeUTF(evidence.name)
+                            output.writeBoolean(result.required)
+                            output.writeLong(result.at ?: -1L)
+                        }
                     }
                 }
                 output.writeBoolean(task.archived)

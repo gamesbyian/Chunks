@@ -24,6 +24,18 @@ internal object LocalSevenZipDownloadsPublication {
         context: Context, engine: LocalTorrentEngine, reviewed: LocalSevenZipInventory.Review,
         candidate: SevenZipVolumeReview.Group, approved: LocalArchiveOutputManifest.Member,
         password: CharArray, authorized: () -> Boolean
+    ): Outcome = publishOne(context, engine, reviewed, candidate, approved, password, authorized).also {
+        recordSavedFiles(engine, reviewed.hash, io.github.gamesbyian.chunks.model.TransferActionKind.EXTRACT, if (it is Outcome.Published) 1 else 0, all = true)
+    }
+
+    private fun AllOutcome?.recorded(engine: LocalTorrentEngine, hash: String): AllOutcome? = also {
+        if (it != null) recordSavedFiles(engine, hash, io.github.gamesbyian.chunks.model.TransferActionKind.EXTRACT, it.saved, all = it.failed == null)
+    }
+
+    private fun publishOne(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, approved: LocalArchiveOutputManifest.Member,
+        password: CharArray, authorized: () -> Boolean
     ): Outcome {
         // Saved under its base name; the owned publisher disallows commas.
         val name = requestedName(approved.path)
@@ -98,6 +110,13 @@ internal object LocalSevenZipDownloadsPublication {
         candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean,
         reviewed: List<LocalArchiveOutputManifest.Member>? = null,
         choose: (LocalArchiveOutputManifest.Member) -> Boolean = { reviewed != null && it in reviewed }
+    ): AllOutcome? = publishChosen(context, engine, review, candidate, password, authorized, reviewed, choose)
+        .recorded(engine, review.hash)
+
+    private fun publishChosen(
+        context: Context, engine: LocalTorrentEngine, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean,
+        reviewed: List<LocalArchiveOutputManifest.Member>?, choose: (LocalArchiveOutputManifest.Member) -> Boolean
     ): AllOutcome? {
         val refused = AllOutcome(0, 0, Outcome.Refused)
         if (reviewed != null && (reviewed.isEmpty() || reviewed.toSet().size != reviewed.size ||
@@ -260,9 +279,14 @@ internal object LocalSevenZipDownloadsPublication {
     fun extractAutomatically(
         context: Context, engine: LocalTorrentEngine, reviewed: LocalSevenZipInventory.Review,
         candidate: SevenZipVolumeReview.Group, authorized: () -> Boolean
+    ): AllOutcome? = saveExactNames(context, engine, reviewed, candidate, authorized).recorded(engine, reviewed.hash)
+
+    private fun saveExactNames(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, authorized: () -> Boolean
     ): AllOutcome? {
         fun exact(member: LocalArchiveOutputManifest.Member) = requestedName(member.path) == member.path
-        val once = publishAll(context, engine, reviewed, candidate, CharArray(0), authorized, choose = ::exact)
+        val once = publishChosen(context, engine, reviewed, candidate, CharArray(0), authorized, null, ::exact)
         if (once?.decodeRefused != true) return once
         // The whole set did not decode within the space budget (or at all): verify without output,
         // then save each chosen file on its own, as a single save would.
@@ -274,7 +298,7 @@ internal object LocalSevenZipDownloadsPublication {
         var previously = 0
         for (member in chosen) {
             if (!authorized()) return AllOutcome(saved, previously, Outcome.Refused, member.path)
-            when (val outcome = publish(context, engine, reviewed, candidate, member, CharArray(0), authorized)) {
+            when (val outcome = publishOne(context, engine, reviewed, candidate, member, CharArray(0), authorized)) {
                 is Outcome.Published -> saved++
                 is Outcome.PreviouslyPublished -> previously++
                 else -> return AllOutcome(saved, previously, outcome, member.path)

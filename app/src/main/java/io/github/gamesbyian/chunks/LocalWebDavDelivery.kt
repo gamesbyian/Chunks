@@ -185,7 +185,29 @@ internal object LocalWebDavDelivery {
         return publish(journal, source, to.owner, to, bytes, digest, false, current, true) {}
     }
 
+    /**
+     * O118: one result for the transfer, once every wanted file has a receipt confirmed by reading it back from this
+     * same place. A single member of a larger transfer is not a finished delivery and reports nothing.
+     */
+    internal fun recordDelivered(journal: LocalWebDavReceiptJournal, source: Source, place: String) {
+        val whole = try {
+            source.inventory.all { file ->
+                file.sizeBytes == 0L || journal.verified(Source(source.engine, source.transfer, source.root, file, null).scope, place)
+                    .any { it.size == file.sizeBytes }
+            }
+        } catch (_: Exception) { false }
+        if (whole) recordSavedFiles(source.engine, source.transfer.infoHash,
+            io.github.gamesbyian.chunks.model.TransferActionKind.DELIVER, 1, all = true)
+    }
+
     private fun publish(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
+                        place: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String, includeName: Boolean,
+                        current: () -> Boolean, missingOnly: Boolean, progress: (Progress) -> Unit): Outcome =
+        publishOnce(journal, source, delivery, place, bytes, digest, includeName, current, missingOnly, progress).also {
+            if (it is Outcome.Verified) recordDelivered(journal, source, place.place.scope)
+        }
+
+    private fun publishOnce(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
                         place: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String, includeName: Boolean,
                         current: () -> Boolean, missingOnly: Boolean, progress: (Progress) -> Unit): Outcome {
         fun ownSource() = current() && matches(source)
@@ -228,6 +250,7 @@ internal object LocalWebDavDelivery {
             if (prior != expected || !current()) return Outcome.Refused("Pending delivery changed. Review the saved receipt again.")
             if (!delivery.verify(place, prior.name, prior.size, prior.digest, prior.etag, current = current)) return Outcome.Held(prior.name)
             if (!current() || !journal.confirm(prior)) return Outcome.Held(prior.name)
+            recordDelivered(journal, source, place.place.scope)
             Outcome.Verified(prior.name)
         } catch (_: Exception) { Outcome.Refused("The saved delivery could not be confirmed.") }
     }

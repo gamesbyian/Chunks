@@ -30,7 +30,10 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.receiptHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -49,6 +52,8 @@ import kotlinx.coroutines.withContext
  */
 internal object SelectedFilePriority {
     const val MAX_FILES = 1_000
+    /** Each of these files needs several full reads of the registration. */
+    const val MAX_REPORTED_FILES = 16
     private const val READY_TIMEOUT_MILLIS = 15_000L
     private const val READY_POLL_MILLIS = 100L
 
@@ -59,6 +64,8 @@ internal object SelectedFilePriority {
         val authorized: () -> Boolean,
         /** This device needs a fresh list between changes. */
         val ready: () -> Boolean = { true },
+        /** The exact v2 or hybrid qBittorrent registration, changed one file at a time while stopped. */
+        val reported: QBittorrentReportedIdentity? = null,
         val operations: () -> ClientOperations
     )
 
@@ -89,6 +96,7 @@ internal object SelectedFilePriority {
                 !awaitReady(writer) -> chosen.map {
                     FileResult(it, State.NOT_SENT, "The connection or list changed since the review")
                 }
+                writer.reported != null -> changeReported(key, chosen, priority, writer, writer.reported, receipts)
                 else -> change(key, chosen, priority, writer, receipts)
             })
         }
@@ -103,6 +111,76 @@ internal object SelectedFilePriority {
             waited += READY_POLL_MILLIS
         }
         return false
+    }
+
+    /**
+     * qBittorrent proves a v2 or hybrid registration around every write, so each file is its own reviewed change. The
+     * first file that is not confirmed ends this transfer: the rest are never sent on an unknown state.
+     */
+    private suspend fun changeReported(
+        key: UnifiedTransferKey, chosen: List<SelectedFileSearch.Match>, priority: ClientFilePriority,
+        writer: Writer, reported: QBittorrentReportedIdentity, receipts: ProtocolOperationReceiptOwner
+    ): List<FileResult> {
+        fun all(reason: String) = chosen.map { FileResult(it, State.REFUSED, reason) }
+        val target = when (priority) {
+            ClientFilePriority.SKIP -> QBittorrentClient.WantedPriority.SKIP
+            ClientFilePriority.NORMAL -> QBittorrentClient.WantedPriority.NORMAL
+            ClientFilePriority.HIGH -> QBittorrentClient.WantedPriority.HIGH
+            ClientFilePriority.LOW -> return all("This client has no ${priority.label()} priority")
+        }
+        if (chosen.size > MAX_REPORTED_FILES)
+            return all("Change at most $MAX_REPORTED_FILES files of a v2 or hybrid transfer at once")
+        val results = ArrayList<FileResult>()
+        for (file in chosen) {
+            if (results.any { it.state != State.CHANGED && it.state != State.ALREADY }) {
+                results += FileResult(file, State.NOT_SENT, "An earlier file of this transfer was not confirmed")
+                continue
+            }
+            results += if (file.priority == priority) FileResult(file, State.ALREADY)
+                else changeReportedFile(key, file, target, writer, reported, receipts)
+        }
+        return results
+    }
+
+    private suspend fun changeReportedFile(
+        key: UnifiedTransferKey, file: SelectedFileSearch.Match, target: QBittorrentClient.WantedPriority,
+        writer: Writer, reported: QBittorrentReportedIdentity, receipts: ProtocolOperationReceiptOwner
+    ): FileResult {
+        val ticket = receipts.begin(ProtocolOperationReceiptOwner.Key(key.environment.value, reported.receiptHash),
+            writer.generation, ProtocolOperationKind.QBITTORRENT_PRIORITY)
+            ?: return FileResult(file, State.NOT_SENT, "An earlier request for this transfer needs checking first")
+        try {
+            val outcome = try {
+                withContext(Dispatchers.IO + RemoteWriteOwnerFence(writer.authorized) + ClientOperationWriteBoundary {
+                    if (!writer.authorized() || !receipts.possibleWrite(ticket))
+                        throw ClientRefusedException("The selected connection changed; nothing was written")
+                }) {
+                    val client = writer.operations().client as? QBittorrentClient
+                        ?: return@withContext refused(key, "The selected connection changed")
+                    val review = client.reviewReportedPriorities(reported) ?: return@withContext refused(key,
+                        "This transfer's files could not be verified. qBittorrent changes v2 and hybrid files only while the transfer is stopped")
+                    val row = review.files.getOrNull(file.index)
+                    if (row == null || row.index != file.index || row.path != file.path || row.sizeBytes != file.sizeBytes ||
+                        row.priority != file.priority) return@withContext refused(key, "The files changed since the search")
+                    review.set(file.index, target)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (receipts.receipt(ticket.key)?.phase == ProtocolOperationReceiptOwner.Phase.PREFLIGHT)
+                    refused(key, "The current files could not be read")
+                else ClientOperationOutcome.Uncertain(key.infoHash, "The reply was lost")
+            }
+            receipts.complete(ticket, outcome.boundTo(key, ticket))
+            return when (outcome) {
+                is ClientOperationOutcome.Verified -> FileResult(file, State.CHANGED)
+                is ClientOperationOutcome.Pending -> FileResult(file, State.PENDING, outcome.reason)
+                is ClientOperationOutcome.Uncertain -> FileResult(file, State.UNKNOWN, outcome.reason)
+                is ClientOperationOutcome.Refused -> FileResult(file, State.REFUSED, outcome.reason)
+            }
+        } finally {
+            receipts.cancel(ticket)
+        }
     }
 
     private suspend fun change(
@@ -126,7 +204,7 @@ internal object SelectedFilePriority {
                         return@withContext refused(key, "This client does not offer file priorities here")
                     if (priority !in session.filePriorities)
                         return@withContext refused(key, "This client has no ${priority.label()} priority")
-                    val now = operations.client.files(key.infoHash)
+                    val now = operations.client.files(key.displayedClientId)
                     val byIndex = now.associateBy { it.index }
                     if (byIndex.size != now.size || chosen.any { file ->
                             val row = byIndex[file.index]
@@ -136,7 +214,7 @@ internal object SelectedFilePriority {
                     already = chosen.filter { it.priority == priority }.map { it.index }.toSet()
                     val changes = chosen.filter { it.index !in already }.associate { it.index to priority }
                     if (changes.isEmpty()) ClientOperationOutcome.Verified(key.infoHash, null)
-                    else operations.setReviewedFilePriorities(key.infoHash, now, changes)
+                    else operations.setReviewedFilePriorities(key.displayedClientId, now, changes)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -146,7 +224,7 @@ internal object SelectedFilePriority {
                     refused(key, "The current files could not be read")
                 else ClientOperationOutcome.Uncertain(key.infoHash, "The reply was lost")
             }
-            receipts.complete(ticket, outcome)
+            receipts.complete(ticket, outcome.boundTo(key, ticket))
             return chosen.map { file ->
                 when (outcome) {
                     is ClientOperationOutcome.Verified ->
@@ -160,6 +238,18 @@ internal object SelectedFilePriority {
             }
         } finally {
             receipts.cancel(ticket)
+        }
+    }
+
+    /** The client answers with its own hash for this job; the receipt names the job's full identity. */
+    private fun ClientOperationOutcome.boundTo(key: UnifiedTransferKey, ticket: ProtocolOperationReceiptOwner.Ticket): ClientOperationOutcome {
+        val exact = ticket.key.hash
+        if (hash.lowercase() !in setOf(key.infoHash, key.displayedClientId)) return this
+        return when (this) {
+            is ClientOperationOutcome.Verified -> copy(hash = exact)
+            is ClientOperationOutcome.Pending -> copy(hash = exact)
+            is ClientOperationOutcome.Uncertain -> copy(hash = exact)
+            is ClientOperationOutcome.Refused -> copy(hash = exact)
         }
     }
 

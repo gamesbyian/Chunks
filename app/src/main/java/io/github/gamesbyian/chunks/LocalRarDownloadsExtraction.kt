@@ -83,6 +83,21 @@ internal object LocalRarDownloadsExtraction {
         candidate: RarVolumeCandidates.Candidate, privateCache: File, worker: Worker,
         reviewIsAllowed: (LocalArchiveInventory.Review) -> Boolean, approvalIsCurrent: () -> Boolean,
         request: Manual? = null
+    ): Outcome = run(context, engine, reviewed, candidate, privateCache, worker, reviewIsAllowed, approvalIsCurrent, request).also {
+        val saved = when (it) {
+            is Outcome.Published -> 1
+            is Outcome.PublishedAll -> it.saved
+            else -> 0
+        }
+        recordSavedFiles(engine, reviewed.infoHash, io.github.gamesbyian.chunks.model.TransferActionKind.EXTRACT, saved,
+            all = it !is Outcome.PublishedAll || it.unverified == 0)
+    }
+
+    private fun run(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate, privateCache: File, worker: Worker,
+        reviewIsAllowed: (LocalArchiveInventory.Review) -> Boolean, approvalIsCurrent: () -> Boolean,
+        request: Manual?
     ): Outcome {
         fun stopped() = Thread.currentThread().isInterrupted || !reviewIsAllowed(reviewed) || !approvalIsCurrent()
         if (candidate.form == RarVolumeCandidates.Form.MIXED ||

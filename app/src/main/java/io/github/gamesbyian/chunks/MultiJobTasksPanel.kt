@@ -105,6 +105,7 @@ private fun TaskReadout(
     replace: (MultiJobTask?) -> Unit
 ) {
     var details by remember { mutableStateOf(false) }
+    val actions = if (details) rememberTaskActions(task) else emptyMap()
     var remove by remember(task) { mutableStateOf(false) }
     OutlinedButton(onClick = { details = !details }) { Text(task.title) }
     Text("${task.jobs.count { it.verifiedAt != null }}/${task.jobs.size} jobs with data receipts • " +
@@ -167,8 +168,8 @@ private fun TaskReadout(
     OutlinedButton(enabled = enabled && TransferOutcome.validGoal(next) && next != task.next,
         onClick = { replace(task.copy(next = next, marked = false)) }) { Text("Update next step and reopen") }
     Text("Manual milestones · ${task.milestones.count { it.done }} of ${task.milestones.size} marked by you")
-    if (!task.ready) Text("Record required listing and data receipts and finish required manual steps before marking the goal done.")
-    Text("Changing a listing or data requirement reopens the goal. A saved receipt counts even if the job later changes.")
+    if (!task.ready) Text("Record required receipts and finish required manual steps before marking the goal done.")
+    Text("Changing a requirement reopens the goal. A saved receipt counts even if the job later changes.")
     val remaining = remember(task) { task.remainingIndices() }
     var outstanding by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf((task.decisionIndex ?: task.checkpoint?.job ?: 0) / 10) }
@@ -233,6 +234,7 @@ private fun TaskReadout(
             { Text("Require a saved data receipt for job ${index + 1}") }, enabled = enabled)
         job.verifiedAt?.let { Text("Engine reported data verified on ${Date(it)}") }
             ?: Text("No data receipt recorded.")
+        key(job.key, "results") { JobResults(task, job, index, enabled, replace) }
         if (row != null) {
             Text(when {
                 row.hasError -> "Job reports an error"
@@ -249,15 +251,49 @@ private fun TaskReadout(
             OutlinedButton(enabled = enabled, onClick = { open(job.key) }) { Text("Continue in Details") }
         }
     }
-    val updated = task.jobs.map { it.refresh(sources) }
+    val updated = task.jobs.map { it.refresh(sources).record(actions[it.key].orEmpty()) }
     OutlinedButton(enabled = enabled && updated != task.jobs, onClick = { replace(task.copy(jobs = updated)) }) {
-        Text("Record new listings and data receipts across all pages")
+        Text("Record new receipts across all pages")
     }
     OutlinedButton(enabled = enabled && task.ready, onClick = { replace(task.copy(marked = !task.marked)) }) {
         Text(if (task.marked) "Reopen task" else "Mark goal done myself")
     }
 
 }
+
+/** What Chunks on this device recorded for these exact jobs, reread whenever a command settles. */
+@Composable
+private fun rememberTaskActions(task: MultiJobTask): Map<UnifiedTransferKey, List<TransferAction>> {
+    val context = LocalContext.current
+    val store = remember(context) { TransferActionStore.shared(context) }
+    val revision by TransferActionStore.revision.collectAsState()
+    val keys = remember(task) { task.jobs.map { it.key } }
+    var actions by remember(keys) { mutableStateOf<Map<UnifiedTransferKey, List<TransferAction>>>(emptyMap()) }
+    LaunchedEffect(keys, revision) { actions = withContext(Dispatchers.IO) { store.of(keys) } }
+    return actions
+}
+
+@Composable
+private fun JobResults(task: MultiJobTask, job: TaskJob, index: Int, enabled: Boolean, replace: (MultiJobTask?) -> Unit) {
+    job.results.toSortedMap().forEach { (evidence, result) ->
+        Text((if (result.required) "Required · " else "") + evidence.label + " · " +
+            (result.at?.let { "confirmed ${Date(it)}" } ?: "not confirmed yet"))
+    }
+    var choosing by remember { mutableStateOf(false) }
+    TextButton({ choosing = !choosing }, enabled = enabled) {
+        Text(if (choosing) "Close required results" else "Choose required results for job ${index + 1}…")
+    }
+    if (!choosing) return
+    Text("Chunks confirms these itself, from commands sent on this device while its command history is on. Requests and " +
+        "unconfirmed results never count.")
+    TaskEvidence.entries.filter { it in CLIENT_RESULTS || job.key.environment == EnvironmentSnapshots.LOCAL }.forEach { evidence ->
+        val required = job.results[evidence]?.required == true
+        FilterChip(required, { replace(task.resultRequirement(job, evidence, !required)) }, { Text(evidence.label) }, enabled = enabled)
+    }
+}
+
+/** Results any client can have; the others are file work this device does for its own transfers. */
+private val CLIENT_RESULTS = setOf(TaskEvidence.LIMIT, TaskEvidence.CHOICES, TaskEvidence.MOVED, TaskEvidence.COPIED)
 
 @Composable
 private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled: Boolean,

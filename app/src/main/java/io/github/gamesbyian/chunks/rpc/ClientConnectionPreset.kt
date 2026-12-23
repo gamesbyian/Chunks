@@ -22,16 +22,18 @@ internal enum class ClientConnectionPreset(
 
     /**
      * The changes this preset makes to [reviewed], in a fixed order, for the limits the client has and only in the
-     * preset's direction: a limit already at or past the preset's value is left as it is.
+     * preset's direction: a limit already at or past the preset's value is left as it is. Where the client keeps its
+     * own minimum under a limit (stock rTorrent asks for at least 100 peers), Lighter stops there and keeps the minimum.
      */
     fun changes(reviewed: NativeNetwork): List<Pair<NetworkField, NetworkTarget>> = ORDER.mapNotNull { field ->
         val limit = ClientNetworkEditor.limitOf(reviewed, field) ?: return@mapNotNull null
-        val value = when (field) {
+        val preset = when (field) {
             NetworkField.PEERS_GLOBAL -> peersGlobal
             NetworkField.PEERS_PER_TORRENT -> peersPerTorrent
             NetworkField.UPLOAD_SLOTS_GLOBAL -> slotsGlobal
             else -> slotsPerTorrent
         }
+        val value = maxOf(preset, ClientNetworkEditor.lowest(reviewed, field))
         val moves = if (raises) limit.limited && limit.count < value else !limit.limited || limit.count > value
         if (moves) field to NetworkTarget.Count(value) else null
     }

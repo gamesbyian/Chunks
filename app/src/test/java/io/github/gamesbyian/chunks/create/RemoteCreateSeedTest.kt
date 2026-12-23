@@ -80,8 +80,39 @@ class RemoteCreateSeedTest {
     }
 
     private fun LocalOpenSsh.upload(root: File, name: String, current: () -> Boolean = { true }) = {
-        SftpSeedUpload(SftpDelivery.connect("127.0.0.1", port, user, pin, { _, _, _ -> null }, login, { true }, false),
-            root.path, name, current)
+        SftpSeedUpload({ connection().also { live = it } }, root.path, name, listOf(20L, 50L, 100L), current)
+    }
+    private var live: net.schmizz.sshj.SSHClient? = null
+    private fun LocalOpenSsh.connection() =
+        SftpDelivery.connect("127.0.0.1", port, user, pin, { _, _, _ -> null }, login, { true }, false)
+
+    @Test fun aDroppedConnectionContinuesInTheSameFilesAndAGoneServerLeavesNothingClaimed() = runBlocking {
+        LocalOpenSsh(temp.root).use { server ->
+            val disk = temp.newFolder("disk")
+            server.untilReady { server.upload(disk, "probe")().close() }
+            val made = TorrentMetainfoBuilder.build(request())
+            val client = DiskClient("/downloads", disk)
+            suspend fun run(name: String, progress: (RemoteCreateSeed.Step, Long) -> Unit) = RemoteCreateSeed.run(request(), made,
+                "/downloads", name, server.upload(disk, name), ops(client), { true }, pollMillis = 5, progress = progress)
+            val drops = ArrayDeque(listOf(200_000L, 600_000L, 710_000L))
+            var latest = 0L
+            assertEquals(RemoteCreateSeed.Outcome.Started("/downloads/dropped", true), run("dropped") { step, sent ->
+                latest = sent
+                if (step == RemoteCreateSeed.Step.UPLOADING && drops.isNotEmpty() && sent > drops.first()) {
+                    drops.removeFirst()
+                    live!!.disconnect()
+                }
+            })
+            assertTrue("every drop happened, last progress $latest", drops.isEmpty())
+            assertArrayEquals(first, File(disk, "dropped/My show/a.mkv").readBytes())
+            assertArrayEquals(second, File(disk, "dropped/My show/Extras/b.srt").readBytes())
+
+            client.row = null
+            var closed = false
+            val gone = run("gone") { _, sent -> if (sent > 300_000 && !closed) { closed = true; server.close(); live!!.disconnect() } }
+            assertTrue("$gone", gone is RemoteCreateSeed.Outcome.Refused && gone.leftover == "/downloads/gone")
+            assertNull("nothing was added", client.row)
+        }
     }
 
     private fun ops(client: TorrentClient) = ClientOperations(client, readbackAttempts = 20, readbackDelayMillis = 50)
@@ -137,7 +168,7 @@ class RemoteCreateSeedTest {
         }
     }
 
-    @Test fun aRealTransmissionVerifiesAndSeedsTheUpload() = runBlocking {
+    @Test fun aRealTransmissionVerifiesAndSeedsTheUpload(): Unit = runBlocking {
         val binary = File("/usr/bin/transmission-daemon")
         assumeTrue("Needs transmission-daemon", binary.canExecute())
         LocalOpenSsh(temp.root).use { server ->
@@ -159,7 +190,58 @@ class RemoteCreateSeedTest {
                 val row = requireNotNull(client.torrent(made.infoHashV1))
                 assertEquals(ClientRunState.SEEDING, row.runState)
                 assertEquals(made.totalBytes, row.completedBytes)
+                val here = java.net.InetAddress.getByName("127.0.0.1")
+                val hash = made.infoHashV1.lowercase()
+                assertEquals(SeedHandshake.Answer.WHOLE, SeedHandshake.ask(here, peer, hash, made.pieceCount))
+                assertEquals("another torrent is not served", SeedHandshake.Answer.NONE,
+                    SeedHandshake.ask(here, peer, "ab".repeat(20), made.pieceCount, 2_000))
+                assertEquals("SSH is not a peer", SeedHandshake.Answer.OTHER, SeedHandshake.ask(here, server.port, hash, made.pieceCount, 2_000))
+                val target = RemoteSeedTarget("t", "Transmission", { true }, { true }, { ops(client) }) {
+                    io.github.gamesbyian.chunks.rpc.ClientPeerCopy.source(client, it, "Transmission", "127.0.0.1") }
+                val said = askSeed(made, target)
+                assertTrue(said, said.startsWith("Transmission answered this device at 127.0.0.1:$peer and offers every piece"))
+                client.setStarted(made.infoHashV1, false)
+                server.untilReady { runBlocking { if (askSeed(made, target).contains("not running")) true else null } }
             } finally { daemon.destroy(); daemon.waitFor(10, TimeUnit.SECONDS) }
+        }
+    }
+
+    private fun env(kind: String, name: String) = System.getenv("CHUNKS_INTEROP_${kind}_$name").orEmpty()
+
+    @Test fun qbittorrentSeedsTheUploadAndAnswersAsAPeer() = interop("QBITTORRENT") {
+        io.github.gamesbyian.chunks.rpc.QBittorrentClient(it) }
+    @Test fun delugeSeedsTheUploadAndAnswersAsAPeer() = interop("DELUGE") {
+        io.github.gamesbyian.chunks.rpc.DelugeClient(it, env("DELUGE", "DAEMON_ID").ifBlank {
+            io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc(it, "unselected").registeredDaemonIds().single() }) }
+    @Test fun rtorrentSeedsTheUploadAndAnswersAsAPeer() = interop("RTORRENT") {
+        io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(io.github.gamesbyian.chunks.rpc.RTorrentRemote(it)) }
+
+    /** The daemons of tools/interop/start_local_clients.sh; skipped when they are not running. */
+    private fun interop(kind: String, connect: suspend (RemoteCredentials) -> TorrentClient): Unit = runBlocking {
+        assumeTrue("Real $kind not configured", env(kind, "URL").isNotBlank() && env(kind, "PAYLOAD_DIR").isNotBlank())
+        val disk = File(env(kind, "PAYLOAD_DIR")).canonicalFile
+        val credentials = RemoteCredentials(env(kind, "URL"), env(kind, "USER"), env(kind, "PASS"))
+        val client = connect(credentials)
+        val named = request().let { base -> TorrentMetainfoBuilder.Request("Show " + java.lang.Long.toString(System.nanoTime(), 36),
+            base.entries, listOf(listOf("http://127.0.0.1:9/announce")), pieceLength = 32768) }
+        val made = TorrentMetainfoBuilder.build(named)
+        val folder = "seed-" + made.infoHashV1.take(8)
+        LocalOpenSsh(temp.root).use { server ->
+            server.untilReady { server.upload(disk, "probe")().close() }
+            try {
+                val outcome = RemoteCreateSeed.run(named, made, disk.path, folder, server.upload(disk, folder),
+                    ClientOperations(client, 60, 500), { true }, pollMillis = 300) { _, _ -> }
+                assertEquals(RemoteCreateSeed.Outcome.Started("$disk/$folder", true), outcome)
+                val target = RemoteSeedTarget("t", kind, { true }, { true }, { ops(client) }) { hash ->
+                    if (kind == "RTORRENT") io.github.gamesbyian.chunks.rpc.RTorrentRemote(credentials).peerSource(hash)
+                    else io.github.gamesbyian.chunks.rpc.ClientPeerCopy.source(client, hash, kind, "127.0.0.1") }
+                val said = askSeed(made, target)
+                assertTrue(said, said.contains("offers every piece"))
+                println("CHUNKS_CREATE_SEED: $kind uploaded=true verified=true answers_as_whole_seed=true")
+            } finally {
+                ClientOperations(client, 60, 500).remove(made.infoHashV1, deleteData = false)
+                File(disk, folder).deleteRecursively()
+            }
         }
     }
 }

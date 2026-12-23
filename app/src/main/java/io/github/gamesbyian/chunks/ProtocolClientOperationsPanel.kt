@@ -903,8 +903,10 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (!moveOnly && operations.client.reportsPeerDirections)
             RemotePeerDirectionsCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
-        if (!moveOnly && operations.client.supportsPeerBans)
-            RemoteDetailsPeers(hash, clientLabel, current = current, client = operations.client)
+        if (!moveOnly && (operations.client.supportsPeerBans || operations.client.supportsPeerAdd))
+            RemoteDetailsPeers(hash, clientLabel, current = current, client = operations.client) { TimedSwitchTarget.saved(it, sourceClientId) }
+        else if (!moveOnly) Text("$clientLabel gives Chunks no way to add, disconnect or ban a single peer.",
+            style = MaterialTheme.typography.bodySmall)
         if (!moveOnly && operations.client.reportsTrackerStatus)
             RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
         // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.

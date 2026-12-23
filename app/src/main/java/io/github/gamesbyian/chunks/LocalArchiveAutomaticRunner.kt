@@ -36,12 +36,13 @@ internal object LocalArchiveAutomaticRunner {
         val settings = LocalArchiveAutomaticSettings(app)
         if (!settings.read().enabled || !observationCurrent() ||
             !active.compareAndSet(false, true)) return
-        executor.execute {
+        executor.execute { io.github.gamesbyian.chunks.model.TransferActionLog.by(
+            io.github.gamesbyian.chunks.model.TransferActionOrigin.ARCHIVES) pass@{
             try {
                 fun canRun() = observationCurrent() && LocalEngineHolder.current() === engine &&
                     TransferPrivacyPolicyStore(app)
                         .mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER
-                if (!canRun()) return@execute
+                if (!canRun()) return@pass
                 // ZIP and 7z do not need the optional RAR worker.
                 val rar = LocalRarAndroidWorker.packaged(app)
                 for (observed in inventory) {
@@ -85,7 +86,7 @@ internal object LocalArchiveAutomaticRunner {
                             else SystemClock.elapsedRealtime() + (backstopMs - SystemClock.elapsedRealtime())
                                 .coerceIn(30_000L, 10 * 60_000L)
                         }
-                        return@execute
+                        return@pass
                     }
                     // ZIPs of the same approved transfer, under the same timing decision.
                     val zips = LocalZipTransferExtraction.review(engine, observed.infoHash) ?: continue
@@ -101,7 +102,7 @@ internal object LocalArchiveAutomaticRunner {
                             attempted[attempt] = if (outcome is LocalZipTransferExtraction.Outcome.Refused)
                                 SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
                         }
-                        if (outcome != null) return@execute
+                        if (outcome != null) return@pass
                     }
                     // Complete unencrypted 7z sets, likewise.
                     val sevens = LocalSevenZipInventory.review(engine, observed.infoHash) ?: continue
@@ -117,12 +118,12 @@ internal object LocalArchiveAutomaticRunner {
                             attempted[attempt] = if (outcome?.failed == LocalSevenZipDownloadsPublication.Outcome.Refused)
                                 SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
                         }
-                        if (outcome != null) return@execute
+                        if (outcome != null) return@pass
                     }
                 }
             } catch (_: RuntimeException) {
                 // The next accepted Local observation may try again.
             } finally { active.set(false) }
-        }
+        } }
     }
 }

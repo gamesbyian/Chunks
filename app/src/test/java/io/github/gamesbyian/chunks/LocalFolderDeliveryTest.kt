@@ -52,6 +52,7 @@ class LocalFolderDeliveryTest {
     }
 
     @Before fun start() {
+        TransferActionStore.shared(app).clear()
         DesktopLibtorrent.ensureLoaded()
         LocalFolderDeliveries.restart()
         LocalFolderDeliveries.keys = Keys()
@@ -136,6 +137,20 @@ class LocalFolderDeliveryTest {
             assertEquals(0, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
             assertDelivered(File(disk, name))
             assertTrue(File(save, "Show/one.mkv").isFile)
+            // The finished delivery is one confirmed action of this exact transfer.
+            val actions = TransferActionStore.shared(app)
+            val key = io.github.gamesbyian.chunks.model.UnifiedTransferKey.fromLocal(
+                io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, engine!!.list().single())
+            fun of(kind: io.github.gamesbyian.chunks.model.TransferActionKind) =
+                actions.of(listOf(key))[key].orEmpty().filter { it.kind == kind }.map { it.result }
+            val confirmed = io.github.gamesbyian.chunks.model.TransferActionResult.VERIFIED
+            assertEquals(listOf(confirmed), of(io.github.gamesbyian.chunks.model.TransferActionKind.DELIVER))
+            // A pass that wrote nothing adds nothing, and a partial one is never confirmed.
+            val extract = io.github.gamesbyian.chunks.model.TransferActionKind.EXTRACT
+            recordSavedFiles(engine!!, row.infoHash, extract, 0, all = true)
+            recordSavedFiles(engine!!, row.infoHash, extract, 2, all = false)
+            recordSavedFiles(engine!!, row.infoHash, extract, 2, all = true)
+            assertEquals(listOf(io.github.gamesbyian.chunks.model.TransferActionResult.UNCERTAIN, confirmed), of(extract))
             assertTrue(app.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE).all.isEmpty())
             val record = File(app.noBackupFilesDir, "folder-deliveries").listFiles().orEmpty().joinToString { it.readText() }
             assertFalse(record, "secret" in record)

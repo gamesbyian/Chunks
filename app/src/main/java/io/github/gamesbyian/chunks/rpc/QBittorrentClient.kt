@@ -616,6 +616,11 @@ internal class QBittorrentClient(
     }
 
     override val supportsPeerBans: Boolean get() = true
+    override val supportsPeerAdd: Boolean get() = true
+
+    override suspend fun addPeer(hash: String, address: String, port: Int) {
+        form("torrents/addPeers", "hashes" to ClientHashes.requireHash(hash), "peers" to exactPeerEndpoint(address, port))
+    }
 
     override suspend fun connectedPeers(hash: String): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer> {
         val exact = ClientHashes.requireHash(hash)
@@ -2162,14 +2167,18 @@ internal fun qBittorrentPeerDirections(body: String): io.github.gamesbyian.chunk
     return builder.build()
 }
 
-/** A full `sync/torrentPeers` reply as connected peers. A malformed reply is an error, never zero peers. */
+/**
+ * A full `sync/torrentPeers` reply as connected peers. A malformed reply is an error, never zero peers. qBittorrent
+ * also lists addresses it is still dialling; those have no client name until the peer has answered, and are left out.
+ */
 internal fun qBittorrentConnectedPeers(body: String): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer> {
     val root = try { ExactRpcJson.objectBody(body) } catch (_: Exception) { throw IOException("Invalid qBittorrent peer list") }
     val peers = root.opt("peers") as? JSONObject ?: throw IOException("qBittorrent did not report a peer list")
     if (peers.length() > io.github.gamesbyian.chunks.model.RemoteConnectedPeer.MAX_PEERS)
         throw IOException("qBittorrent reported too many peers")
-    return peers.keys().asSequence().map { key ->
+    return peers.keys().asSequence().mapNotNull { key ->
         val peer = peers.opt(key) as? JSONObject ?: throw IOException("Invalid qBittorrent peer entry")
+        if (peer.opt("client") == "") return@mapNotNull null
         fun rate(name: String) = (peer.opt(name) as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
         io.github.gamesbyian.chunks.model.RemoteConnectedPeer(
             address = (peer.opt("ip") as? String)?.let(io.github.gamesbyian.chunks.engine.LocalPeerAddress::canonical),
@@ -2178,6 +2187,12 @@ internal fun qBittorrentConnectedPeers(body: String): List<io.github.gamesbyian.
             downBytesPerSecond = rate("dl_speed"), upBytesPerSecond = rate("up_speed"),
             incoming = (peer.opt("flags") as? String)?.split(' ')?.let { "I" in it })
     }.toList()
+}
+
+/** One canonical address and port as every client here writes it. */
+internal fun exactPeerEndpoint(address: String, port: Int): String {
+    require(port in 1..65535 && io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(address) == address) { "Not one exact peer" }
+    return if (':' in address) "[$address]:$port" else "$address:$port"
 }
 
 /** `banned_IPs` text to canonical exact addresses; anything else on a line (a range, a name) is not one address. */

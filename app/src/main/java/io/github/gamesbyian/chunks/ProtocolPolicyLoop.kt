@@ -148,7 +148,7 @@ internal suspend fun runProtocolPolicyLoop(
                                 } catch (_: Exception) {
                                     // Unreachable client or manager: the next check tries again.
                                 }
-                                // O043: the end of a timed switch to alternative limits on this exact saved client.
+                                // O043/O075: the end of timed limits and timed peer bans on this exact saved client.
                                 try {
                                     TemporarySpeedMode.tick(context, profile.id,
                                         io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {

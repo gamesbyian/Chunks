@@ -21,6 +21,7 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/RemotePeerAddInteropTest.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
@@ -117,7 +118,10 @@ jobs:
           fi
       - name: Start loopback daemons
         if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
-        run: bash tools/interop/start_corrected_deluge_clients.sh
+        run: |
+          # The created-seed upload uses its own loopback sshd (never the system service).
+          [ -x /usr/sbin/sshd ] || sudo apt-get install -y --no-install-recommends openssh-server
+          bash tools/interop/start_corrected_deluge_clients.sh
       - name: Start disposable Prowlarr with a Torznab fixture
         if: env.CHUNKS_INTEROP_SCOPE != 'clients'
         run: tools/interop/start_prowlarr.sh "$RUNNER_TEMP/interop"
@@ -169,6 +173,10 @@ jobs:
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
+            --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
+            --tests io.github.gamesbyian.chunks.LocalToClientFillInteropTest \
+            --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedTest \
+            --tests io.github.gamesbyian.chunks.TimedPeerBansTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
             --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest' \
             "${prowlarr[@]}" \
@@ -252,6 +260,14 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
                   # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
                   ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
+                  # F04.11: each daemon connects to the one exact peer Chunks names; rTorrent drops one and keeps the other.
+                  ("TEST-io.github.gamesbyian.chunks.RemotePeerAddInteropTest.xml", 3, "CHUNKS_PEER_ADD:"),
+                  # O181: an empty job on each daemon completes from pieces this device merged from another source.
+                  ("TEST-io.github.gamesbyian.chunks.LocalToClientFillInteropTest.xml", 4, "CHUNKS_FILL:"),
+                  # O160: each daemon verifies and seeds a created torrent uploaded over real SFTP, then answers as a whole seed.
+                  ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 6, "CHUNKS_CREATE_SEED:"),
+                  # O075: a timed qBittorrent ban ends on its own and leaves the other bans.
+                  ("TEST-io.github.gamesbyian.chunks.TimedPeerBansTest.xml", 5, "CHUNKS_TIMED_BAN:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).
@@ -278,8 +294,13 @@ jobs:
           # Only the protected manual Seedhost Move case may skip here.
           skipped_names = {c.get("name") for c in root.iter("testcase") if c.find("skipped") is not None}
           ok_skips = skipped_names <= {"liveCrossClientJobMoveRegistersExactJob"}
+          ran = {c.get("name") for c in root.iter("testcase")} - skipped_names
+          required = {"transmission", "qbittorrent", "deluge", "rtorrent", "crossClientJobMoveTransfersRealBytes",
+                      "restoredMoveReviewRetiresOnlyTheExactRealSourceJob", "batchMovesOnlyTheSelectedRealJobs"}
+          if not required <= ran:
+              print(f"CHUNKS_INTEROP: did not run {sorted(required - ran)}")
           sys.exit(0 if int(sys.argv[1]) == 0 and int(sys.argv[2]) == 0
-                   and tests - skipped == 5 and ok_skips and failed == 0 else 1)
+                   and required <= ran and ok_skips and failed == 0 else 1)
           PY
       - name: Run the Prowlarr journey without torrent clients
         if: env.CHUNKS_INTEROP_SCOPE == 'prowlarr'

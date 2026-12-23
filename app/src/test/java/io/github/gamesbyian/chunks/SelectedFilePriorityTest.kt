@@ -17,6 +17,11 @@ import io.github.gamesbyian.chunks.rpc.TorrentClient
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -116,6 +121,61 @@ class SelectedFilePriorityTest {
         SelectedFilePriority.apply(files.filter { it.key == lost }, ClientFilePriority.SKIP, writers, receipts) { results += it }
         assertEquals(listOf(SelectedFilePriority.State.NOT_SENT), states(lost))
         assertEquals(1, lostWrites)
+    }
+
+    @Test fun aV2JobOnQBittorrentChangesOneFileAtATimeAndStopsAtTheFirstDoubt() = runBlocking {
+        val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("two", listOf("a.mkv", "b.mkv", "c.mkv").map { name ->
+            TorrentMetainfoBuilder.Entry(listOf(name), 16384) { ByteArray(16384) { name[0].code.toByte() }.inputStream() }
+        }, pieceLength = 16384), v2Only = true).torrent
+        val id = TorrentMetainfoReader.inspectV2(bytes).identity
+        val locator = requireNotNull(id.v2).take(40)
+        val job = QBittorrentReportedIdentity(locator, id, 42L, "/jobs")
+        val claims = """"infohash_v1":"","infohash_v2":"${id.v2}","total_size":49152,"save_path":"/jobs""""
+        for (scenario in listOf("ok", "lost", "running")) {
+            val levels = intArrayOf(1, 1, 1)
+            var writes = 0
+            val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok("v5.3.1")
+                        "app/preferences" -> ok("""{"queueing_enabled":false,"temp_path_enabled":false,
+                            "incomplete_files_ext":false,"preallocate_all":false,"use_unwanted_folder":false}""")
+                        "torrents/info" -> ok("""[{"hash":"$locator",$claims,"added_on":42,"size":49152,
+                            "state":"${if (scenario == "running") "stalledDL" else "stoppedDL"}",
+                            "content_path":"/jobs/two","download_path":"","completed":0,"downloaded":0}]""")
+                        "torrents/properties" -> ok("""{$claims,"pieces_num":3,"piece_size":16384}""")
+                        "torrents/export" -> ok("").copy(raw = bytes)
+                        "torrents/files" -> ok(listOf("a", "b", "c").withIndex().joinToString(",", "[", "]") { (i, name) ->
+                            """{"index":$i,"name":"two/$name.mkv","size":16384,"piece_range":[$i,$i],"progress":0.0,"priority":${levels[i]}}""" })
+                        "torrents/filePrio" -> {
+                            writes++
+                            if (scenario == "lost" && writes == 2) throw java.io.IOException("lost")
+                            val index = requireNotNull(call.body).decodeToString().substringAfter("id=").substringBefore('&').toInt()
+                            levels[index] = 6
+                            ok("")
+                        }
+                        else -> error("Unexpected request ${call.url.path}")
+                    }
+                })
+            val key = UnifiedTransferKey.verified(EnvironmentId("ab".repeat(32)), id)
+            val files = listOf("a", "b", "c").mapIndexed { i, name -> SelectedFileSearch.Match(key, "qB", "two", i,
+                "two/$name.mkv", 16384, 0, 0, ClientFilePriority.NORMAL) }
+            val results = ArrayList<SelectedFilePriority.FileResult>()
+            SelectedFilePriority.apply(files, ClientFilePriority.HIGH, mapOf(key to SelectedFilePriority.Writer("s", { true },
+                reported = job) { ClientOperations(client, 2, 10) }), ProtocolOperationReceiptOwner()) { results += it }
+            val states = results.map { it.state }
+            when (scenario) {
+                "ok" -> assertEquals(List(3) { SelectedFilePriority.State.CHANGED }, states)
+                "lost" -> assertEquals(listOf(SelectedFilePriority.State.CHANGED, SelectedFilePriority.State.UNKNOWN,
+                    SelectedFilePriority.State.NOT_SENT), states)
+                else -> assertEquals(listOf(SelectedFilePriority.State.REFUSED, SelectedFilePriority.State.NOT_SENT,
+                    SelectedFilePriority.State.NOT_SENT), states)
+            }
+            assertEquals(mapOf("ok" to 3, "lost" to 2, "running" to 0)[scenario], writes)
+        }
     }
 
     @Test fun revokedAuthorityAndStopSendNothing() = runBlocking {

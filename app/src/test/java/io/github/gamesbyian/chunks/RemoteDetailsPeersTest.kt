@@ -10,6 +10,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteConnectedPeer
 import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performTextReplacement
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +57,25 @@ class RemoteDetailsPeersTest {
         assertEquals("a banned peer offers no second ban", 0, rule.onAllNodesWithTag("$tag.ban").fetchSemanticsNodes().size)
     }
 
+    @Test fun aTimedBanShowsItsEndAndCanBeKept() {
+        val client = client()
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TimedPeerBans.Store(context).apply { reset() }
+        rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column {
+            RemoteDetailsPeers(hash, "Studio", true, client) { TimedSwitchTarget("p", "b") } } } }
+        rule.onNodeWithTag(tag).performClick()
+        waitText("2 connected on Studio now")
+        rule.onNodeWithTag("$tag.ban").performClick()
+        rule.onNodeWithText("Until I unban it").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithText("For 7 days").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Keep 203.0.113.9 banned")
+        assertTrue(store.bansOrNull()!!.single().endsAtMillis > System.currentTimeMillis() + 6 * LocalPeerBlocks.DAY)
+        rule.onNodeWithTag("$tag.keep").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("stays banned on Studio until you unban it")
+        assertTrue(store.bansOrNull()!!.isEmpty())
+        assertEquals("keeping a ban sends nothing", 1, client.writes)
+    }
+
     @Test fun unbanKeepsTheOtherBansAndALostReplyIsNotClaimed() {
         val client = client().apply { bans += "203.0.113.9" }
         rule.setContent { ChunksTheme { RemoteDetailsPeers(hash, "Studio", true, client) } }
@@ -77,5 +99,60 @@ class RemoteDetailsPeersTest {
         rule.onNodeWithTag(tag).performClick()
         waitText("so banning is not offered")
         assertEquals(0, rule.onAllNodesWithTag("$tag.ban").fetchSemanticsNodes().size)
+    }
+
+    /** A client with no banned list of its own, as Deluge and rTorrent are. */
+    private class PeerClient(val base: RemotePeerBansTest.BanClient, var private: Boolean?) :
+        io.github.gamesbyian.chunks.rpc.TorrentClient by base {
+        override val supportsPeerBans get() = false
+        override val supportsPeerAdd get() = true
+        override val supportsPeerDrop get() = true
+        val sent = ArrayList<String>()
+        var accepts = true
+        override suspend fun bannedPeerAddresses(): Set<String>? = error("a client without bans is never asked for them")
+        override suspend fun privateTorrent(hash: String) = private
+        override suspend fun addPeer(hash: String, address: String, port: Int) {
+            sent += "add $address $port"
+            if (accepts) base.peers = base.peers.orEmpty() + RemoteConnectedPeer(address, port, "New", 0, 0, false)
+        }
+        override suspend fun dropPeer(hash: String, address: String, port: Int) {
+            sent += "drop $address $port"
+            if (accepts) base.peers = base.peers.orEmpty().filterNot { it.address == address && it.port == port }
+        }
+    }
+
+    @Test fun onePeerIsAddedAndAnotherDroppedOnlyAsTheFreshListShows() {
+        val client = PeerClient(client(), private = false)
+        rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column { RemoteDetailsPeers(hash, "Studio", true, client) } } }
+        rule.onNodeWithTag(tag).performClick()
+        waitText("2 connected on Studio now")
+        assertEquals(0, rule.onAllNodesWithTag("$tag.ban").fetchSemanticsNodes().size)
+        val add = rule.onNodeWithTag("$tag.add")
+        for (wrong in listOf("peer.example:51413", "203.0.113.20", "0.0.0.0:51413", "203.0.113.20:0")) {
+            rule.onNodeWithTag("$tag.address").performTextReplacement(wrong)
+            add.assertIsNotEnabled()
+        }
+        rule.onNodeWithTag("$tag.address").performTextReplacement("[2001:db8::9]:51413")
+        add.performClick()
+        waitText("Studio is connected to 2001:db8:0:0:0:0:0:9 for this transfer.")
+        rule.onAllNodesWithTag("$tag.drop")[0].performClick()
+        assertEquals("asking first sends nothing", 1, client.sent.size)
+        rule.onNodeWithTag("$tag.dropConfirm").performClick()
+        waitText("Studio disconnected 203.0.113.9 from this transfer.")
+        assertEquals(listOf("add 2001:db8:0:0:0:0:0:9 51413", "drop 203.0.113.9 6881"), client.sent)
+    }
+
+    @Test fun aPrivateOrUnknownTorrentSendsNothingAndAnUnseenPeerIsNotClaimed() = kotlinx.coroutines.runBlocking {
+        val client = PeerClient(client(), private = true)
+        suspend fun add() = RemotePeerBans.add(client, hash, "203.0.113.20", 51413, waitMs = 1)
+        assertTrue(add() is RemotePeerBans.Result.Refused)
+        client.private = null
+        assertTrue(add() is RemotePeerBans.Result.Refused)
+        assertTrue(client.sent.isEmpty())
+        client.private = false
+        client.accepts = false
+        assertTrue(add() is RemotePeerBans.Result.NotConfirmed)
+        assertEquals("one request, never repeated", listOf("add 203.0.113.20 51413"), client.sent)
+        assertTrue(RemotePeerBans.drop(client, hash, "203.0.113.9", 6881, 1) is RemotePeerBans.Result.NotConfirmed)
     }
 }

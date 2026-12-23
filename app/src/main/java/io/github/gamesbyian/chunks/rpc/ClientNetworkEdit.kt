@@ -131,6 +131,16 @@ internal class ClientNetworkEditor(
                 else -> switchOf(network, field) != null || limitOf(network, field) != null
             }
 
+        /** The lowest number [field] can take while the client's own minimums stay as they are. */
+        fun lowest(network: NativeNetwork, field: NetworkField): Long = when {
+            !network.transferDefaults -> 1L
+            field == NetworkField.PEERS_PER_TORRENT -> maxOf(network.normalMinimum?.count ?: 0L,
+                if (network.seedPeerLimit == -1L) network.seedPeerMinimum ?: 0L else 0L)
+            field == NetworkField.UPLOAD_SLOTS_PER_TORRENT -> network.minimumUploadSlots?.count ?: 0L
+            field == NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> network.minimumDownloadSlots?.count ?: 0L
+            else -> 1L
+        }.coerceAtLeast(1L)
+
         fun representable(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget): String? {
             if (!present(reviewed, field)) return "This client has no such network setting"
             if (field.globalCeiling)
@@ -161,10 +171,8 @@ internal class ClientNetworkEditor(
                         val cap = requireNotNull(maximum).count.coerceAtMost(MAX_PEERS)
                         if (target.count in 0..cap) null else "Choose between 0 and $cap " + countUnit(field)
                     }
-                    else if (reviewed.transferDefaults && ((field == NetworkField.UPLOAD_SLOTS_PER_TORRENT &&
-                        target.count < (reviewed.minimumUploadSlots?.count ?: 0L)) ||
-                        (field == NetworkField.DOWNLOAD_SLOTS_PER_TORRENT &&
-                        target.count < (reviewed.minimumDownloadSlots?.count ?: 0L))))
+                    else if ((field == NetworkField.UPLOAD_SLOTS_PER_TORRENT || field == NetworkField.DOWNLOAD_SLOTS_PER_TORRENT) &&
+                        target.count in 1 until lowest(reviewed, field))
                         "Lower the matching slot minimum first"
                     else if (field == NetworkField.SEED_MINIMUM && target.count > requireNotNull(seedMaximum(reviewed)))
                         "Choose a minimum within the seed limit"
@@ -172,9 +180,7 @@ internal class ClientNetworkEditor(
                         (target.count > (reviewed.peersPerTorrent?.count ?: 0L) ||
                             reviewed.seedInheritsMinimum && reviewed.seedPeerLimit != -1L &&
                             target.count > (reviewed.seedPeerLimit ?: 0L))) "Choose a minimum within both applicable limits"
-                    else if (field == NetworkField.PEERS_PER_TORRENT && reviewed.transferDefaults &&
-                        (target.count < (reviewed.normalMinimum?.count ?: 0L) ||
-                            reviewed.seedPeerLimit == -1L && target.count < (reviewed.seedPeerMinimum ?: 0L)))
+                    else if (field == NetworkField.PEERS_PER_TORRENT && target.count in 1 until lowest(reviewed, field))
                         "Lower the applicable minimum first"
                     else if (field == NetworkField.SEED_PEERS && target.count < requireNotNull(reviewed.seedPeerMinimum))
                         "Choose at least the configured minimum"

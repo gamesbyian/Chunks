@@ -122,7 +122,7 @@ class CreateTorrentScreenTest {
         val proof = io.github.gamesbyian.chunks.RemotePathRule.Proof("a".repeat(40), 1, 1, 1)
         assertTrue(store.add("open", io.github.gamesbyian.chunks.RemotePathRule("/downloads", route, proof)))
         assertTrue(store.add("locked", io.github.gamesbyian.chunks.RemotePathRule("/private", route, proof)))
-        fun target(id: String, visible: Boolean) = RemoteSeedTarget(id, "Client $id", { true }, { visible }) { error("Nothing is sent") }
+        fun target(id: String, visible: Boolean) = RemoteSeedTarget(id, "Client $id", { true }, { visible }, { error("Nothing is sent") })
         val picked = source("Show")
         val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries)
         val made = TorrentMetainfoBuilder.build(request)

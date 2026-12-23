@@ -2112,6 +2112,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /**
+     * F04.11: ask libtorrent to connect this exact reviewed transfer to one peer, through its normal proxy, encryption
+     * and block rules. Null when the transfer changed; false when it is private, whose peers come only from its tracker.
+     */
+    @Synchronized
+    internal fun addReviewedPeer(owner: LocalFolderOwner, address: String, port: Int): Boolean? {
+        require(port in 1..65535 && LocalPeerAddress.canonical(address) == address)
+        if (reviewedPeers(owner) == null) return null
+        val key = owner.identity.legacyLocator()
+        if (handles[normal(key)]?.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return false
+        return handles[normal(key)]?.let { it.swig().connect_peer(TcpEndpoint(address, port).swig()); true }
+    }
+
+    /**
      * F08.07: one read-only, user-requested reachability read for an exact registered transfer: its connected
      * peers' direction (libtorrent's outgoing_connection flag) and address kind, and has_incoming. No command, no
      * external test. Null when the engine is not running or the transfer is not registered here.
@@ -6351,9 +6364,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** The shared client accepts only v1 keys. Commit one native vector including untouched padding. */
+    /** [verified] names an exact v2 or hybrid job; without it only a v1 job is changed. */
     internal fun applyClientPriorities(
-        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>
-    ): LocalFileBatchOutcome = applyPriorityVector(infoHash, reviewed, changes, null)
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, verified: TorrentIdentity? = null
+    ): LocalFileBatchOutcome = applyPriorityVector(infoHash, reviewed, changes, null, verified)
 
     /** Add owns the final stopped checkpoint. Its second phase changes only already wanted files. */
     internal fun applyAddedPriorities(
@@ -6366,19 +6380,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun applyPriorityVector(
-        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?,
+        verified: TorrentIdentity? = added?.verifiedV2Identity
     ): LocalFileBatchOutcome =
         recorded(infoHash, TransferActionKind.FILE_PRIORITY, LocalFileBatchOutcome::recorded) {
-            applyPriorityVectorNow(infoHash, reviewed, changes, added)
+            applyPriorityVectorNow(infoHash, reviewed, changes, added, verified)
         }
 
     private fun applyPriorityVectorNow(
-        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?,
+        verified: TorrentIdentity?
     ): LocalFileBatchOutcome {
         val key = normal(infoHash)
         val stale = LocalFileBatchOutcome.STALE_REVIEW
         val owner = reviewed.firstOrNull()?.registration ?: return stale
-        if (owner.identity != (added?.verifiedV2Identity ?: TorrentIdentity(key, null))) return stale
+        if (owner.identity != (verified ?: TorrentIdentity(key, null)) || owner.identity.legacyLocator() != key) return stale
         val handle: TorrentHandle
         val desired: Array<Priority>
         synchronized(this) {

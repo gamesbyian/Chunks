@@ -125,6 +125,8 @@ internal interface LocalPeerBlockPort {
     fun reviewedPeers(owner: LocalFolderOwner): List<LocalConnectedPeer>? = null
     fun blockReviewed(owner: LocalFolderOwner, address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result =
         LocalPeerBlocks.Result.Refused("The transfer could not be verified.")
+    /** One request to connect this exact transfer to one exact peer; the message says what the engine then showed. */
+    suspend fun addReviewed(owner: LocalFolderOwner, address: String, port: Int): String = "The transfer could not be verified."
     fun blocks(now: Long): Map<String, Long>
     fun block(address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result
     fun unblock(address: String, now: Long): LocalPeerBlocks.Result
@@ -142,10 +144,34 @@ internal class EngineLocalPeerBlockPort(private val context: Context) : LocalPee
             LocalEngineHolder.current() === engine
         }
     }
+    override suspend fun addReviewed(owner: LocalFolderOwner, address: String, port: Int): String {
+        val engine = LocalEngineHolder.current() ?: return "Local engine unavailable."
+        if (address in blocks(System.currentTimeMillis())) return "$address is blocked on this device. Unblock it first."
+        return addLocalPeer(engine, owner, address, port) { LocalEngineHolder.current() === engine }
+    }
     override fun blocks(now: Long) = store.active(now)
     override fun block(address: String, expiresAt: Long, now: Long) =
         LocalPeerBlocks.block(LocalEngineHolder.current(), store, address, expiresAt, now)
     override fun unblock(address: String, now: Long) = LocalPeerBlocks.unblock(LocalEngineHolder.current(), store, address, now)
+}
+
+/** F04.11: one request, then the engine's own fresh peer list decides what is said. */
+internal suspend fun addLocalPeer(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, owner: LocalFolderOwner,
+    address: String, port: Int, waitMs: Long = 1_000, current: () -> Boolean = { true }): String {
+    fun connected() = engine.reviewedPeers(owner)?.any { it.address == address && it.port == port }
+    if (connected() == true) return "Chunks is already connected to $address for this transfer."
+    when (engine.addReviewedPeer(owner, address, port)) {
+        null -> return "This transfer changed. Refresh it, then try again."
+        false -> return "This torrent is private, so its peers may come only from its own tracker."
+        true -> Unit
+    }
+    repeat(12) {
+        kotlinx.coroutines.delay(waitMs)
+        if (!current()) return "The local engine restarted, so the result is not known."
+        if (connected() == true) return "Chunks is connected to $address for this transfer."
+    }
+    return "Chunks tried $address, but it has not connected. The peer may be offline, unreachable or not have this torrent, " +
+        "or this transfer may be paused."
 }
 
 /**
@@ -204,6 +230,18 @@ internal fun LocalDetailsPeers(
             }
             message = done(result)
             confirm = null
+            busy = false
+            request++
+        }
+    }
+    fun add(owner: LocalFolderOwner, address: String, peerPort: Int) {
+        busy = true
+        scope.launch {
+            message = withContext(Dispatchers.IO) {
+                try { port.addReviewed(owner, address, peerPort) }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { "The peer could not be added." }
+            }
             busy = false
             request++
         }
@@ -302,6 +340,8 @@ internal fun LocalDetailsPeers(
                     .testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.unblock")) { Text("Unblock $address") }
             }
         }
+        if (!reading && peers != null && reviewed != null)
+            ExactPeerAdd("Chunks", ChunksSemantics.DETAILS_LOCAL_PEERS, !busy) { address, peerPort -> add(reviewed, address, peerPort) }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.message")) }
     }

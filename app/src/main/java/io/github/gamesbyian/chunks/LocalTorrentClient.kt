@@ -78,7 +78,9 @@ internal class LocalTorrentClient(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val deleteReadbackTimeoutMs: Long = 15_000L,
     private val saveQueue: ((LocalTorrentEngine, LocalQueueActivity, LocalSlot, Int) -> Boolean)? = null,
-    private val speedConfirmedForStart: (LocalTorrentEngine) -> Boolean = { true }
+    private val speedConfirmedForStart: (LocalTorrentEngine) -> Boolean = { true },
+    /** The one exact v2 or hybrid job whose file priorities this instance may change; null allows v1 jobs only. */
+    private val verified: io.github.gamesbyian.chunks.model.TorrentIdentity? = null
 ) : TorrentClient, ReviewedQueueClient, io.github.gamesbyian.chunks.rpc.ReviewedLocalLifecycle {
     override val kind = TorrentClientKind.LOCAL
     // removeChecked returns normally only after the native exact-file readback reports ABSENT.
@@ -441,7 +443,7 @@ internal class LocalTorrentClient(
                 file.index to if (wanted == ClientFilePriority.SKIP) 0 else nativePriority(wanted)
             }.toMap()
             RemoteWriteOwnerFence.check()
-            when (running.applyClientPriorities(exact, current, changes)) {
+            when (running.applyClientPriorities(exact, current, changes, verified)) {
                 LocalFileBatchOutcome.VERIFIED, LocalFileBatchOutcome.UNCHANGED -> Unit
                 LocalFileBatchOutcome.STALE_REVIEW -> throw ClientRefusedException("Review this transfer in Local Details")
                 LocalFileBatchOutcome.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
@@ -566,7 +568,8 @@ internal class LocalTorrentClient(
          * [startForExplicitUse] is for an explicit person-initiated target such
          * as "Copy job to This device": like Add, it may start the engine.
          */
-        fun forApp(context: Context, startForExplicitUse: Boolean = false): LocalTorrentClient {
+        fun forApp(context: Context, startForExplicitUse: Boolean = false,
+                   verified: io.github.gamesbyian.chunks.model.TorrentIdentity? = null): LocalTorrentClient {
             val app = context.applicationContext
             return LocalTorrentClient(
                 engine = { if (startForExplicitUse) LocalEngineHolder.get(app) else LocalEngineHolder.current() },
@@ -576,7 +579,8 @@ internal class LocalTorrentClient(
                 saveQueue = { live, observed, field, count ->
                     LocalEngineHolder.setQueueLimit(app, live, observed, field, count)
                 },
-                speedConfirmedForStart = { live -> LocalEngineHolder.verifySpeedForStart(app, live) }
+                speedConfirmedForStart = { live -> LocalEngineHolder.verifySpeedForStart(app, live) },
+                verified = verified
             )
         }
     }

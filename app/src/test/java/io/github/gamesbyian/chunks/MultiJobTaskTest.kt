@@ -326,4 +326,48 @@ class MultiJobTaskTest {
         assertEquals(123L, restored.jobs.first().refresh(emptyMap()).listedAt)
         assertTrue(restored.receiptSummary().contains("inventory · required · listed at"))
     }
+
+    private fun action(id: Long, kind: TransferActionKind, result: TransferActionResult = TransferActionResult.VERIFIED) =
+        TransferAction(id, id * 10, "transfer", "client", kind, TransferActionOrigin.PERSON, result)
+
+    @Test fun onlyAConfirmedResultOfTheSameJobSatisfiesARequirement() {
+        val open = task.resultRequirement(task.jobs[0], TaskEvidence.DELIVERED, true)
+        assertFalse(open.ready)
+        assertEquals(listOf(0), open.remainingIndices())
+        assertThrows(IllegalArgumentException::class.java) { open.copy(marked = true) }
+        val job = open.jobs[0]
+        for (unproven in TransferActionResult.entries - TransferActionResult.VERIFIED)
+            assertEquals(job, job.record(listOf(action(1, TransferActionKind.DELIVER, unproven))))
+        assertFalse(job.record(listOf(action(1, TransferActionKind.PUBLISH))).fulfilled)
+        // Delivered, then added again: that result belonged to the earlier job. A refused Add changed nothing.
+        assertEquals(job, job.record(listOf(action(1, TransferActionKind.DELIVER), action(2, TransferActionKind.ADD))))
+        val done = job.record(listOf(action(1, TransferActionKind.DELIVER),
+            action(2, TransferActionKind.ADD, TransferActionResult.REFUSED), action(3, TransferActionKind.DELIVER)))
+        assertTrue(done.fulfilled)
+        assertEquals(TaskResult(true, 10), done.results[TaskEvidence.DELIVERED])
+        // The first confirmed date stays, also when the goal stops needing it.
+        assertEquals(done, done.record(listOf(action(9, TransferActionKind.DELIVER))))
+        assertEquals(TaskResult(false, 10), done.require(TaskEvidence.DELIVERED, false).results[TaskEvidence.DELIVERED])
+        assertTrue(job.require(TaskEvidence.DELIVERED, false).results.isEmpty())
+        assertNull(task.copy(jobs = task.jobs.take(1)).attach(listOf(task.jobs[1].require(TaskEvidence.MOVED, true)),
+            task.jobs.associate { it.key.environment to it.owner }))
+    }
+
+    @Test fun confirmedResultsSurviveReopeningAndStayPrivateInTheReview() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val saved = task.copy(jobs = listOf(
+            task.jobs[0].require(TaskEvidence.PUBLISHED, true).record(listOf(action(4, TransferActionKind.PUBLISH),
+                action(5, TransferActionKind.EXTRACT))),
+            task.jobs[1].require(TaskEvidence.LIMIT, true)))
+        MultiJobStore(root).save(emptyList(), listOf(saved))
+        assertEquals(saved, MultiJobStore(root).read().single())
+        val text = saved.receiptSummary()
+        assertTrue("Job 1 · Files copied to Downloads · required · confirmed at 1970-01-01T00:00:00.040Z" in text)
+        assertTrue("Job 1 · Archive files extracted · optional" in text)
+        assertTrue("Job 2 · Limit or seeding rule applied · required · no receipt" in text)
+        assertFalse(task.jobs[0].key.storedIdentity() in text)
+        // A task without results still writes the version older installs read.
+        MultiJobStore(root).save(listOf(saved), listOf(task))
+        assertEquals(3, java.nio.ByteBuffer.wrap(File(root, "multi-job-tasks").readBytes()).int)
+    }
 }
