@@ -81,8 +81,8 @@ internal object LocalCrossSeedComparison {
         MAPPING_NEEDED("Needs verification. The v1 piece hashes agree, and the file mapping differs."),
         DIFFERENT_PIECE_LENGTH("Needs verification. The definitions use different v1 piece lengths."),
         REARRANGED_LAYOUT("Needs verification. Review the rearranged files. Matching paths and lengths or complete v1 piece sequences suggest a mapping."),
+        RECUT_LAYOUT("Needs verification. The total size agrees, but the files are split or joined differently. The same bytes in the same order would match."),
         DIFFERENT_PAYLOAD("The definitions disagree on payload size or v1 piece hashes."),
-        SPLIT_OR_JOINED("Needs verification. The same number of bytes is divided into files differently. Review which files are joined or split."),
         NO_MAPPING("No safe one-to-one mapping within the verification limits. No files checked."),
         REVIEW_MAPPING("Review the file mapping. Only a full check against the candidate can confirm the bytes."),
         SOURCE_UNAVAILABLE("The selected transfer's definition could not be read. Review its metadata and try again."),
@@ -136,36 +136,47 @@ internal object LocalCrossSeedComparison {
         internal val candidateV2: TorrentV2Definition?,
         /** The exact reviewed torrent of a public pair, for a separately confirmed second Add. Memory only. */
         internal val definition: ByteArray? = null,
-        /** File boundaries differ: the source files in order are one stream, cut at the candidate's v1 boundaries.
-         *  [candidateSourceOrdinals] is then empty, because no candidate file is one source file. */
-        internal val joined: Boolean = false
+        /**
+         * The candidate holds the same bytes in the same order, cut into different files: split, joined or both.
+         * [candidateSourceOrdinals] is then empty. A proposal like the others, until every candidate piece matches.
+         */
+        internal val recut: Boolean = false
     ) {
-        /** For review only: each candidate row with the source files its bytes come from, or none for padding. */
-        fun joinedSources(): List<Pair<TorrentMetainfoFile, List<String>>> {
+        /** Part of one source file. */
+        data class Part(val path: String, val offset: Long, val length: Long, val whole: Boolean) {
+            override fun toString() = "CrossSeedPart(private)"
+        }
+
+        /** For a recut candidate: the source parts of each candidate file, in candidate order. Padding has none. */
+        fun parts(): List<List<Part>> {
             val physical = members.filterNot { it.padding }
+            var index = 0
             var offset = 0L
             return candidateMembers.map { member ->
-                if (member.padding) return@map member to emptyList()
-                val end = offset + member.sizeBytes
-                var at = 0L
-                val from = physical.filter { file ->
-                    val start = at
-                    at += file.sizeBytes
-                    maxOf(start, offset) < minOf(at, end)
+                if (member.padding) return@map emptyList()
+                var wanted = member.sizeBytes
+                buildList {
+                    while (wanted > 0L) {
+                        val source = physical[index]
+                        val take = minOf(wanted, source.sizeBytes - offset)
+                        if (take > 0L) add(Part(source.path, offset, take, offset == 0L && take == source.sizeBytes))
+                        wanted -= take
+                        offset += take
+                        if (offset == source.sizeBytes) { index++; offset = 0L }
+                    }
                 }
-                offset = end
-                member to from.map { it.path }
             }
         }
+
         fun accumulator() = if (candidateV2 != null && candidateV2.identity.v1 == null)
             PieceAccumulator.pureV2(length, candidateV2) else PieceAccumulator(length, pieceLength, hashes)
-        val mappingRequired: Boolean get() = members != candidateMembers ||
+        val mappingRequired: Boolean get() = recut || members != candidateMembers ||
             candidateSourceOrdinals.filterNotNull().withIndex().any { (position, source) -> position != source }
 
         /** Each source file's path under the candidate's own layout, or null without a strict bijection. */
         fun candidatePaths(): Map<String, String>? {
             val physical = members.filterNot { it.padding }
-            if (candidateSourceOrdinals.size != candidateMembers.size) return null
+            if (recut || candidateSourceOrdinals.size != candidateMembers.size) return null
             val named = HashMap<String, String>()
             for ((position, ordinal) in candidateSourceOrdinals.withIndex()) {
                 val member = candidateMembers[position]
@@ -296,13 +307,13 @@ internal object LocalCrossSeedComparison {
             }
             val members = layout(preview)
             val candidateMembers = layout(imported)
-            val sameKind = observed == Result.REVIEW_MAPPING || preview.files.isEmpty() == imported.files.isEmpty()
-            val bounded = members.size in 1..MAX_VERIFY_MEMBERS && candidateMembers.size in 1..MAX_VERIFY_MEMBERS &&
+            val bounded = (observed == Result.REVIEW_MAPPING || preview.files.isEmpty() == imported.files.isEmpty()) &&
+                members.size in 1..MAX_VERIFY_MEMBERS && candidateMembers.size in 1..MAX_VERIFY_MEMBERS &&
                 members.any { !it.padding && it.sizeBytes > 0L } &&
                 preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
                 imported.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
                 imported.pieceLength in 1L..Int.MAX_VALUE.toLong()
-            val ordinals = if (!bounded || !sameKind || observed == Result.SAME_TORRENT) null
+            val ordinals = if (!bounded || observed == Result.SAME_TORRENT) null
             else if (observed == Result.REVIEW_MAPPING) {
                 val left = preview.v2InfoHash?.let { TorrentMetainfoReader.inspectV2(original) }
                 reviewedMapping(members, candidateMembers, left, candidateV2)
@@ -335,17 +346,21 @@ internal object LocalCrossSeedComparison {
                     else -> null
                 }
             }
-            // Equal signatures of unpadded streams already decide the bytes; never offer a contradicted stream.
-            val joined = ordinals == null && bounded && candidateV2 == null && observed != Result.SAME_TORRENT &&
-                (observed != Result.DIFFERENT_PAYLOAD || (members + candidateMembers).any { it.padding }) &&
-                joinedLayout(members, candidateMembers, observed == Result.DIFFERENT_PAYLOAD)
-            val ticket = (ordinals ?: emptyList<Int?>().takeIf { joined })?.let {
+            // Equal piece lengths without padding make the piece hashes comparable, and they already differ.
+            val contradicted = observed == Result.DIFFERENT_PAYLOAD && preview.pieceLength == imported.pieceLength &&
+                (members + candidateMembers).none { it.padding }
+            val recut = ordinals == null && (candidateV2 != null || candidateHashes.isNotEmpty()) && !contradicted &&
+                observed != Result.SAME_TORRENT && preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
+                imported.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
+                imported.pieceLength in 1L..Int.MAX_VALUE.toLong() && recutCompatible(members, candidateMembers,
+                    sameStream = observed == Result.MAPPING_NEEDED)
+            val ticket = (ordinals ?: emptyList<Int?>().takeIf { recut })?.let {
                 VerificationTicket(source, members, candidateMembers, it, imported.sizeBytes, imported.pieceLength.toInt(),
                     candidateHashes, imported.identity, !imported.isPrivate && !preview.isPrivate, candidateV2,
-                    bytes.takeIf { !imported.isPrivate && !preview.isPrivate }, joined)
+                    bytes.takeIf { !imported.isPrivate && !preview.isPrivate }, recut)
             }
             val result = when {
-                joined -> Result.SPLIT_OR_JOINED
+                recut -> Result.RECUT_LAYOUT
                 ticket != null && observed == Result.DIFFERENT_PAYLOAD -> Result.REARRANGED_LAYOUT
                 ticket == null && observed == Result.REVIEW_MAPPING -> Result.NO_MAPPING
                 else -> observed
@@ -387,12 +402,10 @@ internal object LocalCrossSeedComparison {
                         file.sizeBytes != declared.value.sizeBytes || !file.wanted
                 }) return Verification.CHANGED
             val root = copy ?: File(status.savePath)
-            // A split or joined copy has the candidate's own files. Its source still has this transfer's.
-            val divided = ticket.joined && copy != null
-            val disk = if (copy == null) files else if (divided)
-                ticket.candidateMembers.filterNot { it.padding }.mapIndexed { index, member ->
-                    LocalTransferFile(index, member.path, member.sizeBytes, member.sizeBytes, wanted = true)
-                }
+            val disk = if (copy == null) files
+            else if (ticket.recut) ticket.candidateMembers.filterNot { it.padding }.mapIndexed { index, member ->
+                LocalTransferFile(index, member.path, member.sizeBytes, member.sizeBytes, wanted = true)
+            }
             else if (renamed == null) native
             else native.map { it.copy(path = renamed[it.path] ?: return Verification.CHANGED) }
             fun onDisk() = LocalFileDiskCheck.check(root, disk).results.all {
@@ -413,27 +426,25 @@ internal object LocalCrossSeedComparison {
             val buffer = ByteArray(64 * 1024)
             // Read existing backing files in the candidate's piece order.
             // Source native indexes and source identity checks remain unchanged.
-            var next = 0
-            val order = if (divided) ticket.candidateMembers.map { if (it.padding) null else next++ }
-                else ticket.candidateSourceOrdinals
-            val stream = if (ticket.joined && !divided) JoinedMembers(ticket.candidateMembers, pieces, buffer, cancelled) else null
-            if (stream == null && (order.size != ticket.candidateMembers.size ||
-                order.filterNotNull().sorted() != disk.indices.toList())) return Verification.CHANGED
-            if (stream != null) {
-                if (ticket.candidateV2 != null) return Verification.UNAVAILABLE
-                for ((index, file) in disk.withIndex()) {
+            val order = ticket.candidateSourceOrdinals
+            var payloadOrdinal = 0
+            if (ticket.recut) {
+                // The files on disk, source or copy, are read in their own order. Only the candidate's cuts and
+                // its declared zero padding decide where each piece falls.
+                val stream = RecutStream(ticket.candidateMembers, pieces, ticket.candidateV2)
+                for (index in disk.indices) {
                     if (cancelled()) return Verification.CANCELLED
                     if (current() == null) return Verification.CHANGED
-                    if (!identities[index].matches(android.system.Os.lstat(backing[index].absolutePath)))
-                        return Verification.UNAVAILABLE
-                    if (!LocalPinnedPayloadRead.withVerifiedStream(canonical, backing[index], file.sizeBytes, cancelled) {
-                            input, pinnedSha256 -> stream.accept(input, file.sizeBytes, pinnedSha256) })
-                        return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
+                    if (!identities[index].matches(android.system.Os.lstat(backing[index].absolutePath)) ||
+                        !LocalPinnedPayloadRead.withVerifiedStream(canonical, backing[index], disk[index].sizeBytes, cancelled) { input, pinned ->
+                            consumeMember(input, disk[index].sizeBytes, pinned, stream::accept, buffer, cancelled)
+                        }) return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
                 }
-                if (!stream.finish()) return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
-            }
-            var payloadOrdinal = 0
-            if (stream == null) for ((position, member) in ticket.candidateMembers.withIndex()) {
+                if (!stream.finish()) return Verification.UNAVAILABLE
+                payloadOrdinal = stream.files
+            } else if (order.size != ticket.candidateMembers.size ||
+                order.filterNotNull().sorted() != files.indices.toList()) return Verification.CHANGED
+            if (!ticket.recut) for ((position, member) in ticket.candidateMembers.withIndex()) {
                 if (cancelled()) return Verification.CANCELLED
                 if (current() == null) return Verification.CHANGED
                 if (member.padding) {
@@ -442,7 +453,7 @@ internal object LocalCrossSeedComparison {
                         return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
                 } else {
                     val index = order[position] ?: return Verification.CHANGED
-                    if (disk[index].sizeBytes != member.sizeBytes) return Verification.CHANGED
+                    if (files[index].sizeBytes != member.sizeBytes) return Verification.CHANGED
                     if (!identities[index].matches(android.system.Os.lstat(backing[index].absolutePath)))
                         return Verification.UNAVAILABLE
                     val verified = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing[index],
@@ -501,11 +512,12 @@ internal object LocalCrossSeedComparison {
             if (!matches) mismatch = true
         }
 
-        fun accept(buffer: ByteArray, count: Int): Boolean {
-            if (pure || count !in 1..buffer.size || count.toLong() > remaining) return false
-            var offset = 0
-            while (offset < count) {
-                val take = minOf(count - offset, pieceLength - inPiece)
+        fun accept(buffer: ByteArray, count: Int, from: Int = 0): Boolean {
+            if (pure || from < 0 || count !in 1..(buffer.size - from) || count.toLong() > remaining) return false
+            var offset = from
+            val end = from + count
+            while (offset < end) {
+                val take = minOf(end - offset, pieceLength - inPiece)
                 sha1.update(buffer, offset, take)
                 offset += take
                 remaining -= take
@@ -525,6 +537,68 @@ internal object LocalCrossSeedComparison {
         fun finish(): Verification =
             if (remaining != 0L || index != expected.size) Verification.UNAVAILABLE
             else if (mismatch) Verification.MISMATCH else Verification.MATCH
+    }
+
+    /** Feeds payload bytes into the candidate's pieces, adding its declared zero padding where its layout has it.
+     * Each file of a v2 or hybrid candidate must also match its own root. */
+    private class RecutStream(private val members: List<TorrentMetainfoFile>, private val pieces: PieceAccumulator,
+                              private val v2: TorrentV2Definition?) {
+        private var index = 0
+        private var left = members.first().sizeBytes
+        private val zeros = ByteArray(16 * 1024)
+        private var root = hasher()
+        /** Finished candidate files, without padding. */
+        var files = 0
+            private set
+
+        private fun hasher() = v2?.let { io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.V2FileHasher(it.pieceLength.toInt()) }
+
+        /** A wrong root is a mismatch. False when the definition does not describe this file. */
+        private fun close(member: TorrentMetainfoFile): Boolean {
+            val file = (v2 ?: return true.also { files++ }).files.getOrNull(files++) ?: return false
+            if (file.length != member.sizeBytes || v2.declaredBackingPath(file) != member.path) return false
+            val observed = requireNotNull(root).finish(file.length)?.first?.toHexString()
+            root = hasher()
+            if (observed != file.piecesRoot) pieces.rejectPiece()
+            return true
+        }
+
+        private fun payload(buffer: ByteArray, count: Int, from: Int): Boolean {
+            root?.update(if (from == 0) buffer else buffer.copyOfRange(from, from + count), count)
+            if (!pieces.pure) return pieces.accept(buffer, count, from)
+            pieces.acceptV2Piece(count, true)
+            return true
+        }
+
+        /** Moves past finished files and padding. False when a declared padding run was refused. */
+        private fun settle(): Boolean {
+            while (index < members.size) {
+                if (members[index].padding) while (left > 0L) {
+                    val count = minOf(left, zeros.size.toLong()).toInt()
+                    if (!pieces.accept(zeros, count)) return false
+                    left -= count
+                }
+                if (left > 0L) return true
+                if (!members[index].padding && !close(members[index])) return false
+                index++
+                left = members.getOrNull(index)?.sizeBytes ?: 0L
+            }
+            return true
+        }
+
+        fun accept(buffer: ByteArray, count: Int): Boolean {
+            var from = 0
+            while (from < count) {
+                if (!settle() || index == members.size) return false
+                val take = minOf(left, (count - from).toLong()).toInt()
+                if (!payload(buffer, take, from)) return false
+                from += take
+                left -= take
+            }
+            return true
+        }
+
+        fun finish() = settle() && index == members.size
     }
 
     /** Only explicit metainfo padding, never a missing or skipped physical file. */
@@ -574,8 +648,12 @@ internal object LocalCrossSeedComparison {
     }
 
     internal fun consumeMember(input: InputStream, length: Long, pinnedSha256: String,
-                               pieces: PieceAccumulator, buffer: ByteArray,
-                               cancelled: () -> Boolean): Boolean {
+                               pieces: PieceAccumulator, buffer: ByteArray, cancelled: () -> Boolean): Boolean =
+        consumeMember(input, length, pinnedSha256, { bytes, count -> pieces.accept(bytes, count) }, buffer, cancelled)
+
+    private fun consumeMember(input: InputStream, length: Long, pinnedSha256: String,
+                              accept: (ByteArray, Int) -> Boolean, buffer: ByteArray,
+                              cancelled: () -> Boolean): Boolean {
         if (length !in 0L..LocalPinnedPayloadRead.MAX_BYTES || buffer.isEmpty() ||
             !pinnedSha256.matches(Regex("[0-9a-f]{64}"))) return false
         val sha256 = MessageDigest.getInstance("SHA-256")
@@ -584,55 +662,13 @@ internal object LocalCrossSeedComparison {
             if (cancelled()) return false
             val want = minOf(buffer.size.toLong(), remaining).toInt()
             val count = input.read(buffer, 0, want)
-            if (count !in 1..want || !pieces.accept(buffer, count)) return false
+            if (count !in 1..want || !accept(buffer, count)) return false
             sha256.update(buffer, 0, count)
             remaining -= count
         }
         if (cancelled() || input.read() != -1) return false
         val observed = sha256.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
         return !cancelled() && observed == pinnedSha256
-    }
-
-    /** Whole source files in order, cut at the candidate's file boundaries, with its declared padding as zeros. */
-    internal class JoinedMembers(private val members: List<TorrentMetainfoFile>, private val pieces: PieceAccumulator,
-                                 private val buffer: ByteArray, private val cancelled: () -> Boolean) {
-        private var next = 0
-        private var left = 0L
-
-        private fun advance(): Boolean {
-            while (left == 0L && next < members.size) {
-                val member = members[next++]
-                if (!member.padding) left = member.sizeBytes
-                else if (!consumePadding(member.sizeBytes, pieces, buffer, cancelled)) return false
-            }
-            return true
-        }
-
-        fun accept(input: InputStream, length: Long, pinnedSha256: String): Boolean {
-            val sha256 = MessageDigest.getInstance("SHA-256")
-            var remaining = length
-            while (remaining > 0) {
-                if (cancelled() || !advance() || left == 0L) return false
-                val want = minOf(buffer.size.toLong(), remaining, left).toInt()
-                val count = input.read(buffer, 0, want)
-                if (count !in 1..want || !pieces.accept(buffer, count)) return false
-                sha256.update(buffer, 0, count)
-                remaining -= count
-                left -= count
-            }
-            return !cancelled() && input.read() == -1 && sha256.digest().toHexString() == pinnedSha256
-        }
-
-        fun finish(): Boolean = advance() && left == 0L && next == members.size
-    }
-
-    /** The same payload total with other file boundaries. A proposal only: every candidate piece must still match.
-     * When the hashes already [differ], the same file sizes in another order are a rearrangement, not a division. */
-    internal fun joinedLayout(source: List<TorrentMetainfoFile>, candidate: List<TorrentMetainfoFile>, differ: Boolean): Boolean {
-        val from = source.filterNot { it.padding }.map { it.sizeBytes }.filter { it > 0 }
-        val to = candidate.filterNot { it.padding }.map { it.sizeBytes }.filter { it > 0 }
-        return from.isNotEmpty() && to.isNotEmpty() && from.sum() == to.sum() &&
-            if (differ) from.sorted() != to.sorted() else from != to
     }
 
     internal fun verifyPieceStream(input: InputStream, length: Long, pieceLength: Int,
@@ -728,6 +764,17 @@ internal object LocalCrossSeedComparison {
         val targets = vectors(candidate, wanted)?.takeIf { it.size == from.size } ?: return null
         var index = 0
         return candidate.map { if (it.padding) null else from[targets[index++]] ?: return null }
+    }
+
+    /** The same number of payload bytes in different files, not merely a reordered set of equal sizes.
+     * Says nothing yet about the bytes. When equal piece hashes already prove the [sameStream], the same sizes in
+     * another order are different cuts of it. */
+    internal fun recutCompatible(source: List<TorrentMetainfoFile>, candidate: List<TorrentMetainfoFile>,
+                                 sameStream: Boolean = false): Boolean {
+        val from = source.filterNot { it.padding }.map { it.sizeBytes }.filter { it > 0L }
+        val to = candidate.filterNot { it.padding }.map { it.sizeBytes }.filter { it > 0L }
+        return source.size in 1..MAX_VERIFY_MEMBERS && candidate.size in 1..MAX_VERIFY_MEMBERS &&
+            from.sum() == to.sum() && from.sum() > 0L && (if (sameStream) from != to else from.sorted() != to.sorted())
     }
 
     // Same signatures are not sufficient when the ordered member boundaries
@@ -970,12 +1017,12 @@ internal fun LocalCrossSeedDefinitionPicker(
                     if (showMapping) {
                         val pairs = remember(ticket) {
                             val physical = ticket.members.filterNot { it.padding }
-                            if (ticket.joined) ticket.joinedSources().map { (candidate, from) ->
-                                "Source: " + from.joinToString(" + ").ifEmpty { if (candidate.padding) "virtual zeros" else "empty file" } to
-                                    ("Candidate: ${candidate.path} · ${candidate.sizeBytes} bytes" +
-                                        if (candidate.padding) " · zero padding" else "")
-                            } else ticket.candidateMembers.mapIndexed { index, candidate ->
-                                val source = ticket.candidateSourceOrdinals[index]?.let { physical[it].path }
+                            val parts = if (ticket.recut) ticket.parts() else null
+                            ticket.candidateMembers.mapIndexed { index, candidate ->
+                                val source = if (parts != null && !candidate.padding) parts[index].joinToString(" + ") {
+                                    if (it.whole) it.path else "${it.path} (bytes ${it.offset}–${it.offset + it.length - 1})"
+                                }.ifEmpty { "empty file" }
+                                else ticket.candidateSourceOrdinals.getOrNull(index)?.let { physical[it].path }
                                     ?: "virtual zeros"
                                 "Source: $source" to ("Candidate: ${candidate.path} · ${candidate.sizeBytes} bytes" +
                                     if (candidate.padding) " · zero padding" else "")
@@ -1045,7 +1092,7 @@ internal fun LocalCrossSeedDefinitionPicker(
             } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT ||
                 observed.result == LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH ||
                 observed.result == LocalCrossSeedComparison.Result.MAPPING_NEEDED) {
-                Text("Independent byte verification supports identical ordered layouts, one explicit file pair, unique v2 roots, renamed paths with matching piece signatures, a complete exact relative-path mapping of multi-file layouts, or files split or joined in order for a v1 candidate, up to 256 declared entries and 64 GiB total.",
+                Text("Independent byte verification supports identical ordered layouts, one explicit file pair, unique v2 roots, renamed paths with matching piece signatures, or a complete exact relative-path mapping of multi-file layouts, or the same v1 bytes split or joined into other files, up to 256 declared entries and 64 GiB total.",
                     style = MaterialTheme.typography.bodySmall)
             }
             val selected = observed.selected

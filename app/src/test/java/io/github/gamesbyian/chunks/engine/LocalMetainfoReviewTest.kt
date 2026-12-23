@@ -611,10 +611,13 @@ class LocalMetainfoReviewTest {
         val multi = File(temp.newFolder("multi-geometry"), "same.bin").apply { mkdirs() }
         File(multi, "a").writeBytes(bytes.copyOfRange(0, 30_000))
         File(multi, "b").writeBytes(bytes.copyOfRange(30_000, bytes.size))
-        // The same bytes cut into two files are a reviewed split, never a one-to-one mapping.
-        val split = requireNotNull(report(definition(multi, 32 * 1024)).verification)
-        assertTrue(split.joined)
-        assertEquals(null, split.candidatePaths())
+        // The same bytes split into two files are only a proposal for a full check.
+        val split = report(definition(multi, 32 * 1024))
+        assertEquals(LocalCrossSeedComparison.Result.RECUT_LAYOUT, split.result)
+        val cuts = requireNotNull(split.verification).parts().map { it.single() }
+        assertEquals(split.verification!!.candidateMembers.map { it.sizeBytes }, cuts.map { it.length })
+        assertEquals(listOf(0L, cuts[0].length), cuts.map { it.offset })
+        assertEquals(setOf(30_000L, 65_123L), cuts.map { it.length }.toSet())
         assertEquals(listOf(hash), engine.completeIdentityInventory())
         assertTrue(requireNotNull(engine.status(hash)).stopped)
         assertArrayEquals(bytes, file.readBytes())
