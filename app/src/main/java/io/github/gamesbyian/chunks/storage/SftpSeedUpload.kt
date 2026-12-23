@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks.storage
 
-import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
@@ -21,8 +20,7 @@ import net.schmizz.sshj.sftp.SFTPException
 internal class SftpSeedUpload(
     private val connect: () -> SSHClient, root: String, name: String,
     private val waitsMillis: List<Long> = listOf(1_000, 3_000, 10_000, 20_000, 30_000), private val current: () -> Boolean
-) : Closeable {
-    class Part(val path: List<String>, val size: Long, val open: () -> InputStream)
+) : SeedUpload {
     /** The source file is not what the torrent was made from. Trying again cannot help. */
     private class Changed(message: String) : IOException(message)
 
@@ -36,7 +34,7 @@ internal class SftpSeedUpload(
     private var unsure: String? = null
     private var moved = false
 
-    fun send(parts: List<Part>, progress: (Long) -> Unit) {
+    override fun send(parts: List<SeedUpload.Part>, progress: (Long) -> Unit) {
         var failures = 0
         while (true) {
             moved = false
@@ -52,7 +50,7 @@ internal class SftpSeedUpload(
         }
     }
 
-    private fun pass(parts: List<Part>, progress: (Long) -> Unit) {
+    private fun pass(parts: List<SeedUpload.Part>, progress: (Long) -> Unit) {
         makeFolder(folder)
         var before = 0L
         for (part in parts) {
@@ -72,7 +70,7 @@ internal class SftpSeedUpload(
         active()
     }
 
-    private fun write(path: String, part: Part, progress: (Long) -> Unit) {
+    private fun write(path: String, part: SeedUpload.Part, progress: (Long) -> Unit) {
         active()
         val held = if (path in files || unsure == path) sizeOf(path) else null
         if (held != null && held > part.size) throw Changed("The server kept a different size")
@@ -110,7 +108,7 @@ internal class SftpSeedUpload(
     }
 
     /** Remove only what this upload created. A folder that gained anything else stays. */
-    fun discard(): Boolean {
+    override fun discard(): Boolean {
         if (folders.isEmpty() && files.isEmpty() && unsure == null) return true
         if (tidy()) return true
         return try { reopen(); tidy() } catch (_: IOException) { false }

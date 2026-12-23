@@ -85,6 +85,7 @@ internal class WebDavLoopback : TorrentLinkTransport {
         }
         connection.setFixedLengthStreamingMode(size)
         connection.outputStream.use { source.copyTo(it) }
+        progress(size)
         return hop(connection)
     }
 
