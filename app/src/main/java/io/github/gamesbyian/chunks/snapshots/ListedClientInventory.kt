@@ -42,7 +42,8 @@ internal suspend fun captureListedInventory(
     suspend fun read() = client.torrents().also {
         require(it.size <= SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS && current())
     }
-    val before = read()
+    // The snapshot file is ordered by hash. A client may list the same jobs in any order.
+    val before = read().sortedBy { it.hash }
     val rows = if (chosen == null) before else before.filter { chosen[it.hash] == it.name }.also {
         require(chosen.isNotEmpty() && it.size == chosen.size)
     }
@@ -88,7 +89,7 @@ private fun ListedInventory(client: TorrentClient, source: SnapshotManifestV1.So
         notice = start
         scope.launch {
             try {
-                check(withTimeoutOrNull(180_000) { block() } != null)
+                check(withTimeoutOrNull(300_000) { block() } != null)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {

@@ -31,7 +31,8 @@ class ListedClientInventoryTest {
     private val hybrid = "b2".repeat(20)
     private val shortened = "c3".repeat(20)
     private val other = "d4".repeat(20)
-    private val names = linkedMapOf(plain to "Plain", hybrid to "Hybrid", shortened to "Shortened", other to "Other")
+    private val names = linkedMapOf(other to "Other", plain to "Plain", hybrid to "Hybrid", shortened to "Shortened")
+    private val waiting = mutableSetOf<String>()
     private val secret = "https://tracker.invalid/passkey123/announce"
     private val calls = CopyOnWriteArrayList<JSONObject>()
     private fun magnet(hash: String) = when (hash) {
@@ -51,7 +52,7 @@ class ListedClientInventoryTest {
             val rows = JSONArray()
             for ((hash, name) in names) if (ids == null || hash in ids) rows.put(JSONObject().put("hashString", hash)
                 .put("name", name).put("status", 0).put("id", 1).put("totalSize", 5).put("downloadDir", "/private/folder")
-                .put("magnetLink", magnet(hash)))
+                .put("magnetLink", magnet(hash)).put("metadataPercentComplete", if (hash in waiting) 0.5 else 1))
             TransmissionReadOnlyRpc.Response(200, emptyMap(), JSONObject().put("result", "success")
                 .put("arguments", JSONObject().put("torrents", rows)).toString())
         })
@@ -69,6 +70,12 @@ class ListedClientInventoryTest {
         assertEquals(capture.manifest, checked.manifest)
         assertEquals(0, checked.restorableCount)
         assertFalse(checked.requiresSensitiveExportWarning)
+        // The client listing the same jobs in another order is not a change.
+        val moved = names.remove(other)!!
+        names[other] = moved
+        assertEquals(capture, captureListedInventory(source, client, null, Instant.EPOCH, { true }))
+        waiting += other
+        assertEquals(listOf(plain), captureListedInventory(source, client, null, Instant.EPOCH, { true }).manifest.items.map { it.infoHashV1 })
         // An inventory cannot carry a magnet, and a magnet snapshot cannot carry an inventory.
         val mixed = listOf(checked.manifest.items.first(), SnapshotManifestV1.Item(other, "Other",
             SnapshotManifestV1.Recovery.MAGNET, magnet(other)))
@@ -106,6 +113,11 @@ class ListedClientInventoryTest {
                     "web.get_hosts" -> JSONArray("""[["$host","127.0.0.1",58846,"localclient"]]""")
                     "web.get_host_status" -> JSONArray("""["$host","Connected","2.1.1"]""")
                     "daemon.get_method_list" -> JSONArray(methods)
+                    "core.get_torrents_status" -> JSONObject().also { rows ->
+                        val ids = body.getJSONArray("params").getJSONObject(0).getJSONArray("id")
+                        for (i in 0 until ids.length()) rows.put(ids.getString(i),
+                            JSONObject().put("num_pieces", if (ids.getString(i) in waiting) 0 else 3))
+                    }
                     "core.get_magnet_uri" -> magnet(body.getJSONArray("params").getString(0))
                     else -> error("Unexpected call $method")
                 }
@@ -113,7 +125,13 @@ class ListedClientInventoryTest {
                     .put("result", result).toString(), if (method == "auth.login")
                     mapOf("Set-Cookie" to listOf("_session_id=" + "b".repeat(40) + "; Path=/")) else emptyMap())
             })
-        assertEquals(setOf(plain, other), deluge("""["core.get_magnet_uri"]""").provenV1(names.keys.toList()))
+        val both = """["core.get_magnet_uri","core.get_torrents_status"]"""
+        val many = names.keys + (1..20).map { it.toString(16).padStart(40, '0') }
+        val progress = mutableListOf<Int>()
+        assertEquals(many - hybrid - shortened, deluge(both).provenV1(many.toList()) { progress += it })
+        assertEquals((1..many.size).toList(), progress)
+        waiting += plain
+        assertEquals("no metadata yet, so it may still be a hybrid", setOf(other), deluge(both).provenV1(names.keys.toList()))
         assertEquals(emptySet<String>(), deluge("""["core.get_torrents_status"]""").provenV1(names.keys.toList()))
     }
 

@@ -122,6 +122,37 @@ class UniversalAddLifecycleTest {
         } finally { TransferActionLog.sink = previous }
     }
 
+    @Test fun aLocalHybridAddCoversItsOwnStepsUnderBothHashes() = runBlocking {
+        val pair = TorrentIdentity(hash, "c".repeat(64))
+        val stored = UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, pair).storedIdentity()
+        val rows = mutableListOf<Pair<String, TransferActionKind>>()
+        val previous = TransferActionLog.sink
+        TransferActionLog.sink = object : TransferActionLog.Sink {
+            override fun requested(environment: String, identity: String, kind: TransferActionKind, origin: TransferActionOrigin): Long {
+                rows += identity to kind
+                return 1
+            }
+            override fun settled(id: Long, result: TransferActionResult) {}
+        }
+        try {
+            val coordinator = UniversalAddCoordinator()
+            val intent = UniversalAddIntent(UniversalAddSource.metainfo(byteArrayOf(1), hash, reviewedIdentity = pair),
+                UniversalAddTarget.Local, UniversalAddPlace.Local("reviewed-place"), true, allowArtwork = false)
+            val ticket = requireNotNull(UniversalAddAdmission.authorize(coordinator, intent, EnvironmentCapabilities.local(),
+                EnvironmentAvailability.LIVE, { true }, 1_000L).ticket)
+            UniversalAddLifecycle.run(coordinator, ticket, object : UniversalAddExecutor<String> {
+                override suspend fun execute(ticket: UniversalAddCoordinator.Ticket, boundary: UniversalAddWriteBoundary): String {
+                    boundary.enter()
+                    return TransferActionLog.blocking(EnvironmentSnapshots.LOCAL.value, TransferActionKind.START, { stored },
+                        { _: String -> TransferActionResult.VERIFIED }) { "done" }
+                }
+                override suspend fun settle(ticket: UniversalAddCoordinator.Ticket, result: String) =
+                    UniversalAddSettlement.ReadbackRequired
+            })
+            assertEquals(listOf(stored to TransferActionKind.ADD), rows)
+        } finally { TransferActionLog.sink = previous }
+    }
+
     @Test fun aResultThatNeverCrossedTheBoundaryIsAKnownNoWriteWithoutSettlement() = runBlocking {
         for (target in targets) {
             val (coordinator, ticket) = ticketFor(target)

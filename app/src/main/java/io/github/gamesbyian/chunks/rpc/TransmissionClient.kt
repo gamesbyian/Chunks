@@ -424,13 +424,16 @@ internal class TransmissionClient(
         val exact = hashes.map(ClientHashes::requireHash)
         if (exact.isEmpty()) return emptySet()
         val rows = call("torrent-get", JSONObject().put("ids", JSONArray(exact))
-            .put("fields", JSONArray(listOf("hashString", "magnetLink"))), mutating = false)
+            .put("fields", JSONArray(listOf("hashString", "magnetLink", "metadataPercentComplete"))),
+            mutating = false, exactDecimals = true)
             .optJSONArray("torrents") ?: throw IOException("Transmission identities unavailable")
         val proven = (0 until rows.length()).mapNotNull { index ->
             val row = rows.optJSONObject(index) ?: throw IOException("Invalid Transmission identity row")
             val hash = row.opt("hashString") as? String
             val magnet = row.opt("magnetLink") as? String
-            hash?.takeIf { it in exact && magnet != null && ReviewedQueueRoster.hasOnlyReportedV1Topic(it, magnet) }
+            // Until its metadata arrives, a hybrid job added by its v1 hash looks like a plain one.
+            val described = exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) == 0
+            hash?.takeIf { described && it in exact && magnet != null && ReviewedQueueRoster.hasOnlyReportedV1Topic(it, magnet) }
         }
         progress(exact.size)
         return proven.toSet()

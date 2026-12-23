@@ -115,8 +115,14 @@ internal class DelugeClient(
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) =
         routed { core.setNativeQueue(reviewed, field, target) }
     override suspend fun transferSource(hash: String) = routed { core.transferSource(hash) }
-    override suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit) =
-        routed { core.provenV1(hashes, progress) }
+    /** A short turn at a time, so a long list never holds up this client's other commands. */
+    override suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit): Set<String> {
+        val proven = LinkedHashSet<String>()
+        hashes.chunked(8).forEachIndexed { index, part ->
+            proven += routed { core.provenV1(part) { progress(index * 8 + it) } }
+        }
+        return proven
+    }
     override suspend fun torrents() = routed { core.torrents() }
     override suspend fun torrent(hash: String) = routed { core.torrent(hash) }
     override suspend fun files(hash: String) = routed { core.files(hash) }
@@ -228,10 +234,15 @@ internal class DelugeClientCore(
 
     override suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit): Set<String> {
         connect()
-        if ("core.get_magnet_uri" !in daemonMethods.orEmpty()) return emptySet()
+        if (!daemonMethods.orEmpty().containsAll(setOf("core.get_magnet_uri", "core.get_torrents_status"))) return emptySet()
         val proven = LinkedHashSet<String>()
-        hashes.map(ClientHashes::requireHash).forEachIndexed { index, hash ->
-            val magnet = call("core.get_magnet_uri", JSONArray().put(hash), searchBounded = true) as? String
+        val exact = hashes.map(ClientHashes::requireHash)
+        val rows = call("core.get_torrents_status", JSONArray().put(JSONObject().put("id", JSONArray(exact)))
+            .put(JSONArray(listOf("num_pieces")))) as? JSONObject ?: throw IOException("Deluge identities unavailable")
+        exact.forEachIndexed { index, hash ->
+            // Until its metadata arrives, a hybrid job added by its v1 hash looks like a plain one.
+            val described = (rows.optJSONObject(hash)?.exactFileInteger("num_pieces") ?: 0L) > 0L
+            val magnet = if (!described) null else call("core.get_magnet_uri", JSONArray().put(hash), searchBounded = true) as? String
             if (magnet != null && ReviewedQueueRoster.hasOnlyReportedV1Topic(hash, magnet)) proven += hash
             progress(index + 1)
         }

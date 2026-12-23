@@ -33,8 +33,8 @@ internal interface TorrentClient {
     suspend fun trafficTotals(): ClientTrafficTotals? = null
 
     /**
-     * O209: which of [hashes] the client's own magnet proves to be a job's only identity, a plain v1 hash. A hash
-     * that is missing from the result is unproven. Read-only; no tracker or magnet leaves the client.
+     * O209: which of [hashes] the client's own magnet proves to be a job's only identity, a plain v1 hash. A job
+     * without complete metadata is never proven. A hash that is missing from the result is unproven. Read-only; no tracker or magnet leaves the client.
      */
     suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit = {}): Set<String> = emptySet()
 

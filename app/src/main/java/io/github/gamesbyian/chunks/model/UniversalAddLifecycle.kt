@@ -108,8 +108,12 @@ internal object UniversalAddLifecycle {
         val rule = currentCoroutineContext()[TransferActionRule]?.origin
         // F13.14: one record from the write boundary on. It only observes; any end without proof is unconfirmed.
         val boundary = UniversalAddWriteBoundary {
-            ticket.action = TransferActionLog.begin(ticket.intent.target.environment.value,
-                ticket.intent.source.expectedInfoHash, TransferActionKind.ADD, rule)
+            val environment = ticket.intent.target.environment
+            val source = ticket.intent.source
+            // The local engine names a hybrid job by both hashes, and so do the steps inside this Add.
+            val identity = source.reviewedIdentity?.takeIf { environment == EnvironmentSnapshots.LOCAL }
+                ?.let { UnifiedTransferKey.verified(environment, it).storedIdentity() } ?: source.expectedInfoHash
+            ticket.action = TransferActionLog.begin(environment.value, identity, TransferActionKind.ADD, rule)
         }
         var recorded = TransferActionResult.UNCERTAIN
         try {
