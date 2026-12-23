@@ -74,7 +74,7 @@ internal class V2AddressedShare private constructor(
             if (id.v2 == null || reviewed.nativeRegistration.isBlank() || port == null) return null
             val hash = id.legacyLocator()
             if (port.verifiedInfohashes(hash) != reviewed) return null
-            val share = of(port.metainfo(hash), id)
+            val share = of(port.comparisonMetainfo(hash), id)
             return share.takeIf { port.verifiedInfohashes(hash) == reviewed }
         }
     }

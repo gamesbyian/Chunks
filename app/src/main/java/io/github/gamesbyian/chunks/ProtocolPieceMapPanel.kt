@@ -84,7 +84,7 @@ private fun ReportedDefinitionControls(
 ) {
     Text("For paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0 and 5.3.1, review piece states to check the exported definition. " +
         "The private definition is read for this check and is not saved.")
-    Text("Reviewing a tracker-free copy reads two private definitions and file lists from those builds. " +
+    Text("Reviewing sharing reads the private definition twice, whether or not the transfer is running. " +
         "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")
     VerifiedV2ShareReview(registration, ownerCurrent) {
         val operations = profile.operations?.invoke() ?: return@VerifiedV2ShareReview null
