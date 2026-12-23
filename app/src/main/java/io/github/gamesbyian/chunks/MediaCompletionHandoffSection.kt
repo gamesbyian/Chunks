@@ -54,9 +54,12 @@ private class HandoffView(val rules: List<CompletionHandoff.Rule>, val journal: 
 
 private class HandoffClient(val id: String, val label: String, val binding: String)
 
-/** O093: automatic copy-only handoff of completed transfers on one saved client to Sonarr or Radarr. */
+/**
+ * O093: automatic copy-only handoff of completed transfers on one saved client to Sonarr or Radarr. With [deviceOnly]
+ * it shows only the webhooks for this device's own downloads (O113), which the other view leaves out.
+ */
 @Composable
-internal fun MediaCompletionHandoffSection() {
+internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -66,14 +69,14 @@ internal fun MediaCompletionHandoffSection() {
     LaunchedEffect(refresh) {
         view = withContext(Dispatchers.IO) {
             val store = CompletionHandoff.Store(context)
-            val clients = try {
+            val clients = if (deviceOnly) listOf(HandoffClient(CompletionHandoff.DEVICE, "This device", CompletionHandoff.DEVICE)) else try {
                 RememberedRemoteProtocolProfiles(context).list().filter {
                     it.backend == RemoteBackendKind.QBITTORRENT || it.backend == RemoteBackendKind.TRANSMISSION ||
                         it.backend == RemoteBackendKind.DELUGE || it.backend == RemoteBackendKind.ARIA2
                 }.map { HandoffClient(it.id, "${it.label} · ${it.backend.name.lowercase().replaceFirstChar(Char::uppercase)}",
                     CompletionHandoff.clientBinding(it)) }
             } catch (_: Exception) { emptyList() }
-            HandoffView(store.rules(), store.journal(), store.readable(), clients, store.fullHistories())
+            HandoffView(store.rules().filter { it.device == deviceOnly }, store.journal().filter { it.device == deviceOnly }, store.readable(), clients, store.fullHistories())
         }
     }
     fun save(action: () -> Boolean, failure: String) {
@@ -84,8 +87,10 @@ internal fun MediaCompletionHandoffSection() {
     }
     val current = view ?: return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Automatic handoff on completion", style = MaterialTheme.typography.titleSmall)
-        Text("While Chunks is open, a saved client's newly completed transfers inside a folder you choose are sent to " +
+        Text(if (deviceOnly) "Webhook for every download" else "Automatic handoff on completion", style = MaterialTheme.typography.titleSmall)
+        Text(if (deviceOnly) "While Chunks is downloading or seeding, each newly finished and verified download on this device " +
+            "can be announced once to a webhook, also after a restart. No name, file or address of a download is sent."
+            else "While Chunks is open, a saved client's newly completed transfers inside a folder you choose are sent to " +
             "Sonarr or Radarr for one copy-only scan, to Plex for one library scan of that folder, or announced to a webhook. " +
             "The seeding files are never moved or deleted.",
             style = MaterialTheme.typography.bodySmall)
@@ -99,7 +104,7 @@ internal fun MediaCompletionHandoffSection() {
             val client = current.clients.firstOrNull { it.id == rule.profileId }?.label ?: "Removed client"
             Text(rule.kind?.let { "${it.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}" }
                 ?: if (rule.plexSection != null) "Plex scan · $client · ${rule.clientRoot} → ${rule.managerRoot}"
-                else "Webhook ${rule.label} · $client · ${rule.clientRoot}" + if (rule.omitTime) " · Time omitted" else " · Includes UTC time")
+                else "Webhook ${rule.label} · $client" + (if (rule.device) "" else " · ${rule.clientRoot}") + if (rule.omitTime) " · Time omitted" else " · Includes UTC time")
             if (rule.id in current.full) Text("Handoff paused. This rule’s duplicate protection is full. Clearing receipts will not free space.",
                 color = MaterialTheme.colorScheme.error)
             else rule.lastIssue?.let { Text("Waiting to retry: $it", color = MaterialTheme.colorScheme.error,
@@ -108,11 +113,11 @@ internal fun MediaCompletionHandoffSection() {
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove this handoff") }
         }
         if (current.readable && current.clients.isNotEmpty()) OutlinedButton(onClick = { adding = true },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Set up automatic handoff…") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (deviceOnly) "Set up a webhook…" else "Set up automatic handoff…") }
         if (current.journal.isNotEmpty()) {
             Text("Recent handoffs", style = MaterialTheme.typography.titleSmall)
             HandoffReceipts(current, { view === current }, { view = null; refresh++ })
-            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).clear(includeUnconfirmed = true) },
+            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).clear(includeUnconfirmed = true, device = deviceOnly) },
                 "Could not clear records.") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear handoff records") }
         }
         if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error,
@@ -132,7 +137,9 @@ private val HANDOFF_ACTIONS = MediaManagerKind.entries.map { HandoffAction(it) }
 private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var action by remember { mutableStateOf(HANDOFF_ACTIONS.first()) }
+    val device = clients.all { it.id == CompletionHandoff.DEVICE }
+    val actions = if (device) HANDOFF_ACTIONS.filter { it.kind == null && !it.plex } else HANDOFF_ACTIONS
+    var action by remember { mutableStateOf(actions.first()) }
     var label by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
@@ -145,7 +152,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     var unsigned by remember(action, address, profile, key, clientRoot, label) { mutableStateOf(false) }
     val webhook = action.kind == null && !action.plex
     val ready = !busy && address.isNotBlank() && (webhook && label.isNotBlank() && (key.isNotBlank() || unsigned) || !webhook && key.isNotBlank()) &&
-        clientRoot.trim().startsWith("/") && MediaManagerImport.normalPath(clientRoot) != null &&
+        (device || clientRoot.trim().startsWith("/") && MediaManagerImport.normalPath(clientRoot) != null) &&
         (webhook || MediaManagerImport.normalPath(managerRoot) != null)
 
     fun submit() {
@@ -178,10 +185,10 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     }
 
     AlertDialog(onDismissRequest = { if (!busy) { key = ""; close() } },
-        title = { Text("Set up automatic handoff") },
+        title = { Text(if (device) "Set up a webhook" else "Set up automatic handoff") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (webhook) "Each newly completed transfer in the client folder sends one POST with only an event " +
+                Text(if (webhook) "Each newly completed ${if (device) "download on this device" else "transfer in the client folder"} sends one POST with only an event " +
                     "name, optional time and ID. Transfer details stay on this device. It is never resent. The address is checked now and " +
                     "must keep resolving to the same public addresses. An optional signing secret is stored encrypted."
                     else if (action.plex) "Each newly completed transfer in the client folder asks Plex to scan only that " +
@@ -191,7 +198,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                     else "Newly completed transfers in the client folder are sent to the manager for one copy-only scan, " +
                     "once each. The API key is stored encrypted on this device. Check both folders name the same place.")
                 Text("Transfers already complete when you save are not sent.")
-                HANDOFF_ACTIONS.forEach { option ->
+                if (!device) actions.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(action === option, enabled = !busy, role = Role.RadioButton) { if (action !== option) { key = ""; address = ""; action = option } },
                         verticalAlignment = Alignment.CenterVertically) {
@@ -214,8 +221,8 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                     androidx.compose.material3.Checkbox(unsigned, { unsigned = it }, enabled = !busy)
                     Text("Allow unsigned events for this receiver")
                 }
-                Text("Client", style = MaterialTheme.typography.titleSmall)
-                clients.forEach { option ->
+                if (!device) Text("Client", style = MaterialTheme.typography.titleSmall)
+                if (!device) clients.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(profile === option, enabled = !busy, role = Role.RadioButton) { profile = option },
                         verticalAlignment = Alignment.CenterVertically) {
@@ -223,7 +230,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                         Text(option.label)
                     }
                 }
-                OutlinedTextField(clientRoot, { if (it.length <= 4096) clientRoot = it },
+                if (!device) OutlinedTextField(clientRoot, { if (it.length <= 4096) clientRoot = it },
                     label = { Text("Folder as the client reports it (starts with /)") }, singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 if (!webhook) OutlinedTextField(managerRoot, { if (it.length <= 4096) managerRoot = it },
@@ -264,7 +271,7 @@ private suspend fun saveWebhook(context: android.content.Context, profile: Hando
     val review = withContext(Dispatchers.IO) { CompletionWebhook().review(label, address.trim()) }
         ?: return "Use a short name and a public HTTPS address without a query. Nothing was saved."
     val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, null, review.uri.toString(),
-        MediaManagerImport.normalPath(clientRoot)!!, "", label = review.label,
+        if (profile.id == CompletionHandoff.DEVICE) "" else MediaManagerImport.normalPath(clientRoot)!!, "", label = review.label,
         pins = review.pins.map { it.hostAddress.orEmpty() }, omitTime = omitTime)
     return if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, secret) }) null
         else "The secret could not be stored securely on this device, so nothing was saved."

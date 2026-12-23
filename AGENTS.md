@@ -32,3 +32,15 @@ All adopted requirements remain binding; [specific product and permission bounda
 Ship safe usable slices promptly, prioritizing missing/dependency-unblocking behavior over easy patch counts. Coordinate actual overlap and avoid duplicate builds; do not repeat unsuccessful checks without a changed input, diagnosis or plausible transient cause. Resolve in-scope defects, not every discretionary review suggestion. Record actual implementation, evidence and remaining blockers in existing PR/issue; leave numerical [closure register](docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) reconciliation to the between-session reviewer. Reuse exact client/version capability findings already recorded in existing owners, PRs or the register; do not rediscover resolved limitations without a changed input. No prescribed diaries, duplicate status or document quotas.
 
 **Ownership continuity:** When a PR materially introduces, replaces or broadens ownership of a subsystem, persistent store, controller or shared capability, use a few sentences in its ordinary PR description or existing closeout to identify the comparable current owner inspected (or none found), why it was reused or why a distinct owner is genuinely necessary, and whether any competing authority remains, including its exact bounded caller/migration if unresolved. Resolve avoidable ownership duplication within the affected feature where safe; retain legitimate protocol/provider/native boundaries. This applies at every layer, including tests/fixtures and infrastructure when their authority changes. Routine changes that do not alter ownership need no statement. No separate document, checklist, review approval, CI job, refactor PR or global merge hold.
+
+## Agent model attribution
+
+For cross-project effectiveness comparisons, include a short footer in every agent-authored PR and issue, and in substantive PR/issue comments, reviews and existing handoffs:
+
+- `Development model: <provider and exact model/version as exposed by the runtime>`
+- `Agent session: <non-sensitive session identifier, if available>`
+- `Contributors: <known other models and their material roles, if applicable>`
+
+Use the actual runtime identifier, including the exact snapshot/version when exposed; otherwise state the known model and that the version is unavailable, or `unknown`. Never infer a model from writing style, agent name or a predecessor's identity. Preserve earlier attribution when taking over a PR and credit implementation, review, repair or integration separately. For authorized direct commits without a PR, use the same model attribution in the commit message. Never publish private session URLs, tokens or sensitive identifiers.
+
+Apply prospectively in ordinary records; no historical backfill, new reports, telemetry, CI checks or merge gates. Usage and elapsed time are separate observations: record only actual available measurements with their scope in an existing session handoff, or leave them to the owner. Do not infer progress or cost from PR counts alone.

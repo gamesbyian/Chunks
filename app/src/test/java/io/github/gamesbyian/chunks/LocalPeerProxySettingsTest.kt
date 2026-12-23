@@ -156,7 +156,7 @@ class LocalPeerProxySettingsTest {
         val http = LocalPeerProxy("proxy.example", 3128, "me", "secret-pass", LocalPeerProxy.Kind.HTTP)
         assertTrue(store.write(http))
         assertEquals(SavedPeerProxy.Usable(http), LocalPeerProxyStore(context, keys).read())
-        assertEquals("Set: HTTP proxy proxy.example:3128 with sign-in. UDP trackers are skipped.",
+        assertEquals("Set: HTTP proxy proxy.example:3128 with sign-in. Peers, web seeds and trackers go only through proxy.example:3128. UDP trackers are skipped.",
             LocalPeerProxySettings.describe(store.read()))
         assertTrue(store.write(proxy))
         assertEquals(LocalPeerProxy.Kind.SOCKS5, (store.read() as SavedPeerProxy.Usable).proxy.kind)
@@ -201,9 +201,30 @@ class LocalPeerProxySettingsTest {
         rule.onNodeWithTag("$PEER_PROXY_TAG.host").performTextInput("127.0.0.5")
         rule.onNodeWithTag("$PEER_PROXY_TAG.port").performTextInput("3128")
         rule.onNodeWithTag("$PEER_PROXY_TAG.use").performClick()
-        waitText("Peers and trackers now go only through 127.0.0.5:3128, as the engine reports. UDP trackers are skipped.")
+        waitText("Peers, web seeds and trackers go only through 127.0.0.5:3128. UDP trackers are skipped.")
         assertEquals(LocalPeerProxy("127.0.0.5", 3128, kind = LocalPeerProxy.Kind.HTTP), port.engine.proxy)
         waitText("Set: HTTP proxy 127.0.0.5:3128.")
+    }
+
+    @Test fun whatTheProxyCarriesIsChosenDisclosedAndKeptAndAnUnknownChoiceFailsClosed() {
+        val port = Port(Engine(), Journal())
+        rule.setContent { LocalPeerProxyOptions(portFactory = { port }) }
+        waitText("What the proxy carries")
+        rule.onNodeWithTag("$PEER_PROXY_TAG.carries.all").assertIsSelected()
+        rule.onNodeWithTag("$PEER_PROXY_TAG.carries.peers").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("The other kind connects directly")
+        rule.onNodeWithTag("$PEER_PROXY_TAG.host").performTextInput("127.0.0.5")
+        rule.onNodeWithTag("$PEER_PROXY_TAG.port").performTextInput("1080")
+        rule.onNodeWithTag("$PEER_PROXY_TAG.use").performClick()
+        waitText("Trackers are reached directly and see this device's own address.")
+        val chosen = LocalPeerProxy("127.0.0.5", 1080, carries = LocalPeerProxy.Carries.PEERS)
+        assertEquals(chosen, port.engine.proxy)
+
+        val store = LocalPeerProxyStore(context, Keys())
+        assertTrue(store.write(chosen))
+        assertEquals(SavedPeerProxy.Usable(chosen), store.read())
+        context.getSharedPreferences("chunks_local_peer_proxy_v1", Context.MODE_PRIVATE).edit().putString("carries", "OTHER").commit()
+        assertEquals(LocalPeerProxy.UNREACHABLE, LocalPeerProxySettings.startProxy(store))
     }
 
     private class Port(val engine: Engine, val journal: Journal, var dht: Boolean = false) : LocalPeerProxyPort {
@@ -235,7 +256,7 @@ class LocalPeerProxySettingsTest {
         assertNull(port.journal.saved)
         port.dht = false
         rule.onNodeWithTag("$PEER_PROXY_TAG.use").performClick()
-        waitText("Peers and trackers now go only through 127.0.0.5:1080")
+        waitText("The engine confirms this route. Peers, web seeds and trackers go only through 127.0.0.5:1080")
         waitText("Set: SOCKS5 proxy 127.0.0.5:1080 with sign-in.")
         assertEquals(proxy, port.engine.proxy)
         rule.onNodeWithTag("$PEER_PROXY_TAG.stop").assertHeightIsAtLeast(48.dp).performClick()

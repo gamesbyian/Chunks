@@ -405,6 +405,55 @@ class CompletionHandoffTest {
         assertNull(store.rules().single().lastIssue)
     }
 
+    @Test fun aDeviceWebhookAnnouncesEachVerifiedDownloadOnceAcrossRestarts() {
+        val receiver = Receiver()
+        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ listOf(java.net.InetAddress.getByName("93.184.216.34")) }, receiver)
+        val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
+        val hook = CompletionHandoff.Rule("hook-1", CompletionHandoff.DEVICE, CompletionHandoff.DEVICE, null, review.uri.toString(),
+            "", "", label = review.label, pins = review.pins.map { it.hostAddress!! })
+        assertFalse("Managers cannot see this device's folders", store.add(rule.copy(id = "r2", profileId = CompletionHandoff.DEVICE), apiKey))
+        assertTrue(store.add(hook, "s3cret!"))
+        var verified = true
+        var running = true
+        // A new store and runner each time, as after a restart.
+        fun pass(vararg rows: Pair<Int, Boolean>) = CompletionHandoff.Runner(CompletionHandoff.Store(context, keys),
+            { error("No manager") }, { now }, webhook).tickDevice(rows.map { (n, done) ->
+                CompletionHandoff.Runner.DeviceTransfer(hash(n), done, !done) }, { running }) { verified }
+        fun saved() = store.rules().single { it.device }
+        pass(1 to true, 2 to false)
+        assertEquals("Finished before setup", listOf(hash(1)), saved().known)
+        verified = false
+        assertEquals(0, pass(1 to true, 2 to true))
+        running = false
+        verified = true
+        assertEquals(0, pass(1 to true, 2 to true))
+        running = true
+        assertEquals("The engine is still loading", 0, pass())
+        assertEquals(1, pass(1 to true, 2 to true))
+        assertEquals(0, pass(1 to true, 2 to true))
+        val body = JSONObject(receiver.bodies.single())
+        assertEquals("selected_files_verified_complete", body.getString("event"))
+        assertEquals(setOf("event", "time", "id"), body.keys().asSequence().toSet())
+        assertFalse(receiver.bodies.single().contains(hash(2)))
+        assertEquals(receiver.bodies.single(), store.journal().single { it.device }.reservedBody())
+        // Downloading again is a new completion only for one that was never announced.
+        pass(1 to false, 2 to false)
+        receiver.lose = true
+        assertEquals(1, pass(1 to true, 2 to true))
+        assertEquals(0, pass(1 to true, 2 to true))
+        assertEquals(State.UNCERTAIN, store.journal().single { it.hash == hash(1) }.state)
+        // The remote pass never touches a device rule, and each view clears only its own records.
+        val before = saved()
+        tick(Client().apply { put(3) })
+        assertEquals(before, saved())
+        assertTrue(store.clear(includeUnconfirmed = true))
+        assertEquals(2, store.journal().count { it.device })
+        assertTrue(store.clear(includeUnconfirmed = true, device = true))
+        assertEquals(0, store.journal().size)
+        assertEquals("Clearing receipts never resends", 0, pass(1 to true, 2 to true))
+        assertEquals(2, receiver.bodies.size)
+    }
+
     /** Plex: the section list and one scan GET per request; nothing else is answered. */
     private class Plex : ServiceHttp {
         var folders = listOf("/data/tv")

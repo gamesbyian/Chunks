@@ -29,7 +29,7 @@ class LocalPeerProxyEngineTest {
 
     private fun engine(address: String, proxy: LocalPeerProxy? = null) = LocalTorrentEngine(LocalEngineConfig(
         listenInterfaces = "$address:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1,
-        peerProxy = proxy)).also { it.start(); closers += AutoCloseable { it.close() } }
+        peerProxy = proxy, announcePolicy = LocalAnnouncePolicy(allTiers = true))).also { it.start(); closers += AutoCloseable { it.close() } }
 
     private fun wait(timeoutMs: Long, what: () -> String = { "" }, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
@@ -119,5 +119,81 @@ class LocalPeerProxyEngineTest {
         println("CHUNKS_LOCAL_PEER_PROXY: verified_through_proxy=$verified relay_connects=${relay.connects.size} " +
             "wrong_password_refusals=${relay.refusedAuth.get()} direct_seen=false proxy_down_bytes=0 listen_while_proxied=0 " +
             "dht_refused=true refused_while_running=true cleared_listens=true")
+    }
+
+    /** O072: each choice sends exactly its own kind of connection through the relay, and the other directly. */
+    @Test fun peersAndTrackersTakeTheRouteChosenForEach() {
+        val src = File(temp.newFolder("split"), "payload").apply { mkdirs() }
+        File(src, "a.bin").writeBytes(ByteArray(256 * 1024).also { Random(72).nextBytes(it) })
+        val trackerSaw = java.util.concurrent.CopyOnWriteArraySet<String>()
+        val webSeedSaw = java.util.concurrent.CopyOnWriteArraySet<String>()
+        val udpSaw = java.util.concurrent.CopyOnWriteArraySet<String>()
+        val http = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.2", 0), 0)
+        http.createContext("/announce") { exchange ->
+            trackerSaw += exchange.remoteAddress.address.hostAddress
+            val body = "d8:intervali1800e5:peers0:e".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        http.createContext("/seed") { exchange ->
+            webSeedSaw += exchange.remoteAddress.address.hostAddress
+            exchange.sendResponseHeaders(404, -1)
+            exchange.close()
+        }
+        http.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        http.start()
+        closers += AutoCloseable { http.stop(0) }
+        val udp = java.net.DatagramSocket(InetSocketAddress("127.0.0.2", 0))
+        closers += AutoCloseable { udp.close() }
+        kotlin.concurrent.thread(isDaemon = true) {
+            val packet = java.net.DatagramPacket(ByteArray(2048), 2048)
+            try { while (true) { udp.receive(packet); udpSaw += packet.address.hostAddress } } catch (_: java.io.IOException) { }
+        }
+        val base = "http://127.0.0.2:${http.address.port}"
+        val torrent = TorrentBuilder().path(src).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .addTracker("$base/announce", 0).addTracker("udp://127.0.0.2:${udp.localPort}/announce", 1)
+            .generate().entry().bencode()
+        // No peer has this one, so the engine must ask its web seed.
+        val other = File(temp.newFolder("web"), "other").apply { mkdirs() }
+        File(other, "b.bin").writeBytes(ByteArray(64 * 1024).also { Random(73).nextBytes(it) })
+        val webOnly = TorrentBuilder().path(other).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .addUrlSeed("$base/seed/").generate().entry().bencode()
+        // Stands in for a peer: it only notes who connects.
+        val peerSaw = java.util.concurrent.CopyOnWriteArraySet<String>()
+        val listener = java.net.ServerSocket().apply { bind(InetSocketAddress("127.0.0.2", 0)) }
+        closers += AutoCloseable { listener.close() }
+        kotlin.concurrent.thread(isDaemon = true) {
+            try { while (true) listener.accept().use { peerSaw += it.inetAddress.hostAddress } } catch (_: java.io.IOException) { }
+        }
+        val peer = InetSocketAddress("127.0.0.2", listener.localPort)
+        val relay = TestSocks5Server("127.0.0.5", outbound = "127.0.0.6").also { closers += it }
+
+        for (carries in LocalPeerProxy.Carries.entries) {
+            val proxy = LocalPeerProxy("127.0.0.5", relay.port, carries = carries)
+            val device = engine("127.0.0.1", proxy)
+            assertEquals(proxy, device.peerProxy())
+            if (carries.peers) assertEquals("nothing listens for $carries", 0, device.listenPort())
+            assertEquals("incoming peers stay off for $carries",
+                LocalTransportStatus(LocalPeerTransports(), true, LocalPeerTransports(false, false, true, false)),
+                device.transportStatus())
+            assertFalse(device.isDhtEnabled())
+            peerSaw.clear(); trackerSaw.clear(); webSeedSaw.clear(); udpSaw.clear()
+            val hash = (device.addStopped(torrent, temp.newFolder("dl-$carries"), listOf(peer)) as LocalAddResult.AddedStopped)
+                .status.infoHash
+            device.resume(hash)
+            device.resume((device.addStopped(webOnly, temp.newFolder("web-$carries")) as LocalAddResult.AddedStopped).status.infoHash)
+            wait(60_000, { "$carries peers=$peerSaw tracker=$trackerSaw web=$webSeedSaw udp=$udpSaw" }) {
+                device.connectPeer(hash, peer)
+                peerSaw.isNotEmpty() && trackerSaw.isNotEmpty() && webSeedSaw.isNotEmpty()
+            }
+            Thread.sleep(3_000)
+            println("CHUNKS_PROXY_CARRIES: $carries peers=$peerSaw tracker=$trackerSaw web=$webSeedSaw udp=$udpSaw")
+            val proxied = setOf("127.0.0.6")
+            val direct = setOf("127.0.0.1")
+            assertEquals("$carries peers", if (carries.peers) proxied else direct, peerSaw.toSet())
+            assertEquals("$carries web seed", if (carries.peers) proxied else direct, webSeedSaw.toSet())
+            assertEquals("$carries tracker", if (carries.trackers) proxied else direct, trackerSaw.toSet())
+            device.close()
+        }
     }
 }

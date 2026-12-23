@@ -9,8 +9,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
-import io.github.gamesbyian.chunks.StandingDownloadNotices.Reading
-import io.github.gamesbyian.chunks.StandingDownloadNotices.Result
+import io.github.gamesbyian.chunks.StandingDownloadRule.Reading
+import io.github.gamesbyian.chunks.StandingDownloadRule.Result
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import org.junit.Assert.assertEquals
@@ -142,22 +142,22 @@ class StandingDownloadNoticesTest {
 
     @Test fun aDamagedRecordNeverPostsAndAFullOneNeverRepeats() {
         assertTrue(store.enable(context, LocalCompletionWatches.Rule.DEFAULT))
-        fun many(from: Int) = Array(StandingDownloadNotices.LIMIT) {
+        fun many(from: Int) = Array(StandingDownloadRule.LIMIT) {
             running(added = 1_000).copy(infoHash = (from + it).toString(16).padStart(40, '0')) }
         val first = many(0)
         observe(*first)
         observe(*first.map { it.done() }.toTypedArray())
-        val second = many(StandingDownloadNotices.LIMIT)
+        val second = many(StandingDownloadRule.LIMIT)
         observe(*second)
-        assertEquals(StandingDownloadNotices.LIMIT, on().jobs.size)
+        assertEquals(StandingDownloadRule.LIMIT, on().jobs.size)
         observe(*first.map { it.done() }.toTypedArray())
-        assertEquals("Forgotten claims stay silent", listOf(StandingDownloadNotices.LIMIT), posts)
-        val abandoned = many(3 * StandingDownloadNotices.LIMIT)
+        assertEquals("Forgotten claims stay silent", listOf(StandingDownloadRule.LIMIT), posts)
+        val abandoned = many(3 * StandingDownloadRule.LIMIT)
         observe(*abandoned)
         val live = running('f')
         observe(live)
         observe(live.done())
-        assertEquals("Removed downloads never crowd out a live one", listOf(StandingDownloadNotices.LIMIT, 1), posts)
+        assertEquals("Removed downloads never crowd out a live one", listOf(StandingDownloadRule.LIMIT, 1), posts)
         val file = File(context.noBackupFilesDir, "standing-download-notice.bin")
         file.writeBytes(file.readBytes().dropLast(1).toByteArray())
         assertEquals(Reading.Unreadable, store.read(context))
@@ -166,6 +166,73 @@ class StandingDownloadNoticesTest {
         assertFalse(store.enable(context, LocalCompletionWatches.Rule.DEFAULT))
         assertTrue(store.disable(context))
         assertTrue(store.enable(context, LocalCompletionWatches.Rule.DEFAULT))
+    }
+
+    @Test fun anErrorIsAnnouncedOnceUntilTheTransferWorksAgain() {
+        val errors = StandingErrorNotices
+        val plain = LocalCompletionWatches.Rule.DEFAULT.copy(onError = true)
+        fun LocalTransferStatus.failed() = copy(error = "No space left", retryableError = true)
+        fun tick(vararg rows: LocalTransferStatus, fresh: (LocalTransferStatus) -> LocalTransferStatus = { it }) =
+            errors.observe(context, rows.toList(), { true }, { key ->
+                LocalCompletionObservation(fresh(rows.single { it.infoHash == key.hash }), listOf(0), false)
+            }) { posts += it; true }
+        assertFalse("A finish rule is not an error rule", errors.enable(context, LocalCompletionWatches.Rule.DEFAULT))
+        assertTrue(errors.enable(context, plain, listOf(running('a').failed(), running('b'))))
+        assertEquals("The finish rule is separate", Reading.Off, store.read(context))
+        tick(running('a').failed(), running('b'))
+        assertEquals("Already failing when turned on", emptyList<Int>(), posts)
+        tick(running('b').failed(), fresh = { running('b') })
+        assertEquals("Gone on the fresh check", emptyList<Int>(), posts)
+        tick(running('b').failed(), running('c').done().failed())
+        // The token changes with the engine session, and a pause or check is not a recovery.
+        tick(running('b').failed().copy(nativeReviewToken = "after-restart"), running('c').done().failed())
+        tick(running('b').copy(stopped = true))
+        tick(running('b').failed())
+        assertEquals(listOf(2), posts)
+        tick(running('a'), running('b'), running('c').done())
+        tick(running('a').failed(), running('b'), running('c').done())
+        assertEquals("Failed again after it worked", listOf(2, 1), posts)
+        assertTrue(errors.disable(context))
+        assertTrue(errors.enable(context, plain.copy(minimumSelectedMiB = 1)))
+        tick(running('d').failed())
+        assertEquals(Result.CONDITIONS, (errors.read(context) as Reading.On).state.last?.result)
+        assertEquals(listOf(2, 1), posts)
+    }
+
+    @Test fun moreFailingTransfersThanTheRecordHoldsNeverRepeat() {
+        val errors = StandingErrorNotices
+        assertTrue(errors.enable(context, LocalCompletionWatches.Rule.DEFAULT.copy(onError = true)))
+        fun failing(from: Int, count: Int) = List(count) { running().copy(
+            infoHash = (from + it).toString(16).padStart(40, '0'), error = "No space left", retryableError = true) }
+        fun tick(rows: List<LocalTransferStatus>) = errors.observe(context, rows, { true }, { key ->
+            LocalCompletionObservation(rows.single { it.infoHash == key.hash }, listOf(0), false) }) { posts += it; true }
+        val all = failing(0, StandingDownloadRule.LIMIT + 5)
+        repeat(3) { tick(all) }
+        assertEquals(listOf(StandingDownloadRule.LIMIT), posts)
+        tick(failing(5_000, 1))
+        assertEquals("Removed transfers make room", listOf(StandingDownloadRule.LIMIT, 1), posts)
+    }
+
+    @Test fun anErrorPostsItsOwnAnonymousNotification() {
+        assertTrue(StandingErrorNotices.enable(context, LocalCompletionWatches.Rule.DEFAULT.copy(onError = true)))
+        val failing = running().copy(error = "/private/folder is full", retryableError = true)
+        fun tick(row: LocalTransferStatus) = LocalCompletionNotices.observe(context, listOf(row),
+            readFailure = { LocalCompletionObservation(row, listOf(0), false) }) { null }
+        tick(running())
+        tick(failing)
+        tick(failing)
+        val shown = shadowOf(manager).allNotifications.single()
+        assertEquals("Chunks transfer errors", shown.extras.getCharSequence("android.title").toString())
+        assertEquals("1 transfer on this device reported an error.", shown.extras.getCharSequence("android.text").toString())
+        assertFalse(shown.extras.toString().contains("rivate"))
+        LocalCompletionNotices.withdraw(context)
+        assertEquals(0, shadowOf(manager).size())
+    }
+
+    @Test fun aDeviceWebhookIsOfferedWithoutAnySavedClient() {
+        rule.setContent { Column { MediaCompletionHandoffSection(deviceOnly = true) } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Set up a webhook…").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(rule.onAllNodesWithText("Sonarr", substring = true).fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun switchingItOnInAutomationPostsOneAnonymousAndroidNotification() {

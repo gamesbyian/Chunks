@@ -177,12 +177,16 @@ data class LocalEngineConfig(
  *
  * O073: [kind] is one of the protocols the engine qualifies. SOCKS5 carries TCP and UDP trackers. An HTTP proxy
  * carries TCP only, through `CONNECT`, so UDP trackers are skipped rather than reached directly.
+ *
+ * O072: [carries] says which of the two kinds of connection use the proxy. The other kind goes direct, by the
+ * person's own choice. Web seeds are peer connections to the engine. Nothing else becomes available either way.
  */
 class LocalPeerProxy(
     val host: String, val port: Int, val username: String? = null, val password: String? = null,
-    val kind: Kind = Kind.SOCKS5
+    val kind: Kind = Kind.SOCKS5, val carries: Carries = Carries.ALL
 ) {
     enum class Kind { SOCKS5, HTTP }
+    enum class Carries(val peers: Boolean, val trackers: Boolean) { ALL(true, true), PEERS(true, false), TRACKERS(false, true) }
 
     init {
         require(valid(host, port)) { "invalid proxy address" }
@@ -190,9 +194,9 @@ class LocalPeerProxy(
         require(username == null || (username.length in 1..255 && password!!.length in 1..255)) { "credential length" }
     }
     override fun equals(other: Any?) = other is LocalPeerProxy && other.host == host && other.port == port &&
-        other.username == username && other.password == password && other.kind == kind
-    override fun hashCode() = (host.hashCode() * 31 + port) * 31 + kind.hashCode()
-    override fun toString() = "LocalPeerProxy($kind $host:$port${if (username != null) ", with sign-in" else ""})"
+        other.username == username && other.password == password && other.kind == kind && other.carries == carries
+    override fun hashCode() = ((host.hashCode() * 31 + port) * 31 + kind.hashCode()) * 31 + carries.hashCode()
+    override fun toString() = "LocalPeerProxy($kind $host:$port $carries${if (username != null) ", with sign-in" else ""})"
 
     companion object {
         /** An endpoint nothing listens on: a saved proxy that cannot be configured fails closed through it. */
@@ -1736,8 +1740,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setInteger(settings_pack.int_types.proxy_port.swigValue(), proxy?.port ?: 0)
         pack.setString(settings_pack.string_types.proxy_username.swigValue(), proxy?.username ?: "")
         pack.setString(settings_pack.string_types.proxy_password.swigValue(), proxy?.password ?: "")
-        pack.setBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue(), true)
-        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), true)
+        pack.setBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue(), proxy?.carries?.peers ?: true)
+        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), proxy?.carries?.trackers ?: true)
         pack.setBoolean(settings_pack.bool_types.proxy_hostnames.swigValue(), true)
         // uTP and DHT are UDP: off while proxied, so no datagram leaves directly.
         config.transports.constrained(proxy != null).applyTo(pack)
@@ -1757,7 +1761,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         else -> settings_pack.proxy_type_t.socks5
     }
 
-    /** Every proxy setting reads back, DHT and uTP are off and the listen socket is closed (no direct incoming). */
+    /** Every proxy setting reads back, DHT and uTP are off and no incoming peer is accepted. */
     private fun proxyReadsBack(proxy: LocalPeerProxy): Boolean {
         val deadline = System.nanoTime() + 3_000_000_000L
         while (true) {
@@ -1767,14 +1771,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 s.getString(settings_pack.string_types.proxy_hostname.swigValue()) == proxy.host &&
                 s.getInteger(settings_pack.int_types.proxy_port.swigValue()) == proxy.port &&
                 s.getString(settings_pack.string_types.proxy_username.swigValue()) == (proxy.username ?: "") &&
-                s.getBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue()) &&
-                s.getBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue()) &&
+                s.getBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue()) == proxy.carries.peers &&
+                s.getBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue()) == proxy.carries.trackers &&
                 !s.getBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
-                !session.isDhtRunning && listenPort() == 0 && sslListenPort() == 0
+                // With direct peers libtorrent keeps its listen socket; [constrained] transports still accept nobody.
+                !session.isDhtRunning && if (proxy.carries.peers) listenPort() == 0 && sslListenPort() == 0
+                    else !s.getBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue())
             if (ok) return true
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
