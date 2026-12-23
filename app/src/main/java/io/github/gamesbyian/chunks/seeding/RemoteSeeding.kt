@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.seeding
 
+import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.rpc.receiptHash
+import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionLog
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
@@ -131,12 +135,40 @@ internal class ProtocolSeedingPort(
     override fun transfers(): List<SeedingController.Facts> = runBlocking {
         val at = if (activationBaseline) 0L else nowMs()
         if (!ownerCurrent()) return@runBlocking emptyList()
-        (inventory ?: operations.client.torrents()).filter { it.reportedBep52 == null }
-            .map { SeedingController.Facts(it.hash.lowercase(), at, null, null) }
+        val jobs = inventory ?: operations.client.torrents()
+        full.clear()
+        // The activation baseline lists v1 jobs; v2 and hybrid jobs have their own, below.
+        if (!activationBaseline && !fullHeld) fullJobs(jobs).forEach { full[it.receiptHash] = it }
+        jobs.filter { it.reportedBep52 == null }.map { SeedingController.Facts(it.hash.lowercase(), at, null, null) } +
+            full.keys.map { SeedingController.Facts(it, at, null, null) }
     }
 
+    /** v2 and hybrid jobs by complete identity; only the qBittorrent builds whose Stop and limit are qualified. */
+    private val full = LinkedHashMap<String, QBittorrentReportedIdentity>()
+    private var fullHeld = false
+
+    private suspend fun fullJobs(jobs: List<ClientTorrent>): List<QBittorrentReportedIdentity> {
+        if (operations.client !is QBittorrentClient) return emptyList()
+        if (jobs.none { it.reportedBep52 != null }) return emptyList()
+        return if (operations.session().version in setOf("v5.1.0", "v5.3.1")) jobs.mapNotNull { it.reportedBep52 }
+        else emptyList()
+    }
+
+    /** The current complete identities, or null when this client cannot list them for management. */
+    fun fullRoster(): List<String>? = runBlocking {
+        if (operations.client !is QBittorrentClient || !ownerCurrent()) return@runBlocking null
+        fullJobs(inventory ?: operations.client.torrents()).map { it.receiptHash }
+    }
+
+    fun holdFull() { fullHeld = true }
+
+    private val qbittorrent get() = operations.client as QBittorrentClient
+
+    private suspend fun facts(infoHash: String) = full[infoHash]?.let { qbittorrent.reportedSeedingFacts(it) }
+        ?: if (full.containsKey(infoHash)) null else operations.client.seedingFacts(infoHash)
+
     override fun details(facts: SeedingController.Facts): SeedingController.Facts = runBlocking {
-        val seen = operations.client.seedingFacts(facts.infoHash) ?: return@runBlocking facts
+        val seen = facts(facts.infoHash) ?: return@runBlocking facts
         // No metadata yet: the private flag and trackers are not the torrent's own. Left unknown, so
         // nothing is frozen until real metadata arrives.
         if (seen.hash != facts.infoHash || seen.metadataPending != false) return@runBlocking facts
@@ -154,12 +186,12 @@ internal class ProtocolSeedingPort(
     // managed hash must not inherit a write while it is still resolving its metadata.
     override fun readyForCapWrite(infoHash: String): Boolean = runBlocking {
         if (!ownerCurrent()) return@runBlocking false
-        val seen = operations.client.seedingFacts(infoHash) ?: return@runBlocking false
+        val seen = facts(infoHash) ?: return@runBlocking false
         seen.hash == infoHash && seen.metadataPending == false && ownerCurrent()
     }
 
     override fun observe(infoHash: String): SeedingObservation? = runBlocking {
-        val seen = operations.client.seedingFacts(infoHash) ?: return@runBlocking null
+        val seen = facts(infoHash) ?: return@runBlocking null
         if (seen.hash != infoHash || seen.metadataPending != false) return@runBlocking null
         SeedingObservation(seen.uploadedBytes ?: return@runBlocking null,
             seen.downloadedBytes ?: return@runBlocking null,
@@ -168,7 +200,7 @@ internal class ProtocolSeedingPort(
 
     /** Independent readback of the exact transfer's own cap; null when unreadable or out of range. */
     override fun uploadLimit(infoHash: String): Int? = runBlocking {
-        readCapOrNull { operations.client.uploadCapBytesPerSecond(infoHash) }
+        readCapOrNull { readCap(infoHash) }
     }?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt()
 
     /**
@@ -184,15 +216,24 @@ internal class ProtocolSeedingPort(
             if (!ownerCurrent()) return@runBlocking false
             TransferActionLog.remote(environment, infoHash, TransferActionKind.LIMIT,
                 { if (it) TransferActionResult.VERIFIED else TransferActionResult.UNCERTAIN }) { beforeWrite ->
-                beforeWrite()
                 try {
-                    operations.client.setUploadCapBytesPerSecond(infoHash, bytes)
-                    readCapOrNull { operations.client.uploadCapBytesPerSecond(infoHash) } == bytes
+                    val job = full[infoHash]
+                    if (job == null) {
+                        beforeWrite()
+                        operations.client.setUploadCapBytesPerSecond(infoHash, bytes)
+                    } else withContext(io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary {
+                        if (!ownerCurrent()) throw io.github.gamesbyian.chunks.rpc.ClientRefusedException("Session changed")
+                        beforeWrite()
+                    }) { qbittorrent.reviewReportedCap(job)?.apply(bytes) }
+                    readCapOrNull { readCap(infoHash) } == bytes
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { false }
             }
         }
     }
+
+    private suspend fun readCap(infoHash: String): Long? = full[infoHash]?.let { qbittorrent.reportedUploadCap(it) }
+        ?: if (full.containsKey(infoHash)) null else operations.client.uploadCapBytesPerSecond(infoHash)
 
     // A failed read can be unknown. Cancellation is a control-flow signal,
     // not an unsupported cap or authority to continue the tick.
@@ -209,8 +250,13 @@ internal class ProtocolSeedingPort(
         return runBlocking(RemoteWriteOwnerFence(ownerCurrent)) {
             if (!ownerCurrent()) return@runBlocking false
             io.github.gamesbyian.chunks.rpc.recordedRule(environment, infoHash, TransferActionKind.STOP,
-                TransferActionOrigin.SEEDING) { operations.setStarted(infoHash, false) } is
-                io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Verified
+                TransferActionOrigin.SEEDING) {
+                    val job = full[infoHash]
+                    if (job == null) operations.setStarted(infoHash, false)
+                    else withContext(io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary {
+                        if (!ownerCurrent()) throw io.github.gamesbyian.chunks.rpc.ClientRefusedException("Session changed")
+                    }) { qbittorrent.setReportedStarted(job, false) }
+                } is io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Verified
         }
     }
 }
@@ -329,6 +375,11 @@ internal object RemoteSeeding {
                 val roster = engine.transfers().map { it.infoHash }
                 if (!store.establishRemoteBaseline(nowMs, roster, engine::mayMutate)) return Tick.NOT_RUN
                 return Tick.NO_WRITE
+            }
+            // Until this account's v2 and hybrid jobs have been recorded once, none of them is managed.
+            if (engine is ProtocolSeedingPort && !store.fullBaselineComplete()) engine.fullRoster()?.let {
+                if (engine.mayMutate()) store.establishFullBaseline(it, engine::mayMutate)
+                engine.holdFull()
             }
             SeedingController(engine, if (engine is Aria2SeedingPort) engine.assignments(store) else store)
                 .tick(environment, snapshot.rules, if (engine is Aria2SeedingPort) SeedingPolicy()

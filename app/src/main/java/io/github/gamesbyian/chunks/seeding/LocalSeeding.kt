@@ -54,6 +54,8 @@ class PreferencesAssignmentStore(
         private const val REMOTE_BASELINE = "remote_baseline_complete_v1"
         private val remoteActivationLock = Any()
         private val v1Hash = Regex("[0-9a-f]{40}")
+        private const val REMOTE_FULL_BASELINE = "remote_full_identity_baseline_v1"
+        private val fullDigest = Regex("[0-9a-f]{64}")
         /** A stable, non-reversible file/key name for an environment ID (no endpoint or user in storage names). */
         internal fun digest(environment: String): String =
             java.security.MessageDigest.getInstance("SHA-256").digest(environment.toByteArray())
@@ -100,6 +102,29 @@ class PreferencesAssignmentStore(
                     val key = "a:$hash"
                     if (!prefs.contains(key)) transaction.putString(key, unmanaged)
                 }
+                ownerCurrent() && transaction.commit()
+            } catch (_: RuntimeException) { false }
+        }
+    }
+
+    internal fun fullBaselineComplete(): Boolean = try {
+        prefs.getBoolean(REMOTE_FULL_BASELINE, false)
+    } catch (_: RuntimeException) { false }
+
+    /**
+     * v2 and hybrid jobs present when Smart Seeding first sees them stay unmanaged.
+     * This needs no clock, and also covers accounts whose v1 baseline is older.
+     */
+    internal fun establishFullBaseline(roster: List<String>, ownerCurrent: () -> Boolean): Boolean {
+        if (!ownerCurrent() || roster.toSet().size != roster.size || roster.any {
+                io.github.gamesbyian.chunks.model.TorrentIdentity.decode(it)?.storedIdentity() != it &&
+                    !fullDigest.matches(it) }) return false
+        return synchronized(remoteActivationLock) {
+            try {
+                if (prefs.contains(REMOTE_FULL_BASELINE) || !ownerCurrent()) return@synchronized false
+                val transaction = prefs.edit().putBoolean(REMOTE_FULL_BASELINE, true)
+                val unmanaged = encode(SeedingController.Assignment(null, null, null))
+                for (hash in roster) if (!prefs.contains("a:$hash")) transaction.putString("a:$hash", unmanaged)
                 ownerCurrent() && transaction.commit()
             } catch (_: RuntimeException) { false }
         }
