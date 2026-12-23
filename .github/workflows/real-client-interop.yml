@@ -405,6 +405,7 @@ jobs:
           bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain :app:assembleDebug :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
+            --tests io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavReceiptJournalTest \
             --tests 'io.github.gamesbyian.chunks.PinnedTorrentLinkTransportTest.webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut'
@@ -422,5 +423,9 @@ jobs:
           case, = folder.iter('testcase')
           assert case.get('name') == 'reopenedFolderReadsOnlyMatchingLocalReceipts'
           assert all(case.find(tag) is None for tag in ('skipped', 'failure', 'error'))
+          large = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest.xml')).getroot()
+          case, = large.iter('testcase')
+          assert all(case.find(tag) is None for tag in ('skipped', 'failure', 'error'))
+          assert (large.findtext('system-out') or '').count('CHUNKS_WEBDAV_LARGE:') == 2
           print('CHUNKS_WEBDAV_DELIVERY_INTEROP_REQUIRED ran with reopened folder and changed version')
           PY
