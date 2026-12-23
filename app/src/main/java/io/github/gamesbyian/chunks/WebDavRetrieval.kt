@@ -28,6 +28,17 @@ internal object WebDavRetrieval {
             stage.delete()
             return Copy(prior.requestedName, android.net.Uri.parse(requireNotNull(prior.rowUri)), true)
         }
+        if (record.size > MAX_DAV_UPLOAD_BYTES) {
+            if (!download(context, source, place, record, stage, checkpoint, current) || !authorized()) return null
+            try {
+                val receipt = stage.inputStream().use {
+                    OwnedMediaStoreDocumentPublication.publishVerified(context, "WebDAV.bin",
+                        "application/octet-stream", it, record.size, record.digest, exactOperationId = id,
+                        cancelled = { !current() }, maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
+                }
+                return Copy(receipt.publishedName, receipt.uri, false)
+            } finally { stage.delete() }
+        }
         val (bytes, priorBytes) = receive(context, source, place, record, stage, checkpoint, current) ?: return null
         if (!authorized()) return null
         // Never infer a file type or a local path from a remote name. The exclusive durable intent
@@ -37,6 +48,32 @@ internal object WebDavRetrieval {
             exactOperationId = id, cancelled = { !current() })
         stage.delete()
         return Copy(receipt.publishedName, receipt.uri, false, priorBytes)
+    }
+
+    /**
+     * A file too large to hold: the whole object goes to [stage] in private cache, and stays only when its digest
+     * matches. Nothing is published from a partial read, so an interrupted one can simply be tried again.
+     */
+    internal fun download(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
+        record: LocalWebDavReceiptJournal.Pending, stage: File, checkpoint: (Long) -> Unit,
+        current: () -> Boolean): Boolean {
+        if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return false
+        stage.delete()
+        // Room for this file and for the copy published from it.
+        if (stage.parentFile?.let { it.usableSpace / 2 > record.size } != true) return false
+        if (LocalWebDavDelivery.localDigest(source, current) != record.digest) return false
+        fun saved() = current() && LocalWebDavDelivery.matches(source) &&
+            record in LocalWebDavReceiptJournal(context).verified(source.scope, place.place.scope) && current()
+        if (!saved()) return false
+        var complete = false
+        try {
+            // The receipt check is not repeated for every block; [current] is.
+            complete = java.io.FileOutputStream(stage).use {
+                place.owner.download(place, record.name, record.size, record.digest, record.etag, it, checkpoint,
+                    current) == WebDavDelivery.Readback.MATCH
+            } && saved()
+        } finally { if (!complete) stage.delete() }
+        return complete
     }
 
     /** Private prefix per reviewed source and relay destination. Only a fresh full digest can authorize PUT. */

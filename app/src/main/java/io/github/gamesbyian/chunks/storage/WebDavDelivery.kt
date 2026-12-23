@@ -12,6 +12,7 @@ import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.URI
 import java.text.Normalizer
@@ -311,6 +312,11 @@ internal class WebDavDelivery(
         return checkBody(review, objectName, size, expected, etag, progress, current, null)
     }
 
+    /** The same verified read into [sink]. Only [Readback.MATCH] says what was written there may be used. */
+    fun download(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
+                 sink: OutputStream, progress: (Long) -> Unit, current: () -> Boolean): Readback =
+        checkBody(review, objectName, size, expected, etag, progress, current, null, sink = sink)
+
     fun retrieve(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
                  current: () -> Boolean): ByteArray? {
         require(size in 1..MAX_DAV_UPLOAD_BYTES.toLong())
@@ -329,7 +335,7 @@ internal class WebDavDelivery(
 
     private fun checkBody(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
                           progress: (Long) -> Unit, current: () -> Boolean, capture: ByteArray?, prefix: Long = 0,
-                          version: (String) -> Unit = {}): Readback {
+                          version: (String) -> Unit = {}, sink: OutputStream? = null): Readback {
         // Only a read that hashes and keeps nothing may be larger than what fits in memory.
         val limit = if (capture == null && prefix == 0L) MAX_DAV_STREAM_BYTES else MAX_DAV_UPLOAD_BYTES.toLong()
         require(review.owner === this && size in 1..limit && (etag == null || strongEtag(etag) != null))
@@ -372,6 +378,7 @@ internal class WebDavDelivery(
                     if (count <= 0) return Readback.UNKNOWN
                     capture?.let { buffer.copyInto(it, (size - remaining).toInt(), 0, count) }
                     digest.update(buffer, 0, count)
+                    sink?.write(buffer, 0, count)
                     remaining -= count
                     progress(size - remaining)
                 }
