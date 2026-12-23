@@ -61,6 +61,8 @@ internal class DelugeClient(
     override suspend fun session() = routed { core.session() }
     override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) =
         routed { core.setNativeDefaultDirectory(reviewed, directory) }
+    override suspend fun setNativeSecondDirectory(reviewed: NativeDownloads, target: NativeDownloads.Directory) =
+        routed { core.setNativeSecondDirectory(reviewed, target) }
     override suspend fun childDirectories(path: String) = routed { core.childDirectories(path) }
     override suspend fun nativeBandwidth() = routed { core.nativeBandwidth() }
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
@@ -620,6 +622,16 @@ internal class DelugeClientCore(
             throw ClientRefusedException("Deluge cannot change its download defaults")
         call("core.set_config", JSONArray().put(JSONObject().put("download_location", folder)),
             mutating = true, reauthenticate = false)
+    }
+
+    /** Deluge copies this into each torrent as it is added, so transfers already there keep theirs. */
+    override suspend fun setNativeSecondDirectory(reviewed: NativeDownloads, target: NativeDownloads.Directory) {
+        val folder = ClientHashes.requireDirectory(target.path)
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("Deluge cannot change its download defaults")
+        call("core.set_config", JSONArray().put(JSONObject().put("move_completed", target.enabled)
+            .put("move_completed_path", folder)), mutating = true, reauthenticate = false)
     }
 
     /** Network settings from one exact daemon config read (-1 peers = unlimited; `utpex` is PeX). */

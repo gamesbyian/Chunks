@@ -49,6 +49,11 @@ class NativeDownloadsEditTest {
             folders += directory
             value = value.copy(defaultDirectory = directory)
         }
+        val seconds = mutableListOf<NativeDownloads.Directory>()
+        override suspend fun setNativeSecondDirectory(reviewed: NativeDownloads, target: NativeDownloads.Directory) {
+            seconds += target
+            value = value.copy(incompleteDirectory = target)
+        }
         override suspend fun session() = error("unused")
         override suspend fun torrents() = error("unused")
         override suspend fun torrent(hash: String) = error("unused")
@@ -131,7 +136,7 @@ class NativeDownloadsEditTest {
         val daemon = Daemon(initial)
         render(daemon)
         rule.onNodeWithText("Default folder · /srv/downloads").assertExists()
-        rule.onNodeWithText("Second folder · /srv/done, not in use (read-only here)").assertExists()
+        rule.onNodeWithText("Second folder · /srv/done, not in use").assertExists()
         assertEquals(0, rule.onAllNodes(hasText("Change unfinished-file suffix")).fetchSemanticsNodes().size)
         rule.onNodeWithText("Change disk space reservation").performClick()
         assertTrue(daemon.writes.isEmpty())
@@ -164,6 +169,29 @@ class NativeDownloadsEditTest {
         }
         assertEquals(listOf("/srv/new"), daemon.folders)
         assertEquals(initial.copy(defaultDirectory = "/srv/new"), daemon.value)
+    }
+
+    @Test fun theSecondFolderAndItsSwitchChangeTogetherAfterReview() {
+        val daemon = Daemon(initial)
+        rule.setContent {
+            ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+                NativeDownloadsSettings("Studio", "Deluge", ClientDownloadsEditor(daemon, 2, 0),
+                    folderEditor = io.github.gamesbyian.chunks.rpc.ClientDefaultFolderEditor(daemon, 2, 0)) {
+                    daemon.nativeDownloads()
+                }
+            } }
+        }
+        val open = "Change completed-files folder"
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText(open)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(open).performScrollTo().performClick()
+        rule.onNodeWithText("Use this folder: off").performScrollTo().performClick()
+        rule.onNodeWithText("Review second folder").performScrollTo().performClick()
+        assertTrue(daemon.seconds.isEmpty())
+        rule.onNodeWithText("Apply second folder").performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("Second folder · /srv/done, in use")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf(NativeDownloads.Directory(true, "/srv/done")), daemon.seconds)
     }
 
     @Test fun aClientChangedSinceTheReviewIsNotWritten() {

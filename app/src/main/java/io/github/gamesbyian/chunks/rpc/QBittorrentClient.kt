@@ -424,6 +424,22 @@ internal class QBittorrentClient(
         form("app/setPreferences", "json" to JSONObject().put("save_path", folder).toString(), reauthenticate = false)
     }
 
+    /** qBittorrent moves unfinished transfers' files when this changes, so none may be unfinished. */
+    override suspend fun setNativeSecondDirectory(reviewed: NativeDownloads, target: NativeDownloads.Directory) {
+        val folder = ClientHashes.requireDirectory(target.path)
+        val unfinished = optionalRead {
+            val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info", reauthenticate = false))
+            (0 until rows.length()).count {
+                val row = rows.getJSONObject(it)
+                row.getLong("amount_left") != 0L || row.getDouble("progress") < 1.0
+            }
+        } ?: throw ClientRefusedException("Could not check for unfinished transfers on qBittorrent")
+        if (unfinished > 0) throw ClientRefusedException(
+            "qBittorrent would move the files of $unfinished unfinished transfer(s). Finish them first")
+        form("app/setPreferences", "json" to JSONObject().put("temp_path_enabled", target.enabled)
+            .put("temp_path", folder).toString(), reauthenticate = false)
+    }
+
     /**
      * Disk and cache keys this daemon's own preferences report; which exist depends on its libtorrent
      * build (`disk_cache`/`disk_cache_ttl` on 1.2, `memory_working_set_limit`/`hashing_threads` on 2.x).

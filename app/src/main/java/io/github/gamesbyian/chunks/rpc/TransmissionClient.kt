@@ -189,6 +189,27 @@ internal class TransmissionClient(
             mutating = true, allowNegotiation = false)
     }
 
+    /** Transmission finds an unfinished transfer's files through this setting, so none may be unfinished. */
+    override suspend fun setNativeSecondDirectory(reviewed: NativeDownloads, target: NativeDownloads.Directory) {
+        val folder = ClientHashes.requireDirectory(target.path)
+        val unfinished = try {
+            val rows = call("torrent-get", JSONObject().put("fields",
+                JSONArray(listOf("leftUntilDone", "metadataPercentComplete"))), mutating = false).getJSONArray("torrents")
+            (0 until rows.length()).count {
+                val row = rows.getJSONObject(it)
+                row.getLong("leftUntilDone") != 0L || row.getDouble("metadataPercentComplete") < 1.0
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            throw ClientRefusedException("Could not check for unfinished transfers on Transmission")
+        }
+        if (unfinished > 0) throw ClientRefusedException(
+            "Transmission has $unfinished unfinished transfer(s) whose files it could lose track of. Finish them first")
+        call("session-set", JSONObject().put("incomplete-dir", folder).put("incomplete-dir-enabled", target.enabled),
+            mutating = true, allowNegotiation = false)
+    }
+
     /** Transmission's only RPC disk setting: `cache-size-mb` (MiB, 0 = off). */
     override suspend fun nativeDiskCache(): NativeDiskCache? {
         val args = call("session-get", JSONObject().put("fields", JSONArray(listOf("cache-size-mb"))), mutating = false)
