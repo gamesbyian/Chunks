@@ -37,7 +37,8 @@ import org.json.JSONObject
 internal object LocalFolderDeliveries {
     enum class Phase(val label: String) {
         WAITING("Waiting for the download to finish"), SENDING("Delivering"), RETRY("Will try again"),
-        SIGN_IN("Enter the password to continue"), DONE("Delivered and read back"), REVIEW("Needs review")
+        SIGN_IN("Enter the password to continue"), DONE("Delivered and read back"), REVIEW("Needs review"),
+        ENDING("Removing the unfinished file")
     }
 
     data class Rule(
@@ -47,7 +48,7 @@ internal object LocalFolderDeliveries {
         /** One confirmation. A late step of a forgotten delivery can never write over a new one. */
         val id: String = java.util.UUID.randomUUID().toString()
     ) {
-        val unfinished get() = phase != Phase.DONE && phase != Phase.REVIEW
+        val unfinished get() = phase != Phase.DONE && phase != Phase.REVIEW && phase != Phase.ENDING
         /** The same native Add, wherever its files have been moved since. */
         fun owns(row: LocalTransferStatus) = row.seedingIdentity() == owner && row.addedAtEpochMillis == added
     }
@@ -93,7 +94,11 @@ internal object LocalFolderDeliveries {
         loaded = true
         folder(context).listFiles().orEmpty().filter { it.name.endsWith(".json") }.forEach { stored ->
             runCatching { decode(JSONObject(String(AtomicFile(stored).readFully(), Charsets.UTF_8))) }.getOrNull()?.let {
-                rules[it.owner] = if (it.phase == Phase.SENDING) it.copy(phase = Phase.RETRY) else it
+                rules[it.owner] = when (it.phase) {
+                    Phase.SENDING -> it.copy(phase = Phase.RETRY)
+                    Phase.ENDING -> it.copy(phase = Phase.REVIEW, note = NOT_REMOVED)
+                    else -> it
+                }
             }
         }
     }
@@ -116,7 +121,7 @@ internal object LocalFolderDeliveries {
         val place = SftpReadRoutes.place(rule.route)
         val davPlace = DavRoute.of(rule.route)?.place(password)
         if (place == null && davPlace == null) return false
-        if (rules[rule.owner]?.unfinished == true || password.length !in 1..512 || !RemotePaths.safeSegment(rule.folder) ||
+        if (rules[rule.owner]?.let { it.unfinished || it.phase == Phase.ENDING } == true || password.length !in 1..512 || !RemotePaths.safeSegment(rule.folder) ||
             '/' in rule.folder) return false
         if (keepPassword && !SavedPassword(context).keep(rule, password)) return false
         if (!keepPassword) SavedPassword(context).forget(rule.owner)
@@ -140,7 +145,7 @@ internal object LocalFolderDeliveries {
     }
 
     @Synchronized fun again(context: Context, owner: String) {
-        val rule = rules[owner]?.takeIf { it.phase != Phase.DONE && it.phase != Phase.SENDING } ?: return
+        val rule = rules[owner]?.takeIf { it.phase != Phase.DONE && it.phase != Phase.SENDING && it.phase != Phase.ENDING } ?: return
         retryAt.remove(owner)
         save(context, rule.copy(phase = Phase.WAITING, note = null, attempts = 0))
     }
@@ -167,6 +172,26 @@ internal object LocalFolderDeliveries {
         sent.remove(owner)
         rules.remove(owner)
     }
+
+    /**
+     * Stops a delivery for good and hands its unfinished private file over for removal. The sign-in is the current
+     * or saved one, or [password]. Null when there is no such file or no sign-in, with nothing changed.
+     */
+    @Synchronized internal fun beginEnding(context: Context, owner: String, password: String?): Rule? {
+        val rule = rules[owner]?.takeIf { it.phase != Phase.DONE && it.phase != Phase.ENDING && it.state.part != null } ?: return null
+        if (password != null) {
+            if (password.length !in 1..512) return null
+            val place = SftpReadRoutes.place(rule.route)
+            if (place != null) sessions.put(owner, open(place, password))?.close()
+            else davSessions[owner] = DavRoute.of(rule.route)?.place(password) ?: return null
+        } else if (session(context, rule) == null && davSession(context, rule) == null) return null
+        // A new id stops a step that is still running. Its last saved state names every file it can have started.
+        val ending = rule.copy(phase = Phase.ENDING, note = null, id = java.util.UUID.randomUUID().toString())
+        save(context, ending)
+        return ending
+    }
+
+    const val NOT_REMOVED = "The unfinished file may still be on the server."
 
     /** Remembered sign-ins were turned off. Unfinished deliveries ask for the password again. */
     @Synchronized fun forgetPasswords(context: Context): Boolean = SavedPassword(context).clear()
@@ -223,6 +248,7 @@ internal object LocalFolderDeliveries {
         .put("phase", rule.phase.name).put("note", rule.note ?: JSONObject.NULL).put("attempts", rule.attempts)
         .put("remote", rule.state.folder.name).put("part", rule.state.part ?: JSONObject.NULL)
         .put("partOf", rule.state.partOf ?: JSONObject.NULL)
+        .put("appends", rule.state.appends)
         .put("sent", JSONObject(rule.state.sent as Map<*, *>)).put("verified", JSONArray(rule.state.verified))
 
     internal fun decode(json: JSONObject): Rule {
@@ -235,7 +261,7 @@ internal object LocalFolderDeliveries {
             json.getBoolean("unmetered"), json.getBoolean("charging"), Phase.valueOf(json.getString("phase")),
             SftpFolderDelivery.State(SftpFolderDelivery.Folder.valueOf(json.getString("remote")), text("part"),
                 if (json.has("partOf")) text("partOf") else null, sent.keys().asSequence().associateWith(sent::getString),
-                (0 until verified.length()).map(verified::getString).toSet()),
+                (0 until verified.length()).map(verified::getString).toSet(), json.optBoolean("appends")),
             text("note"), json.getInt("attempts"), json.getString("id"))
     }
 
@@ -324,6 +350,32 @@ internal object LocalFolderDeliveryRunner {
                 // The next accepted Local observation may try again.
             } finally { active.set(false) }
         }
+    }
+
+    /**
+     * Ends a delivery and removes the one unfinished private file it recorded. Runs after any step still in progress,
+     * so nothing recreates the file. Files that already have their own names stay. False when it needs a sign-in.
+     */
+    fun end(context: Context, owner: String, password: String? = null): Boolean {
+        val app = context.applicationContext
+        val rule = LocalFolderDeliveries.beginEnding(app, owner, password) ?: return false
+        executor.execute {
+            val current = { LocalFolderDeliveries.rules[owner]?.id == rule.id }
+            try {
+                val place = SftpReadRoutes.place(rule.route)
+                if (place != null) {
+                    val session = requireNotNull(LocalFolderDeliveries.session(app, rule))
+                    SftpFolderDelivery({ session.connect(current) }, place.root, rule.folder, current) {}.discard(rule.state)
+                } else WebDavFolderDelivery(LocalFolderDeliveries.dav(), requireNotNull(LocalFolderDeliveries.davSession(app, rule)),
+                    rule.folder, current) {}.discard(rule.state)
+                if (current()) LocalFolderDeliveries.forget(app, owner)
+            } catch (failure: Exception) {
+                val reason = (failure as? SftpFolderDelivery.Conflict)?.message ?: LocalFolderDeliveries.NOT_REMOVED
+                if (LocalFolderDeliveries.update(app, rule.copy(phase = LocalFolderDeliveries.Phase.REVIEW, note = reason)))
+                    LocalFolderDeliveries.finished(app, rule)
+            }
+        }
+        return true
     }
 
     private fun stop(app: Context, rule: LocalFolderDeliveries.Rule, reason: String) {

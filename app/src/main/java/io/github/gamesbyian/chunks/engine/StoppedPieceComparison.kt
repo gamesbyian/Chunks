@@ -24,12 +24,20 @@ internal class StoppedPieceComparison private constructor(
     private fun start(piece: Int) = piece * width
     private fun end(piece: Int) = minOf(size.toLong(), start(piece).toLong() + width).toInt()
 
-    internal fun importBytes(verified: ByteArray, index: Int): ByteArray =
-        verified.copyOfRange(start(index), end(index))
+    /** One reviewed donor piece at its reviewed offset. The caller must still pass it to [verifiesPiece]. */
+    fun donorPiece(donor: PieceBytes, evidence: Evidence, index: Int): ByteArray {
+        val length = end(index) - start(index)
+        return ByteArray(length).also { donor.read(evidence.shiftedOffsets[index] ?: start(index), it, 0, length) }
+    }
+
+    /** These exact bytes are this whole piece under every hash its definition declares. */
+    fun verifiesPiece(piece: ByteArray, index: Int): Boolean =
+        index in 0 until count && piece.size == end(index) - start(index) &&
+            matches(PieceBytes.Memory(piece), index, MessageDigest.getInstance("SHA-1"), 0)
 
     /** Comparable only for identical grids with no virtual padding in any SHA-1 input. */
     internal fun v1MemberKey(): Pair<Int, String>? {
-        if (identity.v1 == null || size > LIMIT || v1TailPad != 0) return null
+        if (identity.v1 == null || size > SEARCH_LIMIT || v1TailPad != 0) return null
         if (signatures != null) return width to signatures.toHexString()
         val hashes = StringBuilder(count * 40)
         for (i in 0 until count) {
@@ -38,39 +46,75 @@ internal class StoppedPieceComparison private constructor(
         return width to hashes.toString()
     }
 
+    fun pieceBytes(index: Int): Int = end(index) - start(index)
+
     fun missingBytes(have: List<Boolean>): Int? {
         if (have.size != count) return null
         return have.indices.sumOf { if (have[it]) 0 else end(it) - start(it) }
     }
 
     /** A complete member used to recover another definition must also prove its own pieces. */
-    fun verifiesWholeFile(bytes: ByteArray, cancelled: () -> Boolean): Boolean {
-        if (size > LIMIT || bytes.size != size) return false
+    fun verifiesWholeFile(bytes: PieceBytes, cancelled: () -> Boolean): Boolean {
+        if (size > SEARCH_LIMIT || bytes.size != size) return false
         val sha1 = MessageDigest.getInstance("SHA-1")
-        val image = PieceBytes.Memory(bytes)
-        return (0 until count).all { !cancelled() && matches(image, it, sha1) }
+        val buffer = ByteArray(PieceBytes.BLOCK)
+        return (0 until count).all { !cancelled() && matches(bytes, it, sha1, buffer = buffer) }
+    }
+
+    /** One file put together from verified ranges of several partial copies, read from them as needed. */
+    class Combined(size: Int) : PieceBytes(size) {
+        private class Range(var end: Int, val source: PieceBytes)
+        // Exact ranges by start. A v1 piece may begin at any byte, and its neighbours prove nothing.
+        private val ranges = java.util.TreeMap<Int, Range>()
+        private var covered = 0
+        val complete: Boolean get() = covered == size
+
+        /** False when [bytes] disagrees with a range another copy already supplied. */
+        internal fun add(bytes: PieceBytes, start: Int, end: Int): Boolean {
+            // A partial copy may be shorter than the finished file.
+            require(start in 0..end && end <= size && end <= bytes.size)
+            var at = start
+            while (at < end) {
+                val prior = ranges.floorEntry(at)?.value
+                if (prior != null && prior.end > at) {
+                    val stop = minOf(end, prior.end)
+                    val held = ByteArray(minOf(BLOCK, stop - at))
+                    val offered = ByteArray(held.size)
+                    while (at < stop) {
+                        val length = minOf(held.size, stop - at)
+                        prior.source.read(at, held, 0, length)
+                        bytes.read(at, offered, 0, length)
+                        for (i in 0 until length) if (held[i] != offered[i]) return false
+                        at += length
+                    }
+                } else {
+                    val stop = minOf(end, ranges.higherKey(at) ?: end)
+                    if (prior != null && prior.end == at && prior.source === bytes) prior.end = stop
+                    else ranges[at] = Range(stop, bytes)
+                    covered += stop - at
+                    at = stop
+                }
+            }
+            return true
+        }
+
+        override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+            require(offset >= 0 && length >= 0 && offset <= size - length)
+            var done = 0
+            while (done < length) {
+                val here = offset + done
+                val range = requireNotNull(ranges.floorEntry(here)?.value?.takeIf { it.end > here })
+                val count = minOf(length - done, range.end - here)
+                range.source.read(here, into, at + done, count)
+                done += count
+            }
+        }
     }
 
     /** Only combine native-verified ranges at their original file offsets. Never credit a gap. */
-    fun contributeToLayer(bytes: ByteArray, have: List<Boolean>, output: ByteArray,
-                          covered: java.util.BitSet, cancelled: () -> Boolean): Boolean {
-        if (output.size != size || !verifiedOriginalMap(bytes, have, cancelled)) return false
-        for (i in have.indices) {
-            if (!have[i]) continue
-            if (cancelled()) return false
-            val from = start(i)
-            val limit = end(i)
-            var overlap = covered.nextSetBit(from)
-            while (overlap in from until limit) {
-                val stop = minOf(limit, covered.nextClearBit(overlap))
-                for (offset in overlap until stop) if (bytes[offset] != output[offset]) return false
-                overlap = covered.nextSetBit(stop)
-            }
-            bytes.copyInto(output, from, from, limit)
-            covered.set(from, limit)
-        }
-        return true
-    }
+    fun contributeToLayer(bytes: PieceBytes, have: List<Boolean>, output: Combined, cancelled: () -> Boolean): Boolean =
+        output.size == size && size <= SEARCH_LIMIT && matchesMap(bytes, have, cancelled) &&
+            have.indices.all { !have[it] || !cancelled() && output.add(bytes, start(it), end(it)) }
 
     private fun matches(bytes: PieceBytes, piece: Int, digest: MessageDigest, from: Int = start(piece),
                         buffer: ByteArray = ByteArray(PieceBytes.BLOCK)): Boolean {
@@ -390,14 +434,18 @@ internal class StoppedPieceComparison private constructor(
     fun verifiedOriginalMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean =
         verifiedOriginalMap(PieceBytes.Memory(bytes), expected, cancelled)
 
-    fun verifiedOriginalMap(bytes: PieceBytes, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
-        if (!reconstructible || bytes.size > size || expected.size != count) return false
+    fun verifiedOriginalMap(bytes: PieceBytes, expected: List<Boolean>, cancelled: () -> Boolean): Boolean =
+        reconstructible && matchesMap(bytes, expected, cancelled)
+
+    /** Reading alone writes no journal, so the number of pieces is not limited here. */
+    private fun matchesMap(bytes: PieceBytes, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
+        if (bytes.size > size || expected.size != count) return false
         val digest = MessageDigest.getInstance("SHA-1")
         val buffer = ByteArray(PieceBytes.BLOCK)
         return expected.indices.all { !cancelled() && matches(bytes, it, digest, buffer = buffer) == expected[it] }
     }
 
-    /** An independent copy can be built and journaled. Active import and layer rebuilding stay under [LIMIT]. */
+    /** Missing pieces can be rebuilt and journaled. */
     val reconstructible: Boolean get() = size <= SEARCH_LIMIT && count <= RECOVERY_PIECES
 
     companion object {
@@ -405,8 +453,28 @@ internal class StoppedPieceComparison private constructor(
         const val LIMIT = 8 * 1024 * 1024
         const val SEARCH_LIMIT = 1024 * 1024 * 1024
         const val SEARCH_PIECES = 8192
-        /** A partial copy's journal names every piece, within one bounded record. */
-        const val RECOVERY_PIECES = 2048
+        /** A journal names every piece, within one bounded record. */
+        const val RECOVERY_PIECES = SEARCH_PIECES
+        private const val PLAIN_MAP = 2048
+
+        /** A piece map for a journal record: one digit per piece, or packed when that would not fit. */
+        fun encodeMap(pieces: List<Boolean>): String =
+            if (pieces.size <= PLAIN_MAP) pieces.joinToString("") { if (it) "1" else "0" }
+            else "x${pieces.size}:" + pieces.chunked(4) { four ->
+                "0123456789abcdef"[(0 until 4).sumOf { if (four.getOrElse(it) { false }) 8 shr it else 0 }]
+            }.joinToString("")
+
+        /** Only the exact form [encodeMap] writes. */
+        fun decodeMap(text: String): List<Boolean>? {
+            val packed = text.startsWith("x")
+            val pieces = if (!packed) text.map { it == '1' } else {
+                val count = text.substring(1).substringBefore(':', "").toIntOrNull() ?: return null
+                val digits = text.substringAfter(':')
+                if (count !in PLAIN_MAP + 1..RECOVERY_PIECES || digits.length != (count + 3) / 4) return null
+                List(count) { (digits[it / 4].digitToIntOrNull(16) ?: return null) and (8 shr it % 4) != 0 }
+            }
+            return pieces.takeIf { encodeMap(it) == text }
+        }
 
         /** A selected source member can donate only independently verifiable file-aligned ranges.
          * Hybrid v1 padding is reconstructed by the same independent piece verifier. */
@@ -485,7 +553,7 @@ internal class StoppedPieceComparison private constructor(
         fun review(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? =
             single(bytes, identity, LIMIT)
 
-        /** A single file that an independent copy can rebuild, read a piece at a time. */
+        /** A single file whose missing pieces can be rebuilt, read a piece at a time. */
         fun recovery(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? =
             single(bytes, identity, SEARCH_LIMIT)?.takeIf { it.reconstructible }
 

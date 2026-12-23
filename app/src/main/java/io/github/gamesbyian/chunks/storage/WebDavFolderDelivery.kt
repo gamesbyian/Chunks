@@ -6,21 +6,37 @@ import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Member
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Entry
 import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 
 /**
  * The WebDAV counterpart of [SftpFolderDelivery], recording the same [State]: it creates one folder itself, gives a
- * file its own name only when complete, never replaces one, and counts it only after reading every byte back. An
- * interrupted upload is removed and sent again; only the private name recorded for it is ever deleted.
+ * file its own name only when complete, never replaces one, and counts it only after reading every byte back. A large
+ * file is sent in ranges when the server accepts them, so an interrupted one continues after its bytes there are
+ * compared. Elsewhere it is removed and sent again. Only the private name recorded for it is ever deleted.
  */
 internal class WebDavFolderDelivery(
     private val server: WebDavDelivery, private val place: WebDavPlace, private val name: String,
     private val current: () -> Boolean, private val save: (State) -> Unit
 ) {
+    private var state = State()
+    private val ranges = WebDavRangedUpload(server, place, current)
+
+    private fun record(next: State) { save(next); state = next }
+
+    /** Removes only the unfinished private file [from] recorded, for a delivery that will not continue. */
+    fun discard(from: State) {
+        val path = listOf(name, from.part ?: return)
+        when (entry(path)) {
+            null -> Unit
+            Entry.FILE -> if (!server.delete(place, path, current)) throw IOException("The unfinished file was not removed.")
+            Entry.FOLDER -> throw Conflict("${from.part} is no longer the file Chunks was writing.")
+        }
+    }
+
     fun run(members: List<Member>, from: State, progress: (Long) -> Unit): State {
         require(members.isNotEmpty() && members.map { it.key }.toSet().size == members.size)
-        var state = from
-        fun record(next: State) { save(next); state = next }
+        state = from
         if (entry(emptyList()) != Entry.FOLDER) throw Conflict("The folder ${place.collection} is not on the server.")
         if (state.folder != Folder.CREATED) {
             if (entry(listOf(name)) != null) throw Conflict("$name already exists there. Nothing in it was changed.")
@@ -28,13 +44,9 @@ internal class WebDavFolderDelivery(
             if (!server.makeFolder(place, listOf(name), current)) throw IOException("The folder was not created.")
             record(state.copy(folder = Folder.CREATED))
         } else if (entry(listOf(name)) != Entry.FOLDER) throw Conflict("$name is no longer on the server.")
-        fun discardPart() {
-            val old = state.part ?: return
-            if (entry(listOf(name, old)) == Entry.FILE && !server.delete(place, listOf(name, old), current))
-                throw IOException("An unfinished upload could not be removed.")
-            record(state.copy(part = null, partOf = null))
-        }
-        discardPart()
+        // An unfinished file is kept only where it can be continued and its member still has to be sent.
+        val waiting = members.firstOrNull { it.key == state.partOf && it.key !in state.verified }
+        if (!state.appends || waiting == null || entry(listOf(name) + waiting.path) != null) discardPart()
         val folders = HashSet<List<String>>()
         var settled = 0L
         for (member in members) {
@@ -43,9 +55,9 @@ internal class WebDavFolderDelivery(
                 val target = listOf(name) + member.path
                 when (entry(target)) {
                     null -> {
-                        discardPart()
+                        if (state.partOf != member.key) discardPart()
                         parents(target, folders)
-                        upload(member, target, { state }, ::record) { progress(before + it) }
+                        upload(member, target) { progress(before + it) }
                     }
                     Entry.FILE -> if (member.key !in state.sent)
                         throw Conflict("${member.key} was put there by something else.")
@@ -63,20 +75,57 @@ internal class WebDavFolderDelivery(
         return state
     }
 
-    private fun upload(member: Member, target: List<String>, state: () -> State, record: (State) -> Unit,
-                       progress: (Long) -> Unit) {
+    private fun discardPart() {
+        val old = state.part ?: return
+        if (entry(listOf(name, old)) == Entry.FILE && !server.delete(place, listOf(name, old), current))
+            throw IOException("An unfinished upload could not be removed.")
+        record(state.copy(part = null, partOf = null, appends = false))
+    }
+
+    private fun begin(member: Member) {
         val part = ".chunks-" + UUID.randomUUID().toString().replace("-", "") + ".part"
-        record(state().copy(part = part, partOf = member.key))
+        record(state.copy(part = part, partOf = member.key, appends = false))
+    }
+
+    private fun upload(member: Member, target: List<String>, progress: (Long) -> Unit) {
+        while (ranges.suits(member.size)) {
+            var sent = false
+            member.read { input, sha256 ->
+                sent = inRanges(member, input, progress)
+                if (sent) named(member, target, sha256)
+            }
+            if (sent) return
+            // Either the kept file could not be continued, or this server takes no ranges.
+            discardPart()
+        }
+        discardPart()
+        begin(member)
         member.read { input, sha256 ->
             active()
-            if (!server.put(place, listOf(name, part), input, member.size, progress, current))
+            if (!server.put(place, listOf(name, requireNotNull(state.part)), input, member.size, progress, current))
                 throw IOException("The server did not accept the upload.")
-            record(state().copy(sent = state().sent + (member.key to sha256)))
-            if (!server.move(place, listOf(name, part), target, current))
-                throw IOException("The server did not give the file its name.")
-            record(state().copy(part = null, partOf = null))
+            named(member, target, sha256)
         }
     }
+
+    private fun named(member: Member, target: List<String>, sha256: String) {
+        active()
+        record(state.copy(sent = state.sent + (member.key to sha256)))
+        if (!server.move(place, listOf(name, requireNotNull(state.part)), target, current))
+            throw IOException("The server did not give the file its name.")
+        record(state.copy(part = null, partOf = null, appends = false))
+    }
+
+    /** False when the file has to be sent again from its start. */
+    private fun inRanges(member: Member, input: InputStream, progress: (Long) -> Unit): Boolean {
+        val held = if (state.part == null) null else server.size(place, partPath(), current) ?: return false
+        if (held == null) begin(member)
+        else if (held !in 1..member.size || !ranges.matches(partPath(), input, held)) return false
+        return ranges.send(partPath(), input, member.size, held, state.appends,
+            { record(state.copy(appends = true)) }, progress)
+    }
+
+    private fun partPath() = listOf(name, requireNotNull(state.part))
 
     private fun parents(target: List<String>, known: MutableSet<List<String>>) {
         for (depth in 2 until target.size) {

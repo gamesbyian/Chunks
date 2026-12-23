@@ -87,7 +87,7 @@ class LocalToClientFillInteropTest {
                 assertTrue("no verified pieces yet", plan() is LocalToClientFill.Refused)
                 val merge = requireNotNull(StoppedPieceComparison.review(meta, TorrentIdentity(hash, null)))
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.importActivePieces(requireNotNull(engine.status(hash)), merge,
-                    (0..8).toList(), donated, { true }) {})
+                    (0..8).toList(), { donated.copyOfRange(it * 32768, minOf(donated.size, (it + 1) * 32768)) }, { true }) {})
                 assertEquals("no peer gave these bytes", 0L, engine.status(hash)!!.payloadDownloadedBytes)
                 val ready = plan()
                 assertTrue("$ready", ready is LocalToClientFill.Ready)

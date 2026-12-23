@@ -577,7 +577,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     internal fun reviewPeerDefinition(
         request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress> = emptyList(),
-        layerSource: List<ByteArray>? = null, current: () -> Boolean
+        layerSource: List<PieceBytes>? = null, current: () -> Boolean
     ): ByteArray? = peerReview.fetch(request, cache, peers, layerSource) {
         current() && started && effectiveStartHold() == null &&
             pendingVerifiedAdds.isEmpty() && unresolvedVerifiedRestores.isEmpty()
@@ -3277,6 +3277,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return !checkedPayloadReservations.claimedByOthers(key, selected.keys) &&
             competingBackingProblem(key, selected.keys, layerTarget) == null
     }
+
+    /** Added stopped and never started since. Reattaching a file is refused until then. */
+    internal fun firstStartPending(infoHash: String): Boolean = checkedFirstStarts.containsKey(normal(infoHash))
 
     /** No registration, including the reviewed one, may already claim this new name. */
     @Synchronized
@@ -8524,19 +8527,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * already exclude peer requests. Never set or clear that choice on their behalf. */
     internal fun importActivePieces(
         reviewed: LocalTransferStatus, plan: StoppedPieceComparison, missing: List<Int>,
-        image: ByteArray, authorize: (Int) -> Boolean,
+        /** Reads one donor piece. It is verified here before every native write, never trusted. */
+        donor: (Int) -> ByteArray, authorize: (Int) -> Boolean,
         beforePiece: (Int) -> Boolean = { true }, recordIntent: () -> Unit
     ): LocalCommandOutcome {
         val refused = LocalCommandOutcome.REFUSED
         val uncertain = LocalCommandOutcome.UNCERTAIN
         val key = reviewed.infoHash
         if (config.stateDirectory == null || plan.identity.legacyLocator() != key ||
-            plan.firstNativePiece != 0 || missing.size !in 1..plan.count ||
-            image.size != plan.size || image.size > StoppedPieceComparison.LIMIT) return refused
-        val staged = image.copyOf()
-        if (!plan.verifiesWholeFile(staged) { false }) return refused
+            plan.firstNativePiece != 0 || !plan.reconstructible || missing.size !in 1..plan.count) return refused
         val gaps = missing.toList()
         if (gaps.any { it !in 0 until plan.count } || gaps.zipWithNext().any { (a, b) -> a >= b }) return refused
+        // Every piece must verify before the first one can be written.
+        if (gaps.any { !plan.verifiesPiece(donor(it), it) }) return refused
         val expected = MutableList(plan.count) { true }
         gaps.forEach { expected[it] = false }
         val handle = synchronized(this) { handles[key] } ?: return refused
@@ -8562,28 +8565,42 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         fun flush() = pendingFlushes.flush(key, 20_000L, currentHandle = ::current,
             isComplete = { eligible() }, requireFresh = true, invokeNative = { it.flushCache() })
         if (!flush()) return refused
-        for ((index, piece) in gaps.withIndex()) {
-            // Pause only between native writes, outside the engine monitor. Revalidate on return.
-            if (!beforePiece(index)) return if (index == 0) refused else uncertain
-            val payload = plan.importBytes(staged, piece)
-            synchronized(this) {
-                if (index == 0) {
-                    if (!eligible() || !authorize(0)) return refused
-                    recordIntent()
+        // A flush and a resume save after every piece would take hours for a large file.
+        val checkpoint = plan.size / 128
+        var unsaved = 0
+        try {
+            for ((index, piece) in gaps.withIndex()) {
+                // Pause only between native writes, outside the engine monitor. Revalidate on return.
+                if (!beforePiece(index)) return if (index == 0) refused else uncertain
+                val payload = donor(piece)
+                if (!plan.verifiesPiece(payload, piece)) return if (index == 0) refused else uncertain
+                synchronized(this) {
+                    if (index == 0) {
+                        if (!eligible() || !authorize(0)) return refused
+                        recordIntent()
+                    }
+                    if (!eligible() || !authorize(index) || handle.havePiece(piece))
+                        return if (index == 0) refused else uncertain
+                    // No overwrite_existing. Never repeat a request after JNI entry.
+                    handle.addPiece(piece, payload)
                 }
-                if (!eligible() || !authorize(index) || handle.havePiece(piece))
-                    return if (index == 0) refused else uncertain
-                // No overwrite_existing. Never repeat a request after JNI entry.
-                handle.addPiece(piece, payload)
+                val deadline = System.nanoTime() + 20_000_000_000L
+                while (!synchronized(this) { current() != null && handle.havePiece(piece) }) {
+                    if (System.nanoTime() >= deadline || synchronized(this) { current() == null }) return uncertain
+                    Thread.sleep(30)
+                }
+                expected[piece] = true
+                unsaved += payload.size
+                if (unsaved < checkpoint && index < gaps.lastIndex) continue
+                // The next piece cannot inherit an earlier asynchronous cache acknowledgment.
+                if (!flush() || !saveResumeDataFor(key, 5_000L, handle)) return uncertain
+                unsaved = 0
             }
-            val deadline = System.nanoTime() + 20_000_000_000L
-            while (!synchronized(this) { current() != null && handle.havePiece(piece) }) {
-                if (System.nanoTime() >= deadline || synchronized(this) { current() == null }) return uncertain
-                Thread.sleep(30)
-            }
-            expected[piece] = true
-            // The next piece cannot inherit an earlier asynchronous cache acknowledgment.
-            if (!flush() || !saveResumeDataFor(key, 5_000L, handle)) return uncertain
+        } finally {
+            // However this ends, keep what was already verified, so a later start does not need it again.
+            if (unsaved > 0 && pendingFlushes.flush(key, 20_000L, currentHandle = ::current,
+                    isComplete = { current() != null && registrationCurrent(reviewed) }, requireFresh = true,
+                    invokeNative = { it.flushCache() })) saveResumeDataFor(key, 5_000L, handle)
         }
         return synchronized(this) {
             if (eligible()) LocalCommandOutcome.VERIFIED else uncertain

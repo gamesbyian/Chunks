@@ -37,13 +37,24 @@ internal class SftpFolderDelivery(
         val partOf: String? = null,
         /** Digest of each file about to take, or holding, its final name. */
         val sent: Map<String, String> = emptyMap(),
-        val verified: Set<String> = emptySet()
-    )
+        val verified: Set<String> = emptySet(),
+        /** WebDAV only: this server was seen to continue [part], so an interrupted one is worth keeping. */
+        val appends: Boolean = false
+    ) {
+        init { require(part == null || part.startsWith(".chunks-") && part.endsWith(".part") && '/' !in part) }
+    }
 
     /** Something on the server differs from what this delivery recorded. Trying again cannot settle it. */
     class Conflict(message: String) : Exception(message)
 
     private val folder = "$root/$name"
+
+    /** Removes only the unfinished private file [from] recorded, for a delivery that will not continue. */
+    fun discard(from: State) = connection { sftp ->
+        val path = "$folder/${from.part ?: return@connection}"
+        if (kind(sftp, path) == FileMode.Type.REGULAR) allowed("remove the unfinished file") { sftp.rm(path) }
+        if (kind(sftp, path) != null) throw Conflict("$path is no longer the file Chunks was writing.")
+    }
 
     /** An [IOException] may be tried again with the last saved state. */
     fun run(members: List<Member>, from: State, progress: (Long) -> Unit): State {

@@ -402,8 +402,13 @@ jobs:
           trap 'kill "$fixture" 2>/dev/null || true' EXIT
           curl --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 \
             --output /dev/null http://127.0.0.1:20896/collection/
+          # Apache accepts ranged uploads; the fixture above refuses them.
+          command -v apache2 >/dev/null || { sudo apt-get update -q; sudo apt-get install -y -q apache2; }
+          export CHUNKS_WEBDAV_APACHE_ROOT="$(mktemp -d /tmp/chunks-apache.XXXXXX)" CHUNKS_WEBDAV_APACHE_PORT=20880
+          bash tools/interop/start_apache_dav.sh "$CHUNKS_WEBDAV_APACHE_ROOT" "$CHUNKS_WEBDAV_APACHE_PORT"
           bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain :app:assembleDebug :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavRangedDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
             --tests io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest \
             --tests io.github.gamesbyian.chunks.LocalWebDavFolderDeliveryTest \
@@ -435,11 +440,16 @@ jobs:
           assert len(list(rules.iter('testcase'))) == 2
           assert not any(case.find(tag) is not None for case in rules.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_FOLDER:' in (rules.findtext('system-out') or '')
+          ranged = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavRangedDeliveryTest.xml')).getroot()
+          assert len(list(ranged.iter('testcase'))) == 2
+          assert not any(case.find(tag) is not None for case in ranged.iter('testcase') for tag in ('skipped', 'failure', 'error'))
+          assert 'CHUNKS_WEBDAV_RANGED:' in (ranged.findtext('system-out') or '')
           read = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavReadTreeTest.xml')).getroot()
           assert not any(case.find(tag) is not None for case in read.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_READ:' in (read.findtext('system-out') or '')
           seed = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavSeedUploadTest.xml')).getroot()
           assert not any(case.find(tag) is not None for case in seed.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_SEED:' in (seed.findtext('system-out') or '')
+          assert 'CHUNKS_WEBDAV_SEED_RANGED:' in (seed.findtext('system-out') or '')
           print('CHUNKS_WEBDAV_DELIVERY_INTEROP_REQUIRED ran with reopened folder and changed version')
           PY

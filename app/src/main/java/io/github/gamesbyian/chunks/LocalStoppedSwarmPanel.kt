@@ -204,7 +204,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                     work?.start()
                 }
             }, current = ::current)
-            Text("Choose a stopped source or enter the full hash of a complete Local seed up to 1 GiB total. A running seed stays active. Both jobs must be public. The chosen source file and destination can each be up to 1 GiB, with at most 2,048 destination pieces. The destination can be a single file that has not started yet. Either file may be shorter than declared. Only whole verified pieces on disk count. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
+            Text("Choose a stopped source or enter the full hash of a complete Local seed up to 1 GiB total. A running seed stays active. Both jobs must be public. The chosen source file and destination can each be up to 1 GiB, with at most 8,192 destination pieces. The destination can be a single file that has not started yet. Either file may be shorter than declared. Only whole verified pieces on disk count. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (!current() || work != null) return@OutlinedButton
@@ -300,7 +300,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
                             if (current()) approval = result?.takeIf { it.recoverable }
                             if (current()) message = if (result == null)
-                                "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations, stale piece data or a destination of more than 2,048 pieces."
+                                "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations, stale piece data or a destination of more than 8,192 pieces."
                             else if (result.evidence.present == 0 && !result.recoverable)
                                 "The destination has no verified pieces. The source cannot supply the whole file. No bytes recovered."
                             else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +
@@ -389,7 +389,7 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
     val receipt = mergeReceipt(observation.key, token)
     val app = LocalContext.current.applicationContext
     val run = activeMerges[receipt]
-    KeepScreenOnWhile(run != null && run.importCount == null)
+    KeepScreenOnWhile(run != null)
     DisposableEffect(receipt) {
         onDispose {
             if (LocalDetailsRuns.running[receipt] != true) {
@@ -529,7 +529,7 @@ private fun MetadataSourceSearch(
         reading = false
     }
     if (choices.isNotEmpty()) {
-        Text("Choose an incomplete destination file. For recovery, all other files must be complete.")
+        Text("Choose an incomplete destination file. Recover one file at a time.")
         for (file in choices) {
             OutlinedButton({ member = file }, touch, enabled = !reading && target != file) {
                 Text(file.path)
@@ -553,7 +553,7 @@ private fun MetadataSourceSearch(
         matches == null -> "Could not confirm an eligible file. Check file choices and refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
         matches.all { it.bytes == 0 } -> "No matching hashes. Different piece sizes or hash types can hide matching bytes. You can read the selected source file to check."
-        else -> "Possible matches at the time of this check. No pieces have been copied. To recover one file of a stopped group, every sibling must be complete and the selected files must cover every missing piece."
+        else -> "Possible matches at the time of this check. No pieces have been copied. To recover one file of a stopped group, the selected files must cover every piece it is missing."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     matches?.firstOrNull()?.let { Text(sourceCoverage(it.coverage, false)) }
     if (observation.started == true && matches?.any { it.bytes > 0 } == true) {
@@ -563,7 +563,7 @@ private fun MetadataSourceSearch(
     if (!matches.isNullOrEmpty()) key(matches, request, member) {
         // Matching still works past the piece limit; nothing that would end in a copy is offered.
         val rebuildable = matches.all { it.rebuildable }
-        if (!rebuildable) Text("This file has too many pieces to copy. Chunks can rebuild up to 2,048 pieces.")
+        if (!rebuildable) Text("This file has too many pieces to copy. Chunks can rebuild up to 8,192 pieces.")
         SourceByteChecks(matches, observation, engine, target, choose.takeIf { rebuildable && target == null },
             chooseGroup.takeIf { rebuildable && target == null },
             stop.takeIf { rebuildable && (target != null || (observation.sizeBytes ?: 0L) <=
@@ -653,7 +653,7 @@ private fun SourceByteChecks(
         verified.values.all { it.stopEvidence?.member == target && it.additional > 0 && it.coverage.matched == it.coverage.missing }) {
         val checked = verified.values.toList()
         Text("Stop the whole download · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
-            "Save every file’s progress to review ${target.path}. All other files must be complete. Refresh and check the files again before copying. Resume manually.")
+            "Save every file’s progress to review ${target.path}. Refresh and check the files again before copying. Resume manually.")
         OutlinedButton({ if (allowed()) stop(checked) }, touch) { Text("Stop destination for file recovery") }
     }
     if (target == null && stop != null && fullGroup && (observation.completedPayloadBytes ?: 0L) == 0L) {
@@ -696,10 +696,7 @@ private fun SourceByteChecks(
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
         if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT) {
             val match = verified[source]
-            // Active import holds both files in memory, so it stays with small ones.
-            if (target == null && stop != null && report != null && source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT &&
-                (observation.sizeBytes ?: 0L) <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT &&
-                selected == null && match != null && match.inProgressPieces == 0 &&
+            if (target == null && stop != null && report != null && hint.rebuildable && selected == null && match != null && match.inProgressPieces == 0 &&
                 match.bytes == match.coverage.missing && match.stopEvidence != null) {
                 key(match) { ActivePieceImport(engine, observation, match, current) }
             }
@@ -796,7 +793,7 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
                         catch (_: Exception) { null }
                     }
                     if (allowed()) review = result
-                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh. Chunks can rebuild up to 2,048 pieces." else ""
+                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh. A transfer that was never started must be started once first. Chunks can rebuild up to 8,192 pieces." else ""
                 } finally { task = null }
             }
             task?.start()
@@ -836,6 +833,7 @@ internal fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalT
     val scope = rememberCoroutineScope()
     var task by remember { mutableStateOf<Job?>(null) }
     var review by remember { mutableStateOf<LocalActiveMerge.Review?>(null) }
+    var read by remember { mutableStateOf(0L) }
     var notice by remember { mutableStateOf("") }
     val ready = task == null && LocalDetailsRuns.running[receipt] != true
     val touch = Modifier.heightIn(min = 48.dp)
@@ -843,12 +841,13 @@ internal fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalT
     OutlinedButton({
         if (ready && allowed()) {
             review = null
+            read = 0
             notice = "Checking both files…"
             task = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     review = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
-                        LocalActiveMerge.review(engine, row, match) { job.isActive && allowed() }
+                        LocalActiveMerge.review(engine, row, match, { read = it }) { job.isActive && allowed() }
                     }
                     notice = if (review == null) "Cannot verify this import. Check upload-only and refresh." else ""
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -858,7 +857,11 @@ internal fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalT
             task?.start()
         }
     }, touch, enabled = ready) { Text("Check active recovery") }
-    if (task != null) OutlinedButton({ task?.cancel(); notice = "Check cancelled." }, touch) { Text("Cancel check") }
+    if (task != null) {
+        KeepScreenOnWhile(true)
+        if (read > 0) Text("$read bytes read")
+        OutlinedButton({ task?.cancel(); notice = "Check cancelled." }, touch) { Text("Cancel check") }
+    }
     if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     val approved = review ?: return
     Text("Import ${match.bytes} bytes from ${match.source.key.storedIdentity()} in ${match.source.place} into ${row.key.storedIdentity()} at ${approved.file}. The running client writes ${approved.missing.size} missing pieces in place. Upload-only stays on. A submitted piece cannot be withdrawn. Cancelling leaves any verified pieces in place.")
@@ -910,9 +913,12 @@ private fun ActiveImportReceipt(engine: io.github.gamesbyian.chunks.engine.Local
         }
         if (access.current()) result = when (bytes) {
             is LocalActiveMerge.Recovery.Partial -> "Interrupted import · ${bytes.remaining} bytes still missing. Disk and native pieces agree. No retry or recovered-byte credit."
+            is LocalActiveMerge.Recovery.Unread -> "Interrupted import · ${bytes.remaining} bytes still missing in the client's piece map. " +
+                "This large file was not read again. Stop and recheck it to confirm. No retry or recovered-byte credit."
             LocalActiveMerge.Recovery.NeedsRecheck -> "Import unconfirmed. Stop and recheck the file. No retry occurred."
             LocalActiveMerge.Recovery.CompleteUnattributed -> "File complete after an interrupted import. Recovered bytes unknown."
             is LocalActiveMerge.Recovery.Verified -> "Active import · ${bytes.bytes} verified bytes"
+            is LocalActiveMerge.Recovery.Recorded -> "Active import · ${bytes.bytes} bytes were verified when imported"
             null -> null
         }
     }

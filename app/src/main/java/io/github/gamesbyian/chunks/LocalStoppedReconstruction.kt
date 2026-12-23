@@ -55,10 +55,8 @@ internal object LocalStoppedReconstruction {
         if (file.path != plan.name || !file.wanted || file.priority <= 0 || file.sizeBytes != plan.size.toLong() ||
             plan.size != receipt.size || file.doneBytes != row.doneBytes ||
             row.doneBytes < (receipt.size - receipt.remaining).toLong() || !engine.independentStoppedBacking(row)) return false
-        val recorded = if (bitmap == null) List(plan.count) { true } else {
-            if (bitmap.length != plan.count || bitmap.any { it != '0' && it != '1' }) return false
-            bitmap.map { it == '1' }
-        }
+        val recorded = bitmap ?: List(plan.count) { true }
+        if (recorded.size != plan.count) return false
         val pieces = engine.swarmSearchPieces(owner, row.nativeReviewToken, row.savePath) ?: return false
         if (plan.missingBytes(recorded) != receipt.remaining ||
             plan.missingBytes(pieces)?.toLong() != file.sizeBytes - row.doneBytes) return false
@@ -275,7 +273,7 @@ internal object LocalStoppedReconstruction {
                 val owners = review.donors.map { it.sample.job.key.identity }.distinct()
                 val sources = owners.joinToString("/") { it.encode() }
                 val details = "$sources $receipt ${review.evidence.compatible} ${image.size} $pins"
-                val bitmap = review.expected.joinToString("") { if (it) "1" else "0" }
+                val bitmap = io.github.gamesbyian.chunks.engine.StoppedPieceComparison.encodeMap(review.expected)
                 journal.append(when {
                     owners.size > 1 && !review.completeTarget -> "G2 $details $bitmap ${review.remaining}"
                     owners.size > 1 -> "G1 $details"

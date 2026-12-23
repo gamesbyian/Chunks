@@ -222,14 +222,14 @@ needs independent piece boundaries. Virtual padding cannot stand in for
 file data. A possible byte count is an estimate.
 
 To select a running source, enter its full hash or magnet. For two running
-single-file downloads up to 8 MiB each with complementary verified pieces,
+single-file downloads up to 1 GiB each with complementary verified pieces,
 choose **Stop source for byte check**. Refresh and search again. A complete
-single-file seed up to 8 MiB can stay active during comparison.
+single-file seed up to 1 GiB can stay active during comparison.
 
 Check the selected source bytes before choosing **Stop destination for
 comparison**. Review both jobs and folders again after stopping. Comparison
 and recovery require a single-file destination and a source file no larger
-than 8 MiB each. Creating an independent copy and switching the destination
+than 1 GiB each. Creating an independent copy and switching the destination
 requires a separate decision. Resume stopped jobs manually. Active piece
 injection and automatic copying remain disabled.
 

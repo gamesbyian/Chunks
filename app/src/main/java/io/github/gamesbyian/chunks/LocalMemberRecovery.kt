@@ -24,6 +24,10 @@ internal object LocalMemberRecovery {
         val place: LocalReattachmentBackingProof.Place,
         val roster: List<LocalTransferFile>,
         val pins: Map<String, LocalPinnedReadIdentity>,
+        /** Never-started siblings, which must still not exist when the layout changes. */
+        val missing: List<String>,
+        /** The whole transfer's verified pieces. Only the chosen file's may change. */
+        val have: List<Boolean>,
         val folder: File
     ) {
         val file = review.b.file
@@ -31,6 +35,14 @@ internal object LocalMemberRecovery {
         val copy = File(place.root, relative)
         fun originalsCurrent() = place.current() && (!review.b.absent || review.b.absentCurrent()) && pins.all { (path, pin) ->
             LocalReattachmentBackingProof.stillCurrent(place, path, pin)
+        } && missing.all { LocalExclusiveRename.absent(File(place.root, it).toPath()) }
+
+        /** Nothing held was lost and this file is whole. A full recheck may also find valid bytes in unfinished files. */
+        fun keptPieces(pieces: List<Boolean>): Boolean {
+            val first = review.b.plan.firstNativePiece
+            return pieces.size == have.size && pieces.indices.all { piece ->
+                pieces[piece] || !have[piece] && piece !in first until first + review.b.plan.count
+            }
         }
     }
 
@@ -40,19 +52,26 @@ internal object LocalMemberRecovery {
         val job = LocalStoppedSwarmReview.memberTarget(engine, row, member) ?: return null
         val root = LocalReattachmentBackingProof.Place.observe(File(job.place)) ?: return null
         val hash = job.key.identity.legacyLocator()
+        // Its first Start still owns the check of the declared names, so the switch would be refused after the copy.
+        if (engine.firstStartPending(hash)) return null
         val files = engine.files(hash) ?: return null
         if (member !in files || files.any { !it.belongsTo(row) }) return null
         val review = LocalStoppedSwarmReview.reviewSources(engine, sources, job, current) {} ?: return null
         if (!review.completeTarget) return null
-        val pins = files.filterNot { it == member && review.b.absent }.associate {
+        val missing = files.filter { it != member && it.doneBytes == 0L && it.sizeBytes > 0 &&
+            LocalExclusiveRename.absent(File(root.root, it.path).toPath()) }.map { it.path }
+        val pins = files.filterNot { it == member && review.b.absent || it.path in missing }.associate {
             val pin = LocalPinnedReadIdentity.from(Os.lstat(File(root.root, it.path).path))
-            if (it != member && pin.size != it.sizeBytes ||
+            if (it != member && (pin.size !in it.doneBytes..it.sizeBytes || it.doneBytes == it.sizeBytes && pin.size != it.sizeBytes) ||
                 !LocalReattachmentBackingProof.stillCurrent(root, it.path, pin)) return null
             it.path to pin
         }
         if (!review.b.absent && review.b.physical != pins[member.path]) return null
+        val have = engine.swarmSearchPieces(job.key.identity, job.token, job.place) ?: return null
+        val range = review.b.plan.firstNativePiece.let { it until it + review.b.plan.count }
+        if (range.last >= have.size || have.slice(range) != review.b.have) return null
         val folder = LocalStoppedReconstruction.destination(root.root, LocalStoppedReconstruction.newId())
-        return Plan(review, root, files, pins, folder).takeIf {
+        return Plan(review, root, files, pins, missing, have, folder).takeIf {
             current() && it.originalsCurrent() && engine.files(hash) == files &&
                 LocalExclusiveRename.absent(folder.toPath()) && engine.availableMemberCopy(File(job.place), it.relative)
         }
@@ -88,9 +107,11 @@ internal object LocalMemberRecovery {
             val check = engine.recheckRegistration(before, 60_000 + before.wantedBytes / 5_000L)
             if (check.outcome != io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED) return false
             val live = check.status?.takeIf(row::matchesLocalLifecycle) ?: return false
-            if (!live.stopped || live.progressPpm != 1_000_000 || !stillCurrent()) return false
+            // Other files may still be incomplete. This one has to be verified.
+            if (!live.stopped || engine.files(hash, 32)?.singleOrNull { it.index == reviewed.file.index }
+                    ?.let { it.path == reviewed.file.path && it.doneBytes == it.sizeBytes } != true || !stillCurrent()) return false
             val pieces = engine.swarmSearchPieces(row.key.identity, live.nativeReviewToken, live.savePath) ?: return false
-            if (!pieces.all { it } || !engine.checkpointStoppedReconstruction(live, pieces) || !stillCurrent()) return false
+            if (!engine.checkpointStoppedReconstruction(live, pieces) || !stillCurrent()) return false
             val directory = confirmations(root)
             if (directory.mkdir()) sync(root)
             if (directory.canonicalFile != directory || !current()) return false
@@ -139,7 +160,7 @@ internal object LocalMemberRecovery {
             if (directory.canonicalFile == directory && saved.isFile &&
                 ExclusiveFsyncJournal.readCompleteLines(saved.toPath()) == listOf(witness))
                 return@mapNotNull "${file.path} · Saved after a separate recheck. No recovery credit confirmed."
-            if (current.stopped && current.progressPpm == 1_000_000 &&
+            if (current.stopped &&
                 LocalExclusiveRename.absent(saved.toPath())) offers += Interrupted(id, file, witness)
             "Recovery of ${file.path} was interrupted. No recovery credit confirmed."
         }
@@ -224,16 +245,23 @@ internal object LocalMemberRecovery {
                 val proof = engine.readVerifiedInfohashes(hash) ?: return@use stopped()
                 val files = engine.files(hash) ?: return@use stopped()
                 val pieces = engine.swarmSearchPieces(job.key.identity, live.nativeReviewToken, job.place) ?: return@use stopped()
+                val left = files.count { it.index != index && it.doneBytes != it.sizeBytes }
                 if (proof.identity != job.key.identity || proof.nativeRegistration != live.nativeReviewToken ||
-                    !live.stopped || live.progressPpm != 1_000_000 || live.savePath != job.place ||
+                    !live.stopped || (live.progressPpm == 1_000_000) != (left == 0) || live.savePath != job.place ||
                     files.size != plan.roster.size || files.zip(plan.roster).any { (file, prior) ->
-                        file != prior.copy(registration = file.registration, doneBytes = prior.sizeBytes,
+                        // A finished file stays finished. The piece map decides about the unfinished ones: a stopped
+                        // download can count blocks of a partial piece that the recheck drops.
+                        val finished = prior.index == index || prior.doneBytes == prior.sizeBytes
+                        file != prior.copy(registration = file.registration,
+                            doneBytes = if (finished) prior.sizeBytes else file.doneBytes,
                             path = if (prior.index == index) plan.relative else prior.path)
-                    } || !pieces.all { it } || !engine.checkpointStoppedReconstruction(live, pieces) ||
+                    } || !plan.keptPieces(pieces) || !engine.checkpointStoppedReconstruction(live, pieces) ||
                     !matches() || !review.originalsIntact()) return@use stopped()
                 journal.append("VERIFIED")
                 LocalStoppedReconstruction.Result(review.evidence.compatible.toLong(),
-                    "Recovered ${review.evidence.compatible} bytes in ${plan.relative}. All files verified. Transfer stopped. Existing files were kept.")
+                    "Recovered ${review.evidence.compatible} bytes in ${plan.relative}. " +
+                        (if (left == 0) "All files verified." else "That file is verified. $left other file${if (left == 1) " is" else "s are"} still incomplete.") +
+                        " Transfer stopped. Existing files were kept.")
             }
             } ?: stopped()
         } catch (_: Exception) { stopped() }

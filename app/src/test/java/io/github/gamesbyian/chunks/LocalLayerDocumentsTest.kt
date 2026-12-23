@@ -34,7 +34,7 @@ class LocalLayerDocumentsTest {
         assertArrayEquals(byteArrayOf(1, 2), copies.first())
         assertArrayEquals(byteArrayOf(3), copies.last())
         shadowOf(resolver).registerInputStream(first, byteArrayOf(1).inputStream())
-        shadowOf(resolver).registerInputStream(next, ByteArray(LocalPeerLayers.LIMIT).inputStream())
+        shadowOf(resolver).registerInputStream(next, ByteArray(LocalPeerLayers.DOCUMENT_LIMIT).inputStream())
         assertNull(resolver.readLayerCopies(all))
     }
 }

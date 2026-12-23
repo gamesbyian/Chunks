@@ -28,7 +28,7 @@ internal class LocalDefinitionBinding private constructor(
             row.payloadDownloadedBytes == 0L && row.state != LocalTransferState.CHECKING
 
         /** Offline review only. Reconstruct a trackerless definition without importing any data claims. */
-        fun fromPayload(engine: LocalTorrentEngine, original: LocalTransferStatus, payload: List<ByteArray>): LocalDefinitionBinding? {
+        fun fromPayload(engine: LocalTorrentEngine, original: LocalTransferStatus, payload: List<PieceBytes>): LocalDefinitionBinding? {
             if (!eligible(original) || !LocalPeerLayers.validSizes(payload.map { it.size })) return null
             return try {
                 val pending = engine.stoppedLayerInput(original, payload.map { it.size }) ?: return null

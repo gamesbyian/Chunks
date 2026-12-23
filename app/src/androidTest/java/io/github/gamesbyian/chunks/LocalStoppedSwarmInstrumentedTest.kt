@@ -205,7 +205,8 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(LocalCommandOutcome.VERIFIED, read.outcome)
                     val current = requireNotNull(read.status)
                     if (large && current.infoHash == identity.legacyLocator()) {
-                        assertNull(LocalStoppedSwarmReview.job(current))
+                        // Past the former 8 MiB limit an unfinished job is still a source; a complete one never is here.
+                        assertEquals(complete, LocalStoppedSwarmReview.job(current) == null)
                         return requireNotNull(LocalStoppedSwarmReview.source(engine, identity.v2 ?: current.infoHash))
                     }
                     if (complete && current.verifiedV2Identity == identity) {
@@ -286,7 +287,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     return
                 }
                 val selected = options.single { it.member?.path == memberPath }
-                assertEquals(!mapped && !large, options.any { it.member?.path == "set/a.bin" })
+                assertEquals(!mapped, options.any { it.member?.path == "set/a.bin" })
                 if (complete && !live) {
                     assertNull(LocalStoppedSwarmReview.review(engine, b, selected, { true }, fence) {})
                     source.writeBytes(bytes.copyOf().apply { this[lastIndex]++ })

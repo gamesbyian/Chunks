@@ -12,7 +12,7 @@ internal class LocalStoppedMergeReceipt private constructor(
     val digest: String,
     val originalScope: String?,
     val originalDigest: String?,
-    val bitmap: String?,
+    val bitmap: List<Boolean>?,
     val remaining: Int,
     val stage: Stage
 ) {
@@ -24,8 +24,8 @@ internal class LocalStoppedMergeReceipt private constructor(
         private val v1 = Regex("[0-9a-f]{40}")
 
         fun parse(lines: List<String>): LocalStoppedMergeReceipt? {
-            // G2 also holds up to four full donor identities. A partial copy adds one map bit per piece.
-            if (lines.size !in 1..3 || lines.first().length > 1360 + StoppedPieceComparison.RECOVERY_PIECES) return null
+            // G2 also holds up to four full donor identities. A partial copy adds its piece map, packed past 2,048 pieces.
+            if (lines.size !in 1..3 || lines.first().length > 1360 + 2048 + 6) return null
             val stage = when (lines.drop(1)) {
                 emptyList<String>() -> Stage.STAGED_INTENT
                 listOf("SWITCH") -> Stage.SWITCH
@@ -57,9 +57,9 @@ internal class LocalStoppedMergeReceipt private constructor(
             val size = count(4) ?: return null
             val remaining = if (partial) count(7) ?: return null else 0
             if (gained > size || partial && gained + remaining >= size) return null
-            val bitmap = fields.getOrNull(6)
-            if (bitmap != null && (bitmap.length !in 2..minOf((size - 1) / 16_384 + 1, StoppedPieceComparison.RECOVERY_PIECES) ||
-                    '1' !in bitmap || '0' !in bitmap || bitmap.any { it != '0' && it != '1' })) return null
+            val bitmap = fields.getOrNull(6)?.let { StoppedPieceComparison.decodeMap(it) ?: return null }
+            if (bitmap != null && (bitmap.size !in 2..minOf((size - 1) / 16_384 + 1, StoppedPieceComparison.RECOVERY_PIECES) ||
+                    true !in bitmap || false !in bitmap)) return null
             return LocalStoppedMergeReceipt(sources, target, gained, size, pins.first(),
                 pins.getOrNull(1), pins.getOrNull(2), bitmap, remaining, stage)
         }

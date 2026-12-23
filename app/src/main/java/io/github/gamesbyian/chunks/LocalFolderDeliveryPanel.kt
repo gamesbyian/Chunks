@@ -86,8 +86,36 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
             Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Try again now") }
     if (rule.unfinished && rule.state.folder != io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.NONE)
         Text("Ending it leaves the files already on the server.", style = MaterialTheme.typography.bodySmall)
-    OutlinedButton({ act { LocalFolderDeliveries.forget(app, rule.owner) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    if (rule.phase != LocalFolderDeliveries.Phase.DONE && rule.phase != LocalFolderDeliveries.Phase.ENDING) UnfinishedFile(rule)
+    if (rule.phase != LocalFolderDeliveries.Phase.ENDING) OutlinedButton({ act { LocalFolderDeliveries.forget(app, rule.owner) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(if (rule.unfinished) "End this delivery" else "Clear this result")
+    }
+}
+
+/** A delivery that ends can also take its unfinished private file with it. */
+@Composable
+private fun UnfinishedFile(rule: LocalFolderDeliveries.Rule) {
+    val part = rule.state.part ?: return
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var asking by remember(rule.id) { mutableStateOf(false) }
+    var password by remember(rule.id) { mutableStateOf("") }
+    fun end(typed: String?) {
+        password = ""
+        scope.launch {
+            asking = withContext(Dispatchers.IO) {
+                try { !LocalFolderDeliveryRunner.end(app, rule.owner, typed) } catch (_: java.io.IOException) { true }
+            }
+        }
+    }
+    Text("An unfinished file named $part is in ${rule.folder} on the server.", style = MaterialTheme.typography.bodySmall)
+    if (asking) {
+        Text("Sign in so Chunks can remove it.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(rule.route) != null) { password = it }
+    }
+    OutlinedButton({ end(password.takeIf { asking }) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .testTag("$FOLDER_DELIVERY_TAG.end_unfinished"), enabled = !asking || password.isNotEmpty()) {
+        Text("End and remove the unfinished file")
     }
 }
 
@@ -227,7 +255,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     var message by remember { mutableStateOf<String?>(null) }
     Text("Deliver to WebDAV", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("When every wanted file is complete, Chunks sends them to a new folder over HTTPS and reads every byte back. It " +
-        "never replaces anything there, sends an interrupted file again, and keeps this transfer and its files here. " +
+        "never replaces anything there, and continues a large interrupted file where the server allows it. It keeps this transfer and its files here. " +
         "It works while Chunks is open or its transfer notification is showing.", style = MaterialTheme.typography.bodySmall)
     DeliveryField("Existing HTTPS folder ending in /", "dav_address", address) { address = it.take(2048) }
     DeliveryField("WebDAV account", "dav_user", user) { user = it.take(128) }

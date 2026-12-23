@@ -90,7 +90,7 @@ internal fun LocalPeerMetadataReview(
                         val copies = if (documents == null) null else
                             app.contentResolver.readLayerCopies(documents, donors?.second.orEmpty()) ?: return@withContext null
                         if (!read.isActive) return@withContext null
-                        val definition = if (donors == null) request.matchDocument(selected, copies)
+                        val definition = if (donors == null) request.matchDocument(selected, copies?.map { io.github.gamesbyian.chunks.engine.PieceBytes.Memory(it) })
                         else LocalStoppedSwarmReview.documentLayers(donors.first, request, selected,
                             donors.second, copies.orEmpty()) {
                             read.isActive && LocalEngineHolder.current() === donors.first
@@ -200,7 +200,7 @@ internal fun LocalPeerMetadataReview(
                             if (!read.isActive) return@withContext null
                             val live = LocalEngineHolder.get(app, requireSpeedReadback = true)
                             val bytes = if (donors == null)
-                                live.reviewPeerDefinition(discoveryRequest, app.cacheDir, layerSource = payload) { read.isActive }
+                                live.reviewPeerDefinition(discoveryRequest, app.cacheDir, layerSource = payload?.map { io.github.gamesbyian.chunks.engine.PieceBytes.Memory(it) }) { read.isActive }
                             else if (live === donorEngine)
                                 LocalStoppedSwarmReview.draftLayers(live, discoveryRequest, app.cacheDir, donors, payload.orEmpty()) {
                                     read.isActive && LocalEngineHolder.current() === live

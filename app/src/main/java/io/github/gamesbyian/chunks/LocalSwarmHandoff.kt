@@ -44,7 +44,7 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     fun eligible(row: LocalTransferStatus) = target.matchesLocalLifecycle(row) &&
         row.state == LocalTransferState.DOWNLOADING && row.error == null && !row.stopsAfterCheck &&
         !row.waitingForSlot && row.wantedBytes == target.sizeBytes && row.doneBytes in 0L until row.wantedBytes &&
-        (row.doneBytes > 0L || matchedBytes == row.wantedBytes)
+        (row.doneBytes > 0L || member != null || matchedBytes == row.wantedBytes)
     val roster = readVerifiedFileInventory(hash, if (member == null) 1 else StoppedPieceComparison.MAX_MEMBERS)
         ?: return refused
     if (!eligible(roster.status) || !stillEligible()) return refused
@@ -57,17 +57,15 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     } else {
         val owner = member.registration ?: return refused
         if (!member.belongsTo(target) || member !in roster.files || fileRenamePlaceProblem(owner.place) != null ||
-            roster.files.any { !it.wanted || it != member && it.doneBytes != it.sizeBytes } ||
-            roster.files.sumOf { it.sizeBytes } != target.sizeBytes ||
-            declaredRelinkRoster(owner, roster.files) != roster.files) return refused
+            roster.files.any { !it.wanted } || roster.files.sumOf { it.sizeBytes } != target.sizeBytes) return refused
         val disk = LocalFileDiskCheck.check(java.io.File(owner.place), roster.files).results
         if (disk.size != roster.files.size || disk.zip(roster.files).any { (entry, file) ->
-                entry.status != LocalFileDiskCheck.Status.PRESENT && (file != member ||
+                entry.status != LocalFileDiskCheck.Status.PRESENT && (file.doneBytes == file.sizeBytes && file.sizeBytes > 0L ||
                     entry.status != LocalFileDiskCheck.Status.PARTIAL &&
-                    !(entry.status == LocalFileDiskCheck.Status.NOT_STARTED && member.doneBytes == 0L))
+                    !(entry.status == LocalFileDiskCheck.Status.NOT_STARTED && file.doneBytes == 0L))
             }) return refused
-        StoppedPieceComparison.donors(definition, target.key.identity, roster.files,
-            metadataOnly = true, destination = true)?.get(member)?.takeIf { it.reconstructible }
+        LocalStoppedSwarmReview.destinationPlans(this, definition, target.key.identity, roster.files)
+            ?.get(member)?.takeIf { it.reconstructible }
     } ?: return refused
     if (plan.size.toLong() != file.sizeBytes ||
         (member != null || proofs.size > 1) && !proofs.first().covers(plan, proofs)) return refused
@@ -91,9 +89,8 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     if (pieces.all { it } || member == null && (LocalStoppedSwarmReview.job(row) == null || pieces.size != plan.count))
         return stopped
     if (member != null && (plan.firstNativePiece !in 0..(pieces.size - plan.count) ||
-        pieces.indices.any { it !in plan.firstNativePiece until plan.firstNativePiece + plan.count && !pieces[it] }))
-        return stopped
-    if (pieces.none { it } && matchedBytes != row.wantedBytes) return stopped
+        (plan.firstNativePiece until plan.firstNativePiece + plan.count).all { pieces[it] })) return stopped
+    if (member == null && pieces.none { it } && matchedBytes != row.wantedBytes) return stopped
     if (!checkpointStoppedSwarm(row, pieces)) return uncertain
     return if (registrationStillStopped(row) && current() &&
         stillEligible()) LocalSwarmHandoff.READY

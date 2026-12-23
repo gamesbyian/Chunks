@@ -60,10 +60,29 @@ class LocalStoppedMergeReceiptTest {
         fun read(value: String) = LocalStoppedMergeReceipt.parse(listOf(value, "SWITCH"))
         val receipt = requireNotNull(read(line))
         assertEquals(owners, receipt.sources)
-        assertEquals(map, receipt.bitmap)
+        assertEquals(map, receipt.bitmap?.joinToString("") { if (it) "1" else "0" })
         assertNull(read(line.replace("G2", "G1")))
         assertNull(read(line.replace(map, map + "0")))
         assertNull(read(line.replace("G2 ", "G2 ${source.encode()}/")))
+    }
+
+    @Test fun aPartialGroupPastTheFormerPieceLimitFitsOneJournalLine() {
+        val owners = listOf("1", "2", "3", "4").map { TorrentIdentity(it.repeat(40), it.repeat(64)) }
+        val pieces = List(StoppedPieceComparison.RECOVERY_PIECES - 1) { it % 3 != 0 }
+        val map = StoppedPieceComparison.encodeMap(pieces)
+        val line = "G2 ${owners.joinToString("/") { it.encode() }} ${owner.encode()} 65536 134217728 $digest:$digest:$digest $map 16384"
+        assertTrue(line.length <= 4096)
+        fun read(value: String) = LocalStoppedMergeReceipt.parse(listOf(value, "SWITCH"))
+        assertEquals(pieces, requireNotNull(read(line)).bitmap)
+        // Wrong count, a padding bit set, a missing digit, and a packed map that should have been plain.
+        assertNull(read(line.replace("x8191:", "x8187:")))
+        assertNull(read(line.replace(map, map.dropLast(1) + "f")))
+        assertNull(read(line.replace(map, map.dropLast(1))))
+        assertNull(read(line.replace(map, "x4:8")))
+        for (size in listOf(1, 2048, 2049, 8192)) {
+            val sample = List(size) { it % 5 == 0 }
+            assertEquals(sample, StoppedPieceComparison.decodeMap(StoppedPieceComparison.encodeMap(sample)))
+        }
     }
 
     @Test fun missingByteCountUsesExactShortTailLength() {

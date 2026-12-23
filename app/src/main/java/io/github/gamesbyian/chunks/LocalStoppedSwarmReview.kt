@@ -81,8 +81,7 @@ internal object LocalStoppedSwarmReview {
                 UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != destination ||
                 !source.unchanged(try { sample(engine, job) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null })) return false
             val all = engine.swarmSearchPieces(destination.identity, registration, row.savePath) ?: return false
-            if (offset !in 0..(all.size - before.size) || member == null && all.size != before.size ||
-                all.indices.any { it !in offset until offset + before.size && !all[it] }) return false
+            if (offset !in 0..(all.size - before.size) || member == null && all.size != before.size) return false
             val after = all.subList(offset, offset + before.size)
             return remainingMatches(before, after, listOf(job to checked), keepEmpty = false)?.size == 1
         }
@@ -120,8 +119,7 @@ internal object LocalStoppedSwarmReview {
         if (inventory.files.size == 1) return emptyList()
         if (inventory.files.any { !it.wanted } || inventory.files.sumOf { it.sizeBytes } != row.wantedBytes) return null
         val bytes = engine.comparisonMetainfo(hash) ?: return null
-        val members = StoppedPieceComparison.donors(bytes, key.identity, inventory.files,
-            metadataOnly = true, destination = true) ?: return null
+        val members = destinationPlans(engine, bytes, key.identity, inventory.files) ?: return null
         return members.keys.toList().takeIf { it.isNotEmpty() && current() && engine.registrationCurrent(row) }
     }
 
@@ -201,8 +199,7 @@ internal object LocalStoppedSwarmReview {
             if (!matches(roster.status) || roster.files.any { !it.wanted } ||
                 roster.files.sumOf { it.sizeBytes } != size) return null
             val fresh = roster.files.singleOrNull { it.copy(doneBytes = member.doneBytes) == member } ?: return null
-            StoppedPieceComparison.donors(targetBytes, key.identity, roster.files,
-                metadataOnly = true, destination = true)?.get(fresh)
+            destinationPlans(engine, targetBytes, key.identity, roster.files)?.get(fresh)
         } ?: return null
         fun targetMap(finalRead: Boolean): LocalTorrentEngine.SearchSample? {
             if (!valid()) return null
@@ -432,6 +429,11 @@ internal object LocalStoppedSwarmReview {
         fun unchanged(other: Sample?) = other != null && job == other.job && file == other.file &&
             have == other.have && absent == other.absent && physical == other.physical
 
+        /** The same registration and untouched file, without reading its piece map or definition again. */
+        fun sameFile(engine: LocalTorrentEngine): Boolean = !absent &&
+            engine.status(job.key.identity.legacyLocator())?.let(job::matches) == true &&
+            try { physical.matches(Os.lstat(backing.absolutePath)) } catch (_: android.system.ErrnoException) { false }
+
         /** For a never-started destination the pin belongs to its immediate parent.
          * No file is opened or created there, even if one appears after review. */
         fun absentCurrent(): Boolean {
@@ -466,6 +468,15 @@ internal object LocalStoppedSwarmReview {
         return engine.declaredRelinkRoster(owner, listOf(file))?.singleOrNull()?.path == plan.name
     }
 
+    /** Incomplete files that can be rebuilt alone. A sibling may already use a verified copy under another name. */
+    internal fun destinationPlans(engine: LocalTorrentEngine, definition: ByteArray,
+                                 identity: io.github.gamesbyian.chunks.model.TorrentIdentity,
+                                 files: List<LocalTransferFile>): Map<LocalTransferFile, StoppedPieceComparison>? {
+        val declared = files.firstOrNull()?.registration?.let { engine.declaredRelinkRoster(it, files) } ?: files
+        return StoppedPieceComparison.donors(definition, identity, declared, metadataOnly = true, destination = true)
+            ?.filterKeys { it in files }
+    }
+
     private fun flushSeed(engine: LocalTorrentEngine, source: Job): Boolean {
         val locator = source.key.identity.legacyLocator()
         return engine.status(locator)?.let(source::matches) == true && engine.flushCompletedForLibraryRead(locator)
@@ -496,13 +507,10 @@ internal object LocalStoppedSwarmReview {
             if (inventory.files.any { !it.wanted } || inventory.files.sumOf { it.sizeBytes } != expected.size)
                 return null
             if (destination) {
-                // Only an independently bounded, incomplete member with a fully
-                // verified sibling roster may enter the separate layout commit.
-                if (inventory.files.any { it != member && it.doneBytes != it.sizeBytes } ||
-                    engine.declaredRelinkRoster(member.registration ?: return null, inventory.files) != inventory.files)
-                    return null
-                StoppedPieceComparison.donors(definition, key.identity, inventory.files,
-                    metadataOnly = true, destination = true)?.get(member)?.takeIf { it.reconstructible }
+                // Only an independently bounded, incomplete member under its declared name may enter the
+                // separate layout commit. Its siblings keep whatever they have, checked piece by piece after it.
+                engine.declaredRelinkRoster(member.registration ?: return null, inventory.files) ?: return null
+                destinationPlans(engine, definition, key.identity, inventory.files)?.get(member)?.takeIf { it.reconstructible }
             } else memberPlans(engine, definition, expected, inventory.files)?.get(member)
         } ?: return null
         // Only the donor may use a confirmed mapping. Staged destinations retain their declared path.
@@ -529,7 +537,11 @@ internal object LocalStoppedSwarmReview {
                 pin.size !in 0L..expected.readSize || pin.size < file.doneBytes || !destination && pin.size == 0L) return null
             pin
         }
-        val have = List(plan.count) { engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null }
+        // One native query where the whole map is small enough to list.
+        val have = engine.swarmSearchPieces(key.identity, expected.token, expected.place)?.let { all ->
+            if (plan.firstNativePiece + plan.count > all.size) return null
+            all.subList(plan.firstNativePiece, plan.firstNativePiece + plan.count)
+        } ?: List(plan.count) { engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null }
         if (plan.missingBytes(have)?.toLong() != file.sizeBytes - file.doneBytes) return null
         // A stopped complete donor must have every native piece. Conversely, a
         // complete member must not be reported as partial by the file inventory.
@@ -546,8 +558,7 @@ internal object LocalStoppedSwarmReview {
         if (!current()) return emptyList()
         val source = source(engine, digest) ?: return emptyList()
         if (target?.infoHash == source.key.identity.legacyLocator()) return emptyList()
-        // Layer rebuilding holds every source in memory, so only small files qualify.
-        return choices(engine, source).filter { it.readSize <= StoppedPieceComparison.LIMIT }.mapNotNull { job ->
+        return choices(engine, source).mapNotNull { job ->
             if (!current()) return emptyList()
             if (target != null && engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
             sample(engine, job, pending = pending)?.takeIf { it.have.any { present -> present } }
@@ -626,7 +637,7 @@ internal object LocalStoppedSwarmReview {
 
     private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,
         selected: List<Sample>, documents: List<ByteArray>, current: () -> Boolean,
-        pending: LocalPendingDefinition.Target? = null, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
+        pending: LocalPendingDefinition.Target? = null, verify: (List<PieceBytes>, () -> Boolean) -> T?): T? {
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun cancelled() = !current() || !fence.isCurrent(revision) || fence.blocksMutations()
@@ -640,32 +651,45 @@ internal object LocalStoppedSwarmReview {
         val groups = partialGroups(partial) ?: return null
         val lengths = whole.map { it.plan.size } + groups.map { it.first().plan.size } + documents.map { it.size }
         if (target != null && engine.stoppedLayerInput(target, lengths) == null) return null
-        fun read(source: Sample): ByteArray? {
-            if (cancelled() || !source.unchanged(sample(engine, source.job, pending = pending))) return null
-            return LocalPinnedPayloadRead.captureForReview(
-                source.root, source.backing, source.physical, ::cancelled) {}
-        }
-        val copies = whole.map { source ->
-            val bytes = read(source) ?: return null
-            if (!source.plan.verifiesWholeFile(bytes, ::cancelled)) return null
-            bytes
-        } + groups.map { sources ->
-            val size = sources.first().plan.size
-            val combined = ByteArray(size)
-            val covered = java.util.BitSet(size)
-            for (source in sources) {
-                val bytes = read(source) ?: return null
-                if (!source.plan.contributeToLayer(bytes, source.have, combined, covered, ::cancelled)) return null
+        fun reviewed(opened: Map<Sample, PieceBytes>): T? {
+            val copies = whole.map { source ->
+                opened.getValue(source).also { if (!source.plan.verifiesWholeFile(it, ::cancelled)) return null }
+            } + groups.map { sources ->
+                val combined = StoppedPieceComparison.Combined(sources.first().plan.size)
+                for (source in sources)
+                    if (!source.plan.contributeToLayer(opened.getValue(source), source.have, combined, ::cancelled)) return null
+                if (!combined.complete || sources.any { !it.plan.verifiesWholeFile(combined, ::cancelled) }) return null
+                combined
             }
-            if (covered.nextClearBit(0) != size ||
-                sources.any { !it.plan.verifiesWholeFile(combined, ::cancelled) }) return null
-            combined
+            return if (cancelled()) null else verify(copies + documents.map { PieceBytes.Memory(it) }, ::cancelled)
         }
-        if (cancelled()) return null
-        val review = verify(copies + documents, ::cancelled) ?: return null
+        // Every source stays pinned until the definition built from all of them has been checked.
+        var review: T? = null
+        fun pinned(index: Int, opened: Map<Sample, PieceBytes>) {
+            if (index == selected.size) { review = reviewed(opened); return }
+            val source = selected[index]
+            if (cancelled() || !source.unchanged(sample(engine, source.job, pending = pending))) return
+            LocalPinnedPayloadRead.withPinnedBytes(source.root, source.backing, source.physical, ::cancelled, {}) { bytes, _ ->
+                pinned(index + 1, opened + (source to object : PieceBytes(bytes.size) {
+                    // Later checks have no cancellation of their own.
+                    override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+                        if (cancelled()) throw Stopped()
+                        bytes.read(offset, into, at, length)
+                    }
+                }))
+            }
+        }
+        try { pinned(0, emptyMap()) } catch (_: Stopped) { return null } catch (failure: java.io.IOException) {
+            // A stop while a source is first being read arrives as a read failure.
+            if (cancelled()) return null
+            throw failure
+        }
+        if (review == null) return null
         for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job, pending = pending))) return null
         return review.takeUnless { cancelled() }
     }
+
+    private class Stopped : CancellationException("The source check was stopped")
 
     class Contribution(val sample: Sample, val digest: String, val evidence: StoppedPieceComparison.Evidence) {
         fun same(other: Contribution) = sample.unchanged(other.sample) && digest == other.digest && evidence == other.evidence

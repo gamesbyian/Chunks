@@ -12,16 +12,22 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 
 /** The pinned HTTPS connection replaced by loopback to the disposable WebDAV server. */
-internal class WebDavLoopback : TorrentLinkTransport {
+internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransport {
     val verbs = mutableListOf<String>()
+    /** Upload bytes sent in accepted or refused requests, not counting a deliberate cut. */
+    var uploaded = 0L
     /** The next upload stops after this many bytes, leaving the server what it had received. */
     @Volatile var cutUploadAfter: Int? = null
+    /** The next larger range loses its connection after this many bytes. */
+    @Volatile var cutRangeAfter: Int? = null
     /** The next download body fails after this many bytes, as after a dropped connection. */
     @Volatile var cutDownloadAfter: Int? = null
+    /** Answers every ranged upload with this status, as a proxy might; 0 drops the connection. */
+    var rangeAnswer: Int? = null
     val ranges = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
 
-    private fun local(uri: URI) = URI("http://127.0.0.1:20896" + uri.rawPath)
+    private fun local(uri: URI) = URI("http://127.0.0.1:$port" + uri.rawPath)
 
     private fun hop(connection: HttpURLConnection) = object : TorrentLinkHop {
         override val status = connection.responseCode
@@ -83,15 +89,39 @@ internal class WebDavLoopback : TorrentLinkTransport {
 
     override fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                                  size: Long, source: InputStream, progress: (Long) -> Unit,
-                                 current: () -> Boolean): TorrentLinkHop {
+                                 range: io.github.gamesbyian.chunks.DavRange?, current: () -> Boolean): TorrentLinkHop {
         check(current())
-        verbs += "PUT"
+        verbs += if (range == null) "PUT" else "PUT-RANGE"
+        if (range != null) rangeAnswer?.let { answer ->
+            if (answer == 0) throw IOException("Connection reset")
+            return object : TorrentLinkHop {
+                override val status = answer
+                override val contentLength = 0L
+                override fun header(name: String): String? = null
+                override fun body() = InputStream.nullInputStream()
+                override fun close() = Unit
+            }
+        }
         val connection = local(uri).toURL().openConnection() as HttpURLConnection
         connection.requestMethod = "PUT"
         connection.setRequestProperty("Authorization", authorization)
-        connection.setRequestProperty("If-None-Match", "*")
+        if (range == null) connection.setRequestProperty("If-None-Match", "*")
+        else connection.setRequestProperty("Content-Range", "bytes ${range.start}-${range.start + size - 1}/${range.total}")
         connection.doOutput = true
-        val cut = cutUploadAfter?.also { cutUploadAfter = null }
+        val cut = (if (range == null) cutUploadAfter?.also { cutUploadAfter = null } else cutRangeAfter?.takeIf { it < size }
+            ?.also { cutRangeAfter = null })
+        if (cut != null && range != null) {
+            // The connection drops inside a range the server is already writing.
+            java.net.Socket("127.0.0.1", port).use { socket ->
+                socket.getOutputStream().apply {
+                    write(("PUT ${uri.rawPath} HTTP/1.1\r\nHost: localhost\r\nAuthorization: $authorization\r\n" +
+                        "Content-Length: $size\r\nContent-Range: bytes ${range.start}-${range.start + size - 1}/${range.total}\r\n\r\n").encodeToByteArray())
+                    write(source.readNBytes(cut))
+                    flush()
+                }
+            }
+            throw IOException("Connection lost")
+        }
         if (cut != null) {
             // Declare only what will arrive, so the server keeps a short file as after a dropped connection.
             connection.setFixedLengthStreamingMode(cut)
@@ -100,7 +130,18 @@ internal class WebDavLoopback : TorrentLinkTransport {
             throw IOException("Connection lost")
         }
         connection.setFixedLengthStreamingMode(size)
-        connection.outputStream.use { source.copyTo(it) }
+        // Exactly the declared bytes: a range is only part of its source.
+        connection.outputStream.use { out ->
+            val block = ByteArray(64 * 1024)
+            var left = size
+            while (left > 0) {
+                val count = source.read(block, 0, minOf(left, block.size.toLong()).toInt())
+                if (count <= 0) throw IOException("The source ended early")
+                out.write(block, 0, count)
+                uploaded += count
+                left -= count
+            }
+        }
         progress(size)
         return hop(connection)
     }

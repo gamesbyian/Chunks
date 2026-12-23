@@ -128,6 +128,91 @@ class LocalDonorGroupTest {
         }
     }
 
+    /** O179: past both former limits, 8 MiB and 2,048 pieces, with gaps spread over the whole file. */
+    @Test fun runningDownloadImportsAFileTooLargeToHoldInMemory() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("app-state").canonicalFile
+        val bytes = kotlin.random.Random(179).nextBytes(36 * 1024 * 1024 + 77)
+        val source = File(temp.newFolder("donor").canonicalFile, "payload.bin").apply { writeBytes(bytes) }
+        fun definition(file: File, piece: Int) = TorrentBuilder().path(file).pieceSize(piece).generate().entry().bencode()
+        val donorDefinition = definition(source, 32768)
+        val donorId = TorrentMetainfoReader.inspectV2(donorDefinition).identity
+        val partial = bytes.copyOf().apply { for (i in 0..size / 16384 step 3) fill(0, i * 16384, minOf(size, (i + 1) * 16384)) }
+        val state = temp.newFolder("state")
+        val savedState = File(temp.root, "saved-state")
+        var resumed: Pair<String, Pair<Int, Int>>? = null
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            fun add(definition: ByteArray, place: File) = requireNotNull(engine.recheckRegistration((engine.addStoppedChecked(
+                definition, place, TorrentMetainfoReader.inspectV2(definition).identity) as LocalAddResult.AddedStopped).status).status)
+            val donor = add(donorDefinition, source.parentFile)
+            val job = requireNotNull(LocalStoppedSwarmReview.source(engine, requireNotNull(donorId.v2)))
+            fun running(name: String): Triple<LocalTransferStatus, File, LocalStoppedSwarmReview.Suggestion> {
+                val file = File(temp.newFolder(name).canonicalFile, "$name.bin").apply { writeBytes(bytes) }
+                val definition = definition(file, 16384)
+                file.writeBytes(partial)
+                val row = add(definition, file.parentFile)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(row.infoHash).outcome)
+                assertEquals(LocalUploadOnlyOutcome.APPLIED, engine.setUploadOnly(row.infoHash, true))
+                val live = requireNotNull(engine.status(row.infoHash))
+                val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine,
+                    UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, live), verify = listOf(job)) { true }).single()
+                return Triple(live, file, match)
+            }
+            fun observed(row: LocalTransferStatus) =
+                UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(engine.status(row.infoHash)))
+
+            val (row, file, match) = running("complete")
+            val target = observed(row)
+            val review = requireNotNull(LocalActiveMerge.review(engine, target, match) { true })
+            assertEquals((0..bytes.size / 16384 step 3).toList(), review.missing)
+            assertEquals(LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(root, engine, review) { false })
+            assertArrayEquals(partial, file.readBytes())
+            // Just enough space: every written piece uses some of it.
+            var written = 0
+            val free = { _: File -> match.bytes + LocalPayloadCopy.SPACE_MARGIN_BYTES - written * 16384L }
+            assertEquals(LocalCommandOutcome.VERIFIED, LocalActiveMerge.execute(root, engine, review,
+                beforePiece = { written = it; true }, space = free) { true })
+            assertArrayEquals(bytes, file.readBytes())
+            assertArrayEquals(bytes, source.readBytes())
+            assertEquals(1_000_000, engine.status(row.infoHash)!!.progressPpm)
+            assertEquals("no peer gave these bytes", 0L, engine.status(row.infoHash)!!.payloadDownloadedBytes)
+            assertEquals(LocalActiveMerge.Recovery.Recorded(match.bytes.toLong()),
+                LocalActiveMerge.recover(root, engine, observed(row)) { true })
+            assertEquals("one attempt", LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(root, engine, review) { true })
+
+            // The donor changes after its review: the damaged piece is caught before it is written.
+            val (second, damaged, secondMatch) = running("damaged")
+            val approved = requireNotNull(LocalActiveMerge.review(engine, observed(second), secondMatch) { true })
+            val victim = approved.missing[100]
+            assertEquals(LocalCommandOutcome.UNCERTAIN, LocalActiveMerge.execute(root, engine, approved, { index ->
+                if (index == 100) java.io.RandomAccessFile(source, "rw").use {
+                    it.seek(victim * 16384L); it.write(ByteArray(16384))
+                }
+                true
+            }) { true })
+            // Pieces imported since the last checkpoint are saved even when the import ends early.
+            state.copyRecursively(savedState)
+            resumed = second.infoHash to (approved.missing[99] to victim)
+            assertEquals(false, engine.hasVerifiedPiece(second.infoHash, victim))
+            assertEquals(true, engine.hasVerifiedPiece(second.infoHash, approved.missing[99]))
+            val after = damaged.readBytes()
+            assertArrayEquals(ByteArray(16384), after.copyOfRange(victim * 16384, (victim + 1) * 16384))
+            val left = approved.missing.drop(100).sumOf { minOf(bytes.size - it * 16384, 16384) }
+            assertEquals(LocalActiveMerge.Recovery.Unread(left), LocalActiveMerge.recover(root, engine, observed(second)) { true })
+            assertTrue(engine.status(donor.infoHash)!!.stopped)
+        }
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = savedState)).use { engine ->
+            engine.start()
+            val (hash, pieces) = requireNotNull(resumed)
+            val deadline = System.nanoTime() + 15_000_000_000L
+            while (engine.hasVerifiedPiece(hash, pieces.first) != true && System.nanoTime() < deadline) Thread.sleep(50)
+            assertEquals(true, engine.hasVerifiedPiece(hash, pieces.first))
+            assertEquals(false, engine.hasVerifiedPiece(hash, pieces.second))
+        }
+    }
+
     @Test fun interruptedSwitchUsesExactStoppedBytesEvenBesideAnUnreadableLog() {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("root").canonicalFile
@@ -946,12 +1031,12 @@ class LocalDonorGroupTest {
             assertEquals(2, plans.getValue(files.last()).firstNativePiece)
             val tail = plans.getValue(files.first())
             assertNull(tail.v1MemberKey())
-            assertTrue(tail.verifiesWholeFile(original) { false })
-            assertFalse(tail.verifiesWholeFile(incomplete) { false })
+            assertTrue(tail.verifiesWholeFile(PieceBytes.Memory(original)) { false })
+            assertFalse(tail.verifiesWholeFile(PieceBytes.Memory(incomplete)) { false })
             assertNull(plans(padded(8191)))
             assertNull(plans(definition, listOf(files.first(), files.last().copy(index = 1))))
             assertFalse(requireNotNull(plans(padded(nonzero = true))).getValue(files.first())
-                .verifiesWholeFile(original) { false })
+                .verifiesWholeFile(PieceBytes.Memory(original)) { false })
             val added = engine.addStoppedChecked(targetBytes, destination) as LocalAddResult.AddedStopped
             val target = requireNotNull(engine.recheckRegistration(added.status).status)
             val donor = requireNotNull(LocalStoppedSwarmReview.source(engine, hash))

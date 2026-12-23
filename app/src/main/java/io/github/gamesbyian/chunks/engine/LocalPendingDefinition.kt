@@ -23,7 +23,7 @@ internal class LocalPendingDefinition private constructor(
 
     companion object {
         fun review(engine: LocalTorrentEngine, key: String, token: String, place: String,
-                   document: ByteArray, copies: List<ByteArray>? = null): LocalPendingDefinition? {
+                   document: ByteArray, copies: List<PieceBytes>? = null): LocalPendingDefinition? {
             if (document.size !in 1..TorrentMetainfoReader.MAX_BYTES) return null
             return try {
                 val digest = engine.stoppedRequestDigest(key, token, place) ?: return null
