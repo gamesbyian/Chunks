@@ -3278,6 +3278,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             competingBackingProblem(key, selected.keys, layerTarget) == null
     }
 
+    /** Added stopped and never started since. Reattaching a file is refused until then. */
+    internal fun firstStartPending(infoHash: String): Boolean = checkedFirstStarts.containsKey(normal(infoHash))
+
     /** No registration, including the reviewed one, may already claim this new name. */
     @Synchronized
     internal fun availableMemberCopy(root: File, path: String): Boolean {

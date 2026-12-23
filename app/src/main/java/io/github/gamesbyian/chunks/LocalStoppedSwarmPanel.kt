@@ -793,7 +793,7 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
                         catch (_: Exception) { null }
                     }
                     if (allowed()) review = result
-                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh. Chunks can rebuild up to 8,192 pieces." else ""
+                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh. A transfer that was never started must be started once first. Chunks can rebuild up to 8,192 pieces." else ""
                 } finally { task = null }
             }
             task?.start()

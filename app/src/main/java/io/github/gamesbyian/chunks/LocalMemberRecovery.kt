@@ -52,6 +52,8 @@ internal object LocalMemberRecovery {
         val job = LocalStoppedSwarmReview.memberTarget(engine, row, member) ?: return null
         val root = LocalReattachmentBackingProof.Place.observe(File(job.place)) ?: return null
         val hash = job.key.identity.legacyLocator()
+        // Its first Start still owns the check of the declared names, so the switch would be refused after the copy.
+        if (engine.firstStartPending(hash)) return null
         val files = engine.files(hash) ?: return null
         if (member !in files || files.any { !it.belongsTo(row) }) return null
         val review = LocalStoppedSwarmReview.reviewSources(engine, sources, job, current) {} ?: return null

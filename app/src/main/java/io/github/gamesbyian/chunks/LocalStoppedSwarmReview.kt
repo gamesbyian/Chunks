@@ -81,8 +81,7 @@ internal object LocalStoppedSwarmReview {
                 UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != destination ||
                 !source.unchanged(try { sample(engine, job) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null })) return false
             val all = engine.swarmSearchPieces(destination.identity, registration, row.savePath) ?: return false
-            if (offset !in 0..(all.size - before.size) || member == null && all.size != before.size ||
-                all.indices.any { it !in offset until offset + before.size && !all[it] }) return false
+            if (offset !in 0..(all.size - before.size) || member == null && all.size != before.size) return false
             val after = all.subList(offset, offset + before.size)
             return remainingMatches(before, after, listOf(job to checked), keepEmpty = false)?.size == 1
         }
@@ -470,7 +469,7 @@ internal object LocalStoppedSwarmReview {
     }
 
     /** Incomplete files that can be rebuilt alone. A sibling may already use a verified copy under another name. */
-    private fun destinationPlans(engine: LocalTorrentEngine, definition: ByteArray,
+    internal fun destinationPlans(engine: LocalTorrentEngine, definition: ByteArray,
                                  identity: io.github.gamesbyian.chunks.model.TorrentIdentity,
                                  files: List<LocalTransferFile>): Map<LocalTransferFile, StoppedPieceComparison>? {
         val declared = files.firstOrNull()?.registration?.let { engine.declaredRelinkRoster(it, files) } ?: files

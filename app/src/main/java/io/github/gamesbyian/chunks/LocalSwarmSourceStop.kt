@@ -45,13 +45,11 @@ internal object LocalSwarmSourceStop {
         val plans = if (member != null) {
             val owner = member.registration ?: return null
             if (source || !member.belongsTo(row) || member !in files || member.sizeBytes !in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() ||
-                files.any { it != member && it.doneBytes != it.sizeBytes } ||
-                engine.fileRenamePlaceProblem(owner.place) != null || engine.declaredRelinkRoster(owner, files) != files) return null
-            val plan = StoppedPieceComparison.donors(bytes, key.identity, files, metadataOnly = true, destination = true)
+                engine.fileRenamePlaceProblem(owner.place) != null) return null
+            val plan = LocalStoppedSwarmReview.destinationPlans(engine, bytes, key.identity, files)
                 ?.get(member)?.takeIf { it.reconstructible } ?: return null
             val start = plan.firstNativePiece
-            if (start !in 0..(have.size - plan.count) ||
-                have.indices.any { it !in start until start + plan.count && !have[it] }) return null
+            if (start !in 0..(have.size - plan.count)) return null
             mapOf(member.path to plan)
         } else if (files.size == 1) {
             val plan = (if (source) StoppedPieceComparison.searchMetadata(bytes, key.identity)

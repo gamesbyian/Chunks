@@ -13,6 +13,8 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -26,6 +28,22 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [35], shadows = [ResumeHostOsShadow::class])
 class LocalLargeLayerSourcesTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun copiesOnlySupplyTheBytesTheyVerified() {
+        val real = kotlin.random.Random(5).nextBytes(60_001)
+        // 20,000-byte v1 pieces do not start on block boundaries. Everything a copy did not verify is junk.
+        fun copy(vararg held: IntRange) = io.github.gamesbyian.chunks.engine.PieceBytes.Memory(
+            ByteArray(real.size) { if (held.any { range -> it in range }) real[it] else (real[it] + 1).toByte() })
+        val first = copy(0 until 20_000, 40_000 until 60_001)
+        val second = copy(20_000 until 40_000)
+        val output = io.github.gamesbyian.chunks.engine.StoppedPieceComparison.Combined(real.size)
+        assertTrue(output.add(first, 40_000, 60_001) && output.add(first, 0, 20_000))
+        assertFalse(output.complete)
+        assertFalse("junk against a verified range", output.add(second, 10_000, 40_000))
+        assertTrue(output.add(second, 20_000, 40_000) && output.complete)
+        assertTrue(output.add(copy(0 until 60_001), 0, 60_001))
+        assertTrue(real.contentEquals(ByteArray(real.size).also { output.read(0, it, 0, it.size) }))
+    }
 
     @Test fun twoPartialCopiesRebuildALargeFilesLayers() {
         DesktopLibtorrent.ensureLoaded()

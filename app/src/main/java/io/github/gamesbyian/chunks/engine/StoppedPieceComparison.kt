@@ -63,21 +63,36 @@ internal class StoppedPieceComparison private constructor(
 
     /** One file put together from verified ranges of several partial copies, read from them as needed. */
     class Combined(size: Int) : PieceBytes(size) {
-        // Pieces start on 16 KiB boundaries and end on one or at the end of the file.
-        private val from = arrayOfNulls<PieceBytes>((size + GRAIN - 1) / GRAIN)
-        val complete: Boolean get() = from.none { it == null }
+        private class Range(var end: Int, val source: PieceBytes)
+        // Exact ranges by start. A v1 piece may begin at any byte, and its neighbours prove nothing.
+        private val ranges = java.util.TreeMap<Int, Range>()
+        private var covered = 0
+        val complete: Boolean get() = covered == size
 
         /** False when [bytes] disagrees with a range another copy already supplied. */
         internal fun add(bytes: PieceBytes, start: Int, end: Int): Boolean {
-            val held = ByteArray(GRAIN)
-            val offered = ByteArray(GRAIN)
-            for (at in start until end step GRAIN) {
-                val length = minOf(GRAIN, end - at)
-                val prior = from[at / GRAIN]
-                if (prior == null) { from[at / GRAIN] = bytes; continue }
-                prior.read(at, held, 0, length)
-                bytes.read(at, offered, 0, length)
-                for (i in 0 until length) if (held[i] != offered[i]) return false
+            require(start in 0..end && end <= size && bytes.size == size)
+            var at = start
+            while (at < end) {
+                val prior = ranges.floorEntry(at)?.value
+                if (prior != null && prior.end > at) {
+                    val stop = minOf(end, prior.end)
+                    val held = ByteArray(minOf(BLOCK, stop - at))
+                    val offered = ByteArray(held.size)
+                    while (at < stop) {
+                        val length = minOf(held.size, stop - at)
+                        prior.source.read(at, held, 0, length)
+                        bytes.read(at, offered, 0, length)
+                        for (i in 0 until length) if (held[i] != offered[i]) return false
+                        at += length
+                    }
+                } else {
+                    val stop = minOf(end, ranges.higherKey(at) ?: end)
+                    if (prior != null && prior.end == at && prior.source === bytes) prior.end = stop
+                    else ranges[at] = Range(stop, bytes)
+                    covered += stop - at
+                    at = stop
+                }
             }
             return true
         }
@@ -87,13 +102,12 @@ internal class StoppedPieceComparison private constructor(
             var done = 0
             while (done < length) {
                 val here = offset + done
-                val count = minOf(length - done, GRAIN - here % GRAIN)
-                requireNotNull(from[here / GRAIN]).read(here, into, at + done, count)
+                val range = requireNotNull(ranges.floorEntry(here)?.value?.takeIf { it.end > here })
+                val count = minOf(length - done, range.end - here)
+                range.source.read(here, into, at + done, count)
                 done += count
             }
         }
-
-        private companion object { const val GRAIN = 16_384 }
     }
 
     /** Only combine native-verified ranges at their original file offsets. Never credit a gap. */

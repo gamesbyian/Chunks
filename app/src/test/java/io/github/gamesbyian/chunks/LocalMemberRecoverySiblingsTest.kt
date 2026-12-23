@@ -5,9 +5,11 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.ResumeHostOsShadow
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
@@ -32,6 +34,71 @@ class LocalMemberRecoverySiblingsTest {
     @Test fun v1() = recover(1)
     @Test fun pureV2() = recover(2)
     @Test fun hybrid() = recover(3)
+
+    /** Both Stop steps accept a running transfer with other unfinished files, and a never-started one is refused unwritten. */
+    @Test fun runningTransfersWithUnfinishedSiblingsStopForRecovery() {
+        DesktopLibtorrent.ensureLoaded()
+        fun bytes(seed: Int) = kotlin.random.Random(seed).nextBytes(3 * 16384)
+        val root = temp.newFolder("destination").canonicalFile
+        val from = temp.newFolder("source").canonicalFile
+        fun folder(place: File, name: String, vararg files: Pair<String, ByteArray>): ByteArray {
+            val folder = File(place, name).apply { check(mkdir()) }
+            files.forEach { (file, data) -> File(folder, file).writeBytes(data) }
+            return TorrentBuilder().path(folder).pieceSize(16384).generate().entry().bencode()
+        }
+        val target = folder(root, "set", "a.bin" to bytes(1), "b.bin" to bytes(2))
+        val source = folder(from, "other", "x.bin" to bytes(1), "y.bin" to bytes(3))
+        for (name in listOf("a.bin", "b.bin")) File(root, "set/$name").let { file ->
+            file.writeBytes(file.readBytes().apply { fill(0, 16384, 32768) })
+        }
+        File(from, "other/y.bin").let { file -> file.writeBytes(file.readBytes().apply { fill(0, 0, 16384) }) }
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"),
+            fileRenameRoots = { listOf(root) })
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            fun add(meta: ByteArray, place: File) = requireNotNull(engine.recheckRegistration((engine.addStoppedChecked(meta, place,
+                TorrentMetainfoReader.inspectV2(meta).identity) as LocalAddResult.AddedStopped).status).status)
+            fun seen(hash: String) = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(engine.status(hash)))
+            fun run(row: LocalTransferStatus) {
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(row).outcome)
+                val end = System.nanoTime() + 20_000_000_000L
+                while (engine.status(row.infoHash)?.let { !it.stopped && it.state == LocalTransferState.DOWNLOADING } != true) {
+                    check(System.nanoTime() < end)
+                    Thread.sleep(40)
+                }
+            }
+            val donor = add(source, from)
+            val fresh = add(target, root)
+            val hash = fresh.infoHash
+            fun member(row: UnifiedTransferObservation) =
+                requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, row) { true }).single { it.path == "set/a.bin" }
+            fun offered(row: UnifiedTransferObservation, verify: List<LocalStoppedSwarmReview.Job>? = null) =
+                requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, row, member(row), verify = verify) { true }).single()
+
+            val never = seen(hash)
+            assertEquals(null, LocalMemberRecovery.check(engine, never, member(never), listOf(offered(never).source)) { true })
+            assertEquals(listOf("set"), root.list()!!.toList())
+
+            run(donor)
+            run(fresh)
+            val active = seen(hash)
+            val id = requireNotNull(TorrentMetainfoReader.inspectV2(source).identity.v2)
+            val stop = requireNotNull(LocalSwarmSourceStop.review(engine, active, id, member(active)) { true })
+            assertEquals(LocalSwarmSourceStop.Result.SAVED, LocalSwarmSourceStop.stop(engine, active, stop) { true })
+
+            val hint = offered(active)
+            assertEquals("nothing was read yet", LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, hint.source, hint) { true })
+            val proof = offered(active, listOf(hint.source))
+            assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(active, proof.source, proof) { true })
+
+            requireNotNull(engine.recheckRegistration(requireNotNull(engine.status(hash))).status)
+            val stopped = seen(hash)
+            val plan = requireNotNull(LocalMemberRecovery.check(engine, stopped, member(stopped), listOf(offered(stopped).source)) { true })
+            val result = LocalMemberRecovery.run(engine, plan, temp.newFolder("logs").canonicalFile) { false }
+            assertEquals(result.message, 16384L, result.recovered)
+            assertArrayEquals(bytes(1), File(root, plan.relative).readBytes())
+        }
+    }
 
     private fun recover(family: Int) {
         DesktopLibtorrent.ensureLoaded()
