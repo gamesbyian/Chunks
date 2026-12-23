@@ -188,7 +188,7 @@ internal fun LocalStartReceiptReview(
     val owner = ProtocolOperationReceipts.owner
     val receipt = owner.receipt(ProtocolOperationReceiptOwner.Key(selected.environment.value, selected.storedIdentity()))
         ?: return
-    if (!receipt.ticket.kind.localQueueReadback) return
+    if (!receipt.ticket.kind.checkedInLocalDetails) return
     Text(receipt.description(), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (!receipt.canReconcile || registration.isNullOrBlank()) return
     val scope = rememberCoroutineScope()
@@ -209,7 +209,8 @@ internal fun LocalStartReceiptReview(
         }
     }) { Text(if (checking) "Checking transfer…" else if (receipt.ticket.kind == ProtocolOperationKind.START)
         "Check transfer without starting" else if (receipt.ticket.kind == ProtocolOperationKind.FILE_PRIORITIES)
-        "Check transfer without changing files" else "Check transfer without changing queue") }
+        "Check transfer without changing files" else if (receipt.ticket.kind == ProtocolOperationKind.FULL_REMOVE_JOB)
+        "Check transfer without removing it" else "Check transfer without changing queue") }
     if (failed) Text("Could not confirm this registration. Refresh Transfers and check again.",
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

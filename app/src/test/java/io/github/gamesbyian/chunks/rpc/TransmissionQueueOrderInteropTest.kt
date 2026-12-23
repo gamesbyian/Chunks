@@ -71,6 +71,18 @@ class TransmissionQueueOrderInteropTest {
         } is ClientOperationOutcome.Verified)
         assertEquals(reviewed, client.queueRoster())
         assertEquals(4, written)
+        val environment = io.github.gamesbyian.chunks.model.EnvironmentId("c".repeat(64))
+        val rows = hashes.drop(1).map { hash ->
+            io.github.gamesbyian.chunks.model.UnifiedTransferObservation(
+                io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(environment, hash), hash, hash,
+                null, null, false, null, null, null)
+        }
+        val plan = io.github.gamesbyian.chunks.planBatchQueue(environment, "Transmission",
+            io.github.gamesbyian.chunks.StoppedBatchQueue(client, environment.value, client.queueRoster()), rows,
+            io.github.gamesbyian.chunks.BatchQueueEdge.FRONT) { true }
+        val lines = io.github.gamesbyian.chunks.runBatchQueues(listOf(plan),
+            io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner()) { true }
+        assertEquals("$lines", listOf(3, 1, 2), client.queueRoster().let { now -> hashes.map(now::position) })
         println("CHUNKS_TRANSMISSION_QUEUE: four exact reviewed moves, complete stopped roster and bystanders verified")
     }
 }

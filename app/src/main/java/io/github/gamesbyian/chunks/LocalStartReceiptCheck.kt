@@ -16,7 +16,7 @@ internal fun checkLocalStartReceipt(
 ): Boolean {
     if (selected.environment != EnvironmentSnapshots.LOCAL ||
         ticket.key != ProtocolOperationReceiptOwner.Key(selected.environment.value, selected.storedIdentity()) ||
-        !ticket.kind.localQueueReadback || registration.isBlank() || !current()) return false
+        !ticket.kind.checkedInLocalDetails || registration.isBlank() || !current()) return false
     return synchronized(engine) {
         val identity = selected.identity
         val row = try {

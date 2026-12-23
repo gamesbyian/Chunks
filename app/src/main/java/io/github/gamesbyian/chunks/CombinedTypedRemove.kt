@@ -16,18 +16,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
-import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
-import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobPort
+import io.github.gamesbyian.chunks.rpc.FullJob
+import io.github.gamesbyian.chunks.rpc.LocalJobRegistration
+import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 
 /** The screen's entry: the shared receipts and the Move journal of this install. */
@@ -45,18 +49,30 @@ internal suspend fun removeSelectedJobs(
 internal class TypedRemoveTarget(
     val label: String,
     /** Null when this client can no longer address that listed job. */
-    val createOperations: (hash: String) -> ClientOperations?,
-    /** An unconfirmed v2 or hybrid removal can only be checked again on a saved client. */
-    val removesFullIdentity: Boolean = true,
+    val createOperations: suspend (hash: String) -> ClientOperations?,
+    /** Held once for the whole batch by a client whose screen shares one change at a time. */
+    val begin: () -> Boolean = { true },
+    val settled: () -> Unit = {},
     val ownerCurrent: () -> Boolean
 )
 
-/** This device's running engine as a removal target; its v2 and hybrid jobs stay in Details. */
+/** This device's running engine as a removal target. */
 internal fun localRemoveTarget(context: android.content.Context): Map<EnvironmentId, TypedRemoveTarget> {
     val engine = LocalEngineHolder.current() ?: return emptyMap()
     val client = LocalTorrentClient.forApp(context)
-    return mapOf(EnvironmentSnapshots.LOCAL to TypedRemoveTarget("this device", { ClientOperations(client) },
-        removesFullIdentity = false) { LocalEngineHolder.current() === engine })
+    return mapOf(EnvironmentSnapshots.LOCAL to TypedRemoveTarget("this device", { ClientOperations(client) }) {
+        LocalEngineHolder.current() === engine })
+}
+
+/** The signed-in rTorrent server, under the same one-change-at-a-time lease as its own list. */
+internal fun rtorrentRemoveTarget(
+    source: () -> CombinedServerSource?, serverId: EnvironmentId?, label: String
+): Map<EnvironmentId, TypedRemoveTarget> {
+    val reviewed = source() ?: return emptyMap()
+    val remote = verifiedCombinedLifecycleOwner(reviewed, serverId) ?: return emptyMap()
+    val lifecycle = reviewed.lifecycle ?: return emptyMap()
+    return mapOf(requireNotNull(serverId) to TypedRemoveTarget(label, { ClientOperations(RTorrentClientAdapter(remote)) },
+        lifecycle.begin, lifecycle.settled) { verifiedCombinedLifecycleOwner(source(), serverId) === remote })
 }
 
 internal data class TypedRemoveLine(val text: String, val stop: Boolean)
@@ -72,17 +88,24 @@ internal suspend fun removeSelectedJobs(
     current: () -> Boolean
 ): List<String> {
     val results = mutableListOf<String>()
-    for ((index, row) in reviewed.withIndex()) {
-        val target = targets[row.key.environment]
-        val line = if (target == null) TypedRemoveLine("Not removed. Remove it in Details.", false)
-            else removeOneJob(row, target, receipts, forgetMoves) { current() && target.ownerCurrent() }
-        results += row.displayName + ": " + line.text
-        if (line.stop) {
-            val left = reviewed.size - index - 1
-            if (left > 0) results += "$left more were not attempted."
-            break
+    val held = mutableMapOf<TypedRemoveTarget, Boolean>()
+    try {
+        for ((index, row) in reviewed.withIndex()) {
+            val target = targets[row.key.environment]
+            val line = when {
+                target == null -> TypedRemoveLine("Not removed. Remove it in Details.", false)
+                !held.getOrPut(target) { current() && target.ownerCurrent() && target.begin() } ->
+                    TypedRemoveLine("Not removed. ${target.label} is busy or refreshing.", false)
+                else -> removeOneJob(row, target, receipts, forgetMoves) { current() && target.ownerCurrent() }
+            }
+            results += row.displayName + ": " + line.text
+            if (line.stop) {
+                val left = reviewed.size - index - 1
+                if (left > 0) results += "$left more ${if (left == 1) "was" else "were"} not attempted."
+                break
+            }
         }
-    }
+    } finally { held.forEach { (target, leased) -> if (leased) target.settled() } }
     return results
 }
 
@@ -92,25 +115,31 @@ private suspend fun removeOneJob(
 ): TypedRemoveLine = withContext(Dispatchers.IO) {
     if (!owner()) return@withContext TypedRemoveLine("Not removed. The connection changed.", true)
     val clientId = row.key.environment.value
-    if (row.key.identity.v2 != null && !target.removesFullIdentity)
-        return@withContext TypedRemoveLine("Not removed. Remove it in Details.", false)
     // The device list must have been read again since its previous change.
     if (!awaitLocalList(clientId))
         return@withContext TypedRemoveLine("Not removed. Waiting for a fresh list of this device.", true)
     try {
-        val operations = target.createOperations(row.key.infoHash)
-            ?: return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
+        val read = readClient { target.createOperations(row.key.infoHash) }
+        val operations = read.value ?: return@withContext if (read.failed)
+            TypedRemoveLine("Not removed. ${target.label} could not be read, so nothing was sent.", true)
+            else TypedRemoveLine("Not removed. It changed since it was listed.", false)
         val outcome = if (row.key.identity.v2 != null) {
             val port = operations.client as? FullIdentityJobPort
                 ?: return@withContext TypedRemoveLine("Not removed. Remove it in Details.", false)
             val job = port.fullJob(row.key.identity)
-            if (job == null || job.name != row.originalName)
+            if (job == null || job.name != row.originalName || !sameLocalRegistration(row, job))
                 return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
             performFullJobRemove(receipts, clientId, port, job, owner)
         } else {
             val hash = row.key.infoHash
             if (operations.client.torrent(hash)?.name != row.originalName)
                 return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
+            if (row.localRegistration != null &&
+                operations.client.torrent(hash)?.localRegistration?.token != row.localRegistration)
+                return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
+            if (operations.client is BiglyBtLifecycleClient &&
+                ClientCapability.REMOVE !in operations.session().capabilities) return@withContext TypedRemoveLine(
+                "Not removed. BiglyBT removes only an unfinished download while all its jobs are stopped.", false)
             removeV1Job(operations, receipts, ProtocolOperationReceiptOwner.Key(clientId, hash), owner)
         }
         val gone = outcome is ClientOperationOutcome.Verified ||
@@ -120,9 +149,14 @@ private suspend fun removeOneJob(
             if (gone) "Removed from ${target.label}; files kept."
             else ProtocolOperationText.describe("Remove", outcome, target.label),
             !gone && outcome !is ClientOperationOutcome.Refused)
-    } catch (cancel: CancellationException) { throw cancel }
+    } catch (_: TimeoutCancellationException) { TypedRemoveLine("Not confirmed. Check this transfer in Details.", true) }
+      catch (cancel: CancellationException) { throw cancel }
       catch (_: Exception) { TypedRemoveLine("Not confirmed. Check this transfer in Details.", true) }
 }
+
+/** A listed device job is this exact native registration, not a later Add of the same torrent. */
+private fun sameLocalRegistration(row: UnifiedTransferObservation, job: FullJob): Boolean =
+    row.localRegistration == null || (job.registration as? LocalJobRegistration)?.token == row.localRegistration
 
 private suspend fun removeV1Job(
     operations: ClientOperations, receipts: ProtocolOperationReceiptOwner,
@@ -145,12 +179,12 @@ private suspend fun removeV1Job(
 internal fun typedRemoveTargets(
     profiles: List<CombinedReadOnlyProtocolProfile>, labels: Map<EnvironmentId, String>,
     ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
-    ariaRead: (CombinedReadOnlyProtocolProfile) -> Aria2Rpc.RegistrationRead? = { null }
+    registration: (CombinedReadOnlyProtocolProfile) -> CombinedReadOnlyProtocolListing? = { null }
 ): Map<EnvironmentId, TypedRemoveTarget> = profiles.mapNotNull { profile ->
     val typed = profile.operations
-    val aria = if (profile.backend == RemoteBackendKind.ARIA2) ariaRead(profile) else null
-    val create: (String) -> ClientOperations? = when {
-        aria != null -> { hash -> aria.takeIf { read -> read.snapshot.torrents.any { it.infoHash == hash } }?.operations(hash) }
+    val listed = registration(profile)
+    val create: suspend (String) -> ClientOperations? = when {
+        listed != null -> { hash -> profile.freshRegistration(listed, hash) }
         typed != null -> { _ -> typed() }
         else -> return@mapNotNull null
     }
@@ -183,6 +217,6 @@ internal fun CombinedBatchRemove(
 
 internal fun combinedRemovePreview(names: List<String>): String =
     "Remove these ${names.size} jobs from their clients, one at a time. Downloaded files are kept and " +
-        "keep using storage. Jobs on this device and saved qBittorrent, Transmission, Deluge and paused aria2 jobs are removed here. The " +
+        "keep using storage. aria2 jobs must be paused. BiglyBT removes only unfinished downloads while all its jobs are stopped. The " +
         "first uncertain result stops the batch.\n" + names.take(20).joinToString("\n") { "• $it" } +
         (if (names.size > 20) "\nand ${names.size - 20} more" else "")

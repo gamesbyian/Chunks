@@ -63,6 +63,32 @@ class BiglyBtQueueRpcTest {
         assertEquals(listOf(65L, 67L, 66L), client.reviewQueue().roster.rows.map { it.id })
     }
 
+    @Test fun aSelectionMovesOneVerifiedStepAtATimeFromOneReview() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val snapshot = client.transfers()
+        val reports = client.Reports(snapshot)
+        val environment = io.github.gamesbyian.chunks.model.EnvironmentId("bigly-test")
+        val rows = io.github.gamesbyian.chunks.model.RemoteProtocolObservations.bigly(environment, snapshot)
+            .filter { it.originalName != "Synthetic A" }
+        assertEquals(2, rows.size)
+        val receipts = io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner()
+        val plan = io.github.gamesbyian.chunks.planBatchQueue(environment, "BiglyBT",
+            io.github.gamesbyian.chunks.BiglyBatchQueue(reports, reports.reviewQueue()), rows,
+            io.github.gamesbyian.chunks.BatchQueueEdge.FRONT) { true }
+        assertTrue(fixture.writes.isEmpty())
+        val lines = io.github.gamesbyian.chunks.runBatchQueues(listOf(plan), receipts) { true }
+        assertEquals(listOf("BiglyBT: moved to the front, confirmed."), lines)
+        assertEquals(listOf("queue-move-top" to 67L, "queue-move-top" to 66L), fixture.writes)
+        assertEquals(listOf(66L, 67L, 65L), client.reviewQueue().roster.rows.map { it.id })
+
+        // The listed registration still answers in a fresh read, and a replaced one does not.
+        val hash = rows.first().key.infoHash
+        assertEquals(66L, reports.sameJobIn(client.Reports(client.transfers()), hash)?.nativeId)
+        fixture.alterSibling = { it.put("addedDate", 99) }
+        assertEquals(null, reports.sameJobIn(client.Reports(client.transfers()), hash))
+    }
+
     @Test fun changedNativeIdentityAndMissingPermissionRefuseBeforeWrite() = runBlocking {
         val fixture = Fixture()
         val client = fixture.client()

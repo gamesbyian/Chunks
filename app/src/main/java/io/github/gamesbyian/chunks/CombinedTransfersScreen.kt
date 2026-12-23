@@ -1774,7 +1774,7 @@ internal fun CombinedTransfersScreen(
         val known = row.started
         val live = owningSource?.availability == EnvironmentAvailability.LIVE
         val typed = typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment),
-            protocolSources.ariaRead)
+            protocolSources.registration)
         val typedReady = live && owningSource?.canClaimCompleteLiveInventory == true &&
             typed.singleOrNull()?.let(protocolOwnerCurrent) == true
         val block = when {
@@ -1816,7 +1816,7 @@ internal fun CombinedTransfersScreen(
                                     reviewStillCurrent = { latestBatchIdentity.value == owner },
                                     typed = combinedTypedLifecycle(typed, snapshot, typedReceipts, {
                                         latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
-                                    }, protocolSources.ariaRead))
+                                    }, protocolSources.registration))
                             }
                             if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to (report + queueResults))
                         } finally {
@@ -2201,9 +2201,10 @@ internal fun CombinedTransfersScreen(
                     batchControls.batchResult = emptyList()
                     val owner = batchIdentity
                     val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
-                        reviewed.mapTo(mutableSetOf()) { it.key.environment }, protocolSources.ariaRead)
+                        reviewed.mapTo(mutableSetOf()) { it.key.environment }, protocolSources.registration)
                     val targets = typedRemoveTargets(chosenProfiles, labels, { protocolOwnerCurrent(it) },
-                        protocolSources.ariaRead) + localRemoveTarget(context)
+                        protocolSources.registration) + localRemoveTarget(context) +
+                        rtorrentRemoveTarget({ latestDetailScope.value.server }, serverId, "rTorrent")
                     batchScope.launch {
                         if (latestBatchIdentity.value != owner) return@launch
                         try {
@@ -2231,7 +2232,7 @@ internal fun CombinedTransfersScreen(
                     val capturedServer = server
                     val targetServer = serverId
                     val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
-                        chosen.mapTo(mutableSetOf()) { it.environment }, protocolSources.ariaRead)
+                        chosen.mapTo(mutableSetOf()) { it.environment }, protocolSources.registration)
                     ProtocolOperationReceipts.install(context)
                     val typedReceipts = ProtocolOperationReceipts.owner
                     batchScope.launch {
@@ -2250,7 +2251,7 @@ internal fun CombinedTransfersScreen(
                                     onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ },
                                     typed = combinedTypedLifecycle(chosenProfiles, snapshot, typedReceipts, {
                                         latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
-                                    }, protocolSources.ariaRead))
+                                    }, protocolSources.registration))
                             }
                             // A late completion is evidence about the OLD owner only.
                             if (latestBatchIdentity.value == owner) {
@@ -2273,7 +2274,7 @@ internal fun CombinedTransfersScreen(
         }
         if (disclosures.showingBatchTools && !textSelection.value) item(key = "client-batch-move") {
             key(batchIdentity) {
-                CombinedClientBatchMove(clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
+                CombinedClientBatchTools(protocolSources, clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
                     protocolOwnerCurrent, server.takeIf { serverPrivacy?.mayShow == true && !it.staleOrMissing() }, serverId,
                     localPrivacy.mayShow && !(inventory.localRunning && inventory.localFrame.stale), labels, batchScope, onChanged = { touched ->
                         protocolProfiles.filter { it.id in touched }.forEach { protocolSources.reload(it.environment) }
@@ -2449,37 +2450,20 @@ internal fun CombinedTransfersScreen(
                 CombinedMagnetRecovery(localReceiptEngine, mayRestoreLocal)
             }
         }
-        val receiptSources = listOfNotNull(localReceiptSource) + protocolProfiles.mapNotNull { profile ->
-            if (profile.environment !in protocolAllowed) return@mapNotNull null
-            val listing = protocolSources.listings[profile.environment]
-                ?.takeIf { it.witness == profile.identityWitness } ?: return@mapNotNull null
-            val snapshot = listing.snapshot?.takeIf { it.canClaimCompleteLiveInventory } ?: return@mapNotNull null
-            val aria = listing.ariaRegistration
-            val bigly = listing.biglyReports?.takeIf {
-                profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT
-            }
-            if (aria == null && profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 &&
-                profile.addOnly != null && !listing.loading && !listing.failed && bigly == null) {
-                // A paired inventory has no lifecycle authority. Only magnet receipts can use its Add reader.
-                return@mapNotNull ProtocolReceiptCheckSource(profile.id, profile.label,
-                    listedHashes(snapshot.transfers), profile.addOnly, { protocolOwnerCurrent(profile) }, metadataOnly = true)
-            }
-            if (profile.operations == null && (listing.loading || listing.failed || bigly == null &&
-                    (profile.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 || aria == null)))
-                return@mapNotNull null
-            ProtocolReceiptCheckSource(profile.id, profile.label, listedHashes(snapshot.transfers),
-                profile.operations, { protocolOwnerCurrent(profile) }, aria, bigly)
-        }
+        val receiptSources = listOfNotNull(localReceiptSource, rtorrentReceiptSource(server, serverId,
+            serverPrivacy?.mayShow == true) { latestDetailScope.value.server }) +
+            protocolReceiptSources(protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent)
         // A privacy-locked profile's earlier outcomes stay retained, never shown.
         val visibleReceiptProfiles = protocolProfiles.filter { it.environment in protocolAllowed }.map { it.id }.toSet()
         val receiptResultVisible: (ProtocolOperationReceiptOwner.Key) -> Boolean =
-            { it.profileId in visibleReceiptProfiles || (it.profileId == localReceiptId && localPrivacy.mayShow) }
+            { it.profileId in visibleReceiptProfiles || it.profileId == serverId?.value && serverPrivacy?.mayShow == true || (it.profileId == localReceiptId && localPrivacy.mayShow) }
         if (showAbsentReceiptsCard(ProtocolOperationReceipts.owner, receiptSources, absentReceiptResults,
                 receiptResultVisible))
             item(key = "protocol-absent-receipts") {
                 ProtocolAbsentReceiptsCard(receiptSources, results = absentReceiptResults,
                     onChecked = { profileId ->
                         protocolProfiles.firstOrNull { it.id == profileId }?.let { protocolSources.reload(it.environment) }
+                        if (profileId == serverId?.value) server?.refresh?.invoke()
                     }, resultVisible = receiptResultVisible)
             }
         // Detailed environment status is available after the inventory, rather
@@ -2753,6 +2737,47 @@ private fun availableMoveTargets(
 
 private fun CombinedServerSource?.staleOrMissing() = this == null || stale
 
+/** Queue priority for the selected jobs, one reviewed change per client. */
+@Composable
+private fun CombinedBatchQueueControls(
+    controls: CombinedBatchViewControls, sources: List<EnvironmentTransferSnapshot>,
+    protocolProfiles: List<CombinedReadOnlyProtocolProfile>, protocolAllowed: Set<EnvironmentId>,
+    protocolSources: CombinedProtocolSources, protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    localUsable: Boolean, labels: Map<EnvironmentId, String>, scope: kotlinx.coroutines.CoroutineScope,
+    current: () -> Boolean
+) {
+    if (!controls.selecting) return
+    val context = LocalContext.current.applicationContext
+    CombinedBatchQueuePriority(sources.flatMap { it.transfers }.filter { it.key in controls.selected },
+        enabled = !controls.batchRunning && controls.quickRunning == null,
+        targets = {
+            ProtocolOperationReceipts.install(context)
+            batchQueueTargets(protocolProfiles, protocolAllowed, labels, protocolSources.registration, protocolOwnerCurrent,
+                if (localUsable) LocalTorrentClient.forApp(context) else null)
+        }, labels = labels, scope = scope, current = current, onRunning = { controls.batchRunning = it },
+        onDone = { lines, touched ->
+            controls.batchResult = lines
+            protocolProfiles.filter { it.environment in touched }.forEach { protocolSources.reload(it.environment) }
+        })
+}
+
+/** What a selection offers besides Start, Stop and Remove, in one place so the screen itself stays small. */
+@Composable
+private fun CombinedClientBatchTools(
+    protocolSources: CombinedProtocolSources,
+    state: ClientBatchMoveState, controls: CombinedBatchViewControls, sources: List<EnvironmentTransferSnapshot>,
+    protocolProfiles: List<CombinedReadOnlyProtocolProfile>, protocolAllowed: Set<EnvironmentId>,
+    aliasScopes: Map<EnvironmentId, String>, protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    server: CombinedServerSource?, serverId: EnvironmentId?, localUsable: Boolean,
+    labels: Map<EnvironmentId, String>, scope: kotlinx.coroutines.CoroutineScope,
+    onChanged: (Set<String>) -> Unit, current: () -> Boolean
+) {
+    CombinedBatchQueueControls(controls, sources, protocolProfiles, protocolAllowed, protocolSources,
+        protocolOwnerCurrent, localUsable && LocalEngineHolder.current() != null, labels, scope, current)
+    CombinedClientBatchMove(state, controls, sources, protocolProfiles, protocolAllowed, aliasScopes,
+        protocolOwnerCurrent, server, serverId, localUsable, labels, scope, onChanged, current)
+}
+
 /** Batch Copy/Move over every connected client that Details could use for one job. */
 @Composable
 private fun CombinedClientBatchMove(
@@ -2784,6 +2809,44 @@ private fun CombinedClientBatchMove(
             if (it.id != EnvironmentSnapshots.LOCAL.value) it.createOperations()
             else io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context))
         })
+}
+
+/** The saved clients whose complete, current list can check a request that left it. */
+private fun protocolReceiptSources(
+    profiles: List<CombinedReadOnlyProtocolProfile>, allowed: Set<EnvironmentId>, sources: CombinedProtocolSources,
+    ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
+): List<ProtocolReceiptCheckSource> = profiles.mapNotNull { profile ->
+    if (profile.environment !in allowed) return@mapNotNull null
+    val listing = sources.listings[profile.environment]
+        ?.takeIf { it.witness == profile.identityWitness } ?: return@mapNotNull null
+    val snapshot = listing.snapshot?.takeIf { it.canClaimCompleteLiveInventory } ?: return@mapNotNull null
+    val aria = listing.ariaRegistration
+    val bigly = listing.biglyReports?.takeIf {
+        profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT
+    }
+    if (aria == null && profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 &&
+        profile.addOnly != null && !listing.loading && !listing.failed && bigly == null) {
+        // A paired inventory has no lifecycle authority. Only magnet receipts can use its Add reader.
+        return@mapNotNull ProtocolReceiptCheckSource(profile.id, profile.label,
+            listedHashes(snapshot.transfers), profile.addOnly, { ownerCurrent(profile) }, metadataOnly = true)
+    }
+    if (profile.operations == null && (listing.loading || listing.failed || bigly == null &&
+            (profile.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 || aria == null)))
+        return@mapNotNull null
+    ProtocolReceiptCheckSource(profile.id, profile.label, listedHashes(snapshot.transfers),
+        profile.operations, { ownerCurrent(profile) }, aria, bigly)
+}
+
+/** A request whose job has left the signed-in server's list has no Details to be checked from. */
+private fun rtorrentReceiptSource(
+    server: CombinedServerSource?, serverId: EnvironmentId?, visible: Boolean, latest: () -> CombinedServerSource?
+): ProtocolReceiptCheckSource? {
+    val remote = verifiedCombinedLifecycleOwner(server, serverId) ?: return null
+    if (!visible || server == null || server.staleOrMissing() || !server.fullView) return null
+    return ProtocolReceiptCheckSource(requireNotNull(serverId).value, "rTorrent",
+        server.transfers.mapTo(mutableSetOf()) { it.hash.lowercase(java.util.Locale.ROOT) },
+        { io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote)) },
+        { verifiedCombinedLifecycleOwner(latest(), serverId) === remote })
 }
 
 /** This transient registration is never an Add, Move or automation destination. */

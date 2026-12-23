@@ -420,6 +420,21 @@ internal class BiglyBtRpc(
     }
 
     inner class Reports(val snapshot: Snapshot) {
+        /** The same registration in a later read of the same client session, or null when anything identifying it changed. */
+        fun sameJobIn(later: Reports, hash: String): Job? {
+            if (snapshot.instance == null || later.snapshot.instance != snapshot.instance) return null
+            val before = snapshot.jobs.singleOrNull { it.catalogIdentity?.v1 == hash } ?: return null
+            return later.snapshot.jobs.singleOrNull { it.nativeId == before.nativeId }?.takeIf {
+                it.catalogIdentity == before.catalogIdentity && it.registeredAt == before.registeredAt &&
+                    it.name == before.name && it.reportedDirectory == before.reportedDirectory
+            }
+        }
+
+        val queueScope get() = this@BiglyBtRpc.queueScope
+        suspend fun reviewQueue(): QueueReview = this@BiglyBtRpc.reviewQueue()
+        suspend fun moveInStoppedQueue(review: QueueReview, row: BiglyBtQueueRoster.Row, move: BiglyBtQueueMove) =
+            this@BiglyBtRpc.moveInStoppedQueue(review, row, move)
+
         private fun exact(row: Job): Job {
             require(row.catalogIdentity != null && snapshot.jobs.any { it === row })
             return row

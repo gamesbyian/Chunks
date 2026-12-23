@@ -6,8 +6,10 @@ import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
 import java.io.File
 import java.util.Locale
 import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.InfoHash
 import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.add_torrent_params
@@ -20,6 +22,25 @@ internal inline fun <T> TorrentInfo.withBorrowedHashes(copy: (InfoHash) -> T): T
 } finally {
     java.lang.ref.Reference.reachabilityFence(this)
 }
+
+/**
+ * TorrentHandle.trackers() returns views into a native list that it then lets go, so a garbage
+ * collection can free them while they are still being read, which crashes the process. Everything
+ * read from these entries, endpoints included, must be finished inside [read].
+ */
+internal inline fun <T> TorrentHandle.withTrackers(read: (List<AnnounceEntry>) -> T): T {
+    if (!isValid) return read(emptyList())
+    val native = swig().trackers()
+    return try {
+        read(native.map { AnnounceEntry(it) })
+    } finally {
+        java.lang.ref.Reference.reachabilityFence(native)
+    }
+}
+
+/** Every tracker address and tier in native order, copied. */
+internal fun TorrentHandle.trackerRoster(): List<Pair<String, Int>> =
+    withTrackers { all -> all.map { it.url() to it.tier() } }
 
 /** Read the full native digests and prove a legacy association against the retained definition. */
 internal object LocalResumeIdentity {
