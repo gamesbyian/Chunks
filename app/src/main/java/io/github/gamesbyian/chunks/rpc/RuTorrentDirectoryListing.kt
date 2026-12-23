@@ -121,7 +121,7 @@ internal object RuTorrentDirectoryListing {
         var authorization: String? = null
         try {
             repeat(2) { attempt ->
-                val connection = url.toURL().openConnection() as HttpURLConnection
+                val connection = ClientTrusts.secure(url.toURL().openConnection() as HttpURLConnection, credentials.username)
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 7_000
                 connection.readTimeout = 7_000

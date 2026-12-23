@@ -388,7 +388,8 @@ class MediaEnrichmentServiceTest {
             .on("props=claims", body = claims).on("wbsearchentities", body = search)
         val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Carrie", year = 1976) as MediaQueryDecision.Allowed).query
         val film = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
-        assertEquals(listOf(MediaMetadataCacheKey("openlibrary", "based-on", "OL81613W")), film.crossReferences)
+        assertEquals(listOf(MediaMetadataCacheKey("openlibrary", "based-on", "OL81613W"),
+            MediaMetadataCacheKey("wikidata", "based-on-item", "Q392213")), film.crossReferences)
 
         fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
         val novel = MediaCandidate(MediaMetadataCacheKey("openlibrary", "work", "OL81613W"), MediaKind.BOOK, "Carrie", 1974,
@@ -497,6 +498,55 @@ class MediaEnrichmentServiceTest {
             stealth.copy(ref = MediaMetadataCacheKey("wikidata", "item", "Q9${c.code}"))) }
         val crowded = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(many))
         assertTrue(crowded.similar(key('0'), many.map { it.first }.toSet()).isEmpty())
+    }
+
+    @Test fun wikidataOrderBasisUniverseAndCharactersRelateExactWorks() {
+        fun snak(v: String, rank: String = "normal", extra: String = "") =
+            """{"rank":"$rank","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}$extra}"""
+        fun id(q: String) = """{"entity-type":"item","id":"$q"}"""
+        fun film(qid: String, title: String, year: Int, claims: String): MediaCandidate {
+            val search = """{"search":[{"id":"$qid","label":"$title","description":"$year film by Someone"}]}"""
+            val names = mapOf("Q900" to "The Series", "Q901" to "The Universe", "Q902" to "The Hero").entries
+                .joinToString(",") { (q, n) -> """"$q":{"labels":{"en":{"value":"$n"}}}""" }
+            val http = FakeMediaHttp().on("wbgetclaims", body = """{"claims":{}}""").on("props=labels", body = """{"entities":{$names}}""")
+                .on("props=claims", body = """{"entities":{"$qid":{"claims":{$claims}}}}""").on("wbsearchentities", body = search)
+            val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, title, year = year) as MediaQueryDecision.Allowed).query
+            val found = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+            return MediaCodec.candidate(MediaCodec.candidate(found))!! // as it is kept between runs
+        }
+        // The order can be stated on the item or on its series statement; a deprecated one is ignored.
+        val first = film("Q101", "First", 2001, """"P1434":[${snak(id("Q901"))}],"P674":[${snak(id("Q902"))}]""")
+        val second = film("Q102", "Second", 2004, """"P155":[${snak(id("Q104"), "deprecated")}],"P179":[${snak(id("Q900"), extra =
+            ""","qualifiers":{"P155":[{"datavalue":{"value":${id("Q101")}}}]}""")}],"P1434":[${snak(id("Q901"))}]""")
+        val remake = film("Q103", "Remake", 2020, """"P144":[${snak(id("Q101"))}],"P674":[${snak(id("Q902"))}]""")
+        val unrelated = film("Q104", "Unrelated", 1990, """"P144":[${snak(id("Q999"))}]""")
+        val alsoBased = film("Q105", "Also based", 1991, """"P144":[${snak(id("Q999"))}]""")
+        val facts = io.github.gamesbyian.chunks.media.ui.matchFactLines(first)
+        assertTrue(facts.toString(), facts.containsAll(listOf("Set in: The Universe", "Characters: The Hero")))
+
+        fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
+        fun related(works: Map<Char, MediaCandidate>, from: Char) = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(
+            MediaRelationBridge.members(works.map { (c, w) -> key(c) to
+                TransferMediaAssignment(MediaTransferKey.of(key(c)), MediaAssignmentState.AUTOMATIC, w) }))
+            .similar(key(from), works.keys.map(::key).toSet())
+            .associate { r -> r.key.infoHash.first() to r.evidence.map { e ->
+                io.github.gamesbyian.chunks.media.ui.similarRelationLabel(r.copy(evidence = listOf(e)), "Local") } }
+        val works = mapOf('a' to first, 'b' to second, 'c' to remake, 'd' to unrelated, 'e' to alsoBased)
+        // Two works naming the same third item, which may be a character or a real event, are not related by it.
+        assertEquals(mapOf('b' to listOf("Comes after this", "Same universe: The Universe"),
+            'c' to listOf("Based on this", "Same character: The Hero")), related(works, 'a'))
+        assertEquals(listOf("Comes before this", "Same universe: The Universe"), related(works, 'b')['a'])
+        assertEquals(listOf("This is based on it", "Same character: The Hero"), related(works, 'c')['a'])
+        assertTrue(related(works, 'd').isEmpty())
+
+        // Two records that each claim to follow the other give no order.
+        val loop = mapOf('a' to first.copy(crossReferences = listOf(MediaMetadataCacheKey("wikidata", "follows", "Q102")), creatorRefs = emptyList()),
+            'b' to second.copy(creatorRefs = emptyList(), franchise = null))
+        assertTrue(related(loop, 'a').isEmpty())
+        // The same link from any other source's record is not a Wikidata statement.
+        val foreign = mapOf('a' to first.copy(creatorRefs = emptyList()),
+            'b' to second.copy(ref = MediaMetadataCacheKey("tmdb", "movie", "5"), creatorRefs = emptyList(), franchise = null))
+        assertTrue(related(foreign, 'a').isEmpty())
     }
 
     @Test fun wikidataMangaCarriesItsStatedAniListId() {

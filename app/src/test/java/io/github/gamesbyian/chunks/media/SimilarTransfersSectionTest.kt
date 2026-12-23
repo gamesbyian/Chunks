@@ -86,6 +86,21 @@ class SimilarTransfersSectionTest {
         rule.onNodeWithText("Featuring Jo").assertDoesNotExist()
     }
 
+    @Test fun aSingleReasonCanShowWhichCatalogStatesIt() {
+        val key = UnifiedTransferKey.of(EnvironmentId("local"), "a".repeat(40))
+        val row = RelatedTransferCandidate(key, listOf(MediaRelationEvidence(MediaRelationKind.COMES_AFTER, "wikidata:item:Q2",
+            null, "source", "member", setOf("Wikidata", "TMDB"))), 1, 1)
+        rule.setContent { ChunksTheme {
+            SimilarTransfersSection(listOf(row), { SimilarTransferDisplay("Film", "Local", ChunksColors.Orange, "Done") },
+                { error("Asking why cannot navigate") })
+        } }
+        rule.onNodeWithText("Stated by", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Why related").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Stated by TMDB, Wikidata").assertExists()
+        rule.onNodeWithText("Hide why").performClick()
+        rule.onNodeWithText("Stated by", substring = true).assertDoesNotExist()
+    }
+
     @Test fun nothingRendersWithoutCandidates() {
         rule.setContent { ChunksTheme { SimilarTransfersSection(emptyList(), { null }, {}) } }
         rule.onNodeWithText("Similar transfers").assertDoesNotExist()

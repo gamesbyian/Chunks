@@ -911,6 +911,11 @@ internal fun ConnectionScreen(
                 modifier = Modifier.fillMaxWidth()
             )
         }
+        item {
+            // Deluge and aria2 sign in without an account name, so their connections carry none.
+            PrivateCertificateSection(endpoint, if (needsDaemonId || !isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) "" else username,
+                enabled = !loading)
+        }
         } // No mutable login inputs while an authenticated session is active.
         item {
             Row(

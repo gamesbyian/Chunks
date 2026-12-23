@@ -318,6 +318,10 @@ class QBittorrentReadOnlyRpcTest {
             val version = ok("v5.3.1")
             val export = QBittorrentReadOnlyRpc.Response(200, "", raw = definition)
             val listed = QBittorrentReportedIdentity(key, id, 42L, "/downloads")
+            /** The definition is the same in every run state, so only the registration, version and bytes decide. */
+            fun sharing(version: String, lastVersion: String = version, rows: String = info, last: String = rows,
+                        second: ByteArray = definition) = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"),
+                Scripted(loginOk(), ok(rows), ok(version), export, ok(rows), ok(lastVersion), export.copy(raw = second), ok(last)))
             fun legacy(pieces: Boolean = false, state: String = "pausedDL", last: String = "v4.6.3"): QBittorrentClient {
                 val paused = ok(info.replace("stoppedUP", state))
                 val first = listOf(loginOk(), paused, ok(props), ok("v4.6.3"), export, ok(files))
@@ -332,7 +336,7 @@ class QBittorrentReadOnlyRpcTest {
             assertNull(legacy(true, last = "v5.1.0").readPieceMap(key, "v4.6.3", listed))
             assertEquals(2, legacy().reportedSearchFiles(listed, "v4.6.3")?.size)
             assertArrayEquals(TorrentMetainfoReader.trackerlessV2Copy(definition, id),
-                legacy().trackerlessShareCopy(listed, "v4.6.3"))
+                sharing("v4.6.3", rows = info.replace("stoppedUP", "uploading")).trackerlessShareCopy(listed, "v4.6.3"))
             // 5.1.0 requires the full catalog registration. A bare locator remains v1-only.
             fun earlier(lastVersion: String = "v5.1.0", pieces: Boolean = false): QBittorrentClient {
                 val first = listOf(loginOk(), ok(info), ok(props), ok("v5.1.0"), export, ok(files))
@@ -349,14 +353,14 @@ class QBittorrentReadOnlyRpcTest {
             val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), stale)
             assertNull(adapter.reportedSearchFiles(listed.copy(addedSeconds = 43), "v5.1.0"))
             assertEquals(listOf("login", "info"), stale.calls.map { it.url.path.substringAfterLast('/') })
-            val expired = Scripted(loginOk(), ok(info), ok(props), ok("v5.1.0"),
+            val expired = Scripted(loginOk(), ok(info), ok("v5.1.0"),
                 QBittorrentReadOnlyRpc.Response(403, ""))
             assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), expired)
                 .trackerlessShareCopy(listed, "v5.1.0"))
             assertEquals("export", expired.calls.last().url.path.substringAfterLast('/'))
             assertArrayEquals(TorrentMetainfoReader.trackerlessV2Copy(definition, id),
-                earlier().trackerlessShareCopy(listed, "v5.1.0"))
-            assertNull(earlier("v5.3.1").trackerlessShareCopy(listed, "v5.1.0"))
+                sharing("v5.1.0").trackerlessShareCopy(listed, "v5.1.0"))
+            assertNull(sharing("v5.1.0", "v5.3.1").trackerlessShareCopy(listed, "v5.1.0"))
             suspend fun read(last: String, after: String = info,
                              expected: QBittorrentReportedIdentity = listed): ReportedPieceMap? {
                 val script = Scripted(loginOk(), ok(info), ok(props), version, export, ok(files), ok("[2,2,2]"),
@@ -366,17 +370,9 @@ class QBittorrentReadOnlyRpcTest {
                 assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
                 return report
             }
-            suspend fun share(last: String, owner: QBittorrentReportedIdentity = listed): ByteArray? {
-                val script = Scripted(loginOk(), ok(info), ok(props), version, export, ok(files),
-                    ok(info), ok(props), version, export, ok(last))
-                val result = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
-                    .trackerlessShareCopy(owner, "v5.3.1")
-                assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
-                return result
-            }
-            assertArrayEquals(TorrentMetainfoReader.trackerlessV2Copy(definition, id), share(files))
-            assertNull(share(files, listed.copy(addedSeconds = 41)))
-            assertNull(share(files.replace("inner/b.bin", "changed.bin")))
+            assertNull("another registration", sharing("v5.3.1").trackerlessShareCopy(listed.copy(addedSeconds = 41), "v5.3.1"))
+            assertNull("replaced meanwhile", sharing("v5.3.1", last = info.replace("\"added_on\":42", "\"added_on\":43")).trackerlessShareCopy(listed, "v5.3.1"))
+            assertNull("another definition", sharing("v5.3.1", second = definition.copyOf(definition.size - 1)).trackerlessShareCopy(listed, "v5.3.1"))
             suspend fun search(last: String, expected: QBittorrentReportedIdentity = listed,
                                api: String = "v5.3.1"): List<ClientFile>? {
                 val script = Scripted(loginOk(), ok(info), ok(props), version, export, ok(files),
@@ -440,7 +436,6 @@ class QBittorrentReadOnlyRpcTest {
             assertEquals(identity, client(true).readPieceMap(hash, version, listed)?.definition)
             assertNull(client(true, files.replace("1024", "16384")).readPieceMap(hash, version, listed))
             assertNull(client(false, after = row.replace("1024", "16384")).reportedSearchFiles(listed, version))
-            assertNull(client(false, files.replace("one.bin", "renamed.bin")).trackerlessShareCopy(listed, version))
         }
     }
 
