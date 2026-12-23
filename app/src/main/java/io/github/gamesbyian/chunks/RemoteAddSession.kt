@@ -21,6 +21,10 @@ class RemoteAddSession(val accountScope: String?, initialDestination: String = "
     internal var useFile by mutableStateOf(false)
     internal var fromLocal by mutableStateOf(false)
     internal val finishInOrder = mutableStateOf(false)
+    /** The "Seeding rule" choice: the reviewed source it was made for, then the rule ID. */
+    internal var seedingRule by mutableStateOf<Pair<String, String?>?>(null)
+    /** The choice frozen with the Add click. */
+    internal var frozenSeedingRule: String? = null
     internal var finishInOrderInitialized = false
     internal var finishInOrderHash: String? = null
     /** Reviewed "Files to download" skips (native metainfo indexes) for [skippedFilesHash]. */
@@ -99,6 +103,7 @@ class RemoteAddSession(val accountScope: String?, initialDestination: String = "
         alreadyAttempted = false
         attemptSource = null
         frozenAlias = null
+        frozenSeedingRule = null
         attemptTicket?.let(coordinator::refusedBeforeAnyWrite)
         attemptTicket = null
         uncertain = false
@@ -147,6 +152,7 @@ class RemoteAddSession(val accountScope: String?, initialDestination: String = "
         verifiedHash = null
         reportedVerifiedHash = null
         frozenAlias = null
+        frozenSeedingRule = null
         submittedDisplayName = null
         resetArtworkAfterVerification = true
         observedProgress = null

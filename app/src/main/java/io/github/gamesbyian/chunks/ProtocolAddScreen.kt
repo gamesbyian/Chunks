@@ -430,6 +430,12 @@ internal fun ProtocolAddScreen(
     }
     val orderOffered = capabilities.finishInOrderAtAdd && source is ClientAddSource.TorrentFile &&
         (layout?.size ?: 0) >= 2 && chosenSkips.isEmpty() && levels.isEmpty()
+    // Smart Seeding reads v1 hashes on these clients; a full-topic or hybrid Add keeps the rules.
+    val seedingEnvironment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profileId)
+    var seedingRule by androidx.compose.runtime.saveable.rememberSaveable(profileId, sourceDraft.value,
+        torrent?.preview?.infoHashV1) { mutableStateOf<String?>(null) }
+    val seedingRuleOffered = capabilities.seedingRuleAtAdd && fullDocument == null && topics == null &&
+        source != null && torrent?.preview?.v2InfoHash == null
     val mine = attempt.profileId == null || attempt.profileId == profileId
     // An unresolved earlier write on this client (uncertain, readback pending, Start
     // unverified) blocks a new Add until the person dismisses it: never a blind retry.
@@ -571,6 +577,13 @@ internal fun ProtocolAddScreen(
                 if (placeOwner.current() && mine && !attempt.busy && !unresolved) customFolder = it
             }
         }
+        if (useCustom && capabilities.customFolder && session?.browsesDirectories == true && mine &&
+            !attempt.busy && !unresolved) {
+            BrowseAddFolders(placeOwner, start = folder?.takeIf { folderValid } ?: defaultFolder ?: "/",
+                read = { operations.client.childDirectories(it) }) {
+                if (placeOwner.current() && mine && !attempt.busy && !unresolved) customFolder = it
+            }
+        }
         if (useCustom && capabilities.customFolder && defaultFolder != null &&
             protocolFolderSeed(customFolder, defaultFolder) != null) {
             OutlinedButton(enabled = !attempt.busy && mine && !unresolved,
@@ -642,6 +655,8 @@ internal fun ProtocolAddScreen(
                     onDefault = { on -> if (orderStore.setDefaultForNewAdds(on)) orderDefault = on })
                 FinishCategoryChoice(orderStore, orderCategory, !attempt.busy && !unresolved)
             }
+            if (seedingRuleOffered) AddSeedingRuleChoice(seedingEnvironment, seedingRule,
+                !attempt.busy && !unresolved) { seedingRule = it }
             if (pausedBigly) {
                 Text("BiglyBT accepts plain public v1 documents up to 1 MiB and 96 files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +
@@ -695,6 +710,7 @@ internal fun ProtocolAddScreen(
                         profileId, added)
                 }
                 val allowArtwork = automaticArtwork // freeze on this one explicit click
+                val ruleAtClick = seedingRule.takeIf { seedingRuleOffered }
                 // The same Universal Add admission as Local and rTorrent: capability-bound
                 // review, the explicit tap as approval, this client's one-Add claim as the
                 // mutation gate, then ONE immutable ticket, all before the write boundary.
@@ -807,6 +823,13 @@ internal fun ProtocolAddScreen(
                             }
                             if (saved) aliasState?.let { if (it.value.trim() == alias) it.value = "" }
                             else attempt.checkNote = "Added, but its Chunks display name was not saved."
+                        }
+                        if (ruleAtClick != null && verifiedNewHash == hash && hash.length == 40) {
+                            val note = withContext(Dispatchers.IO) {
+                                io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext,
+                                    seedingEnvironment, hash.lowercase(java.util.Locale.ROOT), ruleAtClick)
+                            }
+                            attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
                         }
                         // The shared original-.torrent policy: only this Add's positively
                         // verified NEW registration may archive or ask to delete it.

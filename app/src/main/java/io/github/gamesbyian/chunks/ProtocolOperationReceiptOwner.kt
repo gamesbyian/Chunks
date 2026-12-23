@@ -25,7 +25,8 @@ internal enum class ProtocolOperationKind(val label: String) {
     FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order"),
     RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit"),
     TRANSFER_SEQUENTIAL("Sequential download"), BIGLY_SEQUENTIAL("Sequential download"),
-    FIRST_LAST_PRIORITY("First and last piece priority")
+    FIRST_LAST_PRIORITY("First and last piece priority"),
+    FULL_COPY_TARGET("Copy job"), FULL_RETIRE_SOURCE("Finish move")
 }
 
 internal val ProtocolOperationKind.action: TransferActionKind
@@ -45,8 +46,8 @@ internal val ProtocolOperationKind.action: TransferActionKind
         ProtocolOperationKind.MOVE_FILES -> TransferActionKind.MOVE_FILES
         ProtocolOperationKind.REMOVE -> TransferActionKind.REMOVE
         ProtocolOperationKind.REMOVE_DATA -> TransferActionKind.REMOVE_DATA
-        ProtocolOperationKind.COPY_TARGET -> TransferActionKind.COPY_JOB
-        ProtocolOperationKind.RETIRE_SOURCE -> TransferActionKind.RETIRE_SOURCE
+        ProtocolOperationKind.COPY_TARGET, ProtocolOperationKind.FULL_COPY_TARGET -> TransferActionKind.COPY_JOB
+        ProtocolOperationKind.RETIRE_SOURCE, ProtocolOperationKind.FULL_RETIRE_SOURCE -> TransferActionKind.RETIRE_SOURCE
         ProtocolOperationKind.QUEUE_ORDER, ProtocolOperationKind.RETURN_TO_QUEUE -> TransferActionKind.QUEUE
         ProtocolOperationKind.TRANSFER_SEQUENTIAL, ProtocolOperationKind.BIGLY_SEQUENTIAL -> TransferActionKind.OPTION
         ProtocolOperationKind.FINISH_IN_ORDER -> TransferActionKind.FINISH_IN_ORDER
@@ -63,6 +64,10 @@ internal val ProtocolOperationKind.reportedQBittorrent: Boolean
         this == ProtocolOperationKind.QBITTORRENT_METADATA_STOP || this == ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP ||
         this == ProtocolOperationKind.QBITTORRENT_CAP || this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
         this == ProtocolOperationKind.QBITTORRENT_START || this == ProtocolOperationKind.QBITTORRENT_STOP
+
+/** Job Copy/Move of a v2 or hybrid job, journaled under its complete identity on either side. */
+internal val ProtocolOperationKind.fullJob: Boolean
+    get() = this == ProtocolOperationKind.FULL_COPY_TARGET || this == ProtocolOperationKind.FULL_RETIRE_SOURCE
 
 internal val ProtocolOperationKind.localQueueReadback: Boolean
     get() = this == ProtocolOperationKind.START || this == ProtocolOperationKind.STOP ||
@@ -144,6 +149,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     private fun valid(key: Key, kind: ProtocolOperationKind) = when {
         kind.reportedQBittorrent ->
             remoteId.matches(key.profileId) && key.fullIdentity() != null
+        kind.fullJob -> key.fullIdentity() != null
         v1Hash.matches(key.hash) -> true
         // Only the Local hybrid queue workflow can journal a full-key delete.
         // A pure v2 deletion requires a separate stopped backing review.

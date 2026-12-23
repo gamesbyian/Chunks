@@ -26,6 +26,13 @@ internal interface TorrentClient {
     /** Authenticated version/default-folder/capability probe (read-only). */
     suspend fun session(): ClientSessionInfo
 
+    /**
+     * The folders directly inside [path] as this client's own server lists them. Read-only; a
+     * listing proves nothing about write access. Empty when it has none or reports none.
+     */
+    suspend fun childDirectories(path: String): List<String> =
+        throw ClientRefusedException("This client cannot list folders")
+
     /** Fresh read of this authenticated client's global bandwidth configuration. */
     suspend fun nativeBandwidth(): NativeBandwidth? = null
 
@@ -364,6 +371,22 @@ internal enum class ClientCapability {
     ADD_WITH_FILE_CHOICES
 }
 
+/**
+ * Only the direct children of [parent] from a client's folder listing, as exact server paths.
+ * Anything else in the reply (a grandchild, another tree, a control character) is dropped.
+ */
+internal fun childFolders(parent: String, listed: List<String?>): List<String> {
+    val prefix = parent.trimEnd('/') + "/"
+    return listed.filterNotNull().map { it.removeSuffix("/") }.filter { path ->
+        path.length in (prefix.length + 1)..4096 && path.startsWith(prefix) &&
+            path.substring(prefix.length).let { it != "." && it != ".." && '/' !in it } &&
+            path.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+    }.distinct().sorted().take(MAX_CHILD_FOLDERS)
+}
+
+internal const val MAX_CHILD_FOLDERS = 5_000
+internal const val DIRECTORY_MAX_BYTES = 1_048_576
+
 internal data class ClientSessionInfo(
     val kind: TorrentClientKind,
     val version: String,
@@ -371,7 +394,9 @@ internal data class ClientSessionInfo(
     val defaultDownloadDirectory: String?,
     val capabilities: Set<ClientCapability>,
     /** Distinct levels this client stores; others map to the nearest wanted level. */
-    val filePriorities: Set<ClientFilePriority> = ClientFilePriority.entries.toSet()
+    val filePriorities: Set<ClientFilePriority> = ClientFilePriority.entries.toSet(),
+    /** [TorrentClient.childDirectories] can list this server's folders. */
+    val browsesDirectories: Boolean = false
 ) {
     /** Only the qualified aria2 Add adapter takes skips without separate priority-write authority. */
     val canSelectFilesAtAdd: Boolean get() = ClientCapability.ADD_STOPPED in capabilities &&

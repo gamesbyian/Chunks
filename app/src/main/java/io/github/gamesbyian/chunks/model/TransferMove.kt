@@ -52,8 +52,20 @@ internal object TransferMove {
         /** Client-to-client only: opaque digest of the exact destination client. */
         val targetScopeDigest: String? = null
     ) {
+        /** The complete identity of a v2 or hybrid job Move; null for a v1 Move. */
+        val fullIdentity: TorrentIdentity? get() =
+            if (Regex("[0-9a-f]{40}").matches(infoHash)) null else fullIdentityOf(infoHash)
+
+        /** Whether an inventory lists anything this record's job could be. Conservative for full identities. */
+        fun listedIn(hashes: Set<String>): Boolean = infoHash in hashes || fullIdentity?.let { id ->
+            listOfNotNull(id.v1, id.v2, id.v2?.take(40)).any(hashes::contains)
+        } == true
+
         init {
-            require(Regex("[0-9a-f]{40}").matches(infoHash)) { "Move needs an exact v1 identity" }
+            require(Regex("[0-9a-f]{40}").matches(infoHash) ||
+                (direction == Direction.CLIENT_TO_CLIENT && fullIdentityOf(infoHash)?.storedIdentity() == infoHash)) {
+                "Move needs an exact identity"
+            }
             require(Regex("[0-9a-f]{64}").matches(serverScopeDigest)) { "Invalid server scope" }
             require(sourceReviewToken == null ||
                 Regex("[A-Za-z0-9:.-]{1,120}").matches(sourceReviewToken)) {
@@ -87,6 +99,10 @@ internal object TransferMove {
                 .joinToString("\n")
         }
     }
+
+    private fun fullIdentityOf(value: String): TorrentIdentity? =
+        if (Regex("[0-9a-f]{64}").matches(value)) TorrentIdentity(null, value)
+        else TorrentIdentity.decode(value)?.takeIf { it.v1 != null && it.v2 != null }
 
     sealed class Observation {
         object Present : Observation()

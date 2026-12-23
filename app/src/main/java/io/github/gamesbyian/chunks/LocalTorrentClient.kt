@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.rpc.FullJob
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -81,7 +84,8 @@ internal class LocalTorrentClient(
     private val speedConfirmedForStart: (LocalTorrentEngine) -> Boolean = { true },
     /** The one exact v2 or hybrid job whose file priorities this instance may change; null allows v1 jobs only. */
     private val verified: io.github.gamesbyian.chunks.model.TorrentIdentity? = null
-) : TorrentClient, ReviewedQueueClient, io.github.gamesbyian.chunks.rpc.ReviewedLocalLifecycle {
+) : TorrentClient, ReviewedQueueClient, io.github.gamesbyian.chunks.rpc.ReviewedLocalLifecycle,
+    io.github.gamesbyian.chunks.rpc.FullIdentityJobPort {
     override val kind = TorrentClientKind.LOCAL
     // removeChecked returns normally only after the native exact-file readback reports ABSENT.
     override val verifiesPayloadDeletionOnReturn = true
@@ -373,6 +377,96 @@ internal class LocalTorrentClient(
 
     override suspend fun removeJob(hash: String, beforeWrite: () -> Unit) =
         removeChecked(hash, deleteData = false, beforeWrite = beforeWrite)
+
+    override suspend fun fullJob(identity: TorrentIdentity): FullJob? = withContext(io) {
+        fullJobIn(engine() ?: throw IOException(ENGINE_UNAVAILABLE), identity)
+    }
+
+    /** Absence needs the complete native inventory; a different job at this locator is never a miss. */
+    private fun fullJobIn(running: LocalTorrentEngine, identity: TorrentIdentity): FullJob? {
+        requireNotNull(identity.v2)
+        val locator = identity.legacyLocator()
+        val row = running.exactStatus(locator) ?: run {
+            val inventory = running.completeIdentityInventory()
+                ?: throw IOException("The local inventory is not complete right now")
+            if (locator in inventory) throw IOException("The local inventory changed during the read")
+            return null
+        }
+        if (row.verifiedV2Identity != identity || row.identityUnresolved || !row.metadataKnown ||
+            row.nativeReviewToken.isBlank()) throw IOException("Review this registration in Local Details")
+        return FullJob(identity, row.name.ifBlank { locator }, runStateOf(row), row.savePath,
+            LocalJobRegistration(row.nativeReviewToken, row.savePath))
+    }
+
+    override suspend fun fullDefinition(job: FullJob): ByteArray? = withContext(io) {
+        val running = engine() ?: return@withContext null
+        running.exportTorrentFile(job.identity.legacyLocator())
+            ?.takeIf { fullJobIn(running, job.identity)?.registration == job.registration }
+    }
+
+    override suspend fun addFullStopped(
+        identity: TorrentIdentity, definition: ByteArray, beforeWrite: () -> Unit
+    ): ClientOperationOutcome {
+        val key = identity.storedIdentity()
+        var sent = false
+        return try {
+            val folder = withContext(io) { places.resolve(null) }
+                ?: return ClientOperationOutcome.Refused(key, "No verified download location on this device")
+            var added: LocalAddResult? = null
+            write(forAdd = true) { running ->
+                if (fullJobIn(running, identity) != null) throw ClientRefusedException("This device already has this job")
+                RemoteWriteOwnerFence.check()
+                beforeWrite()
+                sent = true
+                added = LocalAddExecution.torrent(running, definition, folder, skipsRequested = false,
+                    reviewedSkips = { null }, startNow = false, reviewedFileIdentity = identity).added
+            }
+            val row = fullJob(identity)
+            (added as? LocalAddResult.Refused)?.let {
+                // Nothing registered is a refusal; anything left behind stays uncertain.
+                return if (row == null) ClientOperationOutcome.Refused(key, it.reason)
+                else ClientOperationOutcome.Uncertain(key, "The local engine did not confirm this Add")
+            }
+            // A stopped Add may still be hash-checking files already in the folder; it stops by itself.
+            if (row != null && row.runState in setOf(ClientRunState.STOPPED, ClientRunState.CHECKING))
+                ClientOperationOutcome.Verified(key, null)
+            else ClientOperationOutcome.Pending(key, null, "Check the stopped registration on this device")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (refused: ClientRefusedException) {
+            ClientOperationOutcome.Refused(key, refused.message ?: "Nothing was added")
+        } catch (_: Exception) {
+            if (sent) ClientOperationOutcome.Uncertain(key, "The local engine did not confirm this Add")
+            else ClientOperationOutcome.Refused(key, "This device could not be checked; nothing was added")
+        }
+    }
+
+    override suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit): ClientOperationOutcome {
+        val key = job.identity.storedIdentity()
+        var sent = false
+        return try {
+            val locator = job.identity.legacyLocator()
+            write { running ->
+                val row = running.exactStatus(locator)
+                if (row == null || fullJobIn(running, job.identity)?.registration != job.registration)
+                    throw ClientRefusedException("The source job changed; source kept")
+                RemoteWriteOwnerFence.check()
+                beforeWrite()
+                sent = true
+                if (!running.removeKeepingDataIfMatching(locator, row.name, row.savePath, row.nativeReviewToken))
+                    throw ClientWriteUncertainException("Local Remove not confirmed")
+            }
+            if (fullJob(job.identity) == null) ClientOperationOutcome.Verified(key, null)
+            else ClientOperationOutcome.Pending(key, null, "Still registered")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (refused: ClientRefusedException) {
+            ClientOperationOutcome.Refused(key, refused.message ?: "Source job kept")
+        } catch (_: Exception) {
+            if (sent) ClientOperationOutcome.Uncertain(key, "Check the original job without retrying")
+            else ClientOperationOutcome.Refused(key, "Could not verify the source before removing its job")
+        }
+    }
 
     override suspend fun removeCopiedJob(hash: String, original: LocalJobRegistration?, beforeWrite: () -> Unit) {
         if (original == null) throw ClientRefusedException("Missing Local Copy receipt")
