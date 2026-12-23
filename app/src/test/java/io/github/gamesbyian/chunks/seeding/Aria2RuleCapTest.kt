@@ -72,5 +72,13 @@ class Aria2RuleCapTest {
         row.put("infoHash", "12".repeat(20))
         repeat(2) { assertEquals(RemoteSeeding.Tick.NO_WRITE, tick(next)) }
         assertEquals(1, fixture.writes.size)
+        // Limits chosen at Add belong to that registration only; another job still takes the saved rule.
+        row.put("infoHash", "34".repeat(20)).put("gid", "e123000000000005")
+        SeedingAddChoice.keepNative(context, profile, "34".repeat(20), "e123000000000005")
+        assertEquals(RemoteSeeding.Tick.NO_WRITE, tick(next))
+        assertEquals(1, fixture.writes.size)
+        row.put("gid", "f123000000000006")
+        assertEquals(RemoteSeeding.Tick.STOP_ATTEMPTED, tick(next))
+        assertEquals(2, fixture.writes.size)
     }
 }

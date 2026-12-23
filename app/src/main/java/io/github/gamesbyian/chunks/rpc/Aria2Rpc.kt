@@ -856,6 +856,7 @@ internal class Aria2Rpc(
 
     private class Submitted(
         val hash: String, val gid: String, val directory: String, val name: String?, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>,
+        val seeding: Map<String, String>,
         val used: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean()
     )
 
@@ -930,12 +931,14 @@ internal class Aria2Rpc(
                 val options = result(Method.JOB_OPTIONS, sent.gid) as? JSONObject
                 if (options == null || magnetOptions.any { (key, value) -> options.opt(key) != value })
                     throw IOException("aria2 did not confirm metadata settings")
+                confirmSeeding(sent, options)
                 checkProcess()
                 return@withTimeout row.asClientTorrent() to null
             }
             val verifiedFiles = if (sent != null && row != null) {
                 if (row.metadataPending || row.name != sent.name || row.reportedDirectory != sent.directory)
                     throw IOException("The aria2 name or folder changed")
+                if (sent.seeding.isNotEmpty()) confirmSeeding(sent, result(Method.JOB_OPTIONS, sent.gid) as? JSONObject)
                 val files = inspectFiles(row, pausedOnly = sent.skipped.isNotEmpty())
                 checkProcess()
                 if (files.size != sent.files.size || files.indices.any { index ->
@@ -951,6 +954,26 @@ internal class Aria2Rpc(
             } else null
             row?.asClientTorrent() to verifiedFiles
         }
+
+        private fun confirmSeeding(sent: Submitted, options: JSONObject?) {
+            if (sent.seeding.any { (key, value) -> options?.opt(key) != value })
+                throw IOException("aria2 did not confirm the seeding limits")
+        }
+
+        private suspend fun seedingOptions(limits: ClientSeedingLimits?): Map<String, String> {
+            limits ?: return emptyMap()
+            seedingRefusal(limits)?.let { throw ClientRefusedException(it) }
+            // aria2 has no "no time limit" value, so a daemon-wide seed time cannot be lifted for one job.
+            if (limits.seconds == null) {
+                val defaults = result(Method.OPTIONS) as? JSONObject ?: throw IOException("Missing aria2 settings")
+                if (defaults.has(Aria2Limit.SEED_TIME.key)) throw ClientRefusedException(
+                    "aria2 has a seed time for every transfer. Choose a rule with a time limit or change it in aria2")
+            }
+            return seedingWire(limits)
+        }
+
+        /** The registration this Add created, for records that must follow exactly this job. */
+        fun registration(hash: String): String? = submitted?.takeIf { it.hash == hash }?.gid
 
         suspend fun reviewHeldSelection(hash: String, running: Boolean = false): HeldSelection? = withTimeout(40_000) {
             checkOwner()
@@ -1006,7 +1029,7 @@ internal class Aria2Rpc(
             }
 
             suspend fun change(): ClientOperationOutcome {
-                if (!running) return requestMetadata(Submitted(hash, gid, folder, null, emptyList(), emptySet(), used)) {
+                if (!running) return requestMetadata(Submitted(hash, gid, folder, null, emptyList(), emptySet(), emptyMap(), used)) {
                     available && confirm() == State.PAUSED && confirm() == State.PAUSED
                 }
                 fun refused() = ClientOperationOutcome.Refused(hash, "Review the active metadata job again")
@@ -1137,11 +1160,13 @@ internal class Aria2Rpc(
                 if (before.torrents.any { it.infoHash == source.infoHash } ||
                     before.torrents.size + before.nonTorrentCount >= MAX_JOBS)
                     throw ClientRefusedException("aria2 already has this transfer or its inventory is full")
+                val seeding = seedingOptions(request.seeding)
                 val gid = UUID.randomUUID().toString().replace("-", "").take(16)
                 val options = JSONObject(magnetOptions).put("gid", gid).put("pause", "true").put("dir", folder)
+                seeding.forEach { (key, value) -> options.put(key, value) }
                 RemoteWriteOwnerFence.check()
                 checkOwner()
-                submitted = Submitted(source.infoHash, gid, folder, null, emptyList(), emptySet())
+                submitted = Submitted(source.infoHash, gid, folder, null, emptyList(), emptySet(), seeding)
                 if (result(Method.MAGNET, JSONArray().put(source.uri), options) != gid)
                     throw IOException("Unexpected aria2 magnet reply")
                 checkProcess()
@@ -1164,6 +1189,7 @@ internal class Aria2Rpc(
             if (before.torrents.any { it.infoHash == file.infoHash } ||
                 before.torrents.size + before.nonTorrentCount >= MAX_JOBS)
                 throw ClientRefusedException("aria2 already has this transfer or its inventory is full")
+            val seeding = seedingOptions(request.seeding)
             // Assign the GID before dispatch so a lost reply can never adopt another registration.
             val gid = UUID.randomUUID().toString().replace("-", "").take(16)
             val options = JSONObject().put("gid", gid).put("pause", "true").put("dir", folder)
@@ -1173,10 +1199,11 @@ internal class Aria2Rpc(
                 options.put("bt-remove-unselected-file", "false")
                 options.put("select-file", wanted.joinToString(",") { (it + 1).toString() })
             }
+            seeding.forEach { (key, value) -> options.put(key, value) }
             val encoded = java.util.Base64.getEncoder().encodeToString(bytes)
             RemoteWriteOwnerFence.check()
             checkOwner()
-            submitted = Submitted(file.infoHash, gid, folder, preview.name, expected, skipped.keys)
+            submitted = Submitted(file.infoHash, gid, folder, preview.name, expected, skipped.keys, seeding)
             if (result(Method.ADD, encoded, JSONArray(), options) != gid)
                 throw IOException("Unexpected aria2 Add reply")
             checkProcess()
@@ -1592,6 +1619,27 @@ internal class Aria2Rpc(
                 source.uri.startsWith("magnet:?") && '#' !in source.uri && parts.count { it == topic } == 1 &&
                 parts.all { it == topic || it.startsWith("dn=") || it.startsWith("tr=") }) null
             else "Use one v1 magnet with only an optional name and trackers."
+        }
+
+        /** Why aria2 cannot hold these limits exactly, or null. */
+        fun seedingRefusal(limits: ClientSeedingLimits): String? = when {
+            limits.ratio != null && ratioHundredths(limits.ratio) == null -> "aria2 cannot keep this seed ratio exactly"
+            limits.seconds != null && (limits.seconds % 60 != 0L ||
+                limits.seconds / 60 !in 1L..Aria2Limit.SEED_TIME.range.last) -> "aria2 seed times are whole minutes"
+            limits.uploadBytesPerSecond != null &&
+                limits.uploadBytesPerSecond !in 1L..Aria2TransferLimit.UPLOAD.maximum -> "aria2 cannot keep this upload limit"
+            else -> null
+        }
+
+        private fun ratioHundredths(ratio: java.math.BigDecimal): Long? = try {
+            ratio.movePointRight(2).longValueExact().takeIf { it in 1L..Aria2Limit.SEED_RATIO.range.last }
+        } catch (_: ArithmeticException) { null }
+
+        // Without a ratio goal, 0 lifts aria2's own default of 1.0.
+        private fun seedingWire(limits: ClientSeedingLimits) = buildMap {
+            put(Aria2Limit.SEED_RATIO.key, Aria2Limit.SEED_RATIO.wire(limits.ratio?.let(::ratioHundredths) ?: 0L))
+            limits.seconds?.let { put(Aria2Limit.SEED_TIME.key, (it / 60).toString()) }
+            limits.uploadBytesPerSecond?.let { put(Aria2TransferLimit.UPLOAD.key, it.toString()) }
         }
 
         fun validAddFolder(path: String) = posixPath(path) && path == path.trim() &&

@@ -447,6 +447,15 @@ internal fun ProtocolAddScreen(
         torrent?.preview?.identity?.storedIdentity()) { mutableStateOf<String?>(null) }
     val seedingRuleOffered = capabilities.seedingRuleAtAdd && (topics != null ||
         source != null && torrent?.preview?.v2InfoHash == null)
+    // aria2 receives the limits with the Add and enforces them itself, so they are read before the click.
+    val nativeSeeding by androidx.compose.runtime.produceState<Pair<String, io.github.gamesbyian.chunks.rpc.ClientSeedingLimits?>?>(
+        null, seedingRule, seedingEnvironment, pausedAria) {
+        value = seedingRule?.takeIf { pausedAria }?.let { rule ->
+            rule to withContext(Dispatchers.IO) {
+                io.github.gamesbyian.chunks.seeding.SeedingAddChoice.nativeLimits(context.applicationContext, seedingEnvironment, rule)
+            }
+        }
+    }
     val mine = attempt.profileId == null || attempt.profileId == profileId
     // An unresolved earlier write on this client (uncertain, readback pending, Start
     // unverified) blocks a new Add until the person dismisses it: never a blind retry.
@@ -681,7 +690,7 @@ internal fun ProtocolAddScreen(
                 onDefault = { on -> if (orderStore.setDefaultForNewAdds(on)) orderDefault = on })
             if (seedingRuleOffered) AddSeedingRuleChoice(seedingEnvironment, seedingRule,
                 !attempt.busy && !unresolved,
-                torrent = remember(source) { (source as? ClientAddSource.TorrentFile)?.bytes }) { seedingRule = it }
+                torrent = remember(source) { (source as? ClientAddSource.TorrentFile)?.bytes }, native = pausedAria) { seedingRule = it }
             if (pausedBigly) {
                 Text("BiglyBT accepts plain public v1 documents up to 1 MiB and 96 files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +
@@ -728,7 +737,13 @@ internal fun ProtocolAddScreen(
                     .filter { it.index !in chosenSkips && levels[it.index] != null }
                     .associate { it.index to io.github.gamesbyian.chunks.rpc.ReviewedFilePriority(
                         it.path, levels.getValue(it.index)) } else emptyMap()
-                val request = frozen?.let { ClientAddRequest(it, folder, startState.value, skips, reviewedLevels) }
+                val ruleAtClick = seedingRule.takeIf { seedingRuleOffered }
+                val limitsAtClick = if (pausedAria && ruleAtClick != null) nativeSeeding?.takeIf { it.first == ruleAtClick }?.second
+                    ?: run {
+                        attempt.admissionRefusal = "Not added: choose the seeding rule again."
+                        return@submit
+                    } else null
+                val request = frozen?.let { ClientAddRequest(it, folder, startState.value, skips, reviewedLevels, limitsAtClick) }
                 val orderAtClick = orderOffered && finishInOrder && skips.isEmpty() && reviewedLevels.isEmpty()
                 val arrangedAtClick = AddFinishOrder.decode(arrangedOrder, layout)
                 val orderSetup: suspend (String) -> Unit = { added ->
@@ -745,7 +760,6 @@ internal fun ProtocolAddScreen(
                         RemoteCredentialLock.current(clickCredentials)
                 }
                 val allowArtwork = automaticArtwork // freeze on this one explicit click
-                val ruleAtClick = seedingRule.takeIf { seedingRuleOffered }
                 val orderLaterAtClick = orderLaterOffered && orderLater
                 // The same Universal Add admission as Local and rTorrent: capability-bound
                 // review, the explicit tap as approval, this client's one-Add claim as the
@@ -866,8 +880,11 @@ internal fun ProtocolAddScreen(
                         val policyOwner = if (topics != null) registration?.receiptHash
                             else hash.lowercase(java.util.Locale.ROOT).takeIf { verifiedNewHash == hash && hash.length == 40 }
                         if (ruleAtClick != null && policyOwner != null) {
+                            val job = (operations.client as? Aria2Rpc.AddClient)?.registration(policyOwner)
                             val note = withContext(Dispatchers.IO) {
-                                io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext,
+                                if (job != null) io.github.gamesbyian.chunks.seeding.SeedingAddChoice.keepNative(appContext,
+                                    profileId, policyOwner, job)
+                                else io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext,
                                     seedingEnvironment, policyOwner, ruleAtClick)
                             }
                             attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")

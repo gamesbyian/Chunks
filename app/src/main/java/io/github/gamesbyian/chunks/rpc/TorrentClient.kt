@@ -496,6 +496,13 @@ internal sealed interface ClientAddSource {
     }
 }
 
+/** Seeding ends at the ratio or the time, whichever comes first; neither seeds without a limit. */
+internal data class ClientSeedingLimits(
+    val ratio: java.math.BigDecimal?,
+    val seconds: Long?,
+    val uploadBytesPerSecond: Long?
+)
+
 internal data class ClientAddRequest(
     val source: ClientAddSource,
     /** null = the client's own default; otherwise an exact absolute directory. */
@@ -512,7 +519,9 @@ internal data class ClientAddRequest(
      * index → reviewed path and a non-default level (Low or High). Applied
      * together with [skippedFiles] while stopped, before any requested Start.
      */
-    val filePriorities: Map<Int, ReviewedFilePriority> = emptyMap()
+    val filePriorities: Map<Int, ReviewedFilePriority> = emptyMap(),
+    /** Limits the client itself enforces for this job, sent with the Add. Null leaves its own defaults. */
+    val seeding: ClientSeedingLimits? = null
 ) {
     init {
         directory?.let { ClientHashes.requireDirectory(it) }
