@@ -1,5 +1,7 @@
 # External file access, remote opening and on-demand reading
 
+**Owner-authorized implementation convergence (2026-12-22):** When extending remote seekable or materialized access, reuse narrow URI grant issuance/expiry/current-owner/privacy revocation lifecycle already present in LocalPayloadAccess and LocalPreviewAccess. Their distinct verified completed-byte and piece-demand readers remain separate, as do provider authority and explicit materialization consent. Avoid a third independent grant store/lifetime (O084/O085/O155/O156). See the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22); this clarifies implementation of the same existing requirements, not new release scope.
+
 **Status:** normative product/UX/technical feature contract with partial Local implementation and bounded engine/emulator evidence; full external-app and physical interoperability **not yet accepted**. **Authority:** [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [SECURITY](SECURITY.md), and [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md). Coverage and priority are recorded separately in [SPEC-COVERAGE](SPEC-COVERAGE.md) and [WORK-QUEUE](WORK-QUEUE.md).
 
 ## Implemented Local slices
