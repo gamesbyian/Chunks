@@ -115,6 +115,8 @@ internal class DelugeClient(
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) =
         routed { core.setNativeQueue(reviewed, field, target) }
     override suspend fun transferSource(hash: String) = routed { core.transferSource(hash) }
+    override suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit) =
+        routed { core.provenV1(hashes, progress) }
     override suspend fun torrents() = routed { core.torrents() }
     override suspend fun torrent(hash: String) = routed { core.torrent(hash) }
     override suspend fun files(hash: String) = routed { core.files(hash) }
@@ -222,6 +224,18 @@ internal class DelugeClientCore(
         if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet)) return null
         val after = read() ?: return null
         return before.second.takeIf { before.first == after.first && it.uri == after.second.uri }
+    }
+
+    override suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit): Set<String> {
+        connect()
+        if ("core.get_magnet_uri" !in daemonMethods.orEmpty()) return emptySet()
+        val proven = LinkedHashSet<String>()
+        hashes.map(ClientHashes::requireHash).forEachIndexed { index, hash ->
+            val magnet = call("core.get_magnet_uri", JSONArray().put(hash), searchBounded = true) as? String
+            if (magnet != null && ReviewedQueueRoster.hasOnlyReportedV1Topic(hash, magnet)) proven += hash
+            progress(index + 1)
+        }
+        return proven
     }
 
     override suspend fun torrents(): List<ClientTorrent> = status(JSONObject())

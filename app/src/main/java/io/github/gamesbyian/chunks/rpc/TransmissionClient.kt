@@ -420,6 +420,22 @@ internal class TransmissionClient(
         return runCatching { ClientAddSource.Magnet(magnet) }.getOrNull()?.takeIf { it.infoHash == exact }
     }
 
+    override suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit): Set<String> {
+        val exact = hashes.map(ClientHashes::requireHash)
+        if (exact.isEmpty()) return emptySet()
+        val rows = call("torrent-get", JSONObject().put("ids", JSONArray(exact))
+            .put("fields", JSONArray(listOf("hashString", "magnetLink"))), mutating = false)
+            .optJSONArray("torrents") ?: throw IOException("Transmission identities unavailable")
+        val proven = (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: throw IOException("Invalid Transmission identity row")
+            val hash = row.opt("hashString") as? String
+            val magnet = row.opt("magnetLink") as? String
+            hash?.takeIf { it in exact && magnet != null && ReviewedQueueRoster.hasOnlyReportedV1Topic(it, magnet) }
+        }
+        progress(exact.size)
+        return proven.toSet()
+    }
+
     override suspend fun torrents(): List<ClientTorrent> = get(null).map(::torrentOf)
 
     override suspend fun torrent(hash: String): ClientTorrent? {

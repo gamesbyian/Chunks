@@ -32,6 +32,12 @@ internal interface TorrentClient {
     /** O080: the client's own cumulative payload counters, or null when it reports none. Read-only. */
     suspend fun trafficTotals(): ClientTrafficTotals? = null
 
+    /**
+     * O209: which of [hashes] the client's own magnet proves to be a job's only identity, a plain v1 hash. A hash
+     * that is missing from the result is unproven. Read-only; no tracker or magnet leaves the client.
+     */
+    suspend fun provenV1(hashes: List<String>, progress: (Int) -> Unit = {}): Set<String> = emptySet()
+
     /** O078: the web service this client itself asks for a port test, or null when it offers none. */
     val portTestService: String? get() = null
 

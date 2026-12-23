@@ -283,7 +283,8 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                 (checked.manifest.bep52.size - manual + items.count { it.recovery == SnapshotManifestV1.Recovery.INVENTORY }))
             Text("Failed source records: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.FAILED })
-            if (checked.manifest.source.inventoryOnly) {
+            if (checked.manifest.source.inventoryOnly ||
+                checked.manifest.source.listsInventory && !checked.requiresSensitiveExportWarning) {
                 Text("Names and hashes can identify private transfers. This inventory has no restore data.",
                     color = MaterialTheme.colorScheme.error)
             } else if (checked.requiresSensitiveExportWarning) {

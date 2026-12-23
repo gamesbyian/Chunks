@@ -208,6 +208,9 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                 if (client is QBittorrentClient) io.github.gamesbyian.chunks.snapshots.QBittorrentSnapshotExport(profile, client) {
                     latestWitness.value == boundWitness
                 } else if (client is TransmissionClient || client is DelugeClient) {
+                    io.github.gamesbyian.chunks.snapshots.ListedClientInventory(client, kind) {
+                        latestWitness.value == boundWitness
+                    }
                     io.github.gamesbyian.chunks.snapshots.PublicTransferSnapshot(client, profile.aliasScope) {
                         latestWitness.value == boundWitness
                     }
