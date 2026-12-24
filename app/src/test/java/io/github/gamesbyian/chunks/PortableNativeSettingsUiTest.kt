@@ -375,7 +375,7 @@ class PortableNativeSettingsUiTest {
         val profile = mutableStateOf("account-a")
         val hash = mutableStateOf("a".repeat(40))
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
-        val before = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(client, hash.value, 1, "/data", 1, values, 1, true,
+        val before = io.github.gamesbyian.chunks.rpc.ClientTransferLimits(client, hash.value, 1, "/data", 1, values, 1, true,
             counts = mapOf("peers" to 50L))
         val visible = mutableStateOf(true)
         val observation = mutableStateOf(before)
@@ -384,7 +384,7 @@ class PortableNativeSettingsUiTest {
             val comparison = rememberTransferComparison(client, profile.value, "generation", hash.value)
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (visible.value) androidx.compose.runtime.key(profile.value, hash.value) {
-                    StoppedRateForm(observation.value, format, "Lab", { true }, {}, comparison) { key, value ->
+                    ClientTransferLimitsForm(observation.value, format, "Lab", { true }, {}, comparison) { key, value ->
                         writes.add(key to value)
                         visible.value = false
                     }
@@ -422,11 +422,11 @@ class PortableNativeSettingsUiTest {
     @Test fun stoppedTransferRestoreCanChangeDormantValueWithoutEnablingIt() {
         val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
-        val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 1, values, 1, true)
+        val shown = io.github.gamesbyian.chunks.rpc.ClientTransferLimits(Any(), "a".repeat(40), 1, "/data", 1, values, 1, true)
         val writes = mutableListOf<Pair<String, Long>>()
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
+                ClientTransferLimitsForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
             }
         } }
         rule.onNodeWithText("Copy or compare transfer settings").performScrollTo().performClick()
@@ -442,12 +442,12 @@ class PortableNativeSettingsUiTest {
     @Test fun transmissionSavedPriorityAndSessionExemptionRequireSeparateDecisions() {
         val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
-        val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 1,
+        val shown = io.github.gamesbyian.chunks.rpc.ClientTransferLimits(Any(), "a".repeat(40), 1, "/data", 1,
             values, 1, true, bandwidthPriority = 0L)
         val writes = mutableListOf<Pair<String, Long>>()
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
+                ClientTransferLimitsForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
             }
         } }
         rule.onNodeWithText("Review ignoring session speed limits").performScrollTo().performClick()
@@ -466,12 +466,12 @@ class PortableNativeSettingsUiTest {
 
     @Test fun delugeEdgePriorityCanBeRestoredOnlyAfterReview() {
         val format = PortableNativeSettings.Client.DELUGE_TRANSFER
-        val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 32768,
+        val shown = io.github.gamesbyian.chunks.rpc.ClientTransferLimits(Any(), "a".repeat(40), 1, "/data", 32768,
             mapOf("upload" to 0L, "download" to 0L), sequentialFlag = false, normalFiles = 1, edgeFlag = true)
         val writes = mutableListOf<Pair<String, Long>>()
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
+                ClientTransferLimitsForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
             }
         } }
         rule.onNodeWithText("Turn on sequential download").assertDoesNotExist()
@@ -491,12 +491,12 @@ class PortableNativeSettingsUiTest {
     @Test fun restorePeerCountRequiresExplicitConfirmationAndKeepsNativeUnits() {
         val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
-        val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 1, values, 1, true,
+        val shown = io.github.gamesbyian.chunks.rpc.ClientTransferLimits(Any(), "a".repeat(40), 1, "/data", 1, values, 1, true,
             counts = mapOf("peers" to 50L), sequentialFlag = false)
         val writes = mutableListOf<Pair<String, Long>>()
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
+                ClientTransferLimitsForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
             }
         } }
         rule.onNodeWithText("Copy or compare transfer settings").performScrollTo().performClick()

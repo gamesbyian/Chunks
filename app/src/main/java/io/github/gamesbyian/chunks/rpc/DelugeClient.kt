@@ -23,6 +23,9 @@ internal val delugeAdmissionVersions = delugeReviewedVersions
 internal val delugeQueueOrderVersions = delugeReviewedVersions
 internal val delugeTransferSettingsVersions = delugeReviewedVersions
 
+/** States in which Deluge accepts one transfer's own limits; not while it moves or allocates files. */
+private val LIMIT_STATES = setOf("Paused", "Queued", "Downloading", "Seeding", "Checking")
+
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
 private const val DELUGE_SLOW = "dont_count_slow_torrents"
 /** Ordered as [QueueField]: downloading, seeding, overall. */
@@ -176,9 +179,9 @@ internal class DelugeClient(
     override suspend fun renameProblem() = routed { core.renameProblem() }
     override suspend fun showsOnlyFirst(existing: String, absent: String) = routed { core.showsOnlyFirst(existing, absent) }
     override suspend fun rename(hash: String, change: ClientRename) = routed { core.rename(hash, change) }
-    suspend fun stoppedRates(hash: String) = routed { core.stoppedRates(hash) }
-    suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
-        routed { core.changeStoppedRate(before, field, target) }
+    suspend fun transferLimits(hash: String) = routed { core.transferLimits(hash) }
+    suspend fun changeTransferLimit(before: ClientTransferLimits, field: String, target: Long) =
+        routed { core.changeTransferLimit(before, field, target) }
 
     override suspend fun uploadCapStepBytes() = routed { core.uploadCapStepBytes() }
     override suspend fun uploadCapBytesPerSecond(hash: String) = routed { core.uploadCapBytesPerSecond(hash) }
@@ -601,17 +604,21 @@ internal class DelugeClientCore(
         else -> ClientFilePriority.NORMAL
     }
 
-    suspend fun stoppedRates(hash: String): StoppedTransferRates {
+    /** The own limits of one v1 transfer. [review] is the one being changed: a running one stays readable when its run state moves. */
+    suspend fun transferLimits(hash: String, review: ClientTransferLimits? = null): ClientTransferLimits {
         val exact = ClientHashes.requireHash(hash)
         requireDedicatedQueueHost(delugeTransferSettingsVersions)
         require("core.set_torrent_options" in daemonMethods.orEmpty())
         val generation = admissionGeneration
-        suspend fun read(): StoppedTransferRates {
+        var running = review?.running
+        suspend fun read(): ClientTransferLimits {
             val fields = listOf("hash", "state", "total_size", "time_added", "save_path",
                 "max_download_speed", "max_upload_speed", "max_connections", "max_upload_slots",
                 "is_finished", "num_pieces", "total_wanted", "prioritize_first_last_pieces", "sequential_download", "file_priorities")
             val row = readFileRow(exact, fields, searchBounded = true)
-            require(row.opt("hash") == exact && row.opt("state") == "Paused")
+            require(row.opt("hash") == exact && row.opt("state") in LIMIT_STATES)
+            val active = running ?: (row.opt("state") != "Paused").also { running = it }
+            require(active || row.opt("state") == "Paused")
             val values = listOf("download", "upload").associateWith { direction ->
                 val raw = row.opt("max_${direction}_speed")
                 val rate = requireNotNull(delugeBandwidthLimit(raw))
@@ -620,24 +627,24 @@ internal class DelugeClientCore(
             }
             val total = requireNotNull(row.exactFileInteger("total_size"))
             val wanted = row.exactFileInteger("total_wanted")
-            val incomplete = row.opt("is_finished") == false && (row.exactFileInteger("num_pieces") ?: 0L) > 1L &&
+            val orderable = !active && row.opt("is_finished") == false && (row.exactFileInteger("num_pieces") ?: 0L) > 1L &&
                 wanted != null && wanted in 1..total
             val sequential = row.opt("sequential_download") as? Boolean
             val edges = row.opt("prioritize_first_last_pieces") as? Boolean
             val normal = row.optJSONArray("file_priorities")?.takeIf { files ->
                 files.length() in 1..1024 && (0 until files.length()).all { exactWireInteger(files.opt(it)) == 4L }
             }
-            return StoppedTransferRates(generation, exact, requireNotNull(row.exactFileInteger("time_added")),
+            return ClientTransferLimits(generation, exact, requireNotNull(row.exactFileInteger("time_added")),
                 row.opt("save_path") as String, total, values,
                 counts = buildMap {
                     fun count(key: String) = row.exactFileInteger(key)?.takeIf { it == -1L || it in 1..ClientNetworkEditor.MAX_PEERS }
                     count("max_connections")?.let { put("peers", it) }
                     count("max_upload_slots")?.let { put("upload-slots", it) }
                 },
-                normalFiles = normal?.length()?.takeIf { incomplete && wanted == total },
-                edgeFlag = edges,
-                settingsVersion = daemonVersion,
-                sequentialFlag = sequential?.takeIf { incomplete })
+                normalFiles = normal?.length()?.takeIf { orderable && wanted == total },
+                edgeFlag = edges.takeIf { !active },
+                settingsVersion = daemonVersion, running = active,
+                sequentialFlag = sequential?.takeIf { orderable })
         }
         val before = read()
         val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as String
@@ -647,8 +654,8 @@ internal class DelugeClientCore(
         return before
     }
 
-    suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
-        before.change(field, target, { stoppedRates(before.hash) }) { dispatch ->
+    suspend fun changeTransferLimit(before: ClientTransferLimits, field: String, target: Long) =
+        before.change(field, target, { transferLimits(before.hash, before) }) { dispatch ->
             val option = when (field) {
                 "first-last" -> JSONObject().put("prioritize_first_last_pieces", target == 1L)
                 "sequential" -> JSONObject().put("sequential_download", target == 1L)

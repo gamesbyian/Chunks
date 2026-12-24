@@ -4,14 +4,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Values are bytes/s. Only Transmission retains a dormant rate independently of the switch. */
-internal data class StoppedTransferRates(
+/**
+ * One transfer's own limits, reviewed in any run state. Piece order can be changed only while it is stopped, so a
+ * review of a [running] transfer leaves it out. Values are bytes/s. Only Transmission retains a dormant rate independently of the switch.
+ */
+internal data class ClientTransferLimits(
     val generation: Any, val hash: String, private val added: Long, private val path: String, private val size: Long,
     val values: Map<String, Long>, private val transmissionId: Long? = null, val honorsSession: Boolean? = null,
     val counts: Map<String, Long> = emptyMap(),
     private val sequentialFlag: Boolean? = null, val bandwidthPriority: Long? = null,
     private val normalFiles: Int? = null, private val edgeFlag: Boolean? = null,
-    val settingsVersion: String? = null
+    val settingsVersion: String? = null, val running: Boolean = false
 ) {
     // Deluge rebuilds piece priorities from the file list on disable. Restrict both
     // directions to complete normal-priority selections with sequential mode off.
@@ -32,7 +35,7 @@ internal data class StoppedTransferRates(
             else setOf("download", "upload", "stored-download", "stored-upload"))
     }
 
-    fun proposed(field: String, target: Long): StoppedTransferRates? {
+    fun proposed(field: String, target: Long): ClientTransferLimits? {
         if (field == "session-limits") {
             if (transmissionId == null || honorsSession == null || target !in 0L..1L ||
                 honorsSession == (target == 1L)) return null
@@ -63,9 +66,9 @@ internal data class StoppedTransferRates(
             updated + ("stored-$field" to target) else updated)
     }
 
-    suspend fun change(field: String, target: Long, read: suspend () -> StoppedTransferRates,
+    suspend fun change(field: String, target: Long, read: suspend () -> ClientTransferLimits,
         write: suspend (beforeWrite: () -> Unit) -> Unit): ClientOperationOutcome {
-        fun refused() = ClientOperationOutcome.Refused(hash, "Review the stopped transfer and its settings again.")
+        fun refused() = ClientOperationOutcome.Refused(hash, "Review the transfer and its settings again.")
         val context = currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary] ?: return refused()
         val expected = proposed(field, target) ?: return refused()
@@ -87,5 +90,5 @@ internal data class StoppedTransferRates(
         }
     }
 
-    override fun toString() = "Stopped transfer limits (redacted)"
+    override fun toString() = "Transfer limits (redacted)"
 }
