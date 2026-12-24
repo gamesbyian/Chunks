@@ -45,10 +45,10 @@ class RemoteFileRenameEditorTest {
         }
     } as TorrentClient
 
-    private fun show(problem: String? = null) {
+    private fun show(problem: String? = null, undo: List<ClientRename> = emptyList()) {
         val client = client(problem)
         rule.setContent { Column(Modifier.verticalScroll(rememberScrollState())) {
-            RemoteFileRenameEditor(client, files, "Server", enabled = true) { sent += it }
+            RemoteFileRenameEditor(client, files, "Server", enabled = true, undo = undo) { sent += it }
         } }
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_RENAME).performClick()
     }
@@ -82,6 +82,24 @@ class RemoteFileRenameEditorTest {
         val chosen = offered.filter { it.certain != (it == second) }.flatMap { it.changes }
         rule.onNodeWithText("on Server", substring = true).performScrollTo().performClick()
         assertEquals(chosen, sent.single())
+    }
+
+    @Test fun theLastConfirmedRenameCanBeTakenBackWhileItsNamesStillStand() {
+        val before = files.map { it.copy(path = it.path.replace("Films/One.Film.1999.1080p", "Films/Other")) }
+        val made = RemoteFileRename.changes(before, RemoteFileRename.Choice(0, before[0].path), "One.Film.1999.1080p.mkv")
+        assertEquals(2, made.size)
+        RemoteRenameUndo.confirmed("client", "job", made)
+        assertTrue(RemoteRenameUndo.offer("other client", "job", files).isEmpty())
+        assertTrue("already back", RemoteRenameUndo.offer("client", "job", before).isEmpty())
+        val undo = RemoteRenameUndo.offer("client", "job", files)
+        assertEquals(before.take(2).map { it.path }.toSet(), undo.map { it.to }.toSet())
+        assertEquals(before, undo.fold(files) { now, change -> change.applied(now) })
+        show(undo = undo)
+        waitFor("Undo last rename (2)…")
+        rule.onNodeWithText("Undo last rename (2)…").performScrollTo().performClick()
+        assertTrue(sent.isEmpty())
+        rule.onNodeWithText("Use the earlier names").performScrollTo().performClick()
+        assertEquals(undo, sent.single())
     }
 
     @Test fun aClientThatCannotCheckTheNewNameSaysSo() {

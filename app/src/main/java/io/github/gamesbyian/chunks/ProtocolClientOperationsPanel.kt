@@ -770,8 +770,13 @@ internal fun ProtocolClientOperationsPanel(
                 }),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Apply ${changed.size} priority change" + if (changed.size == 1) "" else "s") }
-            if (!selectingText) RemoteFileRenameEditor(operations.client, shown, clientLabel, enabled) { changes ->
-                run("Rename", ProtocolOperationKind.RENAME_FILES) { operations.rename(hash, shown, changes) }
+            if (!selectingText) RemoteFileRenameEditor(operations.client, shown, clientLabel, enabled,
+                RemoteRenameUndo.offer(sourceClientId, hash, shown)) { changes ->
+                run("Rename", ProtocolOperationKind.RENAME_FILES) {
+                    operations.rename(hash, shown, changes).also { result ->
+                        if (result is ClientOperationOutcome.Verified) RemoteRenameUndo.confirmed(sourceClientId, hash, changes)
+                    }
+                }
                 files = null
             }
             // Finish in Order through the same shared workflow: one guarded,

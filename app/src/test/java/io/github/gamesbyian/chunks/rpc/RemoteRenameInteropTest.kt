@@ -81,7 +81,18 @@ class RemoteRenameInteropTest {
             assertArrayEquals(payload.getValue("one [a].mkv"), File(renamed, "Two é [b].mkv").readBytes())
             assertArrayEquals(payload.getValue("one [a].en.srt"), File(renamed, "Two é [b].en.srt").readBytes())
             assertEquals(1, listOf(stranger, File(renamed, "stranger.mkv")).count { it.isFile && it.readText() == "stranger" })
-            println("CHUNKS_RENAME_INTEROP: ${kind.name} files_and_folder=verified unrelated_file=kept")
+            io.github.gamesbyian.chunks.RemoteRenameUndo.confirmed("me", hash, listOf(ClientRename.named(null, name, renamed.name)))
+            files = client.files(hash)
+            val back = io.github.gamesbyian.chunks.RemoteRenameUndo.offer("me", hash, files)
+            assertEquals(1, back.size)
+            // The unrelated file can still hold the old folder, and then the old name is not free.
+            val undone = ops.rename(hash, files, back)
+            if (root.exists() && undone is ClientOperationOutcome.Refused) assertEquals("stranger", stranger.readText())
+            else {
+                assertTrue("$undone", undone is ClientOperationOutcome.Verified)
+                assertArrayEquals(payload.getValue("one [a].mkv"), File(root, "Two é [b].mkv").readBytes())
+            }
+            println("CHUNKS_RENAME_INTEROP: ${kind.name} files_and_folder=verified undo=${undone::class.simpleName} unrelated_file=kept")
         } finally {
             ops.remove(hash, deleteData = false)
             listOf(root, renamed).forEach { it.deleteRecursively() }

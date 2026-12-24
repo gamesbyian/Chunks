@@ -83,7 +83,7 @@ Three named Android cases passed with a real fixture provider and injected picke
 - **Other transfers.** Names used by another transfer of the same client, or lying in a folder being renamed, are refused by the check that guards Remove and delete files.
 - **Confirmation.** The client's file list and one moved file on its server must both show the change. A lost reply is never repeated. A video and its subtitles are sent one after another under one receipt, and stop at the first name that is not confirmed.
 - **Plex names.** Suggested names for all videos of a transfer can be reviewed together, up to 100 files at a time. A suggestion that needs a look starts unselected.
-- **Limits.** Another program can still create the new name between the check and the request. The renamed bytes are not rechecked. Undo is another rename.
+- **Limits.** Another program can still create the new name between the check and the request. The renamed bytes are not rechecked. **Undo last rename…** is another rename with the same checks, offered while the app runs and the new names still stand.
 
 ## Implemented: Local engine-backed file rename (O103, 2026-12-09)
 

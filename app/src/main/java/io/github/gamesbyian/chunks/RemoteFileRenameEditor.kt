@@ -82,10 +82,31 @@ internal object RemoteFileRename {
     }
 }
 
+/**
+ * The way back from each transfer's last confirmed rename. Kept only while Chunks runs, so no file names are stored.
+ * It grants nothing: going back is an ordinary rename, with every check made again.
+ */
+internal object RemoteRenameUndo {
+    private const val MAX = 64
+    private val last = object : LinkedHashMap<Pair<String, String>, List<ClientRename>>() {
+        override fun removeEldestEntry(eldest: Map.Entry<Pair<String, String>, List<ClientRename>>) = size > MAX
+    }
+
+    @Synchronized fun confirmed(clientId: String, hash: String, changes: List<ClientRename>) {
+        last.remove(clientId to hash)
+        last[clientId to hash] = changes.asReversed().map { ClientRename(it.index, from = it.to, to = it.from) }
+    }
+
+    /** Empty unless [files] still has exactly the names that rename gave. */
+    @Synchronized fun offer(clientId: String, hash: String, files: List<ClientFile>): List<ClientRename> =
+        last[clientId to hash].orEmpty().takeIf { ClientRename.problem(files, it) == null }.orEmpty()
+}
+
 /** Choose one file or folder, review its new name, and hand the exact changes to [onRename]. Sends nothing itself. */
 @Composable
 internal fun RemoteFileRenameEditor(client: TorrentClient, files: List<ClientFile>, clientLabel: String,
-                                    enabled: Boolean, onRename: (List<ClientRename>) -> Unit) {
+                                    enabled: Boolean, undo: List<ClientRename> = emptyList(),
+                                    onRename: (List<ClientRename>) -> Unit) {
     if (!client.renamesFiles || files.isEmpty()) return
     var open by remember(client, files) { mutableStateOf(false) }
     // Null until the client answered; empty when it can rename.
@@ -109,11 +130,30 @@ internal fun RemoteFileRenameEditor(client: TorrentClient, files: List<ClientFil
                 problem == null -> Text("Checking $clientLabel…")
                 !problem.isNullOrEmpty() -> Text("$problem.")
                 plex -> RemotePlexNames(files, clientLabel, enabled, onBack = { plex = false }, onRename = onRename)
-                target == null -> RemoteRenameChoices(files, onPlex = { plex = true }) { chosen = it }
+                target == null -> {
+                    if (undo.isNotEmpty()) RemoteRenameBack(undo, clientLabel, enabled) { onRename(undo) }
+                    RemoteRenameChoices(files, onPlex = { plex = true }) { chosen = it }
+                }
                 else -> RemoteRenameReview(files, target, clientLabel, enabled, onBack = { chosen = null }, onRename = onRename)
             }
         }
     }
+}
+
+@Composable
+private fun RemoteRenameBack(undo: List<ClientRename>, clientLabel: String, enabled: Boolean, onUndo: () -> Unit) {
+    var review by remember(undo) { mutableStateOf(false) }
+    if (!review) {
+        OutlinedButton(onClick = { review = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Undo last rename (${undo.size})…")
+        }
+        return
+    }
+    undo.forEach { Text("${LocalFileRenamePlan.leaf(it.from)} → ${it.name}", style = MaterialTheme.typography.bodySmall) }
+    Text("$clientLabel gives these names back on its own disk, after the same checks.", style = MaterialTheme.typography.bodySmall)
+    Button(onClick = onUndo, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .testTag(ChunksSemantics.PROTOCOL_RENAME_CONFIRM)) { Text("Use the earlier names") }
+    TextButton(onClick = { review = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
 }
 
 @Composable
