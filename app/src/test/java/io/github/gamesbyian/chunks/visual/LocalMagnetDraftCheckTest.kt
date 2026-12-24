@@ -222,11 +222,11 @@ class LocalMagnetDraftCheckTest {
         rule.onNodeWithText(MagnetDraftCheck.NOT_A_MAGNET).assertDoesNotExist()
     }
 
-    @Test fun aPlainHttpLinkExplainsTheBrowserRoute() {
+    @Test fun aPlainHttpLinkWarnsBeforeItCanBeFetched() {
         openAdd()
         field.performScrollTo().performTextInput("http://t.example/a.torrent")
         rule.waitForIdle()
-        rule.onNodeWithText(io.github.gamesbyian.chunks.TorrentLinkCheck.PLAIN_HTTP).assertExists()
-        rule.onNode(hasText("Get torrent from link") and hasClickAction()).assertDoesNotExist()
+        rule.onNodeWithText(io.github.gamesbyian.chunks.TorrentLinkCheck.CLEARTEXT_WARNING).assertExists()
+        rule.onNode(hasText("Get torrent from link") and hasClickAction()).assertExists()
     }
 }

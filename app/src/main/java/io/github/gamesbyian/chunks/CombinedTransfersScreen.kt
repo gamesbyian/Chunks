@@ -2838,6 +2838,13 @@ private fun CombinedClientBatchMove(
     val remotes = connections.filter { it.id != EnvironmentSnapshots.LOCAL.value }
     val chosen = if (!controls.selecting) emptyList() else sources.flatMap { it.transfers }.filter { it.key in controls.selected }
     val places = chosen.mapTo(mutableSetOf()) { it.key.environment }
+    if (remotes.any { EnvironmentId(it.id) in places }) CombinedBatchRequests(
+        chosen.filter { row -> remotes.any { it.id == row.key.environment.value } },
+        enabled = !controls.batchRunning && controls.quickRunning == null, connections = { remotes }, scope = scope,
+        current = current, onRunning = { controls.batchRunning = it }, onDone = { lines, touched ->
+            controls.batchResult = lines
+            onChanged(touched)
+        })
     if (remotes.any { EnvironmentId(it.id) in places }) CombinedBatchLabels(chosen,
         known = sources.filter { it.environment in places }.flatMap { it.transfers }.flatMap { it.clientLabels.orEmpty() }
             .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key },

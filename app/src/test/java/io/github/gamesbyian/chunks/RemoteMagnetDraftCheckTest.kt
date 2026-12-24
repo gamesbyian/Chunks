@@ -42,6 +42,7 @@ class RemoteMagnetDraftCheckTest {
             methods += method
             val parameters = when (method) {
                 "directory.default" -> "<params><param><value><string>/srv</string></value></param></params>"
+                "dht.statistics" -> "<params><param><value><i8>0</i8></value></param></params>"
                 "d.multicall2" -> "<params><param><value><array><data/></array></value></param></params>"
                 "d.name" -> """
                     <fault><value><struct>

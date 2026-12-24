@@ -101,7 +101,7 @@ internal object BatchLabels {
     }
 
     /** A v2 or hybrid qBittorrent job is changed only while its exact registration is still listed. */
-    private fun jobOn(client: TorrentClient, row: UnifiedTransferObservation): Pair<TorrentClient, String>? {
+    internal fun jobOn(client: TorrentClient, row: UnifiedTransferObservation): Pair<TorrentClient, String>? {
         val registration = row.qbittorrentRegistration
         return when {
             registration != null -> (client as? QBittorrentClient)?.let { QBittorrentRegisteredView(it, registration) to registration.locator }
