@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+
 /** The one field of a speed-mode edit: whether the client is on its alternative limits now. */
 internal enum class SpeedModeField { ALTERNATIVE_LIMITS }
 
@@ -24,7 +26,7 @@ internal class ClientSpeedModeEditor(
             observed.alternate?.enabled == target
         override fun unchangedExcept(reviewed: NativeBandwidth, observed: NativeBandwidth, field: SpeedModeField) =
             unchangedExceptMode(reviewed, observed)
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_SPEED) { client.actionEnvironment })
 
     suspend fun apply(reviewed: NativeBandwidth, on: Boolean): SettingEditOutcome<NativeBandwidth> =
         edit.apply(reviewed, SpeedModeField.ALTERNATIVE_LIMITS, on)

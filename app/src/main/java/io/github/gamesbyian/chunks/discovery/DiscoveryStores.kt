@@ -13,6 +13,10 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
+private fun opens(keys: SealingKeys, packed: String): Boolean = runCatching {
+    JSONArray(String(SealedBlob.open(checkNotNull(keys.decryptionKey()), Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8))
+}.isSuccess
+
 /**
  * One user-added source: an RSS/Atom feed, or a Torznab-compatible indexer (Prowlarr, Jackett
  * and similar) searched on request. [url] may hold a private passkey and [apiKey] is a
@@ -136,6 +140,11 @@ internal class FeedSubscriptionStore(
             prefs.edit().putString(SEARCH_SELECTION, packed).commit() &&
                 prefs.getString(SEARCH_SELECTION, null) == packed && searchSelection() == selected
         } catch (_: Exception) { false }
+    }
+
+    /** False when a saved roster exists that cannot be opened, or changes would live only in this process. */
+    @Synchronized fun intact(): Boolean = volatileOnly == null && prefs.getString(K_RECORD, null).let { packed ->
+        packed == null || opens(keys, packed)
     }
 
     private fun readPersisted(): List<FeedSubscription> {
@@ -440,6 +449,11 @@ class DiscoverySavedFilterStore internal constructor(
             val json = JSONArray(String(SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8))
             (0 until minOf(json.length(), MAX)).map { json.getString(it) }.mapNotNull(::normalize).distinct()
         }.getOrDefault(emptyList())
+    }
+
+    /** False when a saved list exists that cannot be opened, or changes would live only in this process. */
+    @Synchronized fun intact(): Boolean = volatileOnly == null && prefs.getString(K_RECORD, null).let { packed ->
+        packed == null || opens(keys, packed)
     }
 
     /** Background access requires a saved value that can be reopened securely. */

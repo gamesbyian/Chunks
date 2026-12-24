@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -74,7 +75,7 @@ internal object NativeSettingsGroup {
 }
 
 private class GroupState(val kind: String, val current: () -> Boolean) {
-    class Reading(val values: Map<String, Long>, val current: () -> Boolean,
+    class Reading(val values: Map<String, Long>, val current: () -> Boolean, val anchor: BringIntoViewRequester,
         val compare: (Map<String, Long>) -> Unit)
     var open by mutableStateOf(false)
     var reading by mutableStateOf(false)
@@ -87,13 +88,13 @@ private val LocalGroup = compositionLocalOf<GroupState?> { null }
 
 @Composable
 internal fun groupedSettings(client: Client, owner: Any, values: Map<String, Long>,
-    current: () -> Boolean, compare: (Map<String, Long>) -> Unit): Map<String, Long>? {
+    current: () -> Boolean, anchor: BringIntoViewRequester, compare: (Map<String, Long>) -> Unit): Map<String, Long>? {
     val group = LocalGroup.current ?: return null
     if (client !in NativeSettingsGroup.sections(group.kind)) return null
     val latest by rememberUpdatedState(current)
     val show by rememberUpdatedState(compare)
     DisposableEffect(group, client, owner, values) {
-        val reading = GroupState.Reading(values.toMap(), { latest() }) { show(it) }
+        val reading = GroupState.Reading(values.toMap(), { latest() }, anchor) { show(it) }
         group.readings[client] = reading
         onDispose { if (group.readings[client] === reading) group.readings.remove(client) }
     }
@@ -153,6 +154,11 @@ private fun GroupDocumentPicker(group: GroupState) {
         } else selected = null
     }
     if (group.current()) key(group) {
+        val scope = rememberCoroutineScope()
+        val readings = group.readings.toMap()
+        if (readings.isNotEmpty()) NativeSettingSearchField(readings.mapValues { it.value.values }, group.current) { section ->
+            group.readings[section]?.takeIf { it.current() }?.let { scope.launch { it.anchor.bringIntoView() } }
+        }
         GroupControls(group) {
             if (!awaiting && group.current()) {
                 awaiting = true

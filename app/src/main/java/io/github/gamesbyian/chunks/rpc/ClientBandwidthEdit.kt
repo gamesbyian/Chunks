@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+
 /** One client-wide rate a person can change; the unit of a reviewed bandwidth edit. */
 internal enum class BandwidthField { DOWNLOAD, UPLOAD, ALTERNATE_DOWNLOAD, ALTERNATE_UPLOAD }
 
@@ -48,7 +50,8 @@ internal class ClientBandwidthEditor(
         override fun unchangedExcept(reviewed: NativeBandwidth, observed: NativeBandwidth, field: BandwidthField) =
             Companion.unchangedExcept(reviewed, observed, field)
     }
-    private val edit = ClientSettingEdit(family, readbackAttempts, readbackDelayMillis)
+    private val edit = ClientSettingEdit(family, readbackAttempts, readbackDelayMillis,
+        ClientSettingRecord(TransferActionKind.CLIENT_SPEED) { client.actionEnvironment })
 
     suspend fun apply(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget): BandwidthEditOutcome =
         when (val outcome = edit.apply(reviewed, field, target)) {

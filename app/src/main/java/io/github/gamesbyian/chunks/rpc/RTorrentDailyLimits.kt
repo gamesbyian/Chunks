@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+
 /**
  * O037: rTorrent has no timetable setting, but its own scheduler can set the limits at two times of day. Chunks keeps
  * those two tasks under fixed names and records what they do in a private rTorrent string beside them. rTorrent holds
@@ -84,7 +86,7 @@ internal class RTorrentDailyLimitsEditor(private val remote: RTorrentRemote, rea
             if (target.window?.valid != false) null else "Choose two different times and two different sets of limits"
         override fun satisfies(observed: RTorrentDailyLimits, field: Unit, target: RTorrentDailyLimitsTarget) = observed.window == target.window
         override fun unchangedExcept(reviewed: RTorrentDailyLimits, observed: RTorrentDailyLimits, field: Unit) = true
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_SCHEDULE) { remote.actionEnvironment })
 
     suspend fun apply(reviewed: RTorrentDailyLimits, target: RTorrentDailyLimitsTarget): SettingEditOutcome<RTorrentDailyLimits> =
         edit.apply(reviewed, Unit, target)

@@ -593,6 +593,12 @@ object TorrentMetainfoReader {
         addresses.filter { it.isNotEmpty() }
     } catch (_: Exception) { null }
 
+    /** Whether the document has any tracker entry at all, usable here or not. */
+    internal fun namesTracker(bytes: ByteArray): Boolean {
+        val root = Reader(bytes).readRoot()
+        return (root["announce"] as? ByteArray)?.isNotEmpty() == true || (root["announce-list"] as? List<*>)?.isNotEmpty() == true
+    }
+
     private fun trackerHosts(root: Map<*, *>): List<String> {
         val hosts = LinkedHashSet<String>()
         fun add(value: Any?) {

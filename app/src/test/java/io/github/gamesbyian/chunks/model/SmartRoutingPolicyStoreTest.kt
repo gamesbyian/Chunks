@@ -244,4 +244,24 @@ class SmartRoutingPolicyStoreTest {
         assertFalse("never during an Add", ask(busy = true))
         assertFalse("nothing confident to apply", ask(s = null))
     }
+
+    @Test fun privacyAndLeftOutWordsAreSavedAndUnknownIsNeverAssumed() {
+        val rule = SmartRoutingPreview.Rule("private", 2, null, 60, aliceId, listOf(
+            RoutingCondition.PrivateTorrent(true), RoutingCondition.NameExcludes("Sample")))
+        val store = SmartRoutingPolicyStore(app)
+        val prior = store.read() as SmartRoutingPolicyStore.Read.Ready
+        val next = prior.policy.copy(rules = listOf(rule))
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, store.save(prior.revision, next))
+        assertEquals(next, (SmartRoutingPolicyStore(app).read() as SmartRoutingPolicyStore.Read.Ready).policy)
+
+        fun decide(e: SmartRoutingPreview.Evidence, r: SmartRoutingPreview.Rule = rule) = SmartRoutingPreview.decide(e, listOf(r), listOf(alice, local))
+        val known = SmartRoutingPreview.Evidence("Album", privateTorrent = true)
+        assertEquals(aliceId, decide(known).proposedEnvironmentId)
+        assertNull(decide(known.copy(privateTorrent = false)).ruleId)
+        assertNull(decide(known.copy(title = "Album SAMPLE disc")).ruleId)
+        assertEquals(setOf(RoutingEvidenceField.PRIVACY), decide(known.copy(privateTorrent = null)).missingEvidence)
+        val public = rule.copy(conditions = listOf(RoutingCondition.PrivateTorrent(false)))
+        assertEquals("a magnet is not taken as public", setOf(RoutingEvidenceField.PRIVACY), decide(known.copy(privateTorrent = null), public).missingEvidence)
+        assertEquals("a magnet without a name", setOf(RoutingEvidenceField.NAME), decide(known.copy(title = "")).missingEvidence)
+    }
 }

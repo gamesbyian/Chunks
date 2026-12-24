@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionLog
 import io.github.gamesbyian.chunks.model.TransferActionResult
@@ -39,14 +41,24 @@ internal sealed interface SettingEditOutcome<out S> {
     data class Uncertain(val reason: String) : SettingEditOutcome<Nothing>
 }
 
-/** The exact transfer a setting belongs to; a null [environment] records nothing. */
-internal class SettingEditTransfer(val environment: String?, val hash: String, val kind: TransferActionKind)
-
-private fun recordedSetting(outcome: SettingEditOutcome<*>): TransferActionResult = when (outcome) {
+internal fun SettingEditOutcome<*>.recorded(): TransferActionResult = when (this) {
     is SettingEditOutcome.Verified, is SettingEditOutcome.Unchanged -> TransferActionResult.VERIFIED
-    is SettingEditOutcome.ChangedSinceReview, is SettingEditOutcome.Refused -> TransferActionResult.REFUSED
+    is SettingEditOutcome.Refused, is SettingEditOutcome.ChangedSinceReview -> TransferActionResult.REFUSED
     is SettingEditOutcome.Pending -> TransferActionResult.ACCEPTED
     is SettingEditOutcome.Uncertain -> TransferActionResult.UNCERTAIN
+}
+
+/** The saved-client ID these credentials would have. */
+internal fun actionEnvironment(kind: RemoteBackendKind, credentials: RemoteCredentials, delugeHost: String? = null): String? = try {
+    RemoteBackendIdentity.of(kind, credentials.endpoint, credentials.username, delugeHost).value
+} catch (_: IllegalArgumentException) { null }
+
+/** O077: how a setting change appears in the command history: of the client itself, or of the one transfer [hash]. */
+internal class ClientSettingRecord(val kind: TransferActionKind, val hash: String = WHOLE_CLIENT, val environment: () -> String?) {
+    companion object {
+        /** Stands where a transfer's digest would be. No torrent has it. */
+        const val WHOLE_CLIENT = "0000000000000000000000000000000000000000"
+    }
 }
 
 /**
@@ -59,20 +71,17 @@ internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
     private val family: ClientSettingFamily<S, F, T>,
     private val readbackAttempts: Int = 6,
     private val readbackDelayMillis: Long = 500,
-    /** Set when the family belongs to one transfer, so that its command history shows the change. */
-    private val transfer: SettingEditTransfer? = null
+    /** Null when the caller records the change itself. */
+    private val record: ClientSettingRecord? = null
 ) {
     suspend fun apply(
         reviewed: S, field: F, target: T, checkBeforeWrite: (suspend () -> String?)? = null
-    ): SettingEditOutcome<S> {
-        val job = transfer ?: return edit(reviewed, field, target, checkBeforeWrite) {}
-        return TransferActionLog.remote(job.environment, job.hash, job.kind, ::recordedSetting) { beforeWrite ->
-            edit(reviewed, field, target, checkBeforeWrite, beforeWrite)
-        }
-    }
+    ): SettingEditOutcome<S> = if (record == null) applyNow(reviewed, field, target, checkBeforeWrite) {}
+        else TransferActionLog.remote(record.environment(), record.hash, record.kind,
+            SettingEditOutcome<S>::recorded) { applyNow(reviewed, field, target, checkBeforeWrite, it) }
 
-    private suspend fun edit(
-        reviewed: S, field: F, target: T, checkBeforeWrite: (suspend () -> String?)?, beforeWrite: () -> Unit
+    private suspend fun applyNow(
+        reviewed: S, field: F, target: T, checkBeforeWrite: (suspend () -> String?)?, recordWrite: () -> Unit
     ): SettingEditOutcome<S> {
         family.representable(reviewed, field, target)?.let { return SettingEditOutcome.Refused(it) }
         val fresh = read() ?: return SettingEditOutcome.ChangedSinceReview(null)
@@ -84,7 +93,7 @@ internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
             context.ensureActive()
             RemoteWriteOwnerFence.check()
             context[ClientOperationWriteBoundary]?.beforeWrite()
-            beforeWrite()
+            recordWrite()
             family.write(reviewed, field, target)
         } catch (cancel: CancellationException) {
             throw cancel

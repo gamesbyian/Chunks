@@ -42,6 +42,14 @@ class OptionsSettingIndexTest {
         assertEquals(OptionsCategory.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS.category)
     }
 
+    @Test fun aRemoteClientsOwnSettingNamesLeadToItsSettings() {
+        for (name in listOf("max_active_downloads", "alt-speed-down", "throttle.max_peers.normal", "add_to_top_of_queue"))
+            assertEquals(name, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS, LocalOptionsShortcut.search(name).first())
+        // This device owns the same native name for its own queue.
+        assertEquals(LocalOptionsShortcut.QUEUE_ACTIVITY, LocalOptionsShortcut.search("dont_count_slow_torrents").first())
+        assertEquals(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS, LocalOptionsShortcut.search("dont_count_slow_torrents")[1])
+    }
+
     @Test fun swarmAndQueueSearchOpenTheirOwnSettings() {
         for (query in listOf("swarm merge", "matching hashes", "stopped sources")) {
             val option = LocalOptionsShortcut.search(query).first()

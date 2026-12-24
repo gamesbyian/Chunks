@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionRule
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -97,6 +99,12 @@ internal object TemporarySpeedMode {
             val all = overridesOrNull() ?: return@synchronized false
             if (expected !in all) return@synchronized false
             write(all - expected, Result(expected.profileId, at, text))
+        }
+
+        /** Chunks itself changed a normal limit from [before] to [after]; that is not someone else's change. */
+        fun adopt(profileId: String, binding: String, before: NativeBandwidth, after: NativeBandwidth) = synchronized(LOCK) {
+            val pending = overridesOrNull()?.singleOrNull { it.profileId == profileId && it.binding == binding && it.expected == before }
+            if (pending != null) replace(pending, pending.copy(expected = after))
         }
 
         /** The person cancels: nothing is switched later. */
@@ -227,7 +235,8 @@ internal object TemporarySpeedMode {
         val speed = Store(context)
         val bans = TimedPeerBans.Store(context)
         return speed.overridesOrNull().orEmpty().map { Change(speed, it) } +
-            bans.bansOrNull().orEmpty().map { TimedPeerBans.Change(bans, it) }
+            bans.bansOrNull().orEmpty().map { TimedPeerBans.Change(bans, it) } +
+            TimedLimits.Store(context).limitsOrNull().orEmpty().filterNot { it.rTorrent }.map { TimedLimits.Change(context, it) }
     }
 
     /** One foreground pass for an exact saved client, from the policy loop. */
@@ -296,7 +305,9 @@ internal object TemporarySpeedMode {
             try {
                 val owner = { !cancelled() && RemoteCredentialLock.current(generation) && !locked(profile) &&
                     profiles().firstOrNull { it.id == profile.id } == profile }
-                o.settle(now(), owner, clientFor(profile))
+                kotlinx.coroutines.withContext(TransferActionRule(TransferActionOrigin.TIMER)) {
+                    o.settle(now(), owner, clientFor(profile))
+                }
             } catch (cancel: CancellationException) {
                 // Only a stop of the job ends the pass; a changed owner affects this client only.
                 if (cancelled()) throw cancel

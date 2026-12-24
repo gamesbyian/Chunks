@@ -45,16 +45,18 @@ internal data class TimedSwitchTarget(val profileId: String, val binding: String
 
 /** O043: how long the alternative limits stay on. Null keeps them on until the person switches back. */
 @Composable
-internal fun TimedSwitchChoice(selected: Long?, onSelect: (Long?) -> Unit) {
-    val options = listOf<Pair<Long?, String>>(null to "Until I switch back") + TemporarySpeedMode.DURATIONS
+internal fun TimedSwitchChoice(selected: Long?, limit: Boolean = false, onSelect: (Long?) -> Unit) {
+    val options = listOf<Pair<Long?, String>>(null to if (limit) "Until I change it" else "Until I switch back") + TemporarySpeedMode.DURATIONS
     options.forEach { (millis, label) ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected == millis, role = Role.RadioButton) { onSelect(millis) },
             verticalAlignment = Alignment.CenterVertically) {
             RadioButton(selected == millis, onClick = null)
-            Text(if (millis == null) label else "For $label, then switch back")
+            Text(if (millis == null) label else if (limit) "For $label, then the earlier limit" else "For $label, then switch back")
         }
     }
-    if (selected != null) Text("Chunks switches back only if the client still shows these limits then, reading it first. " +
+    if (selected != null && limit) Text("Chunks sets the earlier limit only if the client still shows this one then, reading it first. " +
+        "It does this while Chunks is open, or in a background check Android may delay.", style = MaterialTheme.typography.bodySmall)
+    else if (selected != null) Text("Chunks switches back only if the client still shows these limits then, reading it first. " +
         "It does this while Chunks is open, or in a background check Android may delay. If anything changed, " +
         "including the client's own schedule, the limits are left as they are.", style = MaterialTheme.typography.bodySmall)
 }

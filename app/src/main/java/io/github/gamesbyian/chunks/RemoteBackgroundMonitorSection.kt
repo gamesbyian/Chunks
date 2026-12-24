@@ -33,7 +33,10 @@ import kotlinx.coroutines.withContext
 
 private class MonitorRow(val id: String, val label: String, val binding: String?, val entry: RemoteBackgroundMonitor.Entry?,
                          val automatable: Boolean = false, val handsOff: Boolean = false, val traffic: Boolean = false,
-                         val overhead: Boolean = false)
+                         val overhead: Boolean = false) {
+    /** Saved job copies (O153) reach the typed clients and rTorrent. */
+    val copiesLater get() = automatable || overhead
+}
 
 private class MonitorView(val rows: List<MonitorRow>, val readable: Boolean, val notificationsAllowed: Boolean)
 
@@ -72,6 +75,7 @@ internal fun RemoteBackgroundMonitorSection() {
         scope.launch {
             notice = withContext(Dispatchers.IO) {
                 val store = RemoteBackgroundMonitor.Store(context)
+                if (!on) RemoteBackgroundMonitor.clearUnreachable(context, row.id)
                 when {
                     !store.set(row.id, if (on) row.binding else null) -> "Could not save the background monitoring choice."
                     RemoteBackgroundMonitor.sync(context) -> ""
@@ -94,6 +98,16 @@ internal fun RemoteBackgroundMonitorSection() {
         scope.launch {
             notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).setPhone(row.id, unmetered, charging) }) ""
                 else "Could not save the phone conditions."
+            refresh++
+        }
+    }
+    fun setAlerts(row: MonitorRow, alerts: RemoteBackgroundMonitor.Alerts) {
+        scope.launch {
+            notice = if (withContext(Dispatchers.IO) {
+                RemoteBackgroundMonitor.Store(context).setAlerts(row.id, alerts).also {
+                    if (it && !alerts.unreachable) RemoteBackgroundMonitor.clearUnreachable(context, row.id)
+                }
+            }) "" else "Could not save the notification choice."
             refresh++
         }
     }
@@ -153,6 +167,7 @@ internal fun RemoteBackgroundMonitorSection() {
                 if (entry.problem != null && entry.lastSuccessMillis > 0)
                     Text("Last successful check ${format.format(Date(entry.lastSuccessMillis))}: ${entry.summary}",
                         style = MaterialTheme.typography.bodySmall)
+                if (row.binding != null) MonitorAlerts(entry.alerts, !row.overhead, current.readable) { setAlerts(row, it) }
                 if (row.binding != null && row.handsOff) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(entry.automation, enabled = current.readable, role = Role.Switch) {
                         if (it) automating = row else setAutomation(row, false)
@@ -186,7 +201,8 @@ internal fun RemoteBackgroundMonitorSection() {
             text = { Text((if (row.automatable) "During background checks, feed intake rules for this client can add " +
                 "transfers, and completion handoff rules can contact Sonarr, Radarr or a webhook, without Chunks being open. "
                 else "During background checks, completion handoff rules for this client can contact Sonarr, Radarr or a " +
-                    "webhook, without Chunks being open. ") + "Each still needs its own " +
+                    "webhook, without Chunks being open. ") +
+                (if (row.copiesLater) "A job copy you allowed for a magnet can also be added to it, stopped. " else "") + "Each still needs its own " +
                 "rule and consents, sends each item at most once and never resends an unconfirmed one. A transfer lock, a " +
                 "changed login or turning this off stops it.") },
             confirmButton = { TextButton(onClick = { automating = null; setAutomation(row, true) }) { Text("Allow") } },
@@ -200,6 +216,27 @@ internal fun RemoteBackgroundMonitorSection() {
                 "Turning this off stops the checks.") },
             confirmButton = { TextButton(onClick = { confirming = null; enable(row) }) { Text("Monitor") } },
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } })
+    }
+}
+
+/** O165: which results of one client's checks notify. */
+@Composable
+private fun MonitorAlerts(alerts: RemoteBackgroundMonitor.Alerts, listsErrors: Boolean, enabled: Boolean,
+                          save: (RemoteBackgroundMonitor.Alerts) -> Unit) {
+    Column {
+        listOfNotNull(
+            Triple("Notify when transfers finish", alerts.finished) { on: Boolean -> save(alerts.copy(finished = on)) },
+            // rTorrent does not list errors.
+            if (listsErrors) Triple("Notify about new errors", alerts.errors) { on: Boolean -> save(alerts.copy(errors = on)) } else null,
+            Triple("Notify when it cannot be reached twice in a row", alerts.unreachable) { on: Boolean -> save(alerts.copy(unreachable = on)) }
+        ).forEach { (label, on, change) ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Switch(on, onCheckedChange = null)
+            }
+        }
     }
 }
 

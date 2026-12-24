@@ -210,6 +210,11 @@ class PortableNativeSettingsUiTest {
             }
         } }
         fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        val search = rule.onNode(hasText("Find a setting on this client") and hasSetTextAction())
+        search.performScrollTo().performTextReplacement("peer-limit-global")
+        rule.onNodeWithText("Overall peer limit · 40 · ${network.title}").performScrollTo().performClick()
+        assertTrue(reviews.isEmpty())
+        search.performScrollTo().performTextReplacement("")
         click("Transfer several settings sections · Transmission")
         rule.onNodeWithText("Copy 2 settings sections").assertExists()
         rule.onNode(hasText("Paste grouped settings") and hasSetTextAction()).performScrollTo().performTextReplacement(report)

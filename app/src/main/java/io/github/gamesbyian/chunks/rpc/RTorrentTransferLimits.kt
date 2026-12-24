@@ -42,7 +42,7 @@ internal class RTorrentTransferEditor(private val remote: RTorrentRemote, privat
             field: RTorrentTransferField) = reviewed.proposed(field, observed.values.getValue(field)) == observed
     }
     val edit = ClientSettingEdit(family,
-        transfer = SettingEditTransfer(remote.actionEnvironment, job.hash, TransferActionKind.LIMIT))
+        record = ClientSettingRecord(TransferActionKind.LIMIT, job.hash) { remote.actionEnvironment })
     suspend fun read() = try { family.read() } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
 }

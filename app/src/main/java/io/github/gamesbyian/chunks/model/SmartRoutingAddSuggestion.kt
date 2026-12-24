@@ -60,7 +60,8 @@ internal object SmartRoutingAddSuggestion {
         trackerHosts: List<String>? = null,
         sizeBytes: Long? = null,
         sourcePresent: Boolean = !sourceTitle.isNullOrBlank(),
-        displayName: String? = null
+        displayName: String? = null,
+        privateTorrent: Boolean? = null
     ): Result {
         if (policy == null || !policy.enabled || (policy.rules.isEmpty() && policy.fallback == RoutingFallback.Ask)) return Result.Disabled
         if (!sourcePresent) return Result.NoSource
@@ -69,7 +70,7 @@ internal object SmartRoutingAddSuggestion {
             fileNames.take(2000).map { it.take(4096).filterNot(Char::isISOControl) },
             trackerHosts?.mapNotNull(::canonicalHost)?.toSet(), sizeBytes?.takeIf { it >= 0 },
             completeFileList = fileNames.size <= 2000 && fileNames.none { it.length > 4096 || it.any(Char::isISOControl) },
-            displayName = displayName?.let { runCatching { TransferDisplayNames.validateAlias(it) }.getOrNull() })
+            displayName = displayName?.let { runCatching { TransferDisplayNames.validateAlias(it) }.getOrNull() }, privateTorrent = privateTorrent)
         val byId = candidates.groupBy { it.environmentId }
         val destinations = candidates.map {
             SmartRoutingPreview.Destination(it.environmentId, it.live, it.acceptsAdd, it.placeKnown)
@@ -168,7 +169,8 @@ internal object SmartRoutingAddSuggestion {
      * connected right now. Every configured target counts as available.
      */
     fun explain(policy: SmartRoutingPolicyStore.Policy?, text: String, targets: List<Pair<String, String>>,
-        trackerHosts: List<String>? = null, sizeBytes: Long? = null, displayName: String? = null): String? {
+        trackerHosts: List<String>? = null, sizeBytes: Long? = null, displayName: String? = null,
+        privateTorrent: Boolean? = null): String? {
         if (text.length > 20_000) return "Sample too long. Use at most 20,000 characters."
         val (title, files) = sample(text) ?: return null
         val complete = files.size <= 2000 && files.none { it.length > 4096 }
@@ -182,7 +184,8 @@ internal object SmartRoutingAddSuggestion {
         }
         fun ruleNumber(id: String?) = (policy?.rules?.indexOfFirst { it.id == id } ?: -1) + 1
         val candidates = targets.map { (id, label) -> Candidate(id, label, live = true, acceptsAdd = true, placeKnown = true) }
-        return recognised + ". " + when (val result = evaluate(policy, title, files, candidates, trackerHosts, sizeBytes, displayName = displayName)) {
+        return recognised + ". " + when (val result = evaluate(policy, title, files, candidates, trackerHosts, sizeBytes,
+            displayName = displayName, privateTorrent = privateTorrent)) {
             Result.Disabled -> if (policy?.enabled == true) "There are no rules yet, so Add asks."
                 else "Smart Routing is off, so Add asks."
             Result.NoSource -> "Add asks."
@@ -207,13 +210,14 @@ internal object SmartRoutingAddSuggestion {
     /** Run the production decision once in priority order and once per visible rule in isolation.
      * A matched rule with an unavailable destination still takes precedence over later matches. */
     fun ruleReasons(policy: SmartRoutingPolicyStore.Policy, text: String, labels: Map<String, String>,
-                    start: Int, tracker: String = "", size: Long? = null, alias: String = ""): List<String> {
+                    start: Int, tracker: String = "", size: Long? = null, alias: String = "",
+                    privateTorrent: Boolean? = null): List<String> {
         if (text.length > 20_000 || start !in policy.rules.indices) return emptyList()
         val (title, files) = sample(text) ?: return emptyList()
         val complete = files.size <= 2000 && files.none { it.length > 4096 }
         val evidence = SmartRoutingPreview.Evidence(title, if (complete) files else emptyList(),
             canonicalHost(tracker.trim())?.let { setOf(it) }, size?.takeIf { it >= 0 }, complete,
-            runCatching { TransferDisplayNames.validateAlias(alias) }.getOrNull())
+            runCatching { TransferDisplayNames.validateAlias(alias) }.getOrNull(), privateTorrent)
         // Only rule identity matters here. Configured clients are labelled below without a live probe.
         val winner = SmartRoutingPreview.decide(evidence, policy.rules, emptyList()).ruleId
         return policy.rules.withIndex().sortedByDescending { it.value.priority }.drop(start).take(8).map { (i, rule) ->

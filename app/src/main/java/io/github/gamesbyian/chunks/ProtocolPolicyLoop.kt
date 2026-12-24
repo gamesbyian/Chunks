@@ -108,6 +108,20 @@ internal suspend fun runProtocolPolicyLoop(
                     }
                 }
             }
+            // O035/O044: a consented Stop for a stalled download on this exact saved aria2 client.
+            if (aria != null && expected != null) try {
+                RemoteStallRecovery.tick(context, profile.id,
+                    io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                    io.github.gamesbyian.chunks.rpc.ClientOperations(AriaStallClient {
+                        profile.inspect().also { CombinedReadOnlyProtocolAdmission.accept(profile, it, System.currentTimeMillis()) }
+                            .ariaRegistration
+                    })
+                }
+            } catch (cancel: CancellationException) {
+                if (job?.isActive != true || ownerCurrent()) throw cancel
+            } catch (_: Exception) {
+                // Unreachable client: nothing was judged, so the watch keeps waiting.
+            }
             try {
                 if (aria != null) withContext(Dispatchers.IO) {
                     val switch = RemoteSeeding.EnforcementSwitch(context)

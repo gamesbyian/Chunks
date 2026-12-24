@@ -45,7 +45,7 @@ class Aria2QueueRpcTest {
         val selected = review.roster.rows.last()
         var writes = 0
         val result = withContext(ClientOperationWriteBoundary { writes++ }) {
-            client.moveInPausedQueue(review, selected, Aria2QueueMove.EARLIER)
+            client.moveInWaitingQueue(review, selected, Aria2QueueMove.EARLIER)
         }
         assertTrue(result is ClientOperationOutcome.Verified)
         assertEquals(1, writes)
@@ -58,16 +58,16 @@ class Aria2QueueRpcTest {
         val client = fixture.client()
         val review = client.reviewQueue()
         val selected = review.roster.rows.last()
-        assertTrue(client.moveInPausedQueue(review, selected, Aria2QueueMove.FRONT) is ClientOperationOutcome.Refused)
+        assertTrue(client.moveInWaitingQueue(review, selected, Aria2QueueMove.FRONT) is ClientOperationOutcome.Refused)
         withContext(ClientOperationWriteBoundary { error("Stale GID must not reach the write boundary") }) {
-            assertTrue(fixture.client().moveInPausedQueue(review, selected, Aria2QueueMove.FRONT) is ClientOperationOutcome.Refused)
+            assertTrue(fixture.client().moveInWaitingQueue(review, selected, Aria2QueueMove.FRONT) is ClientOperationOutcome.Refused)
             fixture.changedSelected = true
-            assertTrue(client.moveInPausedQueue(review, selected, Aria2QueueMove.FRONT) is ClientOperationOutcome.Refused)
+            assertTrue(client.moveInWaitingQueue(review, selected, Aria2QueueMove.FRONT) is ClientOperationOutcome.Refused)
         }
         assertTrue(fixture.requests.isEmpty())
     }
 
-    @Test fun onlyStableCompleteSeedsMayStayActiveAcrossOnePausedMove(): Unit = runBlocking {
+    @Test fun stableActiveSeedsAndDownloadsStayOutsideOneWaitingMove(): Unit = runBlocking {
         for (scenario in listOf("stable", "partial", "overlap", "restart", "replacement", "after")) {
             val fixture = Fixture(active = 1).apply {
                 seed = if (scenario == "overlap") 2 else 7
@@ -80,30 +80,42 @@ class Aria2QueueRpcTest {
             if (scenario == "replacement") fixture.seed = 9
             var boundaries = 0
             val outcome = withContext(ClientOperationWriteBoundary { boundaries++ }) {
-                client.moveInPausedQueue(review, review.roster.rows.last(), 2)
+                client.moveInWaitingQueue(review, review.roster.rows.last(), 2)
             }
             when (scenario) {
-                "stable" -> assertTrue(outcome is ClientOperationOutcome.Verified)
+                "stable", "partial" -> assertTrue(scenario, outcome is ClientOperationOutcome.Verified)
                 "after" -> assertTrue(outcome is ClientOperationOutcome.Pending)
                 else -> assertTrue(outcome is ClientOperationOutcome.Refused)
             }
-            assertEquals(if (scenario in listOf("stable", "after")) 1 else 0, boundaries)
+            assertEquals(if (scenario in listOf("stable", "partial", "after")) 1 else 0, boundaries)
             assertEquals(boundaries, fixture.requests.size)
         }
     }
 
-    @Test fun activeOrUnpausedBystanderAndIncompleteMembershipPreventWrites() = runBlocking {
-        for (fixture in listOf(Fixture(active = 1), Fixture(bystanderPaused = false))) {
+    @Test fun unconfirmedActiveJobsAndIncompleteMembershipPreventWrites() = runBlocking {
+        for (fixture in listOf(Fixture(active = 1))) {
             val client = fixture.client()
             val review = client.reviewQueue()
             val result = withContext(ClientOperationWriteBoundary { error("Ineligible queue must not dispatch") }) {
-                client.moveInPausedQueue(review, review.roster.rows.last(), Aria2QueueMove.EARLIER)
+                client.moveInWaitingQueue(review, review.roster.rows.last(), Aria2QueueMove.EARLIER)
             }
             assertTrue(result is ClientOperationOutcome.Refused)
             assertTrue(fixture.requests.isEmpty())
         }
         val short = Fixture(falsifyCount = true).client()
         assertTrue(runCatching { short.reviewQueue() }.exceptionOrNull() is IOException)
+    }
+
+    @Test fun aWaitingJobNeedNotBePausedBeforeAMove() = runBlocking {
+        val fixture = Fixture(bystanderPaused = false)
+        val client = fixture.client()
+        val review = client.reviewQueue()
+        assertTrue(review.roster.startsByItself)
+        val result = withContext(ClientOperationWriteBoundary {}) {
+            client.moveInWaitingQueue(review, review.roster.rows.last(), Aria2QueueMove.EARLIER)
+        }
+        assertTrue("$result", result is ClientOperationOutcome.Verified)
+        assertEquals(1, fixture.requests.size)
     }
 
     @Test fun lostAcknowledgementOrBystanderDriftIsNeverBlindlyRepeated() = runBlocking {
@@ -113,7 +125,7 @@ class Aria2QueueRpcTest {
             val review = client.reviewQueue()
             val selected = review.roster.rows.last()
             val result = withContext(ClientOperationWriteBoundary {}) {
-                client.moveInPausedQueue(review, selected, Aria2QueueMove.FRONT)
+                client.moveInWaitingQueue(review, selected, Aria2QueueMove.FRONT)
             }
             if (loseReply) assertTrue(result is ClientOperationOutcome.Uncertain)
             else assertTrue(result is ClientOperationOutcome.Pending)
@@ -129,10 +141,10 @@ class Aria2QueueRpcTest {
         var writes = 0
         withContext(ClientOperationWriteBoundary { writes++ }) {
             for (invalid in listOf(-1, 0, 4, 5, Int.MAX_VALUE)) {
-                assertTrue(client.moveInPausedQueue(review, selected, invalid) is ClientOperationOutcome.Refused)
+                assertTrue(client.moveInWaitingQueue(review, selected, invalid) is ClientOperationOutcome.Refused)
             }
-            assertTrue(client.moveInPausedQueue(review, selected, 2) is ClientOperationOutcome.Verified)
-            assertTrue(client.moveInPausedQueue(review, selected, 3) is ClientOperationOutcome.Refused)
+            assertTrue(client.moveInWaitingQueue(review, selected, 2) is ClientOperationOutcome.Verified)
+            assertTrue(client.moveInWaitingQueue(review, selected, 3) is ClientOperationOutcome.Refused)
         }
         assertEquals(1, writes)
         assertEquals(listOf(selected.gid to 1), fixture.requests)

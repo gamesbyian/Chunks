@@ -164,6 +164,39 @@ class LateRouteGrantsTest {
         assertFalse(store.add(grant))
     }
 
+    @Test fun afterAddOnlyASavedClientThatARuleNamesIsOfferedAndThePermissionIsSaved() {
+        val here = device("here")
+        val target = device("target")
+        policies()
+        val hash = "d".repeat(40)
+        val row = (here.engine.addMagnet("magnet:?xt=urn:btih:$hash&tr=http%3A%2F%2F127.0.0.1%3A1%2Fannounce", here.place)
+            as LocalAddResult.FetchingMetadata).status
+        val holder = LocalEngineHolder::class.java.getDeclaredField("engine").apply { isAccessible = true }
+        val before = holder.get(LocalEngineHolder)
+        holder.set(LocalEngineHolder, here.engine)
+        try {
+            fun move(id: String, label: String) = ProtocolMoveTarget(id, label, "scope") { target.ops }
+            rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column {
+                LateRouteAfterAdd(row, listOf(move(targetId, "Studio"), move("b".repeat(64), "No rule"), move("not saved", "Guest")), true) { _, id ->
+                    TimedSwitchTarget(id, "account").takeIf { id != "not saved" }
+                }
+            } } }
+            val offer = "Copy this job to Studio when its details arrive…"
+            rule.waitUntil(10_000) { rule.onAllNodesWithText(offer).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(1, rule.onAllNodesWithText("Copy this job to", substring = true).fetchSemanticsNodes().size)
+            assertNull("nothing is allowed yet", LateRouteGrantStore(context).read()?.firstOrNull())
+            rule.onNodeWithText(offer).performClick()
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("Allow for 7 days and leave this view").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("a permission that needs the view open is not offered here", 0,
+                rule.onAllNodesWithText("Allow one stopped copy to Studio").fetchSemanticsNodes().size)
+            rule.onNodeWithText("Allow for 7 days and leave this view").performClick()
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("Cancel automatic copy to Studio").fetchSemanticsNodes().isNotEmpty() }
+            val grant = requireNotNull(LateRouteGrantStore(context).read()).single()
+            assertEquals(listOf(hash, targetId, "account", target.place.path, "music"),
+                listOf(grant.hash, grant.targetId, grant.targetBinding, grant.directory, grant.ruleId))
+        } finally { holder.set(LocalEngineHolder, before) }
+    }
+
     @Test fun smartRoutingListsAndCancelsAWaitingPermission() {
         val store = LateRouteGrantStore(context)
         assertTrue(store.add(LateRouteGrants.grant("c".repeat(40), "/downloads", 1_000, targetId, "account", "/media", 1, "music")))

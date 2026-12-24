@@ -27,7 +27,7 @@ internal class RTorrentPeerExchangeEditor(private val remote: RTorrentRemote, pr
             reviewed.copy(enabled = observed.enabled) == observed
     }
     private val edit = ClientSettingEdit(family,
-        transfer = SettingEditTransfer(remote.actionEnvironment, job.hash, TransferActionKind.OPTION))
+        record = ClientSettingRecord(TransferActionKind.OPTION, job.hash) { remote.actionEnvironment })
     suspend fun read() = try { family.read() } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
     suspend fun set(reviewed: RTorrentPeerExchange, enabled: Boolean) = edit.apply(reviewed, Unit, enabled)

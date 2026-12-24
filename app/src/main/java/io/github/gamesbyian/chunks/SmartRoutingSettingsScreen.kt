@@ -80,6 +80,7 @@ internal fun SmartRoutingSettingsScreen(
     var tryAlias by remember { mutableStateOf("") }
     var tryTracker by remember { mutableStateOf("") }
     var trySize by remember { mutableStateOf("") }
+    var tryPrivate by remember { mutableStateOf<Boolean?>(null) }
 
     fun resetDraft() {
         editingRuleId = null
@@ -265,14 +266,22 @@ internal fun SmartRoutingSettingsScreen(
                         label = { Text("Torrent size in bytes for preview") }, modifier = Modifier.fillMaxWidth(),
                         isError = trySize.isNotBlank() && trySize.toLongOrNull() == null)
                 }
+                if ((conditions + policy.rules.flatMap { it.conditions }).any { it is RoutingCondition.PrivateTorrent }) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(null to "Privacy not known", true to "Try as private", false to "Try as public").forEach { (value, label) ->
+                            FilterChip(selected = tryPrivate == value, onClick = { tryPrivate = value },
+                                label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
+                        }
+                    }
+                }
                 SmartRoutingAddSuggestion.explain(policy, tryText, targets.map { it.environmentId to it.label },
                     trackerHosts = canonicalHost(tryTracker.trim())?.let(::listOf), sizeBytes = trySize.toLongOrNull(),
-                    displayName = tryAlias)?.let {
+                    displayName = tryAlias, privateTorrent = tryPrivate)?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("chunks.smart_routing.try_result"))
                 }
                 if (tryText.isNotBlank() && tryText.length <= 20_000 && policy.rules.isNotEmpty())
-                    RoutingRuleReasons(policy, tryText, labels, tryTracker, trySize, tryAlias)
+                    RoutingRuleReasons(policy, tryText, labels, tryTracker, trySize, tryAlias, tryPrivate)
                 Text(if (editingRuleId == null) "New rule" else "Edit rule",
                     style = MaterialTheme.typography.titleMedium)
                 if (editingRuleId != null || draftKind != null || draftTarget != null || conditions.isNotEmpty() || extraCondition != null) {
@@ -321,7 +330,16 @@ internal fun SmartRoutingSettingsScreen(
                     }
                     extraCondition?.let { input ->
                         val parsed = input.parse(extraValue)
-                        OutlinedTextField(value = extraValue, onValueChange = { extraValue = it.take(256) },
+                        if (input == SmartRoutingConditionInput.PRIVATE_TORRENT) {
+                            Text("Known when you add a torrent file. A magnet does not say, so the rule does not match one.",
+                                style = MaterialTheme.typography.bodySmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("yes" to "Private", "no" to "Not private").forEach { (value, label) ->
+                                    FilterChip(selected = extraValue == value, onClick = { extraValue = value }, enabled = !saving,
+                                        label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
+                                }
+                            }
+                        } else OutlinedTextField(value = extraValue, onValueChange = { extraValue = it.take(256) },
                             label = { Text(input.label) }, singleLine = true, isError = extraValue.isNotBlank() && parsed == null,
                             enabled = !saving, modifier = Modifier.fillMaxWidth().testTag("chunks.smart_routing.condition_value"))
                         OutlinedButton(onClick = {
@@ -358,11 +376,11 @@ internal fun SmartRoutingSettingsScreen(
                     }
                 }
                 if (draftRules != null && tryText.isNotBlank()) {
-                    val comparison = remember(policy, draftRules, targets, tryText, tryTracker, trySize, tryAlias) {
+                    val comparison = remember(policy, draftRules, targets, tryText, tryTracker, trySize, tryAlias, tryPrivate) {
                         val destinations = targets.map { it.environmentId to it.label }
                         val hosts = canonicalHost(tryTracker.trim())?.let(::listOf)
                         fun result(rules: List<SmartRoutingPreview.Rule>) = SmartRoutingAddSuggestion.explain(
-                            policy.copy(enabled = true, rules = rules), tryText, destinations, hosts, trySize.toLongOrNull(), tryAlias)
+                            policy.copy(enabled = true, rules = rules), tryText, destinations, hosts, trySize.toLongOrNull(), tryAlias, tryPrivate)
                         result(policy.rules) to result(draftRules)
                     }
                     Text("Test before saving", style = MaterialTheme.typography.titleSmall)
@@ -389,16 +407,16 @@ internal fun SmartRoutingSettingsScreen(
 
 @Composable
 private fun RoutingRuleReasons(policy: SmartRoutingPolicyStore.Policy, text: String, labels: Map<String, String>,
-                               tracker: String, size: String, alias: String) {
-    var start by remember(policy, text, tracker, size, alias) { mutableStateOf(-1) }
+                               tracker: String, size: String, alias: String, private: Boolean?) {
+    var start by remember(policy, text, tracker, size, alias, private) { mutableStateOf(-1) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = { start = if (start < 0) 0 else -1 }, modifier = button) {
         Text(if (start < 0) "Explain each saved rule" else "Hide rule explanations")
     }
     if (start < 0) return
     Text("In priority order, assuming routing is on. Client availability is not checked.")
-    val reasons = remember(policy, text, labels, start, tracker, size, alias) {
-        SmartRoutingAddSuggestion.ruleReasons(policy, text, labels, start, tracker, size.toLongOrNull(), alias)
+    val reasons = remember(policy, text, labels, start, tracker, size, alias, private) {
+        SmartRoutingAddSuggestion.ruleReasons(policy, text, labels, start, tracker, size.toLongOrNull(), alias, private)
     }
     if (start > 0) OutlinedButton(onClick = { start -= 8 }, modifier = button) { Text("Previous rules") }
     reasons.forEach { Text(it) }

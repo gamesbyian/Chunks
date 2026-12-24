@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+
 /**
  * The client's alternative-speed schedule: while [enabled], the client switches between its normal
  * and alternative limits by clock. The window ([fromMinute], [toMinute], minutes after midnight in
@@ -70,7 +72,7 @@ internal class ClientScheduleEditor(
                 ScheduleField.END -> observed.copy(toMinute = reviewed.toMinute)
                 ScheduleField.DAYS -> observed.copy(days = reviewed.days)
             } == reviewed
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_SCHEDULE) { client.actionEnvironment })
 
     suspend fun apply(reviewed: NativeSchedule, on: Boolean): SettingEditOutcome<NativeSchedule> =
         edit.apply(reviewed, ScheduleField.ENABLED, ScheduleTarget.Switch(on))

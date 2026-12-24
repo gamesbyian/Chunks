@@ -31,14 +31,21 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionRule
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.rpc.asClientTorrent
+import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.recordedRule
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -54,7 +61,18 @@ internal enum class RemoteStallAction(val label: String, val runs: Int, val expl
     ANNOUNCE("Ask trackers for peers", 3, "Asks the remote client to contact its trackers again, up to 3 times, " +
         "waiting longer after each time. Also used for a magnet that is still looking for metadata.", "Trackers asked for peers"),
     STOP("Stop once", 1, "Stops it on the remote client, so another download can use its place. Start it again yourself.",
-        "Stop confirmed")
+        "Stop confirmed"),
+    RESTART("Start again after an error", 3, "If the remote client stops this download because of an error, such as a full or " +
+        "disconnected disk, starts it again after 10 minutes, up to 3 times, waiting longer after each time. It never starts a " +
+        "download that you stopped, or one whose files qBittorrent reports missing.", "Started again");
+
+    fun offeredBy(client: TorrentClient) = when (this) {
+        ANNOUNCE -> client.supportsAnnounce
+        STOP -> client !is QBittorrentReportedClient
+        // rTorrent and aria2 do not stop a job in a way that a plain Start retries.
+        RESTART -> client !is QBittorrentReportedClient && client.kind in
+            setOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE)
+    }
 }
 
 /**
@@ -154,9 +172,12 @@ internal object RemoteStallRecovery {
     private val seen = ConcurrentHashMap<Pair<String, String>, Evidence>()
     fun evidence(watch: RemoteStallWatch): Evidence? = seen[watch.profileId to watch.hash]?.takeIf { it.progress != null }
 
-    /** Null unless the client itself shows a running download that receives nothing. */
+    /** Null unless the client itself shows a running download that receives nothing or, for [RemoteStallAction.RESTART], an error. */
     private fun stalled(row: ClientTorrent, action: RemoteStallAction): Progress? {
-        if (row.reportedBep52 != null || (row.downloadBytesPerSecond ?: return null) != 0L) return null
+        if (action == RemoteStallAction.RESTART) return if (!row.stoppedByError || row.reportedBep52 != null) null
+            else Progress(ClientRunState.ERROR, row.completedBytes, row.totalBytes)
+        // qBittorrent stops a v2 or hybrid job only with its queue off, when a stop frees no place.
+        if (row.reportedBep52 != null && action != RemoteStallAction.ANNOUNCE || (row.downloadBytesPerSecond ?: return null) != 0L) return null
         val done = row.completedBytes
         val total = row.totalBytes
         return when (row.runState) {
@@ -202,8 +223,10 @@ internal object RemoteStallRecovery {
             val since = if (before == null || before.progress != progress || now - before.last !in 0..MAX_GAP_MS) now else before.since
             seen[key] = Evidence(progress, since, now)
             if (progress == null || now - since < WINDOW_MS || clock() < watch.readyAt) continue
-            val lease = reserve(watch.hash) ?: continue
-            if (lease.use { act(store, ops, watch, progress, ownerCurrent, elapsed, clock) }) sent = true
+            val job = row.reportedBep52
+            val lease = reserve(job?.receiptHash ?: watch.hash) ?: continue
+            val exact = if (job == null) ops else ClientOperations(QBittorrentReportedClient(ops.client as? QBittorrentClient ?: continue, job))
+            if (lease.use { act(store, exact, watch, progress, ownerCurrent, elapsed, clock) }) sent = true
             seen.remove(key)
         }
         sent
@@ -218,18 +241,23 @@ internal object RemoteStallRecovery {
         if (!store.replace(watch, sending)) return false
         val state = try {
             when (watch.action) {
-                RemoteStallAction.ANNOUNCE -> when (RemoteAnnounce.ask(ops.client, watch.profileId, watch.hash, ownerCurrent, elapsed)) {
+                RemoteStallAction.ANNOUNCE -> when (RemoteAnnounce.ask(ops.client, watch.profileId, watch.hash, ownerCurrent,
+                    fresh.reportedBep52?.receiptHash ?: watch.hash, elapsed)) {
                     RemoteAnnounce.Result.Accepted -> RemoteStallWatch.State.DONE
                     // Nothing was sent, so the run is not spent.
                     is RemoteAnnounce.Result.TooSoon, RemoteAnnounce.Result.Stopped -> null
                     is RemoteAnnounce.Result.Refused -> RemoteStallWatch.State.REFUSED
                     RemoteAnnounce.Result.Uncertain -> RemoteStallWatch.State.UNCONFIRMED
                 }
-                RemoteStallAction.STOP -> when (recordedRule(watch.profileId, watch.hash, TransferActionKind.STOP,
-                    TransferActionOrigin.STALL) { ops.setStarted(watch.hash, false) }) {
+                RemoteStallAction.STOP, RemoteStallAction.RESTART -> when (recordedRule(watch.profileId, watch.hash,
+                    if (watch.action == RemoteStallAction.STOP) TransferActionKind.STOP else TransferActionKind.START,
+                    TransferActionOrigin.STALL) { ops.setStarted(watch.hash, watch.action == RemoteStallAction.RESTART) }) {
                     is ClientOperationOutcome.Verified -> RemoteStallWatch.State.DONE
                     is ClientOperationOutcome.Refused -> RemoteStallWatch.State.REFUSED
-                    else -> RemoteStallWatch.State.UNCONFIRMED
+                    // A disk that is still full stops it again at once, and a full queue holds it. Both were read back.
+                    else -> if (watch.action == RemoteStallAction.RESTART && ops.client.torrent(watch.hash)?.let {
+                            it.stoppedByError || it.runState in setOf(ClientRunState.QUEUED, ClientRunState.CHECKING, ClientRunState.METADATA)
+                        } == true) RemoteStallWatch.State.DONE else RemoteStallWatch.State.UNCONFIRMED
                 }
             }
         } catch (cancel: CancellationException) {
@@ -254,6 +282,8 @@ internal fun remoteStallStatus(watch: RemoteStallWatch?, evidence: RemoteStallRe
         RemoteStallWatch.State.DONE -> "${watch.action.done}. No longer watching.$used"
         RemoteStallWatch.State.WATCHING -> when {
             now < watch.readyAt -> "${watch.action.done}. Watching again in ${(watch.readyAt - now + 59_999) / 60_000} minutes.$used"
+            watch.action == RemoteStallAction.RESTART -> if (evidence == null) "Watching for an error.$used"
+                else "Watching. Stopped by an error for ${(evidence.last - evidence.since) / 60_000} minutes.$used"
             evidence == null -> "Watching. Waiting for a download without progress.$used"
             else -> "Watching. No progress for ${(evidence.last - evidence.since) / 60_000} minutes.$used"
         }
@@ -289,11 +319,62 @@ internal class RTorrentStallClient(private val remote: RTorrentRemote,
     }
 }
 
+/** One v2 or hybrid job, read and announced only while qBittorrent still reports this complete registration. */
+internal class QBittorrentReportedClient(private val client: QBittorrentClient,
+                                         private val registration: QBittorrentReportedIdentity) : TorrentClient by client {
+    override suspend fun torrent(hash: String): ClientTorrent? =
+        if (hash == registration.locator) client.reportedTransfer(registration) else null
+
+    override suspend fun reannounce(hash: String) {
+        if (torrent(hash) == null) throw ClientRefusedException("The qBittorrent registration changed")
+        client.reannounce(registration.locator)
+    }
+}
+
+/**
+ * The aria2 rows a stall watch judges. aria2 has no announce command, so only Stop is offered. Each exact read binds the
+ * job's own registration again; the stop is sent to that registration only.
+ */
+internal class AriaStallClient(private val inspect: suspend () -> Aria2Rpc.RegistrationRead?) : TorrentClient by
+    io.github.gamesbyian.chunks.media.InventoryReadClient(TorrentClientKind.ARIA2, read = { emptyList() }) {
+    private var bound: Pair<String, TorrentClient>? = null
+    private suspend fun registration() =
+        inspect() ?: throw java.io.IOException("aria2 shows a linked magnet, so its jobs cannot be told apart yet")
+
+    override suspend fun torrents() = registration().snapshot.torrents.map { it.asClientTorrent() }
+
+    override suspend fun torrent(hash: String): ClientTorrent? {
+        bound?.takeIf { it.first == hash }?.let { return it.second.torrent(hash) }
+        val read = registration()
+        val row = read.snapshot.torrents.singleOrNull { it.infoHash == hash } ?: return null
+        bound = hash to read.operations(hash, othersMayStart = true).client
+        return row.asClientTorrent()
+    }
+
+    private fun owned(hash: String) = bound?.takeIf { it.first == hash }?.second
+        ?: throw ClientRefusedException("Read this aria2 registration first")
+    override suspend fun session() = requireNotNull(bound) { "No aria2 registration was read" }.second.session()
+    override suspend fun setStarted(hash: String, started: Boolean) =
+        if (started) throw ClientRefusedException("Only Stop is available here") else owned(hash).setStarted(hash, false)
+
+    companion object {
+        fun saved(context: Context, id: String): TimedSwitchTarget? =
+            RememberedRemoteProtocolProfiles(context).list().singleOrNull { it.id == id &&
+                it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 && RemoteBackgroundMonitor.eligible(it) }
+                ?.let { TimedSwitchTarget(it.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(it)) }
+    }
+}
+
 /** Remote Details: consent to one bounded response if this exact download stalls. Only for a saved client. */
 @Composable
 internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientId: String, running: Boolean, current: Boolean,
                                 client: TorrentClient, ownerCurrent: () -> Boolean,
-                                saved: (Context) -> TimedSwitchTarget? = { TimedSwitchTarget.saved(it, sourceClientId) }) {
+                                /** Not running, but not finished either: it may have stopped over an error. */
+                                unfinished: Boolean = false,
+                                saved: (Context) -> TimedSwitchTarget? = {
+                                    if (client.kind == TorrentClientKind.ARIA2) AriaStallClient.saved(it, sourceClientId)
+                                    else TimedSwitchTarget.saved(it, sourceClientId)
+                                }) {
     val context = LocalContext.current.applicationContext
     val store = remember(context) { RemoteStallStore(context) }
     val revision by RemoteStallStore.revision.collectAsState()
@@ -316,34 +397,35 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
         }
     }
     val (target, watch) = loaded ?: return
-    if (!running && watch == null) return
-    val actions = RemoteStallAction.entries.filter { it != RemoteStallAction.ANNOUNCE || client.supportsAnnounce }
-    var chosen by rememberSaveable(hash, sourceClientId) { mutableStateOf(actions.first()) }
+    val actions = RemoteStallAction.entries.filter { it.offeredBy(client) && (running || unfinished && it == RemoteStallAction.RESTART) }
+    if (actions.isEmpty() && watch == null) return
+    var picked by rememberSaveable(hash, sourceClientId) { mutableStateOf<RemoteStallAction?>(null) }
+    val chosen = picked?.takeIf { it in actions } ?: actions.firstOrNull() ?: requireNotNull(watch).action
     val active = watch != null && !watch.finished
     val now = System.currentTimeMillis()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("If this download stalls", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text("If this download stalls or fails", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         Text("Optional. A stall is 10 minutes in which $clientLabel shows this download running without receiving anything. " +
             "Chunks then does only what you choose here, while it is open and connected.", style = MaterialTheme.typography.bodySmall)
         if (!readable) {
             Text("Saved stall watches could not be read, so none will act.")
             return@Column
         }
-        if (!active && running) actions.forEach { action ->
-            FilterChip(selected = chosen == action, onClick = { chosen = action }, label = { Text(action.label) },
+        if (!active) actions.forEach { action ->
+            FilterChip(selected = chosen == action, onClick = { picked = action }, label = { Text(action.label) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_STALL_TAG.${action.name}"))
         }
         Text((if (active) requireNotNull(watch).action else chosen).explanation, style = MaterialTheme.typography.bodySmall)
         Text(remoteStallStatus(watch, watch?.let(RemoteStallRecovery::evidence), now),
             Modifier.testTag("$REMOTE_STALL_TAG.state").semantics { liveRegion = LiveRegionMode.Polite })
-        OutlinedButton(enabled = active || running && current && (watch == null || now >= watch.readyAt),
+        OutlinedButton(enabled = active || actions.isNotEmpty() && current && (watch == null || now >= watch.readyAt),
             modifier = Modifier.heightIn(min = 48.dp).testTag(REMOTE_STALL_TAG), onClick = {
-                val picked = chosen
+                val action = chosen
                 if (active || ownerCurrent()) scope.launch(Dispatchers.IO) {
                     if (active) store.cancel(requireNotNull(watch))
-                    else store.arm(RemoteStallWatch(target.profileId, target.binding, hash.lowercase(), picked), System.currentTimeMillis())
+                    else store.arm(RemoteStallWatch(target.profileId, target.binding, hash.lowercase(), action), System.currentTimeMillis())
                 }
-            }) { Text(if (active) "Stop watching for stalls" else "Watch for stalls") }
+            }) { Text(if (active) "Stop watching" else "Watch this download") }
     }
 }
 

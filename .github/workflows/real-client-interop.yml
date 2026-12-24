@@ -20,6 +20,8 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/LateRouteRTorrentInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/snapshots/ClientBackupRestoreInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RemotePeerAddInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RunningQueueInteropTest.kt"
@@ -185,6 +187,8 @@ jobs:
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentFeedIntakeTest \
+            --tests io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest \
+            --tests io.github.gamesbyian.chunks.snapshots.ClientBackupRestoreInteropTest \
             --tests io.github.gamesbyian.chunks.media.CompletionHandoffTest \
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
@@ -283,12 +287,17 @@ jobs:
                   # Peer exchange of one public rTorrent job, and never of a private one.
                   ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest.xml", 1, "CHUNKS_RTORRENT_PEX:"),
                   ("TEST-io.github.gamesbyian.chunks.RTorrentFeedIntakeTest.xml", 3, "CHUNKS_RTORRENT_FEED_INTAKE:"),
+                  # O153: a saved permission copies one resolved magnet to real rTorrent once, stopped.
+                  ("TEST-io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest.xml", 1, "CHUNKS_LATE_ROUTE:"),
+                  # O122: each protocol daemon takes back two snapshot definitions, stopped, one with its file choices.
+                  # O177: qBittorrent also takes a v2 and a hybrid job back and runs every command on their complete identity.
+                  ("TEST-io.github.gamesbyian.chunks.snapshots.ClientBackupRestoreInteropTest.xml", 4, "CHUNKS_BACKUP_RESTORE:"),
                   # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
                   ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
                   # F04.11: each daemon connects to the one exact peer Chunks names; rTorrent drops one and keeps the other.
                   ("TEST-io.github.gamesbyian.chunks.RemotePeerAddInteropTest.xml", 3, "CHUNKS_PEER_ADD:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.RunningQueueInteropTest.xml", 4, "CHUNKS_RUNNING_QUEUE:"),
-                  ("TEST-io.github.gamesbyian.chunks.RemoteAnnounceInteropTest.xml", 4, "CHUNKS_ANNOUNCE:"),
+                  ("TEST-io.github.gamesbyian.chunks.rpc.RunningQueueInteropTest.xml", 5, "CHUNKS_RUNNING_QUEUE:"),
+                  ("TEST-io.github.gamesbyian.chunks.RemoteAnnounceInteropTest.xml", 5, "CHUNKS_ANNOUNCE:"),
                   # O181: an empty job on each daemon completes from pieces this device merged from another source.
                   ("TEST-io.github.gamesbyian.chunks.LocalToClientFillInteropTest.xml", 4, "CHUNKS_FILL:"),
                   # O181: a real qBittorrent v2-only and hybrid job complete from this device's pieces.

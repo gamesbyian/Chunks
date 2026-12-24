@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
 import android.os.SystemClock
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
@@ -8,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.SmartRoutingConditionInput
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
@@ -17,7 +19,8 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed: LocalJobRegistration, pending: Boolean?, enabled: Boolean,
-                              owner: () -> Boolean, send: (LateRoute) -> Unit) {
+                              owner: () -> Boolean, send: ((LateRoute) -> Unit)?,
+                              savedClient: (Context, String) -> TimedSwitchTarget? = ::savedGrantClient) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val store = remember { SmartRoutingPolicyStore(app) }
@@ -92,7 +95,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
                 }
             }
         }, enabled = enabled && !loading, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Review automatic job copy after metadata…")
+            Text(if (send == null) "Copy this job to ${target.label} when its details arrive…" else "Review automatic job copy after metadata…")
         }
         return
     }
@@ -102,7 +105,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
                 if (armed && draft === proposed) {
                     draft = null
                     armed = false
-                    dispatch(proposed)
+                    dispatch?.invoke(proposed)
                     return@LaunchedEffect
                 }
                 break
@@ -123,8 +126,9 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         "The client receives the names, folders and sizes of its files and its piece hashes. Priorities are not copied. " +
         "Only a stopped public v1 job qualifies. Trackers are omitted. The client may check existing files. No Start or payload copy. " +
         "A Local automatic artwork and metadata opt-out will also apply at the destination, even if Add is unconfirmed. " +
-        "The Local job stays until you separately confirm removal. If you allow it here only, keep this view open; that permission ends after ${LateRoute.GRANT_MILLIS / 60_000} minutes.")
-    if (!armed) OutlinedButton(onClick = {
+        "The Local job stays until you separately confirm removal." + (if (send == null) "" else
+            " If you allow it here only, keep this view open; that permission ends after ${LateRoute.GRANT_MILLIS / 60_000} minutes."))
+    if (!armed && send != null) OutlinedButton(onClick = {
         if (loading || !enabled || draft !== proposed || !proposed.current() || pending != true)
             return@OutlinedButton
         loading = true
@@ -138,7 +142,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
             } finally { loading = false }
         }
     }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Allow one stopped copy to ${target.label}") }
-    if (!armed) LateRouteGrantOffer(proposed, target, enabled && !loading, pending) { saved ->
+    if (!armed) LateRouteGrantOffer(proposed, target, enabled && !loading, pending, savedClient) { saved ->
         draft = null
         problem = !saved
     }
@@ -147,6 +151,38 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         Text("Cancel automatic copy")
     }
 }
+
+/**
+ * O153 right after Add: the same review for each saved client a rule names. Only the saved permission is offered here,
+ * because leaving Add would end one that needs the view open. [row] is the job this Add registered, as observed now.
+ */
+@Composable
+internal fun LateRouteAfterAdd(row: LocalTransferStatus, targets: List<ProtocolMoveTarget>, enabled: Boolean,
+                               savedClient: (Context, String) -> TimedSwitchTarget? = ::savedGrantClient) {
+    val app = LocalContext.current.applicationContext
+    val visibility = TransferPrivacyRuntime.visibilityRevision
+    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+    val scope = rememberCoroutineScope()
+    val credentials = remember { RemoteCredentialLock.capture() }
+    val registration = remember(row.nativeReviewToken, row.savePath) { LocalJobRegistration(row.nativeReviewToken, row.savePath) }
+    targets.forEach { target ->
+        key(target.id, target.connectionWitness, registration) {
+            val saved by produceState(false, target.id) {
+                value = withContext(Dispatchers.IO) { savedClient(app, target.id) != null }
+            }
+            if (saved) LateRouteControl(row.infoHash, target, registration, !row.metadataKnown, enabled, owner = {
+                scope.isActive && target.ownerCurrent() && RemoteCredentialLock.current(credentials) &&
+                    visibility == TransferPrivacyRuntime.visibilityRevision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
+            }, send = null, savedClient = savedClient)
+        }
+    }
+}
+
+/** The saved client a permission can find again later. */
+internal fun savedGrantClient(app: Context, id: String): TimedSwitchTarget? = runCatching {
+    // rTorrent copies need its live connection.
+    TimedSwitchTarget.saved(app, id) ?: RTorrentStallClient.saved(app, id)
+}.getOrNull()
 
 /** The saved permission for this magnet and client, with its state, Cancel and Clear. */
 @Composable
@@ -186,17 +222,18 @@ internal fun LateRouteGrantRow(grant: LateRouteGrant, clientLabel: String, store
 /** Offered only for a saved client: the permission has to find the same server and account later. */
 @Composable
 private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget, enabled: Boolean, pending: Boolean?,
-                                onResult: (saved: Boolean) -> Unit) {
+                                savedClient: (Context, String) -> TimedSwitchTarget?, onResult: (saved: Boolean) -> Unit) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var binding by remember(target.id) { mutableStateOf<String?>(null) }
     var saving by remember(proposed) { mutableStateOf(false) }
     LaunchedEffect(target.id) {
-        binding = withContext(Dispatchers.IO) { runCatching { TimedSwitchTarget.saved(app, target.id)?.binding }.getOrNull() }
+        binding = withContext(Dispatchers.IO) { savedClient(app, target.id) }?.binding
     }
     val saved = binding ?: return
     Text("You can also leave this view. Chunks then copies the job once when metadata arrives in the next 7 days, from any " +
-        "screen, or in a background check if you allowed automation for ${target.label} there. Changing Smart Routing rules ends it.")
+        "screen while it is open and connected to ${target.label}, " +
+        "or in a background check if you allowed automation there. Changing Smart Routing rules ends it.")
     OutlinedButton(onClick = {
         if (saving || !enabled || pending != true || !proposed.current()) return@OutlinedButton
         saving = true

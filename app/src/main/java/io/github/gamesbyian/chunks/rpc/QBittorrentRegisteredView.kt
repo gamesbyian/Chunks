@@ -12,6 +12,7 @@ internal class QBittorrentRegisteredView(
     private val client: QBittorrentClient, val registration: QBittorrentReportedIdentity
 ) : TorrentClient {
     private val locator = registration.locator
+    override val actionEnvironment get() = client.actionEnvironment
     private class Changed : IOException("qBittorrent no longer lists this exact transfer")
 
     private fun own(hash: String) { if (!hash.equals(locator, ignoreCase = true)) throw Changed() }

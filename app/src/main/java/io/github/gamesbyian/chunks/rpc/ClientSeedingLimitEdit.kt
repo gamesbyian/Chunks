@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
 import java.math.BigDecimal
 
 /**
@@ -52,7 +53,7 @@ internal class ClientSeedingLimitEditor(
             Companion.satisfies(observed, field, target)
         override fun unchangedExcept(reviewed: NativeSeedingLimits, observed: NativeSeedingLimits, field: SeedingLimitField) =
             Companion.unchangedExcept(reviewed, observed, field)
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_SEEDING) { client.actionEnvironment })
 
     suspend fun apply(
         reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget

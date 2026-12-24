@@ -223,6 +223,9 @@ internal interface TorrentClient {
     /** Whether [peerDirections] is implemented for this client kind (so Details offers the check). */
     val reportsPeerDirections: Boolean get() = false
 
+    /** O077: the exact client and account in the command history; null records nothing. */
+    val actionEnvironment: String? get() = null
+
     /**
      * F04.11: this client bans exact single peer addresses for every transfer it runs, and Chunks can read the
      * banned list back. When false, [connectedPeers], [bannedPeerAddresses], [banPeerAddress] and
@@ -506,7 +509,9 @@ internal data class ClientTorrent(
     val downloadDirectory: String?,
     /** A reported BEP 52 job occupies its paths and locator but never grants a v1 operation. */
     val reportedBep52: QBittorrentReportedIdentity? = null,
-    val localRegistration: LocalJobRegistration? = null
+    val localRegistration: LocalJobRegistration? = null,
+    /** The client itself stopped this job over an error that an ordinary Start retries. Never a pause or missing files. */
+    val stoppedByError: Boolean = false
 )
 
 internal data class LocalJobRegistration(val token: String, val place: String) {

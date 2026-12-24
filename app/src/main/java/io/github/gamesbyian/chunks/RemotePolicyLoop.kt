@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
@@ -58,8 +59,8 @@ internal suspend fun runRemotePolicyLoop(
     privacyScope: String,
     /** The tick period; tests shorten it. */
     tickMillis: Long = 30_000L,
-    /** A stall watch acts only for a client that is still saved, because only then can it be seen and stopped. */
-    stallSaved: (String) -> Boolean = { RTorrentStallClient.saved(context, it) != null }
+    /** Saved consent acts only for a client that is still saved, because only then can it be seen and withdrawn. */
+    clientSaved: (String) -> Boolean = { RTorrentStallClient.saved(context, it) != null }
 ): Nothing {
     val privacyStore = TransferPrivacyPolicyStore(context)
     val store = FinishInOrderStore(context, expectedScope)
@@ -116,17 +117,14 @@ internal suspend fun runRemotePolicyLoop(
                 }
             }
         }
-        // O035/O044: consented recovery of a stalled download on this exact saved client.
-        val stallId = RTorrentStallClient.idOf(connectedRemote)
-        if (stallId != null && ownerCurrent() && !host.isLoading && !host.isStale && withContext(Dispatchers.IO) {
-                RemoteStallStore(context).read().orEmpty().any { it.profileId == stallId && !it.finished } &&
-                    stallSaved(stallId)
-            } && ownerCurrent() && !host.isLoading && !host.isStale && host.mutationGate.tryStart()) {
+        // Consent saved for this exact client, each under the shared one-write gate. [write] says whether anything may
+        // have been sent.
+        suspend fun savedConsent(waiting: suspend () -> Boolean, write: suspend () -> Boolean) {
+            if (!ownerCurrent() || host.isLoading || host.isStale || !withContext(Dispatchers.IO) { waiting() } ||
+                !ownerCurrent() || host.isLoading || host.isStale || !host.mutationGate.tryStart()) return
             var sent = true
             try {
-                sent = RemoteStallRecovery.tick(context, stallId, stallId, ownerCurrent, reserve = { AutoCloseable { } }) {
-                    ClientOperations(RTorrentStallClient(connectedRemote))
-                }
+                sent = write()
             } catch (cancel: CancellationException) {
                 if (parentJob?.isActive != true || ownerCurrent()) throw cancel
             } catch (_: Exception) {
@@ -140,6 +138,33 @@ internal suspend fun runRemotePolicyLoop(
                         host.isStale = true
                         host.refresh()
                     }
+                }
+            }
+        }
+        val savedId = RTorrentStallClient.idOf(connectedRemote)
+        if (savedId != null) {
+            // O035/O044: consented recovery of a stalled download.
+            savedConsent({ RemoteStallStore(context).read().orEmpty().any { it.profileId == savedId && !it.finished } &&
+                clientSaved(savedId) }) {
+                RemoteStallRecovery.tick(context, savedId, savedId, ownerCurrent, reserve = { AutoCloseable { } }) {
+                    ClientOperations(RTorrentStallClient(connectedRemote))
+                }
+            }
+            // O043: the end of a timed limit.
+            savedConsent({ TimedLimits.rTorrentDue(context, savedId) && clientSaved(savedId) }) {
+                TimedLimits.tickRTorrent(context, savedId, ownerCurrent, RTorrentClientAdapter(connectedRemote))
+            }
+            // O153: one saved permission per magnet, for one stopped job copy.
+            savedConsent({ LateRouteGrantStore(context).read().orEmpty().any { it.targetId == savedId &&
+                it.state == LateRouteGrant.State.WAITING } && clientSaved(savedId) }) {
+                withContext(RemoteWriteOwnerFence(ownerCurrent)) {
+                    LateRouteGrants.tick(context, ProtocolMoveTarget(savedId, "rTorrent", expectedScope,
+                        connectionWitness = connectedRemote, ownerCurrent = ownerCurrent) {
+                        ClientOperations(RTorrentClientAdapter(connectedRemote))
+                    }, savedId, localAllowed = {
+                        privacyStore.loadInto(privacySession, TransferCollectionStore.LOCAL_ENGINE_SCOPE) &&
+                            privacySession.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+                    }, ownerCurrent = ownerCurrent) > 0
                 }
             }
         }

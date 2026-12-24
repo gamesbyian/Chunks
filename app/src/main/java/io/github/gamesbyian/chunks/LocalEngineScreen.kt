@@ -276,6 +276,8 @@ internal fun LocalEngineScreen(
     canReviewOnConnectedServer: Boolean = false,
     /** The signed-in rTorrent account for batch Copy Transfer to server; null when signed out. */
     serverCopy: LocalServerCopyLink? = null,
+    /** Connected clients a saved Smart Routing permission could copy a new magnet's job to. */
+    lateCopyTargets: List<ProtocolMoveTarget> = emptyList(),
     /** The connected rTorrent account, for Move Transfer checks; null when signed out. */
     moveServer: LocalMoveServer? = null,
     onTorrentConsumed: (Uri) -> Unit = {},
@@ -383,12 +385,14 @@ internal fun LocalEngineScreen(
     var lastAdded by remember { mutableStateOf<LocalAddNotice?>(null) }
     // The search/filter in effect when that Add happened. Any later deliberate
     // view change retires the notice, so an old Add is never called "new".
+    var lastAddedMayCopyLater by remember { mutableStateOf(false) }
     var lastAddedView by remember { mutableStateOf<String?>(null) }
     // The outcome text an acknowledged Add produced, with its exact hash, so
     // only that notice offers "Show new transfer". Process memory only.
     var addedOutcome by remember { mutableStateOf<String?>(null) }
     fun rememberAdded(hash: String?, outcome: String?, notice: LocalAddNotice?,
-                      identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null) {
+                      identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null, mayCopyLater: Boolean = false) {
+        lastAddedMayCopyLater = mayCopyLater
         val key = hash?.let { localAddedKey(it, identity) }
         lastAdded = notice.takeIf { key != null }
         lastAddedView = key?.let { listSettings.query + "\u0000" + listSettings.filter.name }
@@ -1188,7 +1192,8 @@ internal fun LocalEngineScreen(
                                 } else message = message.orEmpty() +
                                     " Magnet registered but its Chunks display name was not saved."
                             }
-                            rememberAdded(registeredHash, message, LocalAddNotice.magnet(result, selectedMagnet))
+                            rememberAdded(registeredHash, message, LocalAddNotice.magnet(result, selectedMagnet),
+                                mayCopyLater = !autoStart && result is LocalAddResult.FetchingMetadata)
                         }
                         if (result !is LocalAddResult.Refused) {
                             automaticArtwork = true
@@ -2002,6 +2007,10 @@ internal fun LocalEngineScreen(
                                 }
                             })
                     }
+                    if (pane == LocalPane.ADD && lastAddedMayCopyLater && lateCopyTargets.isNotEmpty())
+                        observedAdd?.takeIf { it.identity.v2 == null }?.let { added ->
+                            transfers.singleOrNull { it.infoHash == added.infoHash && !it.metadataKnown }
+                        }?.let { LateRouteAfterAdd(it, lateCopyTargets, enabled = !busy && !inventoryStale) }
                     restoreNotice?.let {
                         SelectableMessage(it, color = MaterialTheme.colorScheme.error)
                         LocalReturnedMagnetRecovery(!inventoryStale && !busy) { engine, review ->

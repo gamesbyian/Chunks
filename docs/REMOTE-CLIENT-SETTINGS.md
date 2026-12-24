@@ -144,6 +144,8 @@ The Add form can also take one label (the category on qBittorrent). It is set on
 
 `RemoteLabelsInteropTest` checks each row on the real client.
 
+**Timed normal limits (O043; 2026-12-24).** The review of a new download or upload limit on a saved Transmission, qBittorrent, Deluge or rTorrent client offers the same three times, **then the earlier limit**. Each direction has its own end. At the end Chunks reads the client and sets the earlier limit once, only if the client still shows the one Chunks set. A second timed change still goes back to the limit from before the first, and a later change without a time cancels the end. **Keep this download limit** cancels it too. A lost reply is settled by a read. A limit that was off goes back to off, but a separate rate that Transmission keeps for a disabled limit is not restored. rTorrent has no Android job of its own here: its limit ends while Chunks is open and connected, or in the background check for that client when it is on. If rTorrent restarted meanwhile, it already forgot the limit and nothing is sent.
+
 **Connection presets (O042 / F05.09; 2026-12-11).** Network & peers offers **Lighter on the client** (100 peers overall, 30 per transfer, 8 upload slots overall, 3 per transfer) and **More connections** (800, 150, 30 and 8) for Transmission, qBittorrent, Deluge and rTorrent. A preset changes only the limits that client reports: Transmission has no upload-slot setting, and rTorrent offers its peer and upload-slot defaults where reported. More only raises a limit and never turns an unlimited one into a number; Lighter only lowers. The review lists each limit as before → after and explains when the defaults apply. `ClientConnectionPresetRunner` sends the changes as single `ClientNetworkEditor` edits. Each is compared against what the previous step read back and verified before the next is sent. The run stops at the first step that is not verified, names it and what was already confirmed, and sends nothing after it. A lost reply is Uncertain and is never retried. **Go back to the earlier values** restores the exact values from before the last preset, unlimited included, the same way. The values are kept for the app process, keyed by the exact verified client (`ConnectionPresetJournal`; a protocol client's identity witness, which a re-verification replaces, or rTorrent's exact server identity), so Go back is still offered after leaving and reopening that client's settings and never for another client. For a saved client, `ConnectionPresetStore` also keeps these numbers under its profile and account from before the first change is sent, so Go back is offered after Chunks closes or stops partway (2026-12-24). An unsaved client's values are not written to disk. Real-daemon interop `connection_preset` applied each preset and its Go back with an exact restore: qBittorrent 4.6.3 changed four limits for each preset, and Transmission 4.0.5 changed two. Hosted interop at the #2697 head (run 48676998508) also recorded `DELUGE connection_preset=verified_lighter:3_more:2_each_with_exact_go_back` and `RTORRENT connection_preset=verified_lighter:1_more:0_each_with_exact_go_back`. rTorrent's per-transfer limit was already above More's value, so More sent nothing. Tests `ClientConnectionPresetTest` and `NativeNetworkEditTest`; controls `remote-preset-continues-after-unverified-step`, `remote-preset-steps-compare-against-first-reading`, `remote-preset-go-back-loses-unlimited` and `remote-preset-more-lowers-or-limits-unlimited`, `remote-preset-journal-crosses-clients` and `remote-preset-go-back-forgotten-on-leaving` KILLED. Not yet: installed and handset proof.
 
 The schedule-effect journey no longer waits for a time of day. Its windows are relative to now and may wrap past midnight, which both daemons treat as an overnight window. A run at 23:52 UTC verified both daemons across midnight (`schedule_effect=…_across_midnight_exact_restore`).
@@ -204,7 +206,7 @@ Implementation sequence is in the single ranked [WORK-QUEUE](WORK-QUEUE.md).
 
 ### Queue order while transfers run
 
-Queue moves on Transmission, qBittorrent, Deluge and this device no longer need every job stopped. The review says how many jobs are not stopped and that a move can let the client start or pause others under its own limits. Before the one request, and again afterwards, Chunks compares the complete order with every job's registration and folder. Bytes, sizes and activity of running jobs may change. A stopped job must stay stopped. A finished download, an added or removed job, or a different order needs a fresh review. BiglyBT and aria2 still need a stopped or paused queue.
+Queue moves on Transmission, qBittorrent, Deluge and this device no longer need every job stopped. The review says how many jobs are not stopped and that a move can let the client start or pause others under its own limits. Before the one request, and again afterwards, Chunks compares the complete order with every job's registration and folder. Bytes, sizes and activity of running jobs may change. A stopped job must stay stopped. A finished download, an added or removed job, or a different order needs a fresh review. On aria2 a waiting job can move while others download, wait or seed. Active jobs hold no place in its order, and their registrations must stay the same during the move. aria2 starts waiting jobs from the front, and the review says so. BiglyBT still needs a stopped queue.
 
 rTorrent has no queue order to change. It keeps a `d.priority` for each job, but libtorrent 0.13.8 and 0.16.17 share out slots without it: in `ResourceManager::balance_unchoked` the line that would weigh jobs by priority is commented out. Chunks therefore offers no rTorrent order or priority control, because one would change only a stored number.
 
@@ -483,6 +485,16 @@ requires consecutive matching reads before continuing. A lost response may
 leave earlier changes in effect. Refresh before deciding what to do next.
 The daemon has no atomic compare-and-write operation or immutable registration
 nonce. Identical re-registration within the same timestamp remains ambiguous.
+
+### Find a setting on one client (O150)
+
+Client settings for Transmission, qBittorrent, Deluge and rTorrent start with
+**Find a setting on this client**. It matches plain words or the client's own
+name, such as `max_active_downloads`, and shows the value from the sections
+loaded now. Choosing a match goes to the section with its editor and changes
+nothing. A setting the client did not report is not listed. Options search takes
+the same native names to **Remote client settings**. aria2 and BiglyBT show all
+their settings in one list and have no search field.
 
 ### Moving several settings sections together
 

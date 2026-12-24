@@ -111,6 +111,11 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
             remember(bound) { io.github.gamesbyian.chunks.snapshots.InventoryRoster.of(bound.rpc) }, "aria2") {
             current() && bound === registration
         }
+        if (bound != null && !busy && current()) profile.addOnly?.let { add ->
+            io.github.gamesbyian.chunks.snapshots.ClientBackupRestore(profile, remember(bound) { add() }) {
+                current() && bound === registration
+            }
+        }
         if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         OutlinedButton(onClick = {
             busy = true
