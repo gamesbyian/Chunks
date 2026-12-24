@@ -107,9 +107,15 @@ data class UnifiedTransferObservation(
     val localIdentityUnresolved: Boolean = false,
     val qbittorrentLookupActive: Boolean = false,
     /** Bytes still to download for the chosen files only. Null when a client reports just the full size. */
-    val remainingWantedBytes: Long? = null
+    val remainingWantedBytes: Long? = null,
+    /** The client's own labels, categories or tags. Empty when it has none; null when it does not say. */
+    val clientLabels: List<String>? = null
 ) {
     internal val privateRecordKey: UnifiedTransferKey? get() = key.takeUnless { localIdentityUnresolved }
+
+    /** Everything besides the names that a search can match: [more], and the client's own labels. */
+    internal fun searchableWith(more: String?): String? =
+        (listOfNotNull(more) + clientLabels.orEmpty()).takeIf { it.isNotEmpty() }?.joinToString(" · ")
 
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -200,7 +206,7 @@ enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
 enum class TransferRowField {
     SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE, REMAINING_BYTES, CONNECTED_SEEDS,
-    SWARM_SEEDS, SWARM_LEECHERS, AVAILABILITY, TRACKERS, SAVE_FOLDER, INFO_HASH
+    SWARM_SEEDS, SWARM_LEECHERS, AVAILABILITY, TRACKERS, SAVE_FOLDER, INFO_HASH, CLIENT_LABELS
 }
 enum class TransferRowDensity { COMPACT, STANDARD, ROOMY }
 
@@ -296,6 +302,7 @@ object UnifiedTransferObservations {
             uploadBytesPerSecond = item.upBytesPerSecond?.takeIf { it >= 0 },
             peers = null,
             metadataPending = item.metadataPending,
+            clientLabels = item.label?.let { listOfNotNull(it.ifEmpty { null }) },
             ratioThousandths = item.ratioThousandths?.takeIf { it >= 0 },
             reportedSaveFolder = item.directory.takeIf { it.isNotBlank() },
             completedPayloadBytes = item.completedBytes.takeIf {
@@ -339,7 +346,9 @@ object UnifiedTransferCatalog {
         val matcher = LocalSearchQuery(query.search, LocalSearchQuery.Domain.TRANSFERS)
         val filtered = selected.flatMap { it.transfers }.filter { item ->
             val matches = searchMatches?.contains(item.key)
-                ?: matcher.matchesTransfer(item.key.identity.v1 ?: item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) { item.privateRecordKey?.let(mediaTitle) }
+                ?: matcher.matchesTransfer(item.key.identity.v1 ?: item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) {
+                    item.searchableWith(item.privateRecordKey?.let(mediaTitle))
+                }
             matches && include?.invoke(item.key) != false &&
                 query.filter.includes(item)
         }

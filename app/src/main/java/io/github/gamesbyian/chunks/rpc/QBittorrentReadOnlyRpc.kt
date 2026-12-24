@@ -70,7 +70,9 @@ internal class QBittorrentReadOnlyRpc(
         val hasMetadata: Boolean? = null,
         /** Optional display facts. Unknown when absent or odd, never an inventory failure. */
         val ratioThousandths: Long? = null,
-        val addedAtEpochMillis: Long? = null
+        val addedAtEpochMillis: Long? = null,
+        /** The client's own labels. Private text, never logged. */
+        val labels: List<String>? = null
     )
 
     internal data class Snapshot(
@@ -118,7 +120,14 @@ internal class QBittorrentReadOnlyRpc(
                 hasMetadata = if (exactWireInteger(row.opt("total_size")) == -1L) false
                     else row.opt("has_metadata") as? Boolean,
                 ratioThousandths = io.github.gamesbyian.chunks.model.ReportedTransferFacts.ratioThousandths(row.opt("ratio")),
-                addedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(row.opt("added_on"))
+                addedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(row.opt("added_on")),
+                // One category and any number of tags, in one comma-separated text that no tag can contain.
+                labels = io.github.gamesbyian.chunks.model.ReportedTransferFacts.run {
+                    val category = labels(row.opt("category"))
+                    val tags = labels(row.opt("tags"))
+                    if (category == null || tags == null) null
+                    else (category + tags.flatMap { it.split(',') }.map(String::trim).filter(String::isNotEmpty)).distinct()
+                }
             )
         }
         Snapshot(version, webApiVersion, torrents)

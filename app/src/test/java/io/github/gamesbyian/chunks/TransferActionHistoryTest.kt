@@ -136,4 +136,32 @@ class TransferActionHistoryTest {
         rule.waitUntil(5_000) { shown("No commands recorded.") == 1 && shown("Commands sent") == 0 }
         assertTrue(shared.read().isEmpty())
     }
+
+    @Test fun theReviewedHistoryIsSharedAsAReadOnlyFileWithExactlyThatText() {
+        val shared = TransferActionStore.shared(context)
+        shared.requested(local, hash, TransferActionKind.RECHECK, person)
+        val report = requireNotNull(actionReport(shared.read()))
+        val app = org.robolectric.Shadows.shadowOf(context as android.app.Application)
+        rule.setContent {
+            Column(androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) { TransferActionHistoryOptions() }
+        }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Review command history (1)").fetchSemanticsNodes().size == 1
+        }
+        assertEquals("nothing is offered before the review", 0,
+            rule.onAllNodesWithText("Share command history as a file").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("$ACTION_HISTORY_TAG.review").performScrollTo().performClick()
+        rule.onNodeWithTag("$ACTION_HISTORY_TAG.share").performScrollTo().performClick()
+        rule.waitUntil(10_000) { app.peekNextStartedActivity() != null }
+        val chooser = requireNotNull(app.nextStartedActivity)
+        assertEquals(android.content.Intent.ACTION_CHOOSER, chooser.action)
+        val share = requireNotNull(chooser.getParcelableExtra(android.content.Intent.EXTRA_INTENT, android.content.Intent::class.java))
+        assertEquals("text/plain", share.type)
+        assertEquals(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION, share.flags and
+            (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        val uri = requireNotNull(share.getParcelableExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java))
+        val file = java.io.File(io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider.folder(context),
+            requireNotNull(uri.lastPathSegment))
+        assertEquals(report, file.readText())
+    }
 }

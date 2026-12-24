@@ -627,8 +627,7 @@ internal fun CombinedTransfersScreen(
         (loadedPreferences ?: CombinedViewPreferences(context)).save(next.copy(search = ""))
     }
     fun showAllTransfers() {
-        sessionView.collection = null
-        sessionView.type = null
+        sessionView.showAll()
         update(CombinedViewPreferences.showAll(query))
     }
 
@@ -1048,7 +1047,7 @@ internal fun CombinedTransfersScreen(
     val collectionMemberships = rememberCombinedCollections(context, sources, aliasScopes)
     val mediaTypes = rememberCombinedMediaTypes(sources)
     val searched = rememberCombinedTransferSearch(sources, query, mediaTitles, collectionMemberships, sessionView.collection,
-        mediaTypes, sessionView.type)
+        mediaTypes, sessionView.type, sessionView.label)
     val result = searched ?: remember(sources, query.scope) {
         UnifiedTransferCatalog.pending(sources, query.scope)
     }
@@ -2084,8 +2083,7 @@ internal fun CombinedTransfersScreen(
             val local = sources.singleOrNull { it.environment == EnvironmentSnapshots.LOCAL }
             if (local != null) WeeklyReview(local) { filter ->
                 if (namedViewAvailable(WeeklyTransferReview.local)) {
-                    sessionView.collection = null
-                    sessionView.type = null
+                    sessionView.showAll()
                     update(query.copy(scope = WeeklyTransferReview.local, filter = filter, search = ""))
                 }
             }
@@ -2103,7 +2101,7 @@ internal fun CombinedTransfersScreen(
                     else "${scope.ids.size} clients"
             }
             val filterName = query.filter.label()
-            Text(combinedViewingLabel(scopeName, filterName, sessionView.type, sessionView.collection),
+            Text(combinedViewingLabel(scopeName, filterName, sessionView.type, sessionView.collection, sessionView.label),
                 style = MaterialTheme.typography.bodySmall)
             if (!addedHidden && result.transfers.isNotEmpty()) {
                 OutlinedButton(
@@ -2133,6 +2131,7 @@ internal fun CombinedTransfersScreen(
             }
             CombinedTypeChips(mediaTypes, sessionView.type) { sessionView.type = it }
             CombinedCollectionChips(collectionMemberships, sessionView.collection) { sessionView.collection = it }
+            CombinedLabelChips(result.sources, sessionView.label) { sessionView.label = it }
         }
         if (disclosures.showingViewOptions) item {
             OutlinedButton(
@@ -2821,6 +2820,19 @@ private fun CombinedClientBatchMove(
         current = current, scope = scope, onRunning = { controls.batchRunning = it }, onChanged = onChanged, read = {
             if (it.id != EnvironmentSnapshots.LOCAL.value) it.createOperations()
             else io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context))
+        })
+    val remotes = connections.filter { it.id != EnvironmentSnapshots.LOCAL.value }
+    val chosen = if (!controls.selecting) emptyList() else sources.flatMap { it.transfers }.filter { it.key in controls.selected }
+    val places = chosen.mapTo(mutableSetOf()) { it.key.environment }
+    if (remotes.any { EnvironmentId(it.id) in places }) CombinedBatchLabels(chosen,
+        known = sources.filter { it.environment in places }.flatMap { it.transfers }.flatMap { it.clientLabels.orEmpty() }
+            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key },
+        offersCategory = protocolProfiles.any {
+            it.environment in places && it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT
+        }, enabled = !controls.batchRunning && controls.quickRunning == null, connections = { remotes }, scope = scope,
+        current = current, onRunning = { controls.batchRunning = it }, onDone = { lines, touched ->
+            controls.batchResult = lines
+            onChanged(touched)
         })
 }
 

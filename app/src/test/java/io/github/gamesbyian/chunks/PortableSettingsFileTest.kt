@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.discovery.DiscoverySavedFilterStore
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
@@ -177,5 +178,45 @@ class PortableSettingsFileTest {
         assertFalse(PortableProxies.apply(context, read.proxies.single { it.traffic == WebTraffic.DISCOVERY }, ""))
         assertTrue(WebTraffic.DISCOVERY.save(WebTraffic.DISCOVERY.raw(), ""))
         assertTrue(store.remove(server))
+    }
+
+    private class Keys : SealingKeys {
+        var secret: javax.crypto.SecretKey? = javax.crypto.spec.SecretKeySpec(ByteArray(32) { (it * 5 + 3).toByte() }, "AES")
+        override fun encryptionKey() = checkNotNull(secret)
+        override fun decryptionKey() = secret
+        override fun erase() { secret = null }
+    }
+
+    @Test fun savedSearchesAndFiltersMoveAsWordsWithoutLosingWhatIsSaved() {
+        val keys = Keys()
+        fun filters(prefs: String) = DiscoverySavedFilterStore(context, keys, prefs)
+        fun searches(prefs: String) = DiscoverySavedFilterStore(context, keys, prefs, "search")
+        filters("from-filters").run { add("debian 1080p"); add("-cam") }
+        searches("from-searches").add("linux iso")
+        val words = requireNotNull(PortableDiscovery.read(filters("from-filters"), searches("from-searches")))
+        val text = requireNotNull(PortableSettingsFile.export(null, null, null, null, emptyList(), null, words)).text
+        assertEquals(words, PortableSettingsFile.parse(text)?.discovery)
+        for (bad in listOf("\"-cam\"" to "\"debian 1080p\"", "linux iso" to "linux  iso", "\"searches\"" to "\"feeds\""))
+            text.replace(bad.first, bad.second).let { assertTrue(it != text); assertNull(PortableSettingsFile.parse(it)) }
+
+        filters("to-filters").add("-cam")
+        rule.setContent { ChunksTheme { Column { DiscoveryPart(words, { filters("to-filters") }, { searches("to-searches") }) } } }
+        assertEquals("reading saves nothing", listOf("-cam"), filters("to-filters").list())
+        rule.onNodeWithText("Save searches and filters in Discover").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Added 1 filters.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf("-cam", "debian 1080p"), filters("to-filters").list())
+        assertEquals(listOf("linux iso"), searches("to-searches").list())
+        assertEquals(0, filters("to-filters").addAll(words.filters)?.added)
+
+        val many = filters("to-filters").addAll(List(DiscoverySavedFilterStore.MAX) { "word $it" })
+        assertEquals(DiscoverySavedFilterStore.MAX - 2 to 2, many?.let { it.added to it.left })
+        val full = filters("to-filters").list()
+        val secret = keys.secret
+        keys.secret = null
+        assertNull("a list that cannot be opened is not exported", PortableDiscovery.read(filters("to-filters"), searches("to-searches")))
+        assertNull(searches("to-searches").addAll(listOf("another")))
+        keys.secret = secret
+        assertEquals("a failed save keeps what was there", listOf("linux iso"), searches("to-searches").list())
+        assertEquals(full, filters("to-filters").list())
     }
 }

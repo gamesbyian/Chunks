@@ -51,6 +51,10 @@ internal class QBittorrentRegisteredView(
 
     override val reportsTrackerStatus get() = client.reportsTrackerStatus
     override suspend fun trackerStatus(hash: String) = read(hash) { client.trackerStatus(hash) }
+    override val reportsLabels get() = client.reportsLabels
+    override suspend fun labels(hash: String) = read(hash) { client.labels(hash) }
+    override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) =
+        write(hash) { client.changeLabel(hash, fresh, label, on) }
     override val sourceKinds get() = client.sourceKinds
     override suspend fun sources(hash: String, kind: ClientSourceKind) = read(hash) { client.sources(hash, kind) }
     override suspend fun changeSource(

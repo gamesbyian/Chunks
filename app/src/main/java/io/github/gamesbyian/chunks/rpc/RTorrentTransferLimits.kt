@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
 import kotlinx.coroutines.CancellationException
 
 internal enum class RTorrentTransferField(val method: String, val label: String, val minimum: Boolean) {
@@ -40,7 +41,8 @@ internal class RTorrentTransferEditor(private val remote: RTorrentRemote, privat
         override fun unchangedExcept(reviewed: RTorrentTransferLimits, observed: RTorrentTransferLimits,
             field: RTorrentTransferField) = reviewed.proposed(field, observed.values.getValue(field)) == observed
     }
-    val edit = ClientSettingEdit(family)
+    val edit = ClientSettingEdit(family,
+        transfer = SettingEditTransfer(remote.actionEnvironment, job.hash, TransferActionKind.LIMIT))
     suspend fun read() = try { family.read() } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
 }

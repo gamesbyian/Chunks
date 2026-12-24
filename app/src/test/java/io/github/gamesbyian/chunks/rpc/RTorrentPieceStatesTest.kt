@@ -2,8 +2,13 @@ package io.github.gamesbyian.chunks.rpc
 
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -93,6 +98,28 @@ class RTorrentPieceStatesTest {
             assertTrue(seen.none { it.endsWith(".set") })
         }
         withServer(checked = 0L) { remote, _ -> assertNull(remote.transferLimits(job)) }
+    }
+
+    @Test fun oneSentChangeIsRecordedOnceAndNothingIsRecordedWhenNothingIsSent() {
+        val rows = java.util.Collections.synchronizedList(ArrayList<String>())
+        val previous = TransferActionLog.sink
+        TransferActionLog.sink = object : TransferActionLog.Sink {
+            override fun requested(environment: String, identity: String, kind: TransferActionKind,
+                origin: TransferActionOrigin): Long { rows += "$identity $kind $origin"; return rows.size.toLong() }
+            override fun settled(id: Long, result: TransferActionResult) { rows += "$result" }
+        }
+        try {
+            withServer { remote, _ ->
+                assertNotNull("this client can be named in the history", remote.actionEnvironment)
+                val editor = RTorrentTransferEditor(remote, job)
+                val before = requireNotNull(editor.read())
+                assertTrue(editor.edit.apply(before, RTorrentTransferField.UP_MIN, 51L) is SettingEditOutcome.Refused)
+                assertEquals(emptyList<String>(), rows.toList())
+                assertTrue(editor.edit.apply(before, RTorrentTransferField.UP_MIN, 2L) is SettingEditOutcome.Verified)
+                assertTrue(editor.edit.apply(before, RTorrentTransferField.UP_MIN, 3L) is SettingEditOutcome.ChangedSinceReview)
+                assertEquals(listOf("$hash LIMIT PERSON", "VERIFIED"), rows.toList())
+            }
+        } finally { TransferActionLog.sink = previous }
     }
 
     @Test fun closedJobLimitsSurviveEditsButOpeningInvalidatesTheReview() {

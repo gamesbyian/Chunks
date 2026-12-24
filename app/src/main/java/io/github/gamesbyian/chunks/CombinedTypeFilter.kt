@@ -103,23 +103,63 @@ internal fun CombinedTypeChips(
     }
 }
 
+/** The clients' own labels among the listed transfers, most used first; hidden when no client reports one. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CombinedLabelChips(sources: List<EnvironmentTransferSnapshot>, selected: String?, onSelect: (String?) -> Unit) {
+    val counts = remember(sources) {
+        sources.filter { it.availability != EnvironmentAvailability.LOCKED }.flatMap { it.transfers }
+            .flatMap { it.clientLabels.orEmpty() }.groupingBy { it }.eachCount()
+            .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).map { it.key to it.value }
+    }
+    if (counts.isEmpty() && selected == null) return
+    var all by remember { mutableStateOf(false) }
+    val listed = if (selected != null && counts.none { it.first == selected }) listOf(selected to 0) + counts else counts
+    val shown = if (all) listed else listed.filterIndexed { index, (name, _) -> index < MAX_LABEL_CHIPS || name == selected }
+    val button = Modifier.heightIn(min = 48.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Client labels", style = MaterialTheme.typography.labelLarge)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text("Any label") }, modifier = button)
+            shown.forEach { (name, count) ->
+                FilterChip(selected = name == selected, onClick = { onSelect(name.takeIf { it != selected }) },
+                    label = { Text("$name · $count") }, modifier = button.testTag("transfers-label-chip"))
+            }
+            if (shown.size < listed.size) FilterChip(selected = false, onClick = { all = true },
+                label = { Text("Show ${listed.size - shown.size} more") }, modifier = button)
+        }
+        Text("Labels, categories and tags that the remote clients keep themselves.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+private const val MAX_LABEL_CHIPS = 20
+
 /** "Viewing: All clients · Started · TV · in Movies / Sci-fi". */
-internal fun combinedViewingLabel(scope: String, filter: String, type: MediaTypeGroup?, collection: String?): String =
-    "Viewing: $scope · $filter" + (type?.let { " · " + it.label } ?: "") + (collection?.let { " · in $it" } ?: "")
+internal fun combinedViewingLabel(scope: String, filter: String, type: MediaTypeGroup?, collection: String?, label: String? = null): String =
+    "Viewing: $scope · $filter" + (type?.let { " · " + it.label } ?: "") + (collection?.let { " · in $it" } ?: "") + (label?.let { " · labelled $it" } ?: "")
 
 /** This session's view-only choices in Transfers: never saved with a named view or shared. */
-internal class CombinedSessionView(collection: String? = null, type: MediaTypeGroup? = null, byType: Boolean = false) {
+internal class CombinedSessionView(collection: String? = null, type: MediaTypeGroup? = null, byType: Boolean = false, label: String? = null) {
     var collection by mutableStateOf(collection)
     var type by mutableStateOf(type)
     var byType by mutableStateOf(byType)
-    val narrowing: Boolean get() = collection != null || type != null
+    /** One of the clients' own labels. */
+    var label by mutableStateOf(label)
+    val narrowing: Boolean get() = collection != null || type != null || label != null
+
+    fun showAll() {
+        collection = null
+        type = null
+        label = null
+    }
 
     companion object {
         val Saver = androidx.compose.runtime.saveable.listSaver<CombinedSessionView, Any?>(
-            save = { listOf(it.collection, it.type?.name, it.byType) },
+            save = { listOf(it.collection, it.type?.name, it.byType, it.label) },
             restore = { saved ->
                 CombinedSessionView(saved[0] as String?,
-                    (saved[1] as String?)?.let { n -> MediaTypeGroup.entries.firstOrNull { it.name == n } }, saved[2] as Boolean)
+                    (saved[1] as String?)?.let { n -> MediaTypeGroup.entries.firstOrNull { it.name == n } }, saved[2] as Boolean, saved[3] as String?)
             })
     }
 }

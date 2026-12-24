@@ -459,6 +459,36 @@ class DiscoverySavedFilterStore internal constructor(
         return if (persist(current + filter)) Saved.Persisted else Saved.MemoryOnly
     }
 
+    /** The saved list, or null when a record exists that cannot be opened. */
+    @Synchronized internal fun readable(): List<String>? {
+        volatileOnly?.let { return it }
+        val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
+        return try {
+            val rows = JSONArray(String(SealedBlob.open(checkNotNull(keys.decryptionKey()), Base64.decode(packed, Base64.NO_WRAP)),
+                Charsets.UTF_8))
+            (0 until minOf(rows.length(), MAX)).map { rows.getString(it) }.mapNotNull(::normalize).distinct()
+        } catch (_: Exception) { null }
+    }
+
+    internal class Added(val added: Int, val left: Int)
+
+    /**
+     * Adds the ones not yet saved, up to the limit. Null means nothing changed: the saved list could not be opened or the
+     * longer one could not be sealed. Unlike [add], a failure never drops what is already saved.
+     */
+    @Synchronized internal fun addAll(texts: List<String>): Added? {
+        if (volatileOnly != null) return null
+        val current = readable() ?: return null
+        val fresh = texts.mapNotNull(::normalize).distinct() - current.toSet()
+        val fits = fresh.take(MAX - current.size)
+        if (fits.isEmpty()) return Added(0, fresh.size)
+        return try {
+            val sealed = SealedBlob.seal(keys.encryptionKey(), JSONArray(current + fits).toString().toByteArray(Charsets.UTF_8))
+            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())
+            Added(fits.size, fresh.size - fits.size)
+        } catch (_: Exception) { null }
+    }
+
     @Synchronized fun remove(text: String): Boolean {
         persist(list().filterNot { it == text })
         return text !in list()

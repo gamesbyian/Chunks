@@ -53,7 +53,7 @@ import kotlinx.coroutines.withContext
 private class HandoffView(val rules: List<CompletionHandoff.Rule>, val journal: List<CompletionHandoff.Record>,
                           val readable: Boolean, val clients: List<HandoffClient>, val full: Set<String>)
 
-private class HandoffClient(val id: String, val label: String, val binding: String)
+private class HandoffClient(val id: String, val label: String, val binding: String, val reportsErrors: Boolean = true)
 
 /**
  * O093: automatic copy-only handoff of completed transfers on one saved client to Sonarr or Radarr. With [deviceOnly]
@@ -72,7 +72,8 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
             val store = CompletionHandoff.Store(context)
             val clients = if (deviceOnly) listOf(HandoffClient(CompletionHandoff.DEVICE, "This device", CompletionHandoff.DEVICE)) else try {
                 RemoteBackgroundMonitor.savedClients(context).map {
-                    HandoffClient(it.id, "${it.label} · ${RemoteProtocolLabels.kind(it.backend)}", CompletionHandoff.clientBinding(it))
+                    HandoffClient(it.id, "${it.label} · ${RemoteProtocolLabels.kind(it.backend)}", CompletionHandoff.clientBinding(it),
+                        reportsErrors = it.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT)
                 }
             } catch (_: Exception) { emptyList() }
             HandoffView(store.rules().filter { it.device == deviceOnly }, store.journal().filter { it.device == deviceOnly }, store.readable(), clients, store.fullHistories())
@@ -86,9 +87,9 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
     }
     val current = view ?: return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (deviceOnly) "Webhook for every download" else "Automatic handoff on completion", style = MaterialTheme.typography.titleSmall)
+        Text(if (deviceOnly) "Webhook for every download or error" else "Automatic handoff on completion", style = MaterialTheme.typography.titleSmall)
         Text(if (deviceOnly) "While Chunks is downloading or seeding, each newly finished and verified download on this device " +
-            "can be announced once to a webhook, also after a restart. No name, file or address of a download is sent."
+            "can be announced once to a webhook, also after a restart. A second webhook can announce transfers that stop with an error. No name, file or address of a download is sent."
             else "While Chunks is open, a saved client's newly completed transfers inside a folder you choose are sent to " +
             "Sonarr or Radarr for one copy-only scan, to Plex for one library scan of that folder, or announced to a webhook. " +
             "The seeding files are never moved or deleted.",
@@ -103,7 +104,8 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
             val client = current.clients.firstOrNull { it.id == rule.profileId }?.label ?: "Removed client"
             Text(rule.kind?.let { "${it.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}" }
                 ?: if (rule.plexSection != null) "Plex scan · $client · ${rule.clientRoot} → ${rule.managerRoot}"
-                else "Webhook ${rule.label} · $client" + (if (rule.device) "" else " · ${rule.clientRoot}") + if (rule.omitTime) " · Time omitted" else " · Includes UTC time")
+                else "Webhook ${rule.label} · $client" + (if (rule.device) "" else " · ${rule.clientRoot}") + (if (rule.onError) " · Errors only" else "") +
+                    if (rule.omitTime) " · Time omitted" else " · Includes UTC time")
             rule.conditions?.let { Text("Only when: ${it.conditionText()}", style = MaterialTheme.typography.bodySmall) }
             if (rule.id in current.full) Text("Handoff paused. This rule’s duplicate protection is full. Clearing receipts will not free space.",
                 color = MaterialTheme.colorScheme.error)
@@ -150,6 +152,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     var message by remember { mutableStateOf("") }
     var conditions by remember { mutableStateOf<LocalCompletionWatches.Rule?>(null) }
     var omitTime by remember(action) { mutableStateOf(false) }
+    var errors by remember(action, profile) { mutableStateOf(false) }
     var unsigned by remember(action, address, profile, key, clientRoot, label) { mutableStateOf(false) }
     val webhook = action.kind == null && !action.plex
     val ready = !busy && address.isNotBlank() && (webhook && label.isNotBlank() && (key.isNotBlank() || unsigned) || !webhook && key.isNotBlank()) &&
@@ -168,6 +171,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         val targetFolder = managerRoot
         val name = label
         val omit = omitTime
+        val onError = errors
         val only = conditions
         key = ""
         busy = true
@@ -176,7 +180,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
             message = (when {
                 chosen.kind != null -> saveManager(context, chosen.kind, client, endpoint, secret, sourceFolder, targetFolder, only)
                 chosen.plex -> savePlex(context, client, endpoint, secret, sourceFolder, targetFolder, only)
-                else -> saveWebhook(context, client, name, endpoint, secret, sourceFolder, omit, only)
+                else -> saveWebhook(context, client, name, endpoint, secret, sourceFolder, omit, only, onError)
             }) ?: run {
                 busy = false
                 close()
@@ -190,7 +194,9 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         title = { Text(if (device) "Set up a webhook" else "Set up automatic handoff") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (webhook) "Each newly completed ${if (device) "download on this device" else "transfer in the client folder"} sends one POST with only an event " +
+                if (webhook) HandoffEvent(errors, profile.reportsErrors, !busy) { errors = it }
+                Text(if (webhook) "Each ${if (errors) "" else "newly completed "}${if (device) (if (errors) "transfer" else "download") + " on this device" else "transfer in the client folder"}" +
+                    "${if (errors) " that stops with an error" else ""} sends one POST with only an event " +
                     "name, optional time and ID. Transfer details stay on this device. It is never resent. The address is checked now and " +
                     "must keep resolving to the same public addresses. An optional signing secret is stored encrypted."
                     else if (action.plex) "Each newly completed transfer in the client folder asks Plex to scan only that " +
@@ -199,7 +205,9 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                     "public HTTPS address, such as its plex.direct address with remote access."
                     else "Newly completed transfers in the client folder are sent to the manager for one copy-only scan, " +
                     "once each. The API key is stored encrypted on this device. Check both folders name the same place.")
-                Text("Transfers already complete when you save are not sent.")
+                Text(if (webhook && errors) "Transfers already failing when you save are not sent. One that keeps failing is sent " +
+                    "again only after it has worked, and at most once an hour."
+                    else "Transfers already complete when you save are not sent.")
                 if (!device) actions.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(action === option, enabled = !busy, role = Role.RadioButton) { if (action !== option) { key = ""; address = ""; action = option } },
@@ -248,6 +256,19 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         dismissButton = { TextButton(onClick = { key = ""; close() }, enabled = !busy) { Text("Cancel") } })
 }
 
+/** What a webhook announces. */
+@Composable
+private fun HandoffEvent(errors: Boolean, reported: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
+    Text("Send when", style = MaterialTheme.typography.titleSmall)
+    for (option in listOf(false, true)) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .selectable(errors == option, enabled = enabled && (reported || !option), role = Role.RadioButton) { choose(option) },
+        verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(errors == option, onClick = null, enabled = enabled && (reported || !option))
+        Text(if (!option) "A transfer completes" else if (reported) "A transfer stops with an error"
+            else "A transfer stops with an error (rTorrent does not report this)")
+    }
+}
+
 private fun LocalCompletionWatches.Rule.conditionText() =
     match.label + " · " + checks(DeviceTransferConditions(null, null, null, null)).joinToString(", ") { it.label }
 
@@ -273,7 +294,7 @@ private fun HandoffConditions(chosen: LocalCompletionWatches.Rule?, enabled: Boo
             Text(option?.conditionText() ?: "Always")
         }
     }
-    if (chosen != null) Text("The conditions are checked on this phone when Chunks sees the completion. If they are not met or not " +
+    if (chosen != null) Text("The conditions are checked on this phone when Chunks sees the event. If they are not met or not " +
         "known then, that transfer is recorded and never sent.", style = MaterialTheme.typography.bodySmall)
 }
 
@@ -299,13 +320,14 @@ private suspend fun saveManager(context: android.content.Context, kind: MediaMan
 
 /** Reviews the receiver address (public HTTPS, no query) and pins it, then saves. Returns a problem, or null. */
 private suspend fun saveWebhook(context: android.content.Context, profile: HandoffClient, label: String, address: String,
-                                secret: String, clientRoot: String, omitTime: Boolean, conditions: LocalCompletionWatches.Rule?): String? {
+                                secret: String, clientRoot: String, omitTime: Boolean, conditions: LocalCompletionWatches.Rule?,
+                                onError: Boolean): String? {
     if (secret.length > 128 || secret.any { it.code !in 33..126 }) return "The signing secret must be printable ASCII without spaces."
     val review = withContext(Dispatchers.IO) { CompletionWebhook().review(label, address.trim()) }
         ?: return "Use a short name and a public HTTPS address without a query. Nothing was saved."
     val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, null, review.uri.toString(),
         if (profile.id == CompletionHandoff.DEVICE) "" else MediaManagerImport.normalPath(clientRoot)!!, "", label = review.label,
-        pins = review.pins.map { it.hostAddress.orEmpty() }, omitTime = omitTime, conditions = conditions)
+        pins = review.pins.map { it.hostAddress.orEmpty() }, omitTime = omitTime, conditions = conditions, onError = onError)
     return if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, secret) }) null
         else "The secret could not be stored securely on this device, so nothing was saved."
 }
@@ -397,9 +419,9 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
         val label = if (event != null && record.state == CompletionHandoff.State.UNCERTAIN)
             "Not confirmed. Check the receiver log. Chunks will not send again." else record.state.description
         SelectableInformation(clipboard) {
-            Text("$label · ${record.hash} · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
+            Text("$label · ${if (record.error) "Transfer error" else record.hash} · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
         }
-        OutlinedButton(onClick = { clipboard.copy(record.hash) }, modifier = button) {
+        if (!record.error) OutlinedButton(onClick = { clipboard.copy(record.hash) }, modifier = button) {
             Text("Copy transfer hash for ${record.hash.take(12)}…")
         }
         record.commandId?.let { command ->

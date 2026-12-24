@@ -181,7 +181,9 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSourcesInteropTest \
+            --tests io.github.gamesbyian.chunks.RemoteLabelsInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest \
             --tests io.github.gamesbyian.chunks.media.CompletionHandoffTest \
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
@@ -273,8 +275,12 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest.xml", 3, "CHUNKS_REMOTE_SWARM:"),
                   # O219/O220: each daemon takes and drops one exact tracker; qBittorrent 5.1 also one web seed.
                   ("TEST-io.github.gamesbyian.chunks.RemoteSourcesInteropTest.xml", 4, "CHUNKS_REMOTE_SOURCES:"),
+                  # Categories, tags and labels of one job on each client.
+                  ("TEST-io.github.gamesbyian.chunks.RemoteLabelsInteropTest.xml", 4, "CHUNKS_REMOTE_LABELS:"),
                   # F08.07: real rTorrent reports the Local leecher as one incoming private peer (p.is_incoming).
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
+                  # Peer exchange of one public rTorrent job, and never of a private one.
+                  ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest.xml", 1, "CHUNKS_RTORRENT_PEX:"),
                   # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
                   ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
                   # F04.11: each daemon connects to the one exact peer Chunks names; rTorrent drops one and keeps the other.

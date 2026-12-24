@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,9 +31,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -159,4 +162,35 @@ private fun ActionHistoryReview(actions: List<TransferAction>, open: Boolean, on
     OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("Copy command history")
     }
+    ShareActionHistory(report)
+}
+
+/** The same reviewed text as a file, for an app the person picks. */
+@Composable
+private fun ShareActionHistory(report: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val shown by rememberUpdatedState(report)
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember(report) { mutableStateOf(false) }
+    OutlinedButton(onClick = {
+        if (!busy) {
+            busy = true
+            failed = false
+            scope.launch {
+                try {
+                    OwnedDiagnosticShare.shareReviewed(context, "chunks-command-history.txt",
+                        report.toByteArray(Charsets.UTF_8), "text/plain", "command history") { shown == report }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    failed = true
+                } finally { busy = false }
+            }
+        }
+    }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$ACTION_HISTORY_TAG.share")) {
+        Text("Share command history as a file")
+    }
+    if (failed) Text("The file could not be prepared. Nothing was shared.",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

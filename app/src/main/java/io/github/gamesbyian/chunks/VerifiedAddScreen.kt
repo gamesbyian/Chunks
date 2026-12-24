@@ -281,7 +281,9 @@ internal fun VerifiedAddScreen(
         val ruleId = draft.frozenSeedingRule?.takeIf { seedingEnvironment != null }
         val orderLater = draft.frozenOrderLater && finishInOrderScope != null
         draft.frozenOrderLater = false
-        if (ruleId == null && !orderLater) return
+        val label = draft.frozenClientLabel
+        draft.frozenClientLabel = null
+        if (ruleId == null && !orderLater && label == null) return
         val appContext = context.applicationContext
         val notes = withContext(Dispatchers.IO + NonCancellable) {
             listOfNotNull(
@@ -292,7 +294,12 @@ internal fun VerifiedAddScreen(
                 if (!orderLater) null
                 else if (FinishInOrderStore(appContext, requireNotNull(finishInOrderScope)).requestClientOrder(hash))
                     "Finish in Order will be set up when the file list arrives."
-                else "Finish in Order was not saved for this magnet.")
+                else "Finish in Order was not saved for this magnet.",
+                label?.let { (text, credentials) ->
+                    AddClientLabel.apply(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote), seedingEnvironment,
+                        hash.lowercase(java.util.Locale.ROOT), text, draft.submittedDisplayName ?: "rTorrent",
+                        { RemoteCredentialLock.current(credentials) })
+                })
         }
         outcome = outcome.orEmpty() + notes.joinToString("") { " $it" }
     }
@@ -972,6 +979,9 @@ internal fun VerifiedAddScreen(
                 draft.seedingRule = seedingSourceKey to it
                 awaitingConfirmation = false
             }
+            if (!alreadyAttempted && plan != null) RTorrentAddLabel(draft, seedingSourceKey, environmentLabel ?: "rTorrent", !submitting) {
+                awaitingConfirmation = false
+            }
             if (!alreadyAttempted && plan != null) {
                 // Restored from the former confirmation card: the one-click Add must still warn,
                 // before submission, that a trackerless source can only find peers by DHT/web seeds.
@@ -1078,6 +1088,8 @@ internal fun VerifiedAddScreen(
                 draft.frozenSeedingRule = draft.seedingRule?.takeIf {
                     it.first == seedingSourceKey && (!useFile || selectedTorrent?.v2InfoHash == null)
                 }?.second
+                draft.frozenClientLabel = AddClientLabel.chosen(draft.clientLabel?.takeIf { it.first == seedingSourceKey }?.second)
+                    ?.takeIf { AddClientLabel.problem(it) == null }?.let { it to RemoteCredentialLock.capture() }
                 val artworkEnvironment = ticket.intent.target.environment
                 // No alternate RPC executor: the remote port invokes the existing
                 // native/stopped-first engine operations.

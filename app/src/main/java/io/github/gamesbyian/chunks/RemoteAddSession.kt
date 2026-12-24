@@ -30,6 +30,9 @@ class RemoteAddSession(val accountScope: String?, initialDestination: String = "
     internal var seedingRule by mutableStateOf<Pair<String, String?>?>(null)
     /** The choice frozen with the Add click. */
     internal var frozenSeedingRule: String? = null
+    /** The ruTorrent label: the reviewed source it was typed for, then its text. */
+    internal var clientLabel by mutableStateOf<Pair<String, String>?>(null)
+    internal var frozenClientLabel: Pair<String, Long>? = null
     internal var finishInOrderInitialized = false
     internal var finishInOrderHash: String? = null
     /** Reviewed "Files to download" skips (native metainfo indexes) for [skippedFilesHash]. */
@@ -109,6 +112,7 @@ class RemoteAddSession(val accountScope: String?, initialDestination: String = "
         attemptSource = null
         frozenAlias = null
         frozenSeedingRule = null
+        frozenClientLabel = null
         frozenOrderLater = false
         attemptTicket?.let(coordinator::refusedBeforeAnyWrite)
         attemptTicket = null
@@ -159,6 +163,7 @@ class RemoteAddSession(val accountScope: String?, initialDestination: String = "
         reportedVerifiedHash = null
         frozenAlias = null
         frozenSeedingRule = null
+        frozenClientLabel = null
         frozenOrderLater = false
         submittedDisplayName = null
         resetArtworkAfterVerification = true

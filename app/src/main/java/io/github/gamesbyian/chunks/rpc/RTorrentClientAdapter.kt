@@ -39,6 +39,14 @@ internal class RTorrentClientAdapter(
     override val reportsTrackerStatus: Boolean get() = true
     override val supportsAnnounce: Boolean get() = true
     override suspend fun trackerStatus(hash: String) = remote.readTrackerStatus(hash)
+    override val reportsLabels: Boolean get() = true
+    override suspend fun labels(hash: String): List<ClientLabelField>? = remote.readLabels(hash)?.let { (label, known) ->
+        listOf(ClientLabelField("label", single = true, listOfNotNull(label.takeIf { it.isNotEmpty() }), ClientLabelText.known(known)))
+    }
+    override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) {
+        try { remote.setLabel(hash, if (on) label else "") }
+        catch (fault: RpcFault) { throw ClientRefusedException("rTorrent refused the label") }
+    }
     override val sourceKinds: Set<ClientSourceKind> get() = setOf(ClientSourceKind.TRACKER)
     /** rTorrent can add a tracker to a transfer but has no command that removes one. */
     override suspend fun sources(hash: String, kind: ClientSourceKind) = if (kind != ClientSourceKind.TRACKER) null
