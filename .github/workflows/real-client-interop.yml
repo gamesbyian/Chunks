@@ -191,6 +191,8 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.RTorrentTransferPriorityInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.RTorrentFailedCheckInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.RTorrentFolderInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.RunningTransferLimitsInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentFeedIntakeTest \
             --tests io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest \
             --tests io.github.gamesbyian.chunks.snapshots.ClientBackupRestoreInteropTest \
@@ -299,6 +301,10 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest.xml", 1, "CHUNKS_RTORRENT_PEX:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentTransferPriorityInteropTest.xml", 1, "CHUNKS_RTORRENT_PRIORITY:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentFailedCheckInteropTest.xml", 1, "CHUNKS_RTORRENT_FAILED_CHECK:"),
+                  # A stopped rTorrent job is pointed at moved files, one and several, and finds their pieces.
+                  ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentFolderInteropTest.xml", 2, "CHUNKS_RTORRENT_FOLDER:"),
+                  # A running job takes its own limits on each protocol daemon and keeps running.
+                  ("TEST-io.github.gamesbyian.chunks.rpc.RunningTransferLimitsInteropTest.xml", 3, "CHUNKS_RUNNING_LIMITS:"),
                   ("TEST-io.github.gamesbyian.chunks.RTorrentFeedIntakeTest.xml", 3, "CHUNKS_RTORRENT_FEED_INTAKE:"),
                   # O153: a saved permission copies one resolved magnet to real rTorrent once, stopped.
                   ("TEST-io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest.xml", 1, "CHUNKS_LATE_ROUTE:"),
