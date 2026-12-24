@@ -916,6 +916,8 @@ internal fun ConnectionScreen(
             val account = if (needsDaemonId || !isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) "" else username
             PrivateCertificateSection(endpoint, account, enabled = !loading)
             ClientProxySection(endpoint, account, enabled = !loading)
+            ConnectionStepsSection(if (isRTorrentForm && rpcPath.isNotBlank()) endpoint.trim().trimEnd('/') + "/" + rpcPath.trim().trimStart('/')
+                else endpoint, account, enabled = !loading)
         }
         } // No mutable login inputs while an authenticated session is active.
         item {
