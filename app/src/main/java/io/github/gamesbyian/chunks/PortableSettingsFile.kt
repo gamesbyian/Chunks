@@ -128,9 +128,11 @@ internal object PortableSettingsFile {
             left(rules.size - rows.length(), "routing rules for a client that is no longer saved were")
         }
         proxies?.let { saved ->
-            val rows = PortableProxies.encode(saved.entries)
+            val (peers, others) = saved.entries.partition { it.peers }
+            peers.singleOrNull()?.let { parts.put("peerProxy", it.text) }
+            val rows = PortableProxies.encode(others)
             if (rows != null) parts.put("proxies", rows)
-            left(saved.unreadable + if (rows == null) saved.entries.size else 0, "proxies that could not be read were")
+            left(saved.unreadable + if (rows == null) others.size else 0, "proxies that could not be read were")
         }
         if (parts.length() == 0) return null
         val text = JSONObject().put("format", FORMAT).put("version", VERSION).put("parts", parts).toString(2)
@@ -145,7 +147,7 @@ internal object PortableSettingsFile {
             require(root.keys().asSequence().toSet() == setOf("format", "version", "parts") && root.opt("format") == FORMAT &&
                 root.opt("version") == VERSION.toLong())
             val parts = root.getJSONObject("parts")
-            val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules", "proxies")
+            val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules", "proxies", "peerProxy")
             fun part(name: String): JSONObject? = if (parts.has(name)) parts.getJSONObject(name) else null
             val preferences = if (parts.has("devicePreferences")) parts.get("devicePreferences") as String else null
             require(preferences == null || PortableDevicePreferences.parse(preferences) is PortableDevicePreferences.Parsed.Ok)
@@ -154,7 +156,9 @@ internal object PortableSettingsFile {
                 part("seedingRules")?.let { requireNotNull(PortableSeedingRules.decode(it.toString())) }.orEmpty(),
                 if (parts.has("routingRules")) routes(parts.getJSONArray("routingRules")) else emptyList(),
                 parts.keys().asSequence().count { it !in known },
-                if (parts.has("proxies")) PortableProxies.decode(parts.getJSONArray("proxies")) else emptyList())
+                (if (parts.has("peerProxy")) listOf(PortableProxies.Entry(null, null, (parts.get("peerProxy") as String)
+                    .also { requireNotNull(PortableProxies.peerProxy(it)) })) else emptyList()) +
+                    if (parts.has("proxies")) PortableProxies.decode(parts.getJSONArray("proxies")) else emptyList())
         } catch (_: Exception) { null }
     }
 
@@ -220,7 +224,7 @@ private enum class FilePart(val label: String, val detail: String) {
     CLIENTS("Remote clients", "Type, name and HTTPS address. No sign-ins"),
     SEEDING("Seeding rules", "Names, tracker hosts and limits. No clients or assignments"),
     ROUTING("Smart Routing rules", "Conditions, and the type and name of each client"),
-    PROXIES("Proxies", "Addresses for web traffic and clients, and any fixed host addresses. No sign-ins, and not the peer proxy")
+    PROXIES("Proxies", "Addresses for web traffic, clients and this device's peers, and any fixed host addresses. No sign-ins")
 }
 
 @Composable

@@ -174,8 +174,43 @@ class PortableSettingsFileTest {
         assertEquals("http://proxy.example:8080", PortableProxies.current(context, read.proxies.single { it.server == server }))
         assertTrue("an unchosen proxy stays as it was", WebTraffic.DISCOVERY.raw().startsWith("127.0.0.1:8080"))
         // A setting that changed since it was compared is not overwritten.
-        assertFalse(PortableProxies.apply(context, read.proxies.single { it.traffic == WebTraffic.DISCOVERY }, ""))
+        assertFalse(PortableProxies.apply(context, read.proxies.single { it.traffic == WebTraffic.DISCOVERY }, "").saved)
         assertTrue(WebTraffic.DISCOVERY.save(WebTraffic.DISCOVERY.raw(), ""))
         assertTrue(store.remove(server))
+    }
+
+    @Test fun thePeerProxyMovesWithoutItsSignInAndKeepsItsOwnChecks() {
+        val journal = LocalPeerProxyStore(context)
+        val proxy = io.github.gamesbyian.chunks.engine.LocalPeerProxy("2001:db8::7", 1080,
+            carries = io.github.gamesbyian.chunks.engine.LocalPeerProxy.Carries.PEERS)
+        val entry = PortableProxies.Entry(null, null, "socks5://[2001:db8::7]:1080#peers")
+        assertEquals(entry.text, PortableProxies.peerText(io.github.gamesbyian.chunks.engine.LocalPeerProxy(proxy.host, proxy.port,
+            "someone", "secret", proxy.kind, proxy.carries)))
+        assertTrue(journal.write(proxy))
+        val saved = PortableProxies.read(context)
+        assertEquals(listOf(entry), saved.entries)
+        val text = requireNotNull(PortableSettingsFile.export(null, null, null, null, emptyList(), saved)).text
+        val parsed = requireNotNull(PortableSettingsFile.parse(text))
+        assertEquals(listOf(entry), parsed.proxies)
+        assertEquals(0, parsed.unknownParts)
+        for (bad in listOf("socks5" to "socks4", ":1080" to ":70000", "#peers" to "#all", "[2001" to "me:pw@[2001"))
+            text.replace(bad.first, bad.second).let { assertTrue(it != text); assertNull(PortableSettingsFile.parse(it)) }
+        assertEquals("already here", entry.text, PortableProxies.current(context, entry))
+        assertTrue(journal.write(null))
+        assertFalse("compared with another value", PortableProxies.apply(context, entry, entry.text).saved)
+        assertNull(journal.read())
+        // DHT cannot go through a proxy: the setting's own rule decides, and says why.
+        rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) { ProxyPart(parsed.proxies) } } }
+        fun shown(words: String) = rule.onAllNodesWithText(words, substring = true).fetchSemanticsNodes().isNotEmpty()
+        rule.waitUntil(10_000) { shown("Here: no proxy") }
+        assertTrue(LocalEngineHolder.setDhtPreferred(context, true))
+        assertTrue(PortableProxies.apply(context, entry, "").detail.contains("Turn off DHT first"))
+        assertTrue(LocalEngineHolder.setDhtPreferred(context, false))
+        rule.onNodeWithText("SOCKS5 proxy [2001:db8::7]:1080 · Peers only; trackers directly", substring = true).performScrollTo().performClick()
+        rule.onNodeWithText("Use 1 chosen proxies").performScrollTo().performClick()
+        rule.waitUntil(10_000) { shown("1 of 1 proxies saved.") }
+        assertEquals(SavedPeerProxy.Usable(proxy), journal.read())
+        assertTrue(shown("Trackers are reached directly"))
+        assertTrue(journal.write(null))
     }
 }
