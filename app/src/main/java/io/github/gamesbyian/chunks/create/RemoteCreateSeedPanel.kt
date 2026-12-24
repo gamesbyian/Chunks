@@ -42,9 +42,13 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientPeerCopy
+import io.github.gamesbyian.chunks.rpc.FullIdentitySeedPort
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemotePeerSource
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.net.InetAddress
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -58,7 +62,7 @@ import kotlinx.coroutines.withContext
 internal class RemoteSeedTarget(val clientId: String, val label: String, val admitted: () -> Boolean, val current: () -> Boolean,
                                 val operations: () -> ClientOperations,
                                 /** Where this client takes peers for one exact job, as the client itself reports it. */
-                                val peer: suspend (String) -> RemotePeerSource? = { null })
+                                val peer: suspend (TorrentMetainfoBuilder.Created) -> RemotePeerSource? = { null })
 
 internal fun createSeedTargets(context: Context, server: MutableState<RTorrentRemote?>, aliasScope: String,
                                profiles: List<CombinedReadOnlyProtocolProfile>): List<RemoteSeedTarget> {
@@ -70,18 +74,23 @@ internal fun createSeedTargets(context: Context, server: MutableState<RTorrentRe
         val id = EnvironmentSnapshots.serverIdOfAliasScope(aliasScope) ?: return@let null
         val scope = RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope) ?: return@let null
         RemoteSeedTarget(id.value, "rTorrent", admitted(scope), { server.value === it && visible(scope) },
-            { ClientOperations(RTorrentClientAdapter(it)) }) { hash -> it.peerSource(hash) }
+            { ClientOperations(RTorrentClientAdapter(it)) }) { created -> (created as? TorrentMetainfoBuilder.Result)?.let { made -> it.peerSource(made.infoHashV1) } }
     }
     val generation = RemoteCredentialLock.capture()
     val typed = profiles.mapNotNull { profile ->
         val operations = profile.operations ?: return@mapNotNull null
         val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return@mapNotNull null
-        RemoteSeedTarget(profile.id, profile.label, admitted(scope), { RemoteCredentialLock.current(generation) && visible(scope) }, operations) { hash ->
-            profile.host?.let { host -> ClientPeerCopy.source(operations().client, hash, profile.label, host) }
+        RemoteSeedTarget(profile.id, profile.label, admitted(scope), { RemoteCredentialLock.current(generation) && visible(scope) }, operations) { created ->
+            profile.host?.let { host -> createdPeerSource(operations().client, created, profile.label, host) }
         }
     }.distinctBy { it.clientId }
     return listOfNotNull(rtorrent) + typed
 }
+
+/** A v2 or hybrid job is found by its complete identity, any other by its v1 hash. */
+internal suspend fun createdPeerSource(client: TorrentClient, created: TorrentMetainfoBuilder.Created, label: String, host: String) =
+    if (created.infoHashV2 == null) ClientPeerCopy.source(client, (created as TorrentMetainfoBuilder.Result).infoHashV1, label, host)
+    else (client as? FullIdentitySeedPort)?.reportedPeerSource(TorrentMetainfoReader.inspectV2(created.torrent).identity, label, host)
 
 /** One upload at a time. It outlives the screen, not the process. */
 internal object RemoteCreateSeedRuns {
@@ -164,11 +173,11 @@ internal fun RemoteCreateSeedPanel(created: TorrentMetainfoBuilder.Created, requ
 private fun RemoteSeedChoices(created: TorrentMetainfoBuilder.Created, request: TorrentMetainfoBuilder.Request,
                               targets: List<RemoteSeedTarget>, current: () -> Boolean, close: () -> Unit) {
     val context = LocalContext.current.applicationContext
-    val refusal = remember(created) { RemoteCreateSeed.unsupported(created, request) }
+    val refusal = remember(created) { RemoteCreateSeed.unsupported(request) }
     val choices by produceState<List<Pair<RemoteSeedTarget, RemotePathRule>>?>(null, targets) {
         value = withContext(Dispatchers.IO) {
             val store = RemotePathRuleStore(context)
-            targets.filter { it.admitted() && it.current() }.flatMap { target ->
+            targets.filter { it.admitted() && it.current() && RemoteCreateSeed.accepts(created) { it.operations().client } }.flatMap { target ->
                 (store.read(target.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                     .filter { isServerRoute(it.treeUri) }.map { target to it }
             }
@@ -178,7 +187,8 @@ private fun RemoteSeedChoices(created: TorrentMetainfoBuilder.Created, request: 
     when {
         refusal != null -> Text(refusal)
         rows == null -> Text("Reading saved server folders…")
-        rows.isEmpty() -> Text("No connected client has an SFTP or WebDAV folder yet. Open one of its finished transfers, then " +
+        rows.isEmpty() -> Text((if (created.infoHashV2 == null) "No connected client has an SFTP or WebDAV folder yet. "
+            else "A v2 or hybrid torrent needs qBittorrent ${QBittorrentClient.FULL_IDENTITY_VERSIONS_TEXT} with an SFTP or WebDAV folder. ") + "Open one of its finished transfers, then " +
             "Files on this device, and choose Use SFTP or Use WebDAV instead.")
         else -> rows.forEach { (target, rule) ->
             key(target.clientId, rule.remoteRoot) {
@@ -230,9 +240,10 @@ private fun RemoteSeedCheck(run: RemoteCreateSeedRuns.Run) {
 /** The same exact target that was seeded, at the address and port it reports now. */
 internal suspend fun askSeed(created: TorrentMetainfoBuilder.Created, target: RemoteSeedTarget,
                              resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): String {
-    val hash = (created as TorrentMetainfoBuilder.Result).infoHashV1
+    // A pure v2 swarm meets under the first 20 bytes of its hash (BEP 52).
+    val hash = (created as? TorrentMetainfoBuilder.Result)?.infoHashV1 ?: requireNotNull(created.infoHashV2).take(40)
     if (!target.current()) return "This client changed. Open it in Transfers instead."
-    val source = target.peer(hash) ?: return "${target.label} did not report where it takes peers."
+    val source = target.peer(created) ?: return "${target.label} did not report where it takes peers."
     if (source.isPrivate) return "This torrent is private, so only its tracker may introduce peers."
     if (!source.isActive) return "${target.label} is not running this torrent now."
     return when (val at = ServerToLocalCopy.peerAddress(source, resolve, null)) {

@@ -1339,7 +1339,8 @@ internal fun CombinedTransfersScreen(
                             documentPicker = runDocumentPicker,
                             lookupActive = details.observation?.qbittorrentLookupActive == true,
                             refresh = { protocolSources.reload(profile.environment) },
-                            copyOwner = copyOwner, folderPicker = mappingFolderPicker) {
+                            copyOwner = copyOwner, folderPicker = mappingFolderPicker,
+                            others = protocolMoveTargets.filter { it.id != profile.id } + listOfNotNull(rtorrentMoveTarget)) {
                             latestDetailScope.value.focus == focusedKey && protocolOwnerCurrent(profile) &&
                                 latestProtocolListings.value[profile.environment]?.let {
                                     val snapshot = it.snapshot
@@ -1422,6 +1423,11 @@ internal fun CombinedTransfersScreen(
                     LocalToClientFillControl(focusedKey.infoHash, profile, details, { createOperations().client }) {
                         protocolOwnerCurrent(profile)
                     }
+                    ServerToServerFillControl(focusedKey.identity, profile.label, profile.host, profile.identityWitness,
+                        current = details.readState == TransferDetailReadState.CURRENT,
+                        complete = details.observation?.progressPpm == 1_000_000,
+                        others = protocolTargets.filter { it.id != EnvironmentSnapshots.LOCAL.value },
+                        createClient = { createOperations().client }) { protocolOwnerCurrent(profile) }
                     ProtocolSeedingExplanation(focusedKey.infoHash, profile.label, profile.id) {
                         loadProtocolSeedingFacts(context, profile.id, focusedKey.infoHash, createOperations().client)
                     }
@@ -1633,6 +1639,11 @@ internal fun CombinedTransfersScreen(
                             generation = boundRemote, current = !operationsStale,
                             complete = boundRow.completedBytes == boundRow.sizeBytes, createClient = { peerClient },
                             isOwnerCurrent = { copyOwner?.current() == true }) { boundRemote.peerSource(boundRow.hash) }
+                        ServerToServerFillControl(focusedKey.identity,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent", host = null,
+                            generation = boundRemote, current = !operationsStale,
+                            complete = boundRow.completedBytes == boundRow.sizeBytes, others = protocolMoveTargets,
+                            createClient = { peerClient }) { copyOwner?.current() == true }
                         // F08.12: the same adapter, one read-only tracker read on request.
                         RemoteTrackerStatusCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
@@ -2744,7 +2755,7 @@ private fun availableMoveTargets(
     }.distinctBy { it.id }.map {
         ProtocolMoveTarget(it.id, it.label, aliasScopes[it.environment],
             connectionWitness = it.identityWitness, ownerCurrent = { protocolOwnerCurrent(it) },
-            createOperations = requireNotNull(it.operations))
+            host = it.host, createOperations = requireNotNull(it.operations))
     }
 
 private fun CombinedServerSource?.staleOrMissing() = this == null || stale

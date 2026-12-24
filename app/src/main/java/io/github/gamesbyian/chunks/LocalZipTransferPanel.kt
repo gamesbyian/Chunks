@@ -80,7 +80,7 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
             androidx.compose.runtime.key(current) {
                 LocalArchiveAutomaticApproval(current.hash, current.place, current.token, current.full, engine,
                     "Automatic extraction saves the supported files at the top level of each complete ZIP, under their exact " +
-                        "names, when Auto-extract archives is on. Opening ZIPs inside a ZIP has its own switch there. Other files stay available here.")
+                        "names, when Auto-extract archives is on. Opening archives inside a ZIP has its own switches there. Other files stay available here.")
             }
             if (current.zips.size > 1) {
                 Text("ZIP ${index + 1} of ${current.zips.size}", style = MaterialTheme.typography.bodySmall)
@@ -176,12 +176,12 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
                             outcome: LocalZipTransferExtraction.Outcome?, save: (Set<String>) -> Unit) {
     val members = verified.members
     val supported = LocalZipTransferExtraction.outputs(members) { it.supported }
-    // Everything the button saves is all there is: nothing else is unsupported, unopened or left inside an inner ZIP.
-    val everything = LocalZipTransferExtraction.outputs(members) { true }.size == supported.size
+    // Everything the button saves is all there is: nothing else is unsupported, unopened or left inside an inner archive.
+    val everything = LocalZipTransferExtraction.outputs(members) { true } == supported
     Text("${members.size} file" + (if (members.size == 1) "" else "s") + " checked against their sizes and " +
         (if (verified.encrypted) "integrity codes, " else "CRCs, ") +
         Units.bytes(members.filter { it.archives.isEmpty() }.sumOf { it.size }) + " in total" +
-        (if (members.any { it.archives.isNotEmpty() }) ", not counting what inner ZIPs unpack to." else ".") + " Saving creates new files in Downloads/Chunks Exports " +
+        (if (members.any { it.archives.isNotEmpty() }) ", not counting what inner archives unpack to." else ".") + " Saving creates new files in Downloads/Chunks Exports " +
         "under each file's own name; folders inside the ZIP are not recreated and the ZIP is kept.",
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (supported.isNotEmpty()) {
@@ -200,6 +200,7 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
     members.take(SHOWN_MEMBERS).forEachIndexed { position, member ->
         Text(member.shownPath + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall)
         member.inner?.let { Text(zipInsideText(it), style = MaterialTheme.typography.bodySmall) }
+        member.partOf?.let { Text("Another volume of ${it.substringAfterLast('/')}.", style = MaterialTheme.typography.bodySmall) }
         if (member.supported) {
             if (member.requestedName != member.name) Text("Saved as ${member.requestedName}; commas become underscores.")
             OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp),
@@ -210,10 +211,16 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
     outcome?.let { Text(zipOutcomeText(it), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
 
-private fun zipInsideText(inner: LocalZipTransferExtraction.Inner): String = when {
-    inner.password -> "A ZIP protected by a password. Enter it above and review again to see its files."
-    inner.problem != null -> "A ZIP inside this ZIP. ${inner.problem}"
-    else -> "A ZIP inside this ZIP · ${inner.files} file${if (inner.files == 1) "" else "s"}, listed next."
+internal fun zipInsideText(inner: LocalZipTransferExtraction.Inner): String {
+    val set = inner.set
+    val kind = if (set == null) "A ZIP" else "A ${set.kind.label} archive" +
+        if (set.volumes.size > 1) " in ${set.volumes.size} volumes" else ""
+    return when {
+        set == null && inner.password -> "A ZIP protected by a password. Enter it above and review again to see its files."
+        inner.problem != null -> "$kind inside this ZIP. ${inner.problem}" +
+            if (inner.password) " Enter its password above and review again to try it." else ""
+        else -> "$kind inside this ZIP · ${inner.files} file${if (inner.files == 1) "" else "s"}, listed next."
+    }
 }
 
 internal fun zipOutcomeText(outcome: LocalZipTransferExtraction.Outcome): String = when (outcome) {

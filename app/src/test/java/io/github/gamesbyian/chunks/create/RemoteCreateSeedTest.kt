@@ -197,7 +197,7 @@ class RemoteCreateSeedTest {
                     SeedHandshake.ask(here, peer, "ab".repeat(20), made.pieceCount, 2_000))
                 assertEquals("SSH is not a peer", SeedHandshake.Answer.OTHER, SeedHandshake.ask(here, server.port, hash, made.pieceCount, 2_000))
                 val target = RemoteSeedTarget("t", "Transmission", { true }, { true }, { ops(client) }) {
-                    io.github.gamesbyian.chunks.rpc.ClientPeerCopy.source(client, it, "Transmission", "127.0.0.1") }
+                    createdPeerSource(client, it, "Transmission", "127.0.0.1") }
                 val said = askSeed(made, target)
                 assertTrue(said, said.startsWith("Transmission answered this device at 127.0.0.1:$peer and offers every piece"))
                 client.setStarted(made.infoHashV1, false)
@@ -232,9 +232,9 @@ class RemoteCreateSeedTest {
                 val outcome = RemoteCreateSeed.run(named, made, disk.path, folder, server.upload(disk, folder),
                     ClientOperations(client, 60, 500), { true }, pollMillis = 300) { _, _ -> }
                 assertEquals(RemoteCreateSeed.Outcome.Started("$disk/$folder", true), outcome)
-                val target = RemoteSeedTarget("t", kind, { true }, { true }, { ops(client) }) { hash ->
-                    if (kind == "RTORRENT") io.github.gamesbyian.chunks.rpc.RTorrentRemote(credentials).peerSource(hash)
-                    else io.github.gamesbyian.chunks.rpc.ClientPeerCopy.source(client, hash, kind, "127.0.0.1") }
+                val target = RemoteSeedTarget("t", kind, { true }, { true }, { ops(client) }) { created ->
+                    if (kind == "RTORRENT") io.github.gamesbyian.chunks.rpc.RTorrentRemote(credentials).peerSource(made.infoHashV1)
+                    else createdPeerSource(client, created, kind, "127.0.0.1") }
                 val said = askSeed(made, target)
                 assertTrue(said, said.contains("offers every piece"))
                 println("CHUNKS_CREATE_SEED: $kind uploaded=true verified=true answers_as_whole_seed=true")

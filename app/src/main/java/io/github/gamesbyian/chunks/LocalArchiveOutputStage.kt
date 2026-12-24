@@ -18,6 +18,8 @@ import java.util.concurrent.Semaphore
  */
 internal object LocalArchiveOutputStage {
     private val active = Semaphore(1)
+    /** Another extraction holds the one private output, so a refusal now says nothing about an archive. */
+    val busy get() = active.availablePermits() == 0
     private const val FREE_SPACE_FLOOR = 32L * 1024 * 1024
 
     /** The consumer receives only verified read-only bytes, during this call. No named output is created. */

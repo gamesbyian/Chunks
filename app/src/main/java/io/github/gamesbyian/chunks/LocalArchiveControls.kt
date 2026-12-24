@@ -82,6 +82,8 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
             editable && selected.enabled) { save(selected.copy(early = it)) }
         ArchiveSwitch("Also extract ZIPs inside ZIPs", selected.enabled && selected.nested,
             editable && selected.enabled) { save(selected.copy(nested = it)) }
+        ArchiveSwitch("Also extract RAR and 7z archives inside ZIPs", selected.enabled && selected.nestedSets,
+            editable && selected.enabled) { save(selected.copy(nestedSets = it)) }
         Text((if (packaged) "" else "This build does not include the Local RAR worker; ZIP and 7z still work. ") +
             "Approve automatic extraction in a Local transfer’s RAR, ZIP or 7z review, or with a rule below. " +
             "It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
@@ -154,6 +156,7 @@ internal fun archiveTimingReport(saved: LocalArchiveAutomaticSettings.Values, wo
         "Saved automatic extraction · " + if (saved.enabled) "On" else "Off",
         "Saved early extraction · " + if (saved.early) "On" else "Off",
         "Saved extraction of ZIPs inside ZIPs · " + if (saved.nested) "On" else "Off",
+        "Saved extraction of RAR and 7z inside ZIPs · " + if (saved.nestedSets) "On" else "Off",
         "Timing for approved transfers · $timing"
     ).joinToString("\n")
 }
