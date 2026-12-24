@@ -173,6 +173,18 @@ class ClientBackupRestoreTest {
         assertEquals(listOf(hashes.getValue("one")), client.adds.map { it.source.infoHash })
     }
 
+    @Test fun aSnapshotChosenBeforeConnectingIsComparedWithoutAPicker() {
+        rule.setContent { Column(Modifier.verticalScroll(rememberScrollState())) {
+            ClientBackupRestorePanel("Bigly", { true }, { error("no picker here") }, given = { plan() }) { plan, chosen, directory, onResult ->
+                restoreBackupTo(receipts, ClientOperations(client, 2, 1), me, plan, chosen, directory, { _, _ -> true }, { true }, onResult = onResult)
+            }
+        } }
+        rule.onNodeWithText("Choose a snapshot to restore from").assertDoesNotExist()
+        rule.onNodeWithText("Compare the snapshot with Bigly").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("3 missing on Bigly · 0 already there").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(client.adds.isEmpty())
+    }
+
     @Test fun fullDefinitionsUseTheirCompleteIdentityAndOwnReceipt() {
         val shared = listOf(true, false).map { v2Only ->
             io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.buildForShare(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(

@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.snapshots.BiglyBackupClient
+import io.github.gamesbyian.chunks.snapshots.ClientBackupPlan
+import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
+import io.github.gamesbyian.chunks.snapshots.restoreBackupTo
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -853,6 +857,45 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    /** O122: a snapshot's definitions go to BiglyBT one by one, each confirmed as its own registration, and never twice. */
+    @Test fun aSnapshotIsRestoredOneConfirmedRegistrationAtATime() = runBlocking {
+        fun file(name: String, private: Boolean = false) = ("d4:infod6:lengthi100e4:name${name.length}:$name" +
+            "12:piece lengthi16384e6:pieces20:" + "a".repeat(20) + (if (private) "7:privatei1e" else "") + "ee").toByteArray()
+        val files = listOf(file("one.bin"), file("two.bin"), file("secret.bin", private = true))
+        val previews = files.map(TorrentMetainfoReader::preview)
+        val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(SnapshotManifestV1.Manifest("chunks-android",
+            "2026-12-24T00:00:00Z", SnapshotManifestV1.Source.LOCAL, previews.map {
+                SnapshotManifestV1.Item(it.infoHashV1, it.name, SnapshotManifestV1.Recovery.METAINFO) }.sortedBy { it.infoHashV1 }),
+            previews.zip(files).associate { (preview, bytes) -> preview.infoHashV1 to bytes }))
+        fun restore(fixture: Fixture): Pair<List<String>, ClientOperations> {
+            val ops = ClientOperations(BiglyBackupClient(fixture.client()) { true }, 2, 1)
+            val lines = mutableListOf<String>()
+            runBlocking {
+                val plan = ClientBackupPlan.read(archive, ops)
+                assertEquals(3, plan.missing.size)
+                assertEquals("/fixture/payload", plan.defaultDirectory)
+                restoreBackupTo(io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner(), ops, "b".repeat(64),
+                    plan, listOf(2, 0, 1).map { previews[it].infoHashV1 }, "/fixture/payload", { _, _ -> true }, { true }) { lines += it.text }
+            }
+            return lines to ops
+        }
+        val fixture = Fixture().apply { accepts = true; defaultFolder = "/fixture/payload" }
+        val (lines, ops) = restore(fixture)
+        assertTrue(lines[0], lines[0].startsWith("Not changed. BiglyBT takes only public v1 definitions"))
+        assertEquals(listOf("Added stopped", "Added stopped"), lines.drop(1))
+        assertEquals(listOf("one.bin", "two.bin"), fixture.accepted.values.map { it.preview.name })
+        assertEquals(1, ClientBackupPlan.read(archive, ops).missing.size)
+        // A lost reply ends the run after one request.
+        val lost = Fixture(lostAcknowledgement = true).apply { defaultFolder = "/fixture/payload" }
+        assertTrue(restore(lost).first.last().startsWith("Not confirmed. The restore stopped here"))
+        assertEquals(listOf("torrent-add" to 1L), lost.writes)
+        // Nothing is read as ready while a transfer runs.
+        val running = Fixture().apply { accepts = true; started = true }
+        assertTrue(runCatching { ClientBackupPlan.read(archive,
+            ClientOperations(BiglyBackupClient(running.client()) { true }, 2, 1)) }.isFailure)
+        assertTrue(running.writes.isEmpty())
+    }
+
     /** O027: BiglyBT takes only files, and only while its list is stopped. Until then an item waits; it is sent once. */
     @Test fun aFeedItemWaitsForAStoppedListAndIsSentOnceToTheReportedFolder() {
         val fixture = Fixture(lostAcknowledgement = true)
@@ -1015,6 +1058,9 @@ class BiglyBtQueueRpcTest {
             .put("encryption", "preferred").put("dht-enabled", true)
             .put("seedRatioLimited", true).put("seedRatioLimit", 1.5)
         val writes = mutableListOf<Pair<String, Long>>()
+        /** Documents this client really takes, by the letter of their row. */
+        var accepts = false
+        val accepted = LinkedHashMap<Char, ClientAddSource.TorrentFile>()
         var peerCase = "ok"
         var alterSibling: (JSONObject) -> Unit = {}
         var changedDuringSelectedRead = false
@@ -1123,7 +1169,13 @@ class BiglyBtQueueRpcTest {
                             rows.single().put("peers", JSONArray().put(peer)).put("seeders", 1)
                                 .put("leechers", 0).put("peersConnected", if (peerCase == "count") 2 else 1)
                         }
-                        if (ids != null && args.getJSONArray("fields").toString().contains("fileStats")) {
+                        val document = accepted[rows.singleOrNull()?.getLong("id")?.toInt()?.toChar()]
+                        if (ids != null && document != null && args.getJSONArray("fields").toString().contains("fileStats")) {
+                            rows.single().put("files", JSONArray().put(JSONObject().put("name", document.preview.name)
+                                .put("length", document.preview.sizeBytes).put("bytesCompleted", 0)))
+                                .put("fileStats", JSONArray().put(JSONObject().put("priority", 0).put("bytesCompleted", 0).put("wanted", true)))
+                                .put("priorities", JSONArray().put(0))
+                        } else if (ids != null && args.getJSONArray("fields").toString().contains("fileStats")) {
                             rows.single().put("files", JSONArray(bands.indices.map {
                                 JSONObject().put("name", "file$it").put("length", 50).put("bytesCompleted", if (it == 1) completed else 0)
                             })).put("fileStats", JSONArray(bands.map {
@@ -1145,6 +1197,14 @@ class BiglyBtQueueRpcTest {
                         assertEquals(true, args.getBoolean("paused"))
                         assertEquals("/fixture/payload", args.getString("download-dir"))
                         if (lostAcknowledgement) throw IOException("Lost Add reply")
+                        if (accepts) {
+                            val file = ClientAddSource.TorrentFile(java.util.Base64.getDecoder().decode(args.getString("metainfo")))
+                            val letter = 'D' + accepted.size
+                            accepted[letter] = file
+                            order += letter
+                            return@Wire reply(tag, JSONObject().put("torrent-added", JSONObject().put("id", letter.code)
+                                .put("name", file.preview.name).put("hashString", file.infoHash)))
+                        }
                         reply(tag, JSONObject().put("torrent-duplicate", JSONObject().put("id", 1)))
                     }
                     method == "torrent-set" -> {
@@ -1231,6 +1291,8 @@ class BiglyBtQueueRpcTest {
             put("leftUntilDone", if (seeds || letter == splitSeed) 0L else selected)
             put("downloadedEver", 0)
             put("uploadedEver", 0)
+            accepted[letter]?.let { put("hashString", it.infoHash).put("name", it.preview.name)
+                .put("magnetLink", "magnet:?xt=urn:btih:" + it.infoHash + "&dn=Fixture") }
         }
 
         private fun reply(tag: Int, result: JSONObject) = TransmissionReadOnlyRpc.Response(200, emptyMap(),

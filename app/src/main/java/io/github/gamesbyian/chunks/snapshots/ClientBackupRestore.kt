@@ -285,20 +285,26 @@ internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, clien
     ClientBackupRestore(profile, remember(client) { ClientOperations(client) }, ownerCurrent)
 
 @Composable
-internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, operations: ClientOperations, ownerCurrent: () -> Boolean) {
+internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, operations: ClientOperations, ownerCurrent: () -> Boolean) =
+    ClientBackupRestore(profile.id, profile.label, profile.aliasScope, operations, ownerCurrent = ownerCurrent)
+
+/** [snapshot] is one chosen before connecting, for a client whose connection closes when a document picker opens. */
+@Composable
+internal fun ClientBackupRestore(clientId: String, label: String, aliasScope: String, operations: ClientOperations,
+                                 snapshot: SnapshotManifestV1.Verified? = null, ownerCurrent: () -> Boolean) {
     val guard = rememberGuardedSettingApply(operations, ownerCurrent)
     key(operations, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision, RemoteCredentialLock.capture()) {
         val app = LocalContext.current.applicationContext
         val owner = remember(guard) { guard.capture() }
-        ClientBackupRestorePanel(profile.label, owner::current, read = { uri ->
+        ClientBackupRestorePanel(label, owner::current, given = snapshot?.let { { ClientBackupPlan.read(it, operations) } }, read = { uri ->
             ClientBackupPlan.read(withContext(Dispatchers.IO) { SnapshotDocumentReaderV1.inspect(app.contentResolver, uri) }, operations)
         }) { plan, chosen, directory, onResult ->
             ProtocolOperationReceipts.install(app)
-            restoreBackupTo(ProtocolOperationReceipts.owner, operations, profile.id, plan, chosen, directory, { key, alias ->
+            restoreBackupTo(ProtocolOperationReceipts.owner, operations, clientId, plan, chosen, directory, { key, alias ->
                 withContext(Dispatchers.IO) {
                     val names = TransferAliasStore(app)
-                    plan.full(key)?.let { names.saveVerifiedRestoredAlias(EnvironmentId(profile.id), it.identity, alias) }
-                        ?: names.saveVerifiedNewAddAlias(profile.aliasScope, key, alias)
+                    plan.full(key)?.let { names.saveVerifiedRestoredAlias(EnvironmentId(clientId), it.identity, alias) }
+                        ?: names.saveVerifiedNewAddAlias(aliasScope, key, alias)
                 }
             }, owner::current, onResult = onResult)
         }
@@ -308,6 +314,7 @@ internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, opera
 @Composable
 internal fun ClientBackupRestorePanel(
     label: String, current: () -> Boolean, read: suspend (android.net.Uri) -> ClientBackupPlan,
+    given: (suspend () -> ClientBackupPlan)? = null,
     restore: suspend (ClientBackupPlan, List<String>, String, (ClientBatchResult) -> Unit) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -320,15 +327,13 @@ internal fun ClientBackupRestorePanel(
     var notice by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<ClientBatchResult>>(emptyList()) }
     val touch = Modifier.heightIn(min = 48.dp)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (!awaiting) return@rememberLauncherForActivityResult
-        awaiting = false
-        if (uri == null || busy || !current()) return@rememberLauncherForActivityResult
+    fun compare(load: suspend () -> ClientBackupPlan) {
+        if (busy || !current()) return
         busy = true
         notice = "Checking the snapshot and $label…"
         scope.launch {
             try {
-                val found = read(uri)
+                val found = load()
                 if (!current()) return@launch
                 plan = found
                 folder = found.defaultDirectory.orEmpty()
@@ -346,19 +351,25 @@ internal fun ClientBackupRestorePanel(
             } finally { busy = false }
         }
     }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (!awaiting) return@rememberLauncherForActivityResult
+        awaiting = false
+        if (uri != null) compare { read(uri) }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Restore transfers to $label from a Chunks snapshot. Only transfers with an original .torrent definition or a magnet that " +
             "$label does not have are offered. They are added stopped, without any files.")
         OutlinedButton(enabled = !busy && !awaiting, modifier = touch, onClick = {
             if (!busy && !awaiting && current()) {
                 plan = null; chosen = emptyMap(); results = emptyList(); notice = ""
+                if (given != null) return@OutlinedButton compare(given)
                 awaiting = true
                 try { picker.launch(arrayOf("*/*")) } catch (_: Exception) {
                     awaiting = false
                     notice = "Could not open the document picker."
                 }
             }
-        }) { Text("Choose a snapshot to restore from") }
+        }) { Text(if (given != null) "Compare the snapshot with $label" else "Choose a snapshot to restore from") }
         val ready = plan
         if (ready != null && ready.missing.isNotEmpty()) {
             SnapshotSelection(ready.missing, chosen, !busy, ClientBackupPlan.MAX_ITEMS, minimum = 1) { if (!busy) chosen = it }

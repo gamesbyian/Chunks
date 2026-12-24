@@ -127,7 +127,14 @@ or Low choice is added with all files and the result says so.
 
 A saved magnet is sent only if it names exactly that one v1 transfer, a name and
 trackers. It is added stopped, so the client has no file list until you start it.
-Review any other magnet in Add. BiglyBT is not covered here.
+Review any other magnet in Add.
+
+For BiglyBT, choose **Restore from a snapshot** beside its saved account in
+**Connections**, then connect. Its connection closes when a document picker opens,
+so the snapshot is chosen first. Every transfer there must be stopped. It takes
+public v1 definitions only, up to 1 MiB with up to 96 files and plain names, each
+confirmed as its own registration. It takes no file choices, magnets, v2 or hybrid
+definitions. This was checked against a simulated BiglyBT, not a running one.
 
 ## Portable settings
 
