@@ -1,0 +1,140 @@
+package io.github.gamesbyian.chunks.storage
+
+import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held
+import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** O105: reviewed replacement of different files, on a real OpenSSH and a real WebDAV server, stopped at every step. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class DeliveredNamesTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val film = ByteArray(300_001) { (it * 13 + it / 251).toByte() }
+    private val notes = ByteArray(9_000) { (it * 7).toByte() }
+    private val extra = ByteArray(500) { 3 }
+    private fun member(path: String, bytes: ByteArray) = SftpFolderDelivery.Member(path.split('/'), bytes.size.toLong()) { use ->
+        use(bytes.inputStream(), sha256(bytes))
+    }
+    private val members = listOf(member("Show/film.mkv", film), member("notes.txt", notes), member("extra.bin", extra))
+
+    private class Process(val run: (String, State, (State) -> Unit) -> State, val discard: (String, State) -> Unit)
+
+    private fun check(disk: File, server: Process) {
+        fun folder(name: String, film: String, notes: String) = File(disk, name).also {
+            File(it, "Show").mkdirs()
+            File(it, "Show/film.mkv").writeText(film)
+            File(it, "notes.txt").writeText(notes)
+            File(it, "bystander").writeText("keep")
+        }
+        fun review(name: String): State {
+            var saved = State(SftpFolderDelivery.Folder.CREATED)
+            val stopped = assertThrows(SftpFolderDelivery.Conflict::class.java) { server.run(name, saved) { saved = it } }
+            assertTrue(stopped.message, stopped.message!!.startsWith("2 files on the server"))
+            return saved
+        }
+        val listed = mapOf("Show/film.mkv" to Held(8, sha256("old film".toByteArray())),
+            "notes.txt" to Held(9, sha256("old notes".toByteArray())))
+        // Only the missing file is sent, and both different ones are listed.
+        val first = folder("review", "old film", "old notes")
+        val reviewed = review("review")
+        assertEquals(listed, reviewed.held)
+        assertEquals(setOf("extra.bin"), reviewed.verified)
+        assertEquals("old film", File(first, "Show/film.mkv").readText())
+        assertArrayEquals(extra, File(first, "extra.bin").readBytes())
+
+        // One approved file is replaced. One that changed since the review, or was not approved, stays.
+        var saved = reviewed.copy(replace = setOf("Show/film.mkv"))
+        assertThrows(SftpFolderDelivery.Conflict::class.java) { server.run("review", saved) { saved = it } }
+        assertArrayEquals(film, File(first, "Show/film.mkv").readBytes())
+        assertEquals("old notes", File(first, "notes.txt").readText())
+        assertEquals(setOf("notes.txt"), saved.held.keys)
+        File(first, "notes.txt").writeText("newer")
+        saved = saved.copy(replace = setOf("notes.txt"))
+        assertThrows(SftpFolderDelivery.Conflict::class.java) { server.run("review", saved) { saved = it } }
+        assertEquals("newer", File(first, "notes.txt").readText())
+        assertEquals(mapOf("notes.txt" to Held(5, sha256("newer".toByteArray()))), saved.held)
+        assertEquals(emptySet<String>(), saved.replace)
+
+        // Ended after every recorded step: the old bytes exist until the new ones have the name, and it finishes.
+        var step = 1
+        while (true) {
+            val name = "stopped-$step"
+            val at = folder(name, "old film", "old notes")
+            saved = review(name).copy(replace = listed.keys)
+            var steps = 0
+            val stopped = runCatching {
+                server.run(name, saved) { next -> saved = next; if (++steps == step) throw IOException("process ended") }
+            }.isFailure
+            if (!stopped) break
+            fun holds(text: String) = at.walk().any { it.isFile && it.length() < 20 && it.readText() == text }
+            assertTrue("$step", File(at, "Show/film.mkv").let { it.exists() && it.readBytes().contentEquals(film) } || holds("old film"))
+            assertTrue("$step", File(at, "notes.txt").let { it.exists() && it.readBytes().contentEquals(notes) } || holds("old notes"))
+            if (saved.aside != null && step % 2 == 0) {
+                // Ending it here instead gives the old file its name back, or says where it is kept.
+                val ended = runCatching { server.discard(name, saved) }
+                val path = File(at, saved.asideOf!!)
+                if (ended.isSuccess) assertTrue(path.exists()) else assertTrue(File(at, saved.aside!!).exists())
+                if (ended.isSuccess) saved = saved.copy(part = null, partOf = null, appends = false, aside = null, asideOf = null)
+            }
+            val done = server.run(name, saved) {}
+            assertEquals(members.map { it.key }.toSet(), done.verified)
+            assertTrue(done.held.isEmpty() && done.replace.isEmpty() && done.aside == null)
+            assertArrayEquals(film, File(at, "Show/film.mkv").readBytes())
+            assertArrayEquals(notes, File(at, "notes.txt").readBytes())
+            assertEquals("nothing else is left there", setOf("Show", "film.mkv", "notes.txt", "extra.bin", "bystander"),
+                at.walk().drop(1).map { it.name }.toSet())
+            step++
+        }
+        assertTrue("$step", step > 8)
+
+        // Something changes the old file while the new one is sent: it is kept aside.
+        val raced = folder("raced", "old film", "old notes")
+        saved = review("raced").copy(replace = setOf("Show/film.mkv"))
+        val kept = assertThrows(SftpFolderDelivery.Conflict::class.java) {
+            server.run("raced", saved) { next ->
+                if (saved.part == null && next.part != null) File(raced, "Show/film.mkv").writeText("just now")
+                saved = next
+            }
+        }
+        assertEquals("just now", File(raced, requireNotNull(saved.aside)).readText())
+        assertTrue(kept.message, saved.aside!! in kept.message!!)
+        println("CHUNKS_DELIVERY_REPLACE: steps=$step replaced=reviewed changed=kept")
+    }
+
+    @Test fun overSftp() = LocalOpenSsh(temp.root).use { ssh ->
+        val disk = temp.newFolder("disk")
+        fun delivery(name: String, save: (State) -> Unit) = SftpFolderDelivery({
+            SftpDelivery.connect("127.0.0.1", ssh.port, ssh.user, ssh.pin, { _, _, _ -> null }, ssh.login, { true }, false)
+        }, disk.path, name, { true }, save)
+        ssh.untilReady { delivery("probe") {}.run(members.takeLast(1), State()) {} }
+        check(disk, Process({ name, from, save -> delivery(name, save).run(members, from) {} },
+            { name, from -> delivery(name) {}.discard(from) }))
+    }
+
+    @Test fun overWebDav() {
+        val root = System.getenv("CHUNKS_WEBDAV_LOCAL_ROOT").orEmpty()
+        val password = System.getenv("CHUNKS_WEBDAV_KEY").orEmpty()
+        assumeTrue("Only with the disposable WebDAV process", root.isNotEmpty() && password.isNotEmpty())
+        val prefix = "replace-${System.nanoTime()}-"
+        val disk = File(root, prefix).apply { mkdir() }
+        val place = requireNotNull(WebDavPlace.review("https://dav.interop.example/collection/$prefix/", "fixture", password))
+        val pin = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        fun delivery(name: String, save: (State) -> Unit) =
+            WebDavFolderDelivery(WebDavDelivery({ listOf(pin) }, WebDavLoopback()), place, name, { true }, save)
+        check(disk, Process({ name, from, save -> delivery(name, save).run(members, from) {} },
+            { name, from -> delivery(name) {}.discard(from) }))
+    }
+}

@@ -350,5 +350,21 @@ class LocalFolderDeliveryTest {
         observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
         assertArrayEquals(bytes(3, 300_000), File(folder, "one.mkv").readBytes())
         assertFalse(LocalFolderDeliveries.update(app, rule.owner, "secret", keepPassword = false))
+        // The review survives a restart. Only this exact review can allow the exact file to be replaced.
+        val before = LocalFolderDeliveries.rules.getValue(rule.owner)
+        LocalFolderDeliveries.restart()
+        LocalFolderDeliveries.load(app)
+        val review = LocalFolderDeliveries.rules.getValue(rule.owner)
+        assertEquals(before, review)
+        val held = review.state.held
+        assertEquals(setOf("one.mkv"), held.keys)
+        assertFalse(LocalFolderDeliveries.replace(app, rule.owner, "other", held, held.keys))
+        assertFalse(LocalFolderDeliveries.replace(app, rule.owner, review.id, emptyMap(), held.keys))
+        assertFalse(LocalFolderDeliveries.replace(app, rule.owner, review.id, held, setOf("Subs/en.srt")))
+        assertTrue(LocalFolderDeliveries.replace(app, rule.owner, review.id, held, held.keys))
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.SIGN_IN)
+        assertTrue(LocalFolderDeliveries.signIn(app, rule.owner, "secret"))
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        assertDelivered(folder)
     }
 }

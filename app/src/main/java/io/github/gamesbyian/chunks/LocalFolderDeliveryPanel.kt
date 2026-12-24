@@ -81,9 +81,12 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
         }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = password.isNotEmpty()) { Text("Sign in and continue") }
     }
     if (rule.phase == LocalFolderDeliveries.Phase.DONE) FolderDeliveryUpdate(rule)
+    if (rule.phase == LocalFolderDeliveries.Phase.REVIEW && rule.state.held.isNotEmpty()) DifferentFiles(rule)
     if (rule.phase == LocalFolderDeliveries.Phase.REVIEW || rule.phase == LocalFolderDeliveries.Phase.RETRY)
         OutlinedButton({ act { LocalFolderDeliveries.again(app, rule.owner); LocalEngineService.start(app) } },
             Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Try again now") }
+    if (rule.state.aside != null) Text("The replaced copy of ${rule.state.asideOf} may still be on the server as ${rule.state.aside}.",
+        style = MaterialTheme.typography.bodySmall)
     if (rule.unfinished && rule.state.folder != io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.NONE)
         Text("Ending it leaves the files already on the server.", style = MaterialTheme.typography.bodySmall)
     if (rule.phase != LocalFolderDeliveries.Phase.DONE && rule.phase != LocalFolderDeliveries.Phase.ENDING) UnfinishedFile(rule)
@@ -91,6 +94,40 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
         Text(if (rule.unfinished) "End this delivery" else "Clear this result")
     }
 }
+
+/** Files on the server that differ from this device's, and the choice to replace some of them. */
+@Composable
+private fun DifferentFiles(rule: LocalFolderDeliveries.Rule) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val held = rule.state.held
+    var chosen by remember(rule.id, held) { mutableStateOf(emptySet<String>()) }
+    var message by remember(rule.id, held) { mutableStateOf<String?>(null) }
+    Text("Different on the server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text("Your other files were delivered. Choose any of these to replace. Chunks sends your file first, moves the " +
+        "server's file aside, reads yours back, and then permanently deletes the server's. A file that has changed since this review is kept.",
+        style = MaterialTheme.typography.bodySmall)
+    held.entries.take(MAX_DIFFERENT_SHOWN).forEach { (path, file) ->
+        FilterChip(path in chosen, { chosen = if (path in chosen) chosen - path else chosen + path },
+            { Text("$path · ${Units.bytes(file.size)} on the server · SHA-256 ${file.sha256.take(12)}…") },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.different.$path"))
+    }
+    if (held.size > MAX_DIFFERENT_SHOWN) Text("${held.size - MAX_DIFFERENT_SHOWN} more are listed after these are settled.")
+    OutlinedButton({
+        val picked = chosen
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try { LocalFolderDeliveries.replace(app, rule.owner, rule.id, held, picked) } catch (_: java.io.IOException) { false }
+            }
+            if (!saved) message = "The choice could not be saved. Nothing was replaced." else LocalEngineService.start(app)
+        }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.replace"), enabled = chosen.isNotEmpty()) {
+        Text(if (chosen.size == 1) "Replace 1 file on the server" else "Replace ${chosen.size} files on the server")
+    }
+    message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+}
+
+private const val MAX_DIFFERENT_SHOWN = 50
 
 /** A delivery that ends can also take its unfinished private file with it. */
 @Composable
@@ -135,7 +172,7 @@ private fun FolderDeliveryUpdate(rule: LocalFolderDeliveries.Rule) {
     var keep by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     Text("Chunks reads the delivered files back again and sends any wanted file that is missing there, including files " +
-        "chosen since. It never replaces or removes anything on the server.", style = MaterialTheme.typography.bodySmall)
+        "chosen since. A different file there is listed for review, never replaced on its own.", style = MaterialTheme.typography.bodySmall)
     DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(rule.route) != null) { password = it }
     KeepPassword(keep) { keep = it }
     Button({
@@ -197,7 +234,7 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     var message by remember { mutableStateOf<String?>(null) }
     Text("Deliver to a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("When every wanted file is complete, Chunks sends them to a new folder over SFTP and reads every byte back. It " +
-        "never replaces anything there, continues after interruptions, and keeps this transfer and its files here. " +
+        "replaces nothing there without asking, continues after interruptions, and keeps this transfer and its files here. " +
         "It works while Chunks is open or its transfer notification is showing.", style = MaterialTheme.typography.bodySmall)
     DeliveryField("Server or server:port", "server", server) { server = it }
     DeliveryField("SFTP account", "user", user) { user = it }
@@ -255,7 +292,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     var message by remember { mutableStateOf<String?>(null) }
     Text("Deliver to WebDAV", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("When every wanted file is complete, Chunks sends them to a new folder over HTTPS and reads every byte back. It " +
-        "never replaces anything there, and continues a large interrupted file where the server allows it. It keeps this transfer and its files here. " +
+        "replaces nothing there without asking, and continues a large interrupted file where the server allows it. It keeps this transfer and its files here. " +
         "It works while Chunks is open or its transfer notification is showing.", style = MaterialTheme.typography.bodySmall)
     DeliveryField("Existing HTTPS folder ending in /", "dav_address", address) { address = it.take(2048) }
     DeliveryField("WebDAV account", "dav_user", user) { user = it.take(128) }

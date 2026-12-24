@@ -430,6 +430,7 @@ jobs:
           bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain :app:assembleDebug :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavRangedDeliveryTest \
+            --tests io.github.gamesbyian.chunks.storage.DeliveredNamesTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
             --tests io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest \
@@ -466,6 +467,9 @@ jobs:
           assert len(list(ranged.iter('testcase'))) == 2
           assert not any(case.find(tag) is not None for case in ranged.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_RANGED:' in (ranged.findtext('system-out') or '')
+          names = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.DeliveredNamesTest.xml')).getroot()
+          assert not any(case.find(tag) is not None for case in names.iter('testcase') for tag in ('skipped', 'failure', 'error'))
+          assert (names.findtext('system-out') or '').count('CHUNKS_DELIVERY_REPLACE:') == 2
           pieces = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest.xml')).getroot()
           assert len(list(pieces.iter('testcase'))) == 11
           assert not any(case.find(tag) is not None for case in pieces.iter('testcase') for tag in ('skipped', 'failure', 'error'))

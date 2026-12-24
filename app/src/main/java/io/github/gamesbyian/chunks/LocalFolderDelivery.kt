@@ -191,6 +191,19 @@ internal object LocalFolderDeliveries {
     }
 
     /**
+     * Allows [chosen] files on the server to be replaced, each only while it is still the exact file in [presented].
+     * False when the delivery is no longer the one reviewed.
+     */
+    @Synchronized fun replace(context: Context, owner: String, id: String, presented: Map<String, SftpFolderDelivery.Held>,
+                              chosen: Set<String>): Boolean {
+        val rule = rules[owner]?.takeIf { it.id == id && it.phase == Phase.REVIEW && it.state.held == presented } ?: return false
+        if (chosen.isEmpty() || !presented.keys.containsAll(chosen)) return false
+        retryAt.remove(owner)
+        save(context, rule.copy(phase = Phase.WAITING, note = null, attempts = 0, state = rule.state.copy(replace = chosen)))
+        return true
+    }
+
+    /**
      * Brings an already delivered folder up to date: every wanted file is read back again, newly wanted or missing
      * ones are sent, and nothing there is replaced. A new confirmation, because the password was erased.
      */
@@ -290,6 +303,10 @@ internal object LocalFolderDeliveries {
         .put("partOf", rule.state.partOf ?: JSONObject.NULL)
         .put("appends", rule.state.appends).put("pieces", rule.state.pieces)
         .put("joining", rule.state.joining)
+        .put("held", JSONObject().apply { rule.state.held.forEach { (key, file) ->
+            put(key, JSONObject().put("size", file.size).put("sha256", file.sha256)) } })
+        .put("replace", JSONArray(rule.state.replace)).put("aside", rule.state.aside ?: JSONObject.NULL)
+        .put("asideOf", rule.state.asideOf ?: JSONObject.NULL)
         .put("sent", JSONObject(rule.state.sent as Map<*, *>)).put("verified", JSONArray(rule.state.verified))
 
     internal fun decode(json: JSONObject): Rule {
@@ -297,12 +314,18 @@ internal object LocalFolderDeliveries {
         fun text(name: String) = if (json.isNull(name)) null else json.getString(name)
         val sent = json.getJSONObject("sent")
         val verified = json.getJSONArray("verified")
+        val held = json.optJSONObject("held") ?: JSONObject()
+        val replace = json.optJSONArray("replace") ?: JSONArray()
         return Rule(json.getString("owner"), json.getString("hash"),
             if (json.isNull("added")) null else json.getLong("added"), json.getString("route"), json.getString("folder"),
             json.getBoolean("unmetered"), json.getBoolean("charging"), Phase.valueOf(json.getString("phase")),
             SftpFolderDelivery.State(SftpFolderDelivery.Folder.valueOf(json.getString("remote")), text("part"),
                 if (json.has("partOf")) text("partOf") else null, sent.keys().asSequence().associateWith(sent::getString),
-                (0 until verified.length()).map(verified::getString).toSet(), json.optBoolean("appends"), json.optBoolean("pieces"), json.optBoolean("joining")),
+                (0 until verified.length()).map(verified::getString).toSet(), json.optBoolean("appends"), json.optBoolean("pieces"), json.optBoolean("joining"),
+                held.keys().asSequence().associateWith { key ->
+                    held.getJSONObject(key).let { SftpFolderDelivery.Held(it.getLong("size"), it.getString("sha256")) } },
+                (0 until replace.length()).map(replace::getString).toSet(),
+                if (json.has("aside")) text("aside") else null, if (json.has("asideOf")) text("asideOf") else null),
             text("note"), json.getInt("attempts"), json.getString("id"), if (json.has("standing")) text("standing") else null)
     }
 

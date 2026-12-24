@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.storage
 
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Conflict
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder
+import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Member
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Entry
@@ -11,7 +12,7 @@ import java.util.UUID
 
 /**
  * The WebDAV counterpart of [SftpFolderDelivery], recording the same [State]: it creates one folder itself, gives a
- * file its own name only when complete, never replaces one, and counts it only after reading every byte back. A large
+ * file its own name only when complete, replaces one only as [DeliveredNames] allows, and counts it only after reading every byte back. A large
  * file is sent in pieces to Nextcloud and ownCloud, or in ranges when the server accepts them, so an interrupted one
  * continues and its bytes there are compared. Elsewhere it is removed and sent again. Only the private name recorded for it is ever deleted.
  */
@@ -22,12 +23,37 @@ internal class WebDavFolderDelivery(
     private var state = State()
     private val ranges = WebDavRangedUpload(server, place, current)
     private val pieces = WebDavPieceUpload(server, place, current)
+    private val names = DeliveredNames(object : DeliveredNames.Files {
+        override fun held(path: List<String>, expected: Long): Held? {
+            active()
+            val at = listOf(name) + path
+            if ((entry(at) ?: return null) != Entry.FILE) throw Conflict("${path.joinToString("/")} is not a file.")
+            // Some servers do not report a size.
+            val size = server.size(place, at, current) ?: expected
+            return Held(size, server.digest(place, at, size, current)
+                ?: throw Conflict("The server's copy of ${path.joinToString("/")} is different or still changing."))
+        }
+        override fun move(from: List<String>, to: List<String>) {
+            active()
+            if (!server.move(place, listOf(name) + from, listOf(name) + to, current))
+                throw IOException("The server did not move the earlier file.")
+        }
+        override fun remove(path: List<String>) {
+            active()
+            if (!server.delete(place, listOf(name) + path, current)) throw IOException("The replaced file was not removed.")
+        }
+    }, { state }, ::record)
 
     private fun record(next: State) { save(next); state = next }
 
     /** Removes only the unfinished private file [from] recorded, for a delivery that will not continue. */
     fun discard(from: State) {
-        val path = listOf(name, from.part ?: return)
+        from.part?.let { discard(from, listOf(name, it)) }
+        state = from
+        if (!names.restore()) throw Conflict("A replaced copy of ${from.asideOf} is still on the server as ${from.aside}.")
+    }
+
+    private fun discard(from: State, path: List<String>) {
         val dropped = from.pieces && pieces.drop(path)
         when (entry(path)) {
             // The server may have been joining them just now. Without its pieces it cannot finish, but the end of an
@@ -50,31 +76,26 @@ internal class WebDavFolderDelivery(
         } else if (entry(listOf(name)) != Entry.FOLDER) throw Conflict("$name is no longer on the server.")
         // An unfinished file is kept only where it can be continued and its member still has to be sent.
         val waiting = members.firstOrNull { it.key == state.partOf && it.key !in state.verified }
-        if (!state.appends || waiting == null || entry(listOf(name) + waiting.path) != null) discardPart()
+        if (!state.appends || waiting == null ||
+            !names.mayBeTaken(waiting.key) && entry(listOf(name) + waiting.path) != null) discardPart()
+        if (members.none { it.key == state.asideOf }) names.restore()
         val folders = HashSet<List<String>>()
         var settled = 0L
         for (member in members) {
             val before = settled
             if (member.key !in state.verified) {
                 val target = listOf(name) + member.path
-                when (entry(target)) {
-                    null -> {
-                        if (state.partOf != member.key) discardPart()
-                        parents(target, folders)
-                        upload(member, target) { progress(before + it) }
-                    }
-                    Entry.FILE -> if (member.key !in state.sent)
-                        throw Conflict("${member.key} was put there by something else.")
-                    Entry.FOLDER -> throw Conflict("${member.key} is not a file.")
+                names.settle(member, ::discardPart) {
+                    if (state.partOf != member.key) discardPart()
+                    parents(target, folders)
+                    upload(member, target) { progress(before + it) }
+                    progress(before + member.size)
                 }
-                progress(before + member.size)
-                if (server.digest(place, target, member.size, current) != state.sent[member.key])
-                    throw Conflict("The server's copy of ${member.key} is different.")
-                record(state.copy(verified = state.verified + member.key))
             }
             settled += member.size
             progress(settled)
         }
+        names.finish()
         active()
         return state
     }
@@ -121,6 +142,7 @@ internal class WebDavFolderDelivery(
     private fun named(member: Member, target: List<String>, sha256: String) {
         active()
         record(state.copy(sent = state.sent + (member.key to sha256)))
+        names.makeRoom(member)
         if (!server.move(place, listOf(name, requireNotNull(state.part)), target, current))
             throw IOException("The server did not give the file its name.")
         record(state.copy(part = null, partOf = null, appends = false, pieces = false, joining = false))

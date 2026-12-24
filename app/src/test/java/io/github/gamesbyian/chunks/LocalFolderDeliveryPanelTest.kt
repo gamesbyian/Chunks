@@ -123,6 +123,24 @@ class LocalFolderDeliveryPanelTest {
         compose.waitUntil(5_000) { StandingFolderDeliveries.rules?.isEmpty() == true }
     }
 
+    @Test fun differentFilesAreReplacedOnlyWhenChosen() {
+        val held = mapOf("a.mkv" to io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held(1_000, "a".repeat(64)),
+            "b.srt" to io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held(20, "b".repeat(64)))
+        val rule = LocalFolderDeliveries.Rule(hash, hash, 7, LocalFolderDeliveries.DavRoute("https://nas.example/m/", "me").encode(),
+            "Show", unmetered = false, charging = false, phase = LocalFolderDeliveries.Phase.REVIEW,
+            state = io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State(
+                io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.CREATED, held = held))
+        assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
+        compose.setContent { Column(Modifier.verticalScroll(rememberScrollState())) { LocalFolderDeliveryPanel(row(500_000)) } }
+        val replace = compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.replace")
+        replace.assertIsNotEnabled()
+        compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.different.b.srt").performScrollTo().performClick()
+        replace.performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { LocalFolderDeliveries.rules[hash]?.state?.replace == setOf("b.srt") }
+        assertEquals(LocalFolderDeliveries.Phase.WAITING, LocalFolderDeliveries.rules[hash]?.phase)
+        compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.replace").assertDoesNotExist()
+    }
+
     @Test fun aRuleNeedsAnExactServerAndPasswordAndCanBeEnded() {
         compose.setContent { Column(Modifier.verticalScroll(rememberScrollState())) { LocalFolderDeliveryPanel(row(500_000)) } }
         compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.open").performClick()
