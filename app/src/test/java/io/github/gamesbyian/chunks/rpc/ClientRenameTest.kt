@@ -171,3 +171,29 @@ class ClientRenameTest {
         assertTrue(qbittorrent("2.9.3", "[]", mutableListOf()).renameProblem()!!.contains("qBittorrent 5"))
     }
 }
+
+/** Transmission 4.0 answers `free-space` for a file. 4.1 reports that it is not a folder. */
+class TransmissionPathProbeTest {
+    @Test fun anExistingFileIsToldApartFromAMissingNameInAnyLanguage() = kotlinx.coroutines.runBlocking {
+        for (fileProblem in listOf(null, "Not a directory", "Kein Verzeichnis")) {
+            val files = setOf("/data/Film/old.mkv", "/data/Film/theirs.mkv")
+            val client = TransmissionClient(RemoteCredentials("http://127.0.0.1:19091/transmission/rpc", "user", "fixture"),
+                TransmissionReadOnlyRpc.Wire { request ->
+                    if (request.csrfSession == null) return@Wire TransmissionReadOnlyRpc.Response(409,
+                        mapOf("X-Transmission-Session-Id" to listOf("fixture-token")), "")
+                    val body = org.json.JSONObject(request.body.decodeToString())
+                    assertEquals("free-space", body.getString("method"))
+                    val path = body.getJSONObject("arguments").getString("path")
+                    val problem = if (path in files) fileProblem else if (path == "/data/Film") null
+                        else if (path.startsWith("/locked/")) "Permission denied" else "No such file or directory"
+                    TransmissionReadOnlyRpc.Response(200, emptyMap(),
+                        """{"result":"${problem ?: "success"}","arguments":{"path":"$path","size-bytes":${if (problem == null) 9 else -1}}}""")
+                })
+            assertTrue(client.showsOnlyFirst("/data/Film/old.mkv", "/data/Film/new.mkv"))
+            assertFalse(client.showsOnlyFirst("/data/Film/old.mkv", "/data/Film/theirs.mkv"))
+            assertFalse(client.showsOnlyFirst("/data/Film/gone.mkv", "/data/Film/new.mkv"))
+            assertFalse(client.showsOnlyFirst("/locked/old.mkv", "/locked/new.mkv"))
+            assertTrue(client.showsOnlyFirst("/data/Film", "/data/Film 2"))
+        }
+    }
+}
