@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -99,14 +100,17 @@ internal interface MappedTree {
 
 /** Why a mapping test or lookup did not prove anything; each names what to check, never a secret. */
 internal sealed interface MappingCheck {
-    data class Verified(val pieces: Int, val files: List<Found>) : MappingCheck
+    /** [others]: files of the transfer its client has not finished, or that nothing here could prove. */
+    data class Verified(val pieces: Int, val files: List<Found>, val others: Int = 0) : MappingCheck
     data class Refused(val reason: Reason, val detail: String? = null) : MappingCheck
 
     /** One file of the transfer, where it was found on this device. */
     data class Found(val path: String, val node: MappedTree.Node, val payloadSha256: String? = null,
                      val ranges: MappedMediaRanges? = null,
                      val pieceRanges: ((MappedTree, () -> Boolean) -> MediaByteSource)? = null,
-                     /** Every byte of this file, each from a whole piece that matches the torrent. For one receiving app. */
+                     /** Bytes at the ends of this file in pieces shared with files its client does not have. Nothing can prove them. */
+                     val unproven: Long = 0,
+                     /** Every byte of this file, each from a whole piece that matches the torrent, except [unproven]. For one receiving app. */
                      val checkedBytes: ((MappedTree, () -> Boolean) -> MediaByteSource)? = null) {
         fun textEligible() = payloadSha256 != null && !node.folder &&
             (node.size ?: 0L) in 1L..LocalFileInspection.MAX_PREVIEW_BYTES.toLong() &&
@@ -118,7 +122,7 @@ internal sealed interface MappingCheck {
     }
 
     enum class Reason {
-        BAD_ROOT, NOT_UNDER_ROOT, NOT_COMPLETE, NO_FOLDER_REPORTED, NO_METAINFO, METAINFO_MISMATCH,
+        BAD_ROOT, NOT_UNDER_ROOT, NOT_COMPLETE, SOME_FILES, NO_FOLDER_REPORTED, NO_METAINFO, METAINFO_MISMATCH,
         FOLDER_UNAVAILABLE, MISSING, ONLY_DIFFERENT_CASE, AMBIGUOUS, SIZE_DIFFERS, HASH_DIFFERS, READ_FAILED,
         READ_LIMIT, DIRECTORY_BUSY, DIRECTORY_TIMEOUT
     }
@@ -197,23 +201,34 @@ internal object RemotePathMapper {
      * device's copy and must match the torrent's own piece digests, so every file of a
      * smaller torrent is tested by its own bytes. [registered] is the full identity of a
      * job the client lists with a v2 hash; its torrent must carry exactly that identity.
+     * With [files], the client's own list, a transfer with unfinished or skipped files is checked for its finished
+     * ones, and files the client renamed are looked for under their present names.
      * Reads only; nothing on the remote client or in the folder is changed.
      */
     suspend fun check(remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, metainfo: ByteArray?,
                       directoryBudgetMillis: Long = DIRECTORY_BUDGET_MILLIS, allPieces: Boolean = false,
                       selected: MappingCheck.Found? = null, registered: io.github.gamesbyian.chunks.model.TorrentIdentity? = null,
-                      current: () -> Boolean = { true }): MappingCheck {
+                      files: List<ClientFile>? = null, current: () -> Boolean = { true }): MappingCheck {
         val root = RemotePaths.normalRoot(remoteRoot) ?: return refuse(MappingCheck.Reason.BAD_ROOT)
         if (torrent.runState == ClientRunState.CHECKING || torrent.totalBytes == null ||
-            torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)
+            files == null && torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)
         val directory = torrent.downloadDirectory ?: return refuse(MappingCheck.Reason.NO_FOLDER_REPORTED)
         val below = RemotePaths.below(root, directory) ?: return refuse(MappingCheck.Reason.NOT_UNDER_ROOT, directory)
         val bytes = metainfo ?: return refuse(MappingCheck.Reason.NO_METAINFO)
-        val pieces = try {
+        val declared = try {
             if (registered == null) MappedPieces.v1(bytes, torrent.hash)
             else TorrentMetainfoReader.inspectV2(bytes).takeIf { it.identity == registered }?.let(MappedPieces::v2)
         } catch (_: IllegalArgumentException) { null } catch (_: IllegalStateException) { null } catch (_: ArithmeticException) { null }
-        if (pieces == null || pieces.payload != torrent.totalBytes) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
+        val whole = declared != null && declared.payload == torrent.totalBytes && torrent.completedBytes == torrent.totalBytes
+        if (declared == null || !whole && files == null) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
+        val listed = clientFiles(declared.layout, files.orEmpty().map { it.copy(path = it.path.removePrefix(directory.trimEnd('/') + "/")) })
+        val pieces = declared.named(listed.mapValues { it.value.first })
+        // Which entries this check is about. A finished job has all of them.
+        val ready = pieces.layout.indices.filter { !pieces.layout[it].padding && (whole || listed[it]?.second == true) }.toSet()
+        if (!whole) {
+            if (ready.isEmpty()) return refuse(MappingCheck.Reason.NOT_COMPLETE)
+            if (allPieces) return refuse(MappingCheck.Reason.SOME_FILES)
+        }
         if (allPieces && pieces.payload !in 1..MAX_SAMPLE_BYTES) return refuse(MappingCheck.Reason.READ_LIMIT)
         val layout = pieces.layout
         val pieceLength = pieces.pieceLength
@@ -230,8 +245,8 @@ internal object RemotePathMapper {
         // Resolve every real file first, by exact name at each level, and compare sizes.
         val found = ArrayList<MappingCheck.Found>()
         val nodes = ArrayList<MappedTree.Node?>()
-        for (file in layout) {
-            if (file.padding) { nodes += null; continue }
+        for ((index, file) in layout.withIndex()) {
+            if (index !in ready) { nodes += null; continue }
             operation.ensureActive()
             val parts = below + file.path.split('/')
             if (!parts.all(RemotePaths::safeSegment)) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
@@ -255,18 +270,19 @@ internal object RemotePathMapper {
             }
             if (at.size != file.sizeBytes) return refuse(MappingCheck.Reason.SIZE_DIFFERS, file.path)
             nodes += at
-            found += MappingCheck.Found(file.path, at)
+            val unproven = if (whole) 0L else pieces.unproven(index, ready).sumOf { pieces.overlap(index, it) }
+            found += MappingCheck.Found(file.path, at, unproven = unproven)
         }
 
         // Then read the chosen pieces across file boundaries; padding files are zeros.
         val count = pieces.count
         var origin = 0L
         val checkedBytes = HashMap<String, (MappedTree, () -> Boolean) -> MediaByteSource>()
-        for (entry in layout) {
+        for ((index, entry) in layout.withIndex()) {
             val start = origin
             origin += entry.sizeBytes
-            if (!entry.padding && pieces.handoffReadable()) checkedBytes[entry.path] = { provider, allowed ->
-                pieces.checkedReader(start, entry.sizeBytes, allowed) { from, length, sum, into, check ->
+            if (index in ready && pieces.handoffReadable()) checkedBytes[entry.path] = { provider, allowed ->
+                pieces.checkedReader(start, entry.sizeBytes, allowed, { !whole && pieces.lacks(it, ready) }) { from, length, sum, into, check ->
                     readRange(provider, layout, nodes, from, length, sum, null, into, check)
                 }
             }
@@ -278,6 +294,7 @@ internal object RemotePathMapper {
                 // Include every byte of the boundary pieces even when they start or finish in siblings.
                 if (allPieces || found.singleOrNull { it.path == selected.path }?.node != selected.node ||
                     (selected.node.size ?: 0) <= 0) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
+                if (found.single { it.path == selected.path }.unproven > 0) return refuse(MappingCheck.Reason.SOME_FILES)
                 val index = layout.indexOfFirst { !it.padding && it.path == selected.path }
                 val startByte = layout.take(index).sumOf { it.sizeBytes }
                 first = (startByte / pieceLength).toInt()
@@ -297,11 +314,19 @@ internal object RemotePathMapper {
         }
         val middles = ArrayList<Int>()
         var start0 = 0L
-        for (file in layout) {
-            if (!file.padding && file.sizeBytes > 0) middles += ((start0 + file.sizeBytes / 2) / pieceLength).toInt()
+        val unproved = HashSet<String>()
+        for ((index, file) in layout.withIndex()) {
+            val middle = ((start0 + file.sizeBytes / 2) / pieceLength).toInt()
+            if (index in ready && file.sizeBytes > 0) {
+                val provable = if (whole || !pieces.lacks(middle, ready)) middle
+                    else pieces.span(index)?.firstOrNull { !pieces.lacks(it, ready) }
+                if (provable != null) middles += provable else unproved += file.path
+            }
             start0 += file.sizeBytes
         }
-        val chosen = (listOf(0, count - 1) + middles).distinct().take(MAX_PIECES).sorted()
+        found.removeAll { it.path in unproved }
+        val chosen = ((if (whole) listOf(0, count - 1) else emptyList()) + middles).distinct().take(MAX_PIECES).sorted()
+        if (chosen.isEmpty()) return refuse(MappingCheck.Reason.SOME_FILES)
         if (chosen.sumOf { piece -> pieces.realBytes(piece * pieceLength, (piece + 1) * pieceLength) } >
             MAX_SAMPLE_BYTES) return refuse(MappingCheck.Reason.READ_LIMIT)
         val sum = pieces.sum()
@@ -323,10 +348,10 @@ internal object RemotePathMapper {
         if (pieceLength in 16384L..SNAPSHOT_BYTES.toLong()) {
             var position = 0L
             var member = 0
-            for (entry in layout) {
+            for ((at, entry) in layout.withIndex()) {
                 val origin = position
                 position += entry.sizeBytes
-                if (entry.padding) continue
+                if (at !in ready || entry.path in unproved) continue
                 val file = found[member]
                 if (entry.sizeBytes > MAX_SAMPLE_BYTES &&
                     entry.path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in LocalCompletedMediaFiles.INSPECTABLE) {
@@ -336,7 +361,7 @@ internal object RemotePathMapper {
                             val block = ByteArray(size)
                             val piece = pieces.sum().apply { begin(index) }
                             readRange(provider, layout, nodes, startByte, size.toLong(), { b, n -> piece.update(b, 0, n) }, null, block, check)
-                            if (!piece.matches())
+                            if (!piece.matches() && (whole || !pieces.lacks(index, ready)))
                                 throw IOException("Mapped piece changed")
                             block
                         }
@@ -345,7 +370,50 @@ internal object RemotePathMapper {
                 member++
             }
         }
-        return MappingCheck.Verified(chosen.size, found.map { it.copy(checkedBytes = checkedBytes[it.path]) })
+        return MappingCheck.Verified(chosen.size, found.map { it.copy(checkedBytes = checkedBytes[it.path]) },
+            layout.count { !it.padding } - found.size)
+    }
+
+    /** The pieces an entry has bytes in. */
+    private fun MappedPieces.span(index: Int): IntRange? {
+        val start = layout.take(index).sumOf { it.sizeBytes }
+        val size = layout[index].sizeBytes
+        return if (size == 0L) null else (start / pieceLength).toInt()..((start + size - 1) / pieceLength).toInt()
+    }
+
+    /** Only a file's first and last piece can hold bytes of another one. */
+    private fun MappedPieces.unproven(index: Int, ready: Set<Int>): Set<Int> =
+        span(index)?.let { listOf(it.first, it.last) }.orEmpty().filterTo(HashSet()) { lacks(it, ready) }
+
+    private fun MappedPieces.overlap(index: Int, piece: Int): Long {
+        val start = layout.take(index).sumOf { it.sizeBytes }
+        return minOf(start + layout[index].sizeBytes, (piece + 1) * pieceLength) - maxOf(start, piece * pieceLength)
+    }
+
+    /**
+     * The client's present name for each torrent file, and whether it says that file is finished. A file is known by
+     * its own path. Renamed ones are known by their place, only in a list with every file at its own size.
+     */
+    private fun clientFiles(layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
+                            files: List<ClientFile>): Map<Int, Pair<String, Boolean>> {
+        fun done(file: ClientFile) = file.sizeBytes > 0 && file.completedBytes == file.sizeBytes
+        val real = layout.indices.filter { !layout[it].padding }
+        val byPath = files.associateBy { it.path }.takeIf { it.size == files.size } ?: return emptyMap()
+        val ordered = files.sortedBy { it.index }
+        val paired = when {
+            ordered.map { it.sizeBytes } == real.map { layout[it].sizeBytes } -> real.zip(ordered)
+            // A client can list the padding too.
+            ordered.map { it.sizeBytes } == layout.map { it.sizeBytes } -> real.map { it to ordered[it] }
+            else -> emptyList()
+        }
+        // Some clients leave the torrent's own folder out of every path.
+        val bare = real.all { byPath[layout[it].path.substringAfter('/')]?.sizeBytes == layout[it].sizeBytes } &&
+            real.any { layout[it].path !in byPath }
+        if (paired.isNotEmpty()) return paired.associate { (index, file) ->
+            index to ((if (bare) layout[index].path else file.path) to done(file)) }
+        return real.mapNotNull { index ->
+            byPath[layout[index].path]?.takeIf { it.sizeBytes == layout[index].sizeBytes }?.let { index to (it.path to done(it)) }
+        }.toMap()
     }
 
     // One sequential read per overlapping document. Only a leading boundary may require seeking.
@@ -576,7 +644,8 @@ internal object RemotePathMapper {
     fun explain(check: MappingCheck.Refused): String = when (check.reason) {
         MappingCheck.Reason.BAD_ROOT -> "Enter the client's folder as a full path, such as /downloads. \"/\" alone is too wide."
         MappingCheck.Reason.NOT_UNDER_ROOT -> "This transfer is in ${check.detail}, which is not inside the client folder you entered."
-        MappingCheck.Reason.NOT_COMPLETE -> "Test with a transfer that is complete on the client, so every piece can be checked."
+        MappingCheck.Reason.NOT_COMPLETE -> "Test with a transfer that has a finished file on the client, so its pieces can be checked."
+        MappingCheck.Reason.SOME_FILES -> "The client does not have every file of this transfer, so this cannot be checked completely."
         MappingCheck.Reason.NO_FOLDER_REPORTED -> "The client did not report a full folder for this transfer."
         MappingCheck.Reason.NO_METAINFO -> "The client did not give Chunks this transfer's torrent, so its pieces cannot be checked."
         MappingCheck.Reason.METAINFO_MISMATCH -> "The torrent the client gave does not match this transfer."

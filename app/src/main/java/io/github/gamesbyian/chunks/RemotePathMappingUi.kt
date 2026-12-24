@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import java.io.FileNotFoundException
@@ -253,6 +254,8 @@ internal fun RemoteFilesOnThisDevice(
             else -> SafMappedTree(c, Uri.parse(uri))
         } },
     clock: () -> Long = System::currentTimeMillis,
+    /** The client's own file list: which files it finished, and their present names. */
+    files: suspend (String) -> List<io.github.gamesbyian.chunks.rpc.ClientFile>? = { client.finishedFiles(it) },
     copyOwner: DetailCopyOwner? = null,
     folderPicker: RemotePathFolderPicker = key(hash, clientId) { rememberRemotePathFolderPicker() }
 ) {
@@ -278,6 +281,11 @@ internal fun RemoteFilesOnThisDevice(
         row to if (row != null) metainfo(hash) else null
     }
 
+    /** Null when this client lists no files. A complete transfer is still found under its torrent's names. */
+    suspend fun readFiles() = withContext(Dispatchers.IO) {
+        try { files(hash) } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
+    }
+
     fun clientFailure(error: Exception) = "$clientLabel could not be read: ${RemoteProtocolConnect.explain(error)}"
 
     Column(Modifier.fillMaxWidth().testTag(REMOTE_PATHS_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -296,6 +304,7 @@ internal fun RemoteFilesOnThisDevice(
             scope.launch {
                 try {
                     val (torrent, metainfo) = readTransfer()
+                    val listed = torrent?.let { readFiles() }
                     val dir = torrent?.downloadDirectory
                     val rule = dir?.let { d -> saved.firstOrNull { RemotePaths.below(it.remoteRoot, d) != null } }
                     when {
@@ -306,7 +315,7 @@ internal fun RemoteFilesOnThisDevice(
                             val changed = MappingCheck.Refused(MappingCheck.Reason.FOLDER_UNAVAILABLE)
                             if (!admitted() || !stillMapped() || (member != null && binding != (rule to dir))) changed else {
                                 val result = RemotePathMapper.check(rule.remoteRoot, treeFactory(context, rule.treeUri),
-                                    torrent, metainfo, allPieces = allPieces, selected = member, registered = registered, current = ::admitted)
+                                    torrent, metainfo, allPieces = allPieces, selected = member, registered = registered, files = listed, current = ::admitted)
                                 if (admitted() && stillMapped()) result else changed
                             }
                         }) {
@@ -317,7 +326,8 @@ internal fun RemoteFilesOnThisDevice(
                                 else "Found ${check.files.size} " +
                                 (if (check.files.size == 1) "file" else "files") +
                                 if (allPieces) " here. All ${check.pieces} pieces match the torrent."
-                                else " here; ${check.pieces} pieces match the torrent." }
+                                else " here; ${check.pieces} pieces match the torrent." +
+                                    if (check.others > 0) " ${check.others} not listed: unfinished on $clientLabel, or too small to check without the files next to them." else "" }
                             is MappingCheck.Refused -> status = RemotePathMapper.explain(check)
                         }
                     }
@@ -366,7 +376,7 @@ internal fun RemoteFilesOnThisDevice(
                 if (bytes != null && size != null) handingOff = RemoteHandoffFile(file.path, size, file.payloadSha256, privacyScope,
                     // The saved folder is the authority. Removing it ends every open reader.
                     { rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty() },
-                    { live -> bytes(treeFactory(app, rule.treeUri), live) })
+                    file.unproven) { live -> bytes(treeFactory(app, rule.treeUri), live) }
             })
             if (binding != null && privacyScope != null) MappedSidecarChecks(found, {
                 latestCurrent && binding.first in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
@@ -453,7 +463,7 @@ internal fun RemoteFilesOnThisDevice(
                     val (torrent, metainfo) = readTransfer()
                     status = if (torrent == null) "$clientLabel no longer lists this transfer." else {
                         suspend fun test(): Pair<MappingCheck, RemotePathRule?> {
-                            val result = RemotePathMapper.check(root, treeFactory(context, tree), torrent, metainfo, registered = registered)
+                            val result = RemotePathMapper.check(root, treeFactory(context, tree), torrent, metainfo, registered = registered, files = readFiles())
                             return result to if (result is MappingCheck.Verified) RemotePathRule(root, tree,
                                 RemotePathRule.Proof(hash.lowercase(), result.pieces, result.files.size, clock()))
                                 .takeIf { store.add(clientId, it) } else null
@@ -552,10 +562,12 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
             }
             if (handOff != null && file.checkedBytes != null) {
                 OutlinedButton(onClick = { handOff(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.handoff")) {
-                    Text("Open, share or save checked bytes · ${file.path}")
+                    Text((if (file.unproven > 0) "Open, share or save · " else "Open, share or save checked bytes · ") + file.path)
                 }
             }
-            if (file.payloadSha256 == null && checkMember != null && (file.node.size ?: 0L) in 1L..RemotePathMapper.MAX_SAMPLE_BYTES) {
+            if (file.unproven > 0) Text("${Units.bytes(file.unproven)} at the ends of this file cannot be checked: those pieces are " +
+                "shared with files the client doesn't have. The rest is checked as it is read.", style = MaterialTheme.typography.bodySmall)
+            if (file.unproven == 0L && file.payloadSha256 == null && checkMember != null && (file.node.size ?: 0L) in 1L..RemotePathMapper.MAX_SAMPLE_BYTES) {
                 Text("Checks up to 128 MiB including shared pieces in adjacent files. The provider may download data.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { checkMember(file) }, modifier = button) { Text("Verify all bytes of ${file.path}") }

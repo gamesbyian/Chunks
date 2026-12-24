@@ -42,11 +42,14 @@ import kotlinx.coroutines.withContext
 
 /**
  * One file of a transfer that is complete on its remote client. [authorized] is the route's own current check;
- * [bytes] returns only data whose whole pieces match the torrent.
+ * [bytes] returns only data whose whole pieces match the torrent, except [unproven].
  */
 internal class RemoteHandoffFile(
     val path: String, val size: Long, val sha256: String?, val privacyScope: String,
-    val authorized: () -> Boolean, val bytes: (() -> Boolean) -> MediaByteSource
+    val authorized: () -> Boolean,
+    /** Bytes at the file's ends that nothing can check. */
+    val unproven: Long = 0,
+    val bytes: (() -> Boolean) -> MediaByteSource
 ) {
     val name get() = path.substringAfterLast('/')
 }
@@ -157,7 +160,8 @@ private fun RemoteFileHandoff(file: RemoteHandoffFile, source: String) {
     }
 
     Text("$size from $source.")
-    Text("An app you choose reads only the parts it asks for. Each part is checked against the torrent first. Access is " +
+    Text("An app you choose reads only the parts it asks for. Each part is checked against the torrent first" +
+        (if (file.unproven > 0) ", except ${Formatter.formatFileSize(context, file.unproven)} at the ends of this file" else "") + ". Access is " +
         "read-only and ends after 10 minutes without reading, or 6 hours. Some apps read the whole file.")
     HandoffButton("Open with…", task == null) { open(false) }
     HandoffButton("Share…", task == null) { open(true) }

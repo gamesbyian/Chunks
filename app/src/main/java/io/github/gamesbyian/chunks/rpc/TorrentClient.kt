@@ -151,6 +151,9 @@ internal interface TorrentClient {
 
     suspend fun files(hash: String): List<ClientFile>
 
+    /** [files], with every file's completion wherever this client can tell it. */
+    suspend fun finishedFiles(hash: String): List<ClientFile> = files(hash)
+
     /** Search-only observation; adapters may enforce stricter native/wire admission. */
     suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {
         require(maxFiles in 1..10_000)

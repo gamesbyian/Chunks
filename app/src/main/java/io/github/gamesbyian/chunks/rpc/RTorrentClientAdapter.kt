@@ -198,15 +198,20 @@ internal class RTorrentClientAdapter(
     override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> =
         fileRows(remote.readSearchFiles(ClientHashes.requireHash(hash), maxFiles))
 
-    private fun fileRows(files: List<RemoteFile>): List<ClientFile> =
-        files.mapIndexed { index, file ->
-            ClientFile(index, file.path, file.sizeBytes, null, when (file.priority) {
-                0 -> ClientFilePriority.SKIP
-                1 -> ClientFilePriority.NORMAL
-                2 -> ClientFilePriority.HIGH
-                else -> throw IOException("Unrecognized rTorrent file priority")
-            })
+    override suspend fun finishedFiles(hash: String): List<ClientFile> =
+        remote.readFileCompletion(ClientHashes.requireHash(hash)).mapIndexed { index, file ->
+            ClientFile(index, file.path, file.sizeBytes, if (file.verifiedComplete) file.sizeBytes else null, priority(file.priority))
         }
+
+    private fun fileRows(files: List<RemoteFile>): List<ClientFile> =
+        files.mapIndexed { index, file -> ClientFile(index, file.path, file.sizeBytes, null, priority(file.priority)) }
+
+    private fun priority(level: Int) = when (level) {
+        0 -> ClientFilePriority.SKIP
+        1 -> ClientFilePriority.NORMAL
+        2 -> ClientFilePriority.HIGH
+        else -> throw IOException("Unrecognized rTorrent file priority")
+    }
 
     override suspend fun add(request: ClientAddRequest) {
         val directory = request.directory
