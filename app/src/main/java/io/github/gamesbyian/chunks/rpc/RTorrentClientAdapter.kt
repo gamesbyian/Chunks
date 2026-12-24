@@ -371,7 +371,8 @@ internal class RTorrentClientAdapter(
             completedBytes = row.completedBytes.takeIf { it >= 0 && row.metadataPending != true },
             downloadBytesPerSecond = row.downBytesPerSecond,
             uploadBytesPerSecond = row.upBytesPerSecond,
-            downloadDirectory = row.directory.takeIf { it.startsWith("/") }
+            downloadDirectory = row.directory.takeIf { it.startsWith("/") },
+            stoppedByError = row.halted
         )
     }
 }

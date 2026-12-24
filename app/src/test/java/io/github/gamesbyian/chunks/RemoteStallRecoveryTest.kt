@@ -288,6 +288,31 @@ class RemoteStallRecoveryTest {
         }
     }
 
+    @Test fun rTorrentStartsAgainAfterAFileCheckThatCouldNotFinish() = runBlocking {
+        FakeRTorrent().use { server ->
+            val remote = RTorrentRemote(RemoteCredentials(server.endpoint, "", ""))
+            val id = requireNotNull(RTorrentStallClient.idOf(remote))
+            val hash = "b2".repeat(20)
+            server.seed(hash, "One", started = true)
+            server.activationBlocked = true
+            val store = RemoteStallStore(context)
+            assertTrue(store.arm(RemoteStallWatch(id, id, hash, RemoteStallAction.RESTART), now))
+            suspend fun pass(minutes: Int) = (0 until minutes * 2).count {
+                now += 30_000
+                RemoteStallRecovery.tick(context, id, id, { true }, elapsed = { now }, clock = { now }, reserve = { AutoCloseable { } }) {
+                    ClientOperations(RTorrentStallClient(remote), readbackAttempts = 1, readbackDelayMillis = 0)
+                }
+            }
+            assertEquals(0, pass(9))
+            assertEquals(1, pass(2))
+            assertTrue("d.start" in server.methods)
+            assertEquals("it failed again, which spends one run", State.WATCHING, store.find(id, hash)?.state)
+            assertEquals(1, store.find(id, hash)?.runs)
+            server.activationBlocked = false
+            assertEquals("a healthy transfer is left alone", 0, pass(60))
+        }
+    }
+
     @Test fun rTorrentMagnetsAreAskedForPeersButNeverStopped() = runBlocking {
         FakeRTorrent(metadataPending = true).use { server ->
             val client = RTorrentStallClient(RTorrentRemote(RemoteCredentials(server.endpoint, "", "")))

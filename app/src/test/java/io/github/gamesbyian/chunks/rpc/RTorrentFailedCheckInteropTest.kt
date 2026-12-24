@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.RTorrentStallClient
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
@@ -52,7 +53,25 @@ class RTorrentFailedCheckInteropTest {
             client.setStarted(broken, false)
             val stopped = until(broken) { it?.started == false }
             assertEquals(ClientRunState.STOPPED, client.torrentOf(stopped).runState)
-            println("CHUNKS_RTORRENT_FAILED_CHECK: started=error stopped=not_an_error bystander=downloading")
+
+            // O035: what "Start again after an error" sends. It fails again while the folder is blocked, then recovers.
+            val disk = java.io.File(env("PAYLOAD_DIR"), "chunks-disk-" + java.lang.Long.toString(System.nanoTime(), 36))
+            try {
+                assertTrue(disk.createNewFile())
+                val blocked = add(java.io.File(disk, "downloads").path)
+                runCatching { client.setStarted(blocked, true) }
+                until(blocked) { it?.halted == true }
+                val watched = RTorrentStallClient(remote)
+                assertTrue(requireNotNull(watched.torrent(blocked)).stoppedByError)
+                assertTrue(watched.torrents().single { it.hash.equals(blocked, ignoreCase = true) }.stoppedByError)
+                ClientOperations(watched).setStarted(blocked, true)
+                until(blocked) { it?.halted == true }
+                assertTrue(disk.delete() && disk.mkdir() && disk.setWritable(true, false) && disk.setExecutable(true, false))
+                val again = ClientOperations(watched).setStarted(blocked, true)
+                until(blocked) { it?.started == true && !it.halted }
+                assertEquals("$again", ClientRunState.DOWNLOADING, watched.torrent(blocked)?.runState)
+            } finally { disk.deleteRecursively() }
+            println("CHUNKS_RTORRENT_FAILED_CHECK: started=error stopped=not_an_error bystander=downloading restart=recovered")
         } finally {
             hashes.forEach { runCatching { client.remove(it, deleteData = false) } }
         }

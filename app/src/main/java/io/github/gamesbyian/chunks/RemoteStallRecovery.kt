@@ -44,6 +44,7 @@ import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.RpcFault
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import io.github.gamesbyian.chunks.rpc.asClientTorrent
@@ -76,9 +77,9 @@ internal enum class RemoteStallAction(val label: String, val runs: Int, val expl
     fun offeredBy(client: TorrentClient) = when (this) {
         ANNOUNCE -> client.supportsAnnounce
         STOP -> client !is QBittorrentReportedClient
-        // rTorrent and aria2 do not stop a job in a way that a plain Start retries.
+        // aria2 does not stop a job in a way that a plain Start retries. rTorrent does after a file check that could not finish.
         RESTART -> client !is QBittorrentReportedClient && client.kind in
-            setOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE)
+            setOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE, TorrentClientKind.RTORRENT)
     }
 }
 
@@ -309,8 +310,11 @@ internal class RTorrentStallClient(private val remote: RTorrentRemote,
         val row = adapter.torrent(hash) ?: return null
         if (row.runState.started != true || row.runState == ClientRunState.SEEDING) return row
         val metadata = remote.readMetadataPending(row.hash)
+        val failed = try { remote.call("d.hashing_failed", listOf(row.hash)) == 1L } catch (_: RpcFault) { false }
         val working = remote.readActivity(row.hash).active == true && remote.call("d.hashing", listOf(row.hash)) == 0L
         return when {
+            // The exact row has no such flag; the list that starts the ten minutes does.
+            failed -> row.copy(runState = ClientRunState.ERROR, stoppedByError = true)
             !working || metadata == null -> row.copy(runState = ClientRunState.UNKNOWN)
             metadata -> row.copy(runState = ClientRunState.METADATA, totalBytes = null, completedBytes = null)
             else -> row
