@@ -265,8 +265,10 @@ internal class BiglyBtRpc(
 
     suspend fun limits(): BiglyBtLimits = withContext(Dispatchers.IO) { limits(authenticate()) }
 
-    fun limitEditor(current: () -> Boolean) = ClientSettingEdit(
-        record = ClientSettingRecord(TransferActionKind.CLIENT_SPEED) { queueScope }, family =
+    fun limitEditor(current: () -> Boolean) = ClientSettingEdit(limitFamily(current),
+        record = ClientSettingRecord(TransferActionKind.CLIENT_SPEED) { queueScope })
+
+    fun limitFamily(current: () -> Boolean): ClientSettingFamily<BiglyBtLimits, BiglyLimit, Long> =
         object : ClientSettingFamily<BiglyBtLimits, BiglyLimit, Long> {
             override suspend fun read() = if (current()) limits() else null
 
@@ -285,7 +287,7 @@ internal class BiglyBtRpc(
 
             override suspend fun write(reviewed: BiglyBtLimits, field: BiglyLimit, target: Long) =
                 setOne(reviewed, field.key, field.wireValue(target), current)
-        })
+        }
 
     /** The default folder for later additions. BiglyBT keeps its unfinished files in the same place. */
     fun folderEditor(current: () -> Boolean) = ClientSettingEdit(

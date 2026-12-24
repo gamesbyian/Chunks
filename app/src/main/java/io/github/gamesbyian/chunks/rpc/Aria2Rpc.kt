@@ -309,8 +309,10 @@ internal class Aria2Rpc(
                 }
             })
 
-        fun limitEditor(current: () -> Boolean) = ClientSettingEdit(
-            record = ClientSettingRecord(TransferActionKind.CLIENT_SPEED) { queueScope }, family =
+        fun limitEditor(current: () -> Boolean) = ClientSettingEdit(limitFamily(current),
+            record = ClientSettingRecord(TransferActionKind.CLIENT_SPEED) { queueScope })
+
+        fun limitFamily(current: () -> Boolean): ClientSettingFamily<Aria2GlobalLimits, Aria2Limit, Long> =
             object : ClientSettingFamily<Aria2GlobalLimits, Aria2Limit, Long> {
                 override suspend fun read() = if (current()) limits() else null
 
@@ -333,7 +335,7 @@ internal class Aria2Rpc(
                     val reply = response(Method.CHANGE_OPTIONS, true, JSONObject().put(field.key, field.wire(target)))
                     if (reply.opt("result") != "OK") throw ClientWriteUncertainException("Unconfirmed aria2 setting")
                 }
-            })
+            }
 
         suspend fun transferLimits(row: Torrent, linked: HeldSelection? = null): Aria2TransferLimits = bound(row) {
             require(row.state == State.ACTIVE || row.state == State.PAUSED ||

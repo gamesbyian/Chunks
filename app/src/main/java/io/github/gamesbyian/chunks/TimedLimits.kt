@@ -166,6 +166,12 @@ internal object TimedLimits {
             }
         }
 
+    /** [record] for a client whose editor has its own settings type: [bytes] is zero for no limit, [observed] null unless verified. */
+    suspend fun recordOverall(context: Context, target: TimedSwitchTarget, field: BandwidthField, reviewed: NativeBandwidth, bytes: Long,
+                              durationMillis: Long?, observed: NativeBandwidth?): String? = record(context, target, field, reviewed,
+        if (bytes > 0) BandwidthTarget.Limit(bytes) else BandwidthTarget.Unlimited, durationMillis,
+        observed?.let { BandwidthEditOutcome.Verified(it) } ?: BandwidthEditOutcome.Uncertain("Not verified"))
+
     /** Settles one due limit: reads first, sends at most once. True when a change was sent. */
     suspend fun end(context: Context, saved: Timed, now: Long, owner: () -> Boolean, client: TorrentClient): Boolean {
         val store = Store(context)

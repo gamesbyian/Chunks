@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -17,7 +18,9 @@ import io.github.gamesbyian.chunks.rpc.Aria2Limit
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A new authenticated receipt on every opening. No saved session ID or retained option dictionary. */
@@ -32,6 +35,11 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
     var comparison by remember() { mutableStateOf<UnconfirmedSetting<Aria2Limit>?>(null) }
+    val context = LocalContext.current
+    var reads by remember { mutableIntStateOf(0) }
+    val saved by produceState<TimedSwitchTarget?>(null) {
+        value = withContext(Dispatchers.IO) { AriaStallClient.saved(context, profile.id) }
+    }
     suspend fun load() {
         registration = null
         limits = null
@@ -78,7 +86,8 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
                 comparison = comparisonReport,
                 reviewable = { field, value -> PortableNativeSettings.reviewable(before, field, value) },
                 onReview = { portableDraft = it }) { current() && before === limits && !busy }
-            Aria2LimitForm(profile.label, before, portableDraft) { field, target ->
+            saved?.let { TimedLimitStatus(it, reads) { bytes -> "$bytes bytes/s" } }
+            Aria2LimitForm(profile.label, before, portableDraft, timed = saved != null) { field, target, until ->
                 if (!busy && before === limits && current()) {
                     busy = true
                     message = ""
@@ -88,6 +97,11 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
                         }
                         comparison = UnconfirmedSetting.after(outcome, field, before[field], target)
                         val verified = (outcome as? SettingEditOutcome.Verified)?.observed
+                        val note = saved?.let { client -> OverallRateClient.field(field)?.let { rate ->
+                            TimedLimits.recordOverall(context, client, rate, OverallRateClient.rates(before), target,
+                                until, verified?.let { OverallRateClient.rates(it) })
+                        } }
+                        reads++
                         limits = if (current()) verified else null
                         busy = false
                         message = when {
@@ -97,7 +111,7 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
                             outcome is SettingEditOutcome.ChangedSinceReview -> "Settings or jobs changed or could not be verified. Nothing sent."
                             outcome is SettingEditOutcome.Unchanged -> "Already set. Nothing sent."
                             else -> "Change unconfirmed. Refresh to check the result before trying again."
-                        }
+                        } + note?.let { " $it" }.orEmpty()
                     }
                 }
             }
@@ -127,7 +141,7 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
 
 @Composable
 internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: NativeSettingsDraft? = null,
-    submit: (Aria2Limit, Long) -> Unit) {
+    timed: Boolean = false, submit: (Aria2Limit, Long, Long?) -> Unit) {
     val proposed = draft?.takeIf { PortableNativeSettings.reviewable(before, it.key, it.value) }
     var editing by remember(before, draft) {
         mutableStateOf(proposed?.let { candidate -> before.available.singleOrNull { it.key == candidate.key } })
@@ -139,12 +153,17 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
     val field = editing
     if (field == null) {
         if (!before.idle) Text("Pause all active and waiting jobs to change concurrency or the open file limit.")
+        fun edit(choice: Aria2Limit) {
+            reviewing = choice.isSwitch
+            input = if (choice.isSwitch) (1L - before[choice]).toString() else ""
+            editing = choice
+        }
+        val readings = remember(before) { mapOf(PortableNativeSettings.Client.ARIA2 to PortableNativeSettings.capture(before)) }
+        NativeSettingSearchField(readings, { true }) { match ->
+            before.available.singleOrNull { it.key == match.key && (!it.requiresIdle || before.idle) }?.let(::edit)
+        }
         before.available.forEach { choice ->
-            OutlinedButton(onClick = {
-                reviewing = choice.isSwitch
-                input = if (choice.isSwitch) (1L - before[choice]).toString() else ""
-                editing = choice
-            }, modifier = Modifier.heightIn(min = 48.dp),
+            OutlinedButton(onClick = { edit(choice) }, modifier = Modifier.heightIn(min = 48.dp),
                 enabled = !choice.requiresIdle || before.idle) { Text("Change ${choice.label}") }
         }
     } else {
@@ -182,7 +201,10 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
             else Text("The new rate applies immediately across the whole daemon.")
             if (before[field] !in field.range)
                 Text("The current value exceeds the range Chunks can restore. You would need to restore it in aria2.")
-            Button(onClick = { submit(field, target) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply aria2 limit") }
+            var until by remember(field, target) { mutableStateOf<Long?>(null) }
+            if (timed && OverallRateClient.field(field) != null && before[field] in field.range)
+                TimedSwitchChoice(until, limit = true) { until = it }
+            Button(onClick = { submit(field, target, until) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply aria2 limit") }
         } else if (field == Aria2Limit.SELECTOR) {
             Aria2RangeChoices(before[field]) { input = it.toString(); reviewing = true }
         } else {

@@ -35,7 +35,7 @@ class BiglyPortableSettingsReviewTest {
                 .put("speed-limit-down", 50).put("speed-limit-down-enabled", true))
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                BiglyLimitForm(before, draft) { field, value -> sent += field to value }
+                BiglyLimitForm(before, draft) { field, value, _ -> sent += field to value }
             }
         } }
     }

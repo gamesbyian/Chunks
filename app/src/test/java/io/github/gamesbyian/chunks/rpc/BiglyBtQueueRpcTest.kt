@@ -877,6 +877,32 @@ class BiglyBtQueueRpcTest {
         } finally { rig.close() }
     }
 
+    /** O043: BiglyBT counts KiB, and its running jobs do not stand in the way of a timed limit ending. */
+    @Test fun aTimedOverallLimitGoesBackOnceWithTheSharedPass() = runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = io.github.gamesbyian.chunks.TimedLimits.Store(context)
+        assertTrue(store.reset())
+        val fixture = Fixture()
+        val rpc = fixture.client()
+        val client = io.github.gamesbyian.chunks.OverallRateClient.biglyBt(rpc)
+        val before = rpc.limits()
+        val earlier = before[BiglyLimit.UPLOAD]
+        val rates = requireNotNull(io.github.gamesbyian.chunks.OverallRateClient.rates(before))
+        val set = rpc.limitEditor { true }.apply(before, BiglyLimit.UPLOAD, 41) as SettingEditOutcome.Verified
+        val target = io.github.gamesbyian.chunks.TimedSwitchTarget("bigly-timed", "binding")
+        org.junit.Assert.assertNull(io.github.gamesbyian.chunks.TimedLimits.recordOverall(context, target, BandwidthField.UPLOAD, rates, 41 * 1024, 1_000,
+            io.github.gamesbyian.chunks.OverallRateClient.rates(set.observed)))
+        fixture.started = true
+        val timed = requireNotNull(store.limitsOrNull()).single()
+        val now = timed.endsAtMillis
+        assertFalse("another owner sends nothing", io.github.gamesbyian.chunks.TimedLimits.end(context, timed, now, { false }, client))
+        val waiting = requireNotNull(store.limitsOrNull()).single()
+        assertTrue(io.github.gamesbyian.chunks.TimedLimits.end(context, waiting, waiting.nextTryMillis, { true }, client))
+        assertEquals(listOf("speed-limit-up" to 41L, "speed-limit-up" to earlier), fixture.writes)
+        assertTrue(requireNotNull(store.limitsOrNull()).isEmpty())
+        assertEquals("The earlier limit is back.", store.results().single().text)
+    }
+
     /** O035/O044: only the consented Stop, once, after a whole window without progress, and never beside another running job. */
     @Test fun aStalledDownloadIsStoppedOnceOnlyWhileNothingElseRuns() = runBlocking {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()

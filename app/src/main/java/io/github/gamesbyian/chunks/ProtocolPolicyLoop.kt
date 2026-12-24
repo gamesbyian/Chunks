@@ -63,7 +63,7 @@ internal suspend fun runProtocolPolicyLoop(
         for (profile in profiles) {
             val factory = profile.operations
             val aria = profile.ariaCapAuthority
-            // BiglyBT has no policies here yet, only its feed intake, stall watches and completion handoffs.
+            // BiglyBT has no policies here yet, only its feed intake, timed limits, stall watches and completion handoffs.
             val bigly = expectedSaved[profile.id]?.takeIf {
                 it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT && RemoteBackgroundMonitor.eligible(it) }
             if (factory == null && aria == null && bigly == null) continue
@@ -111,6 +111,15 @@ internal suspend fun runProtocolPolicyLoop(
                             throw cancel
                         } catch (_: Exception) {
                             // A permission that was not claimed waits; a claimed one is never used again.
+                        }
+                        // O043: the end of a timed overall limit.
+                        try {
+                            TemporarySpeedMode.tick(context, profile.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected),
+                                ownerCurrent) { requireNotNull(OverallRateClient.of(expected)) }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            // The limit stays for a later try.
                         }
                         io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
                             io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
