@@ -44,6 +44,7 @@ internal object RemoteBackgroundMonitor {
     const val JOB_ID = 4113
     const val CHANNEL_ID = "chunks_remote_monitor"
     private const val NOTIFICATION_ID = 4200
+    private const val UNREACHABLE_ID = 4201
     const val INTERVAL_MS = 30L * 60_000
 
     data class Entry(
@@ -67,15 +68,25 @@ internal object RemoteBackgroundMonitor {
         val phoneUnmetered: Boolean = false,
         val phoneCharging: Boolean = false,
         /** What automation waited for at the last check, or null when it did not wait. */
-        val waitingFor: String? = null
+        val waitingFor: String? = null,
+        /** O165: which results of this client notify. What is not chosen is still recorded, so it never notifies later. */
+        val alerts: Alerts = Alerts(),
+        /** Checks in a row that could not reach the client, and whether that was already notified. */
+        val failures: Int = 0,
+        val unreachableNotified: Boolean = false
     ) {
         val phone get() = LocalTransferConditions(requireUnmetered = phoneUnmetered, requireCharging = phoneCharging)
 
         /** The person's own choices stay as stored when a check saves its result. */
         internal fun choicesOf(other: Entry) = copy(automation = other.automation, traffic = other.traffic,
-            phoneUnmetered = other.phoneUnmetered, phoneCharging = other.phoneCharging)
+            phoneUnmetered = other.phoneUnmetered, phoneCharging = other.phoneCharging, alerts = other.alerts)
         override fun toString() = "Background monitor entry (redacted)"
     }
+
+    data class Alerts(val finished: Boolean = true, val errors: Boolean = true, val unreachable: Boolean = false)
+
+    /** One missed check is common on a phone; a second in a row, about half an hour later, is worth telling. */
+    const val UNREACHABLE_AFTER = 2
 
     /** One lock for every read-modify-write. An unreadable store reads as null and is never rewritten except by [reset]. */
     class Store(context: Context) {
@@ -138,6 +149,12 @@ internal object RemoteBackgroundMonitor {
                 it.copy(phoneUnmetered = unmetered, phoneCharging = charging, waitingFor = null) else it })
         }
 
+        fun setAlerts(profileId: String, alerts: Alerts): Boolean = synchronized(LOCK) {
+            val all = entriesOrNull() ?: return@synchronized false
+            if (all.none { it.profileId == profileId }) return@synchronized false
+            write(all.map { if (it.profileId == profileId) it.copy(alerts = alerts) else it })
+        }
+
         /** Turns monitoring off for every client. */
         fun reset(): Boolean = synchronized(LOCK) { traffic.retain(emptySet()); write(emptyList()) }
 
@@ -148,7 +165,9 @@ internal object RemoteBackgroundMonitor {
         private fun encode(e: Entry) = JSONObject().put("profile", e.profileId).put("binding", e.binding)
             .put("attempt", e.lastAttemptMillis).put("success", e.lastSuccessMillis)
             .put("shownCompleted", e.shownCompleted).put("shownErrors", e.shownErrors).put("automation", e.automation).put("traffic", e.traffic)
-            .put("phoneUnmetered", e.phoneUnmetered).put("phoneCharging", e.phoneCharging).apply {
+            .put("phoneUnmetered", e.phoneUnmetered).put("phoneCharging", e.phoneCharging)
+            .put("alertFinished", e.alerts.finished).put("alertErrors", e.alerts.errors).put("alertUnreachable", e.alerts.unreachable)
+            .put("failures", e.failures).put("unreachableNotified", e.unreachableNotified).apply {
                 e.waitingFor?.let { put("waitingFor", it) }
                 e.complete?.let { put("complete", JSONArray(it)) }
                 e.errors?.let { put("errors", JSONArray(it)) }
@@ -162,7 +181,9 @@ internal object RemoteBackgroundMonitor {
             o.getLong("attempt"), o.getLong("success"),
             if (o.has("summary")) o.getString("summary") else null, if (o.has("problem")) o.getString("problem") else null,
             o.optInt("shownCompleted"), o.optInt("shownErrors"), o.optBoolean("automation"), o.optBoolean("traffic"),
-            o.optBoolean("phoneUnmetered"), o.optBoolean("phoneCharging"), if (o.has("waitingFor")) o.getString("waitingFor") else null)
+            o.optBoolean("phoneUnmetered"), o.optBoolean("phoneCharging"), if (o.has("waitingFor")) o.getString("waitingFor") else null,
+            Alerts(o.optBoolean("alertFinished", true), o.optBoolean("alertErrors", true), o.optBoolean("alertUnreachable")),
+            o.optInt("failures"), o.optBoolean("unreachableNotified"))
 
         private companion object {
             val LOCK = Any()
@@ -275,6 +296,10 @@ internal object RemoteBackgroundMonitor {
         locked: (RememberedRemoteProtocolProfiles.Profile) -> Boolean = { privacyLocked(context, it) },
         shown: (String) -> Boolean = { id -> shown(context, id) },
         notify: (Found) -> Unit = { notify(context, it) },
+        /** The label of a client that cannot be reached, or null once it answered again. */
+        connection: (String, String?) -> Unit = { id, label ->
+            if (label == null) clearUnreachable(context, id) else notifyUnreachable(context, id, label)
+        },
         phone: () -> DeviceTransferConditions = { DeviceTransferConditions.read(context) },
         automate: suspend (RememberedRemoteProtocolProfiles.Profile, TorrentClient, () -> Boolean) -> Unit = { p, c, owner ->
             automate(context, p, c, owner)
@@ -297,6 +322,7 @@ internal object RemoteBackgroundMonitor {
             if (profile == null) {
                 // A forgotten client is never read again; its choice goes with it.
                 store.set(entry.profileId, null)
+                if (entry.unreachableNotified) connection(entry.profileId, null)
                 continue
             }
             val attempt = entry.copy(lastAttemptMillis = now(), waitingFor = null)
@@ -312,16 +338,25 @@ internal object RemoteBackgroundMonitor {
                 store.update(entry, attempt.copy(problem = "This client cannot be read in the background."))
                 continue
             }
+            fun missed() {
+                // A check Android stopped says nothing about the client.
+                if (cancelled()) return
+                val failures = entry.failures + 1
+                val tell = entry.alerts.unreachable && !entry.unreachableNotified && failures >= UNREACHABLE_AFTER
+                val saved = store.update(entry, attempt.copy(problem = "The last background check could not reach this client.",
+                    failures = failures, unreachableNotified = entry.unreachableNotified || tell))
+                if (saved && tell) connection(profile.id, profile.label)
+            }
             val listed = try {
                 client.torrents()
             } catch (slow: kotlinx.coroutines.TimeoutCancellationException) {
                 // A client's own read deadline is an unreachable client, not a stop of the whole check.
-                store.update(entry, attempt.copy(problem = "The last background check could not reach this client."))
+                missed()
                 continue
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                store.update(entry, attempt.copy(problem = "The last background check could not reach this client."))
+                missed()
                 continue
             }
             if (cancelled()) break
@@ -334,16 +369,17 @@ internal object RemoteBackgroundMonitor {
                 if (reportsErrors) ", ${errors.size} with errors" else ". rTorrent does not list errors"
             // Add to a notification the person has not dismissed yet, rather than replacing its count.
             val unread = shown(profile.id)
-            val totalCompleted = newComplete + if (unread) entry.shownCompleted else 0
-            val totalErrors = newErrors + if (unread) entry.shownErrors else 0
-            val notifying = newComplete > 0 || newErrors > 0
+            val totalCompleted = (if (entry.alerts.finished) newComplete else 0) + if (unread) entry.shownCompleted else 0
+            val totalErrors = (if (entry.alerts.errors) newErrors else 0) + if (unread) entry.shownErrors else 0
+            val notifying = newComplete > 0 && entry.alerts.finished || newErrors > 0 && entry.alerts.errors
             fun unmet(e: Entry) = if (e.phone.enabled) e.phone.unmet(phone()) else emptyList()
             val waiting = if (entry.automation && handsOff(profile)) unmet(entry) else emptyList()
             val next = attempt.copy(waitingFor = waiting.takeIf { it.isNotEmpty() }?.joinToString(" and "), complete = complete, errors = errors, lastSuccessMillis = attempt.lastAttemptMillis,
-                summary = summary, problem = null,
+                summary = summary, problem = null, failures = 0, unreachableNotified = false,
                 shownCompleted = if (notifying) totalCompleted else if (unread) entry.shownCompleted else 0,
                 shownErrors = if (notifying) totalErrors else if (unread) entry.shownErrors else 0)
             val updated = store.update(entry, next)
+            if (updated && entry.unreachableNotified) connection(profile.id, null)
             if (updated && notifying) {
                 Found(profile.id, profile.label, totalCompleted, totalErrors).also { found += it; notify(it) }
             }
@@ -471,19 +507,36 @@ internal object RemoteBackgroundMonitor {
             .any { it.id == NOTIFICATION_ID && it.tag == profileId }
     } catch (_: RuntimeException) { false }
 
-    private fun notify(context: Context, found: Found) {
+    private fun notify(context: Context, found: Found) =
+        post(context, found.profileId, NOTIFICATION_ID, android.R.drawable.stat_sys_download_done, notice(found))
+
+    private fun notifyUnreachable(context: Context, profileId: String, label: String) =
+        post(context, profileId, UNREACHABLE_ID, android.R.drawable.stat_notify_error, unreachableNotice(label))
+
+    fun unreachableNotice(label: String) = "$label could not be reached from this device in the last $UNREACHABLE_AFTER background checks."
+
+    fun clearUnreachable(context: Context, profileId: String) {
+        try {
+            context.getSystemService(NotificationManager::class.java).cancel(profileId, UNREACHABLE_ID)
+        } catch (_: RuntimeException) {
+            // The person can still dismiss it.
+        }
+    }
+
+    private fun post(context: Context, profileId: String, id: Int, icon: Int, text: String) {
         try {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Remote client monitoring",
-                NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Finished transfers and errors on clients you chose to monitor" })
+                NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Finished transfers, errors and lost connections on clients you chose to monitor" })
             val open = PendingIntent.getActivity(context, 0,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             // One notification per client, keyed by its stable ID rather than its editable name.
-            manager.notify(found.profileId, NOTIFICATION_ID, Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            manager.notify(profileId, id, Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(icon)
                 .setContentTitle("Remote clients")
-                .setContentText(notice(found))
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setContentIntent(open)

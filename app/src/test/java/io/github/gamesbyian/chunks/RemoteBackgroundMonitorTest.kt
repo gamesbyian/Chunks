@@ -95,6 +95,58 @@ class RemoteBackgroundMonitorTest {
         assertEquals(RemoteBackgroundMonitor.Found(profile.id, "Seedbox", 1, 0), notices.last())
     }
 
+    @Test fun eachKindOfNoticeCanBeTurnedOffAndIsNotReplayed() {
+        val client = Client()
+        val store = RemoteBackgroundMonitor.Store(context)
+        assertFalse(store.setAlerts(profile.id, RemoteBackgroundMonitor.Alerts()))
+        assertTrue(store.set(profile.id, CompletionHandoff.clientBinding(profile)))
+        run(client)
+        assertTrue(store.setAlerts(profile.id, RemoteBackgroundMonitor.Alerts(finished = false)))
+        client.put(1)
+        run(client)
+        assertTrue(notices.isEmpty())
+        client.put(2)
+        client.put(3, done = 5, state = ClientRunState.ERROR)
+        run(client)
+        assertEquals(RemoteBackgroundMonitor.Found(profile.id, "Seedbox", 0, 1), notices.single())
+        assertTrue(store.setAlerts(profile.id, RemoteBackgroundMonitor.Alerts()))
+        run(client)
+        assertEquals("what finished meanwhile is not notified later", 1, notices.size)
+    }
+
+    @Test fun aLostConnectionNotifiesOnceAfterTwoMissedChecksAndClearsWhenItAnswers() {
+        val client = Client()
+        val store = RemoteBackgroundMonitor.Store(context)
+        val told = mutableListOf<String?>()
+        var stopped = false
+        fun check() = runBlocking {
+            RemoteBackgroundMonitor.runOnce(context, cancelled = { stopped && client.reads > 0 }, profiles = { saved },
+                clientFor = { client }, locked = { false }, shown = { false }, notify = {}, connection = { _, label -> told += label })
+        }
+        assertTrue(store.set(profile.id, CompletionHandoff.clientBinding(profile)))
+        client.down = true
+        repeat(3) { check() }
+        assertTrue("off unless chosen", told.isEmpty())
+        client.down = false
+        check()
+        assertTrue(store.setAlerts(profile.id, RemoteBackgroundMonitor.Alerts(unreachable = true)))
+        client.down = true
+        check()
+        assertTrue(told.isEmpty())
+        client.reads = 0
+        stopped = true
+        check()
+        assertEquals("a stopped check does not count", 1, entry().failures)
+        stopped = false
+        repeat(3) { check() }
+        assertEquals(listOf<String?>("Seedbox"), told)
+        client.down = false
+        check()
+        check()
+        assertEquals(listOf("Seedbox", null), told)
+        assertEquals(0, entry().failures)
+    }
+
     @Test fun aTrafficHistoryIsKeptOnlyWhenChosenAndCountsOnlyUnbrokenRuns() {
         val client = Client()
         val store = RemoteBackgroundMonitor.Store(context)
