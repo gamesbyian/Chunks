@@ -330,6 +330,14 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
   "kind": "broad-catch",
+  "fingerprint": "ae1e21d6e80e311eed8bc0ca",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "A preceding catch (cancel: CancellationException) { if (parentJob?.isActive != true || ownerCurrent()) throw cancel } handles cancellation from the stall watch; the broad catch only keeps a possible write's readback fence."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
+  "kind": "broad-catch",
   "fingerprint": "fd0a21669bda38fef49ccd14",
   "count": 1,
   "disposition": "SAFE-RETHROWS",

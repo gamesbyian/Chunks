@@ -32,6 +32,7 @@ internal class FakeRTorrent(
     val jobs = ConcurrentHashMap<String, Job>()
     /** Simulate another client starting a job that this Add explicitly requested stopped. */
     @Volatile var startStoppedLoads: Boolean = false
+    @Volatile var hashing: Boolean = false
     @Volatile var diagnosticReplyGate: java.util.concurrent.CountDownLatch? = null
     /** Hold a real observed registration's response for a deterministic intake race. */
     @Volatile var loadReplyGate: java.util.concurrent.CountDownLatch? = null
@@ -104,7 +105,9 @@ internal class FakeRTorrent(
             "d.is_active", "d.is_open" -> job()?.let { num(if (it.started && !activationBlocked) 1 else 0) }
                 ?: return fault(-501, "Could not find info-hash.")
             "d.hashing_failed" -> num(if (activationBlocked) 1 else 0)
-            "d.hashing" -> num(0)
+            "d.hashing" -> num(if (hashing) 1 else 0)
+            "d.tracker_announce" -> num(0)
+            "view.size_not_visible" -> num(0)
             "d.message" -> {
                 diagnosticReplyGate?.await(10, java.util.concurrent.TimeUnit.SECONDS)
                 str("")

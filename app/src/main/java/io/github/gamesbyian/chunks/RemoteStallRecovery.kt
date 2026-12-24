@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionRule
@@ -34,6 +35,8 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.recordedRule
@@ -164,22 +167,27 @@ internal object RemoteStallRecovery {
         }
     }
 
-    /** One pass for one exact saved client; it reads nothing unless a download there is being watched. */
+    /**
+     * One pass for one exact saved client; it reads nothing unless a download there is being watched.
+     * True when a command was sent, or may have been. [reserve] keeps other commands for this transfer away meanwhile.
+     */
     suspend fun tick(
         context: Context, profileId: String, binding: String, ownerCurrent: () -> Boolean,
         store: RemoteStallStore = RemoteStallStore(context),
         receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner,
         elapsed: () -> Long = SystemClock::elapsedRealtime, clock: () -> Long = System::currentTimeMillis,
+        reserve: (String) -> AutoCloseable? = { receipts.reservePolicy(profileId, it, ProtocolOperationKind.STALL_RECOVERY) },
         operations: () -> ClientOperations
-    ) = withContext(Dispatchers.IO + RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.STALL)) {
+    ): Boolean = withContext(Dispatchers.IO + RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.STALL)) {
         val watches = store.read().orEmpty().filter { it.profileId == profileId && !it.finished }
-        if (watches.isEmpty() || !ownerCurrent()) return@withContext
+        if (watches.isEmpty() || !ownerCurrent()) return@withContext false
+        var sent = false
         ProtocolOperationReceipts.install(context)
         val ops = operations()
         val rows = ops.client.torrents().associateBy { it.hash.lowercase() }
         val now = elapsed()
         for (watch in watches) {
-            if (!ownerCurrent()) return@withContext
+            if (!ownerCurrent()) return@withContext sent
             val key = profileId to watch.hash
             val row = rows[watch.hash]
             // Another account, or a job that is gone or finished: this consent no longer has a subject.
@@ -194,19 +202,20 @@ internal object RemoteStallRecovery {
             val since = if (before == null || before.progress != progress || now - before.last !in 0..MAX_GAP_MS) now else before.since
             seen[key] = Evidence(progress, since, now)
             if (progress == null || now - since < WINDOW_MS || clock() < watch.readyAt) continue
-            val lease = receipts.reservePolicy(profileId, watch.hash, ProtocolOperationKind.STALL_RECOVERY) ?: continue
-            lease.use { act(store, ops, watch, progress, ownerCurrent, elapsed, clock) }
+            val lease = reserve(watch.hash) ?: continue
+            if (lease.use { act(store, ops, watch, progress, ownerCurrent, elapsed, clock) }) sent = true
             seen.remove(key)
         }
+        sent
     }
 
     private suspend fun act(store: RemoteStallStore, ops: ClientOperations, watch: RemoteStallWatch, progress: Progress,
-                            ownerCurrent: () -> Boolean, elapsed: () -> Long, clock: () -> Long) {
-        val fresh = ops.client.torrent(watch.hash) ?: return
-        if (stalled(fresh, watch.action) != progress || !ownerCurrent()) return
+                            ownerCurrent: () -> Boolean, elapsed: () -> Long, clock: () -> Long): Boolean {
+        val fresh = ops.client.torrent(watch.hash) ?: return false
+        if (stalled(fresh, watch.action) != progress || !ownerCurrent()) return false
         // Saved before anything is sent: a lost reply or a stopped app spends this run instead of repeating it.
         val sending = watch.copy(runs = watch.runs + 1, actedAt = clock().coerceAtLeast(1), state = RemoteStallWatch.State.SENDING)
-        if (!store.replace(watch, sending)) return
+        if (!store.replace(watch, sending)) return false
         val state = try {
             when (watch.action) {
                 RemoteStallAction.ANNOUNCE -> when (RemoteAnnounce.ask(ops.client, watch.profileId, watch.hash, ownerCurrent, elapsed)) {
@@ -231,6 +240,7 @@ internal object RemoteStallRecovery {
             state == RemoteStallWatch.State.DONE && sending.runs < watch.action.runs -> sending.copy(state = RemoteStallWatch.State.WATCHING)
             else -> sending.copy(state = state)
         })
+        return state != null
     }
 }
 
@@ -247,6 +257,35 @@ internal fun remoteStallStatus(watch: RemoteStallWatch?, evidence: RemoteStallRe
             evidence == null -> "Watching. Waiting for a download without progress.$used"
             else -> "Watching. No progress for ${(evidence.last - evidence.since) / 60_000} minutes.$used"
         }
+    }
+}
+
+/**
+ * The rTorrent rows a stall watch judges. rTorrent's list keeps "started" for a job that is paused or being checked, so
+ * the exact read before a command also needs the job active and not hashing; otherwise its state is unknown.
+ */
+internal class RTorrentStallClient(private val remote: RTorrentRemote,
+                                   private val adapter: RTorrentClientAdapter = RTorrentClientAdapter(remote)) : TorrentClient by adapter {
+    override suspend fun torrents() = remote.listCompleteSessionTransfers(withMetadata = true).map(adapter::torrentOf)
+
+    override suspend fun torrent(hash: String): ClientTorrent? {
+        val row = adapter.torrent(hash) ?: return null
+        if (row.runState.started != true || row.runState == ClientRunState.SEEDING) return row
+        val metadata = remote.readMetadataPending(row.hash)
+        val working = remote.readActivity(row.hash).active == true && remote.call("d.hashing", listOf(row.hash)) == 0L
+        return when {
+            !working || metadata == null -> row.copy(runState = ClientRunState.UNKNOWN)
+            metadata -> row.copy(runState = ClientRunState.METADATA, totalBytes = null, completedBytes = null)
+            else -> row
+        }
+    }
+
+    companion object {
+        /** The saved rTorrent client with this exact address and account. Its ID already names both. */
+        fun saved(context: Context, id: String): TimedSwitchTarget? =
+            RememberedRemoteProfileRoster(context).list().singleOrNull { it.id == id }?.let { TimedSwitchTarget(it.id, it.id) }
+
+        fun idOf(remote: RTorrentRemote): String? = EnvironmentSnapshots.serverIdOfAliasScope(remote.addAccountScope())?.value
     }
 }
 

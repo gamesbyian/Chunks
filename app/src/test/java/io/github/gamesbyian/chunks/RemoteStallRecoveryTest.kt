@@ -20,6 +20,8 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import kotlinx.coroutines.runBlocking
@@ -202,5 +204,43 @@ class RemoteStallRecoveryTest {
         rule.onNodeWithText("Stop watching for stalls").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Watch for stalls").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(emptyList<RemoteStallWatch>(), RemoteStallStore(context).read())
+    }
+
+    /** rTorrent lists a paused or hashing job as started, so the exact read has to rule those out first. */
+    @Test fun rTorrentNeedsAnActiveJobThatIsNotHashing() = runBlocking {
+        FakeRTorrent().use { server ->
+            val remote = RTorrentRemote(RemoteCredentials(server.endpoint, "", ""))
+            val id = requireNotNull(RTorrentStallClient.idOf(remote))
+            val hash = "b1".repeat(20)
+            server.seed(hash, "One", started = true)
+            val store = RemoteStallStore(context)
+            assertTrue(store.arm(RemoteStallWatch(id, id, hash, RemoteStallAction.STOP), now))
+            suspend fun pass(minutes: Int) = (0 until minutes * 2).count {
+                now += 30_000
+                RemoteStallRecovery.tick(context, id, id, { true }, elapsed = { now }, clock = { now }, reserve = { AutoCloseable { } }) {
+                    ClientOperations(RTorrentStallClient(remote), readbackAttempts = 1, readbackDelayMillis = 0)
+                }
+            }
+            server.hashing = true
+            assertEquals(0, pass(12))
+            server.hashing = false
+            server.activationBlocked = true
+            assertEquals(0, pass(12))
+            assertFalse("d.stop" in server.methods)
+            server.activationBlocked = false
+            assertEquals("one pass reports the write", 1, pass(12))
+            assertEquals(State.DONE, store.find(id, hash)?.state)
+            assertFalse(server.jobs.getValue(hash).started)
+        }
+    }
+
+    @Test fun rTorrentMagnetsAreAskedForPeersButNeverStopped() = runBlocking {
+        FakeRTorrent(metadataPending = true).use { server ->
+            val client = RTorrentStallClient(RTorrentRemote(RemoteCredentials(server.endpoint, "", "")))
+            val hash = "b2".repeat(20)
+            server.seed(hash, "Magnet", started = true)
+            assertEquals(ClientRunState.METADATA, client.torrent(hash)?.runState)
+            assertEquals(client.torrents().single().copy(downloadDirectory = null), client.torrent(hash)?.copy(downloadDirectory = null))
+        }
     }
 }

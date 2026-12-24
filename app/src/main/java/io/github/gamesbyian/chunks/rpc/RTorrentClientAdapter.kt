@@ -328,7 +328,7 @@ internal class RTorrentClientAdapter(
         null
     }
 
-    private fun torrentOf(row: RemoteTransfer): ClientTorrent {
+    internal fun torrentOf(row: RemoteTransfer): ClientTorrent {
         val complete = row.metadataPending != true && row.sizeBytes > 0 && row.completedBytes >= row.sizeBytes
         return ClientTorrent(
             hash = row.hash.lowercase(),
