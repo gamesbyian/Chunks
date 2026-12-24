@@ -42,7 +42,7 @@ class DeliveredNamesTest {
         fun review(name: String): State {
             var saved = State(SftpFolderDelivery.Folder.CREATED)
             val stopped = assertThrows(SftpFolderDelivery.Conflict::class.java) { server.run(name, saved) { saved = it } }
-            assertTrue(stopped.message, stopped.message!!.startsWith("2 files on the server"))
+            assertTrue(stopped.message, stopped.message!!.startsWith("2 files there are different"))
             return saved
         }
         val listed = mapOf("Show/film.mkv" to Held(8, sha256("old film".toByteArray())),
@@ -86,7 +86,7 @@ class DeliveredNamesTest {
                 // Ending it here instead gives the old file its name back, or says where it is kept.
                 val ended = runCatching { server.discard(name, saved) }
                 val path = File(at, saved.asideOf!!)
-                if (ended.isSuccess) assertTrue(path.exists()) else assertTrue(File(at, saved.aside!!).exists())
+                if (ended.isSuccess) assertTrue(path.exists()) else assertTrue(File(path.parentFile, saved.aside!!).exists())
                 if (ended.isSuccess) saved = saved.copy(part = null, partOf = null, appends = false, aside = null, asideOf = null)
             }
             val done = server.run(name, saved) {}
@@ -109,7 +109,7 @@ class DeliveredNamesTest {
                 saved = next
             }
         }
-        assertEquals("just now", File(raced, requireNotNull(saved.aside)).readText())
+        assertEquals("just now", File(raced, "Show/" + requireNotNull(saved.aside)).readText())
         assertTrue(kept.message, saved.aside!! in kept.message!!)
         println("CHUNKS_DELIVERY_REPLACE: steps=$step replaced=reviewed changed=kept")
     }
@@ -122,6 +122,56 @@ class DeliveredNamesTest {
         ssh.untilReady { delivery("probe") {}.run(members.takeLast(1), State()) {} }
         check(disk, Process({ name, from, save -> delivery(name, save).run(members, from) {} },
             { name, from -> delivery(name) {}.discard(from) }))
+    }
+
+    private val app get() = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    @Test fun inAnAndroidFolder() {
+        val disk = temp.newFolder("card")
+        val tree = WritableTreeProvider.install(disk)
+        fun delivery(name: String, save: (State) -> Unit) = SafFolderDelivery(app.contentResolver, tree, name, { true }, save)
+        assertThrows(SftpFolderDelivery.Conflict::class.java) { delivery("before access") {}.run(members, State()) {} }
+        app.contentResolver.takePersistableUriPermission(tree, SafRoute.FLAGS)
+        check(disk, Process({ name, from, save -> delivery(name, save).run(members, from) {} },
+            { name, from -> delivery(name) {}.discard(from) }))
+
+        // From nothing, ended after every recorded step.
+        val odd = listOf(member("a/b/What? 1:2.mkv", film), member("notes.txt", notes))
+        var step = 1
+        while (true) {
+            var saved = State()
+            var steps = 0
+            val stopped = runCatching {
+                delivery("new-$step") { next -> saved = next; if (++steps == step) throw IOException("process ended") }.run(odd, State()) {}
+            }.isFailure
+            if (!stopped) break
+            val done = delivery("new-$step") {}.run(odd, saved) {}
+            assertEquals(odd.map { it.key }.toSet(), done.verified)
+            assertEquals(setOf("a", "b", "What_ 1_2.mkv", "notes.txt"), File(disk, "new-$step").walk().drop(1).map { it.name }.toSet())
+            assertArrayEquals(film, File(disk, "new-$step/a/b/What_ 1_2.mkv").readBytes())
+            step++
+        }
+        assertTrue("$step", step > 8)
+        assertThrows(SftpFolderDelivery.Conflict::class.java) { delivery("new-1") {}.run(odd, State()) {} }
+        assertThrows(SftpFolderDelivery.Conflict::class.java) {
+            delivery("same") {}.run(listOf(member("a?", notes), member("a*", notes)), State()) {}
+        }
+
+        // A storage app that hands out an existing file, or cannot rename, is never written to.
+        val foreign = File(disk, "faults").apply { mkdir() }.resolve("theirs.txt").apply { writeText("theirs") }
+        for (fault in WritableTreeProvider.Fault.entries.drop(1)) {
+            WritableTreeProvider.fault = fault
+            WritableTreeProvider.opened.clear()
+            val stopped = assertThrows(SftpFolderDelivery.Conflict::class.java) {
+                delivery("faults") {}.run(listOf(member("notes.txt", notes)), State(SftpFolderDelivery.Folder.CREATED)) {}
+            }
+            assertTrue(stopped.message, "app behind this folder" in stopped.message!!)
+            assertEquals("theirs", foreign.readText())
+            if (fault != WritableTreeProvider.Fault.RENAMES_DIFFERENTLY) {
+                assertTrue("$fault", WritableTreeProvider.opened.isEmpty())
+                assertEquals("$fault", listOf("theirs.txt"), foreign.parentFile!!.list()!!.toList())
+            }
+        }
     }
 
     @Test fun overWebDav() {

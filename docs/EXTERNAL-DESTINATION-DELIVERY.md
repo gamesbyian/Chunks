@@ -15,6 +15,13 @@
 - Before sending, v2 and hybrid files are checked against their pieces. A v1 delivery relies on the engine's completion check, so the readback proves the server's copy equals the file on this device.
 - A delivered folder can be updated after a new confirmation: missing files are sent, existing ones are read back, and a different one is listed for the review above.
 
+**A folder on this device or in a storage app (O094/O116).** The same delivery, standing rule, review and Replace also work with a folder chosen in Android's folder picker: an SD card, a USB drive, or a storage app such as a cloud drive. There is no password; Chunks keeps Android's access to that folder only while a delivery or rule uses it.
+
+- Android does not promise that a storage app creates a new file. Chunks makes each file under a random private name and writes to it only when the app returns a file that was not listed before, has exactly that name and is empty. Otherwise nothing is written and the delivery needs review. It is renamed when complete and read back through the same app.
+- Storage apps that cannot write, rename and delete are refused before any byte is written. A folder that already exists is never taken over.
+- Characters Android storage cannot hold are written as `_`. Files that would then share a name are refused.
+- An interrupted file starts again. Reading back proves what the storage app returns, not that a cloud drive has finished its own upload.
+
 **Deliver every finished download:** Options → Automation can hold up to eight standing rules. Each covers the downloads on this device, in one folder or in one collection, that are still running, and those added later. For each one it sets up the delivery above, once, into a new folder with the download's name under the chosen server folder.
 
 - If several rules cover a download, a collection rule comes before a folder rule, and that before the rule for everything. A download has one delivery. A second download with the same name gets part of its torrent's hash added to the folder name.

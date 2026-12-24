@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.seedingIdentity
+import io.github.gamesbyian.chunks.storage.SafRoute
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
 import java.util.UUID
@@ -39,7 +40,8 @@ internal object StandingFolderDeliveries {
     /** Null when the saved rules cannot be read. Then nothing new is set up. */
     var rules by mutableStateOf<List<Standing>?>(emptyList())
         private set
-    private var loaded = false
+    @Volatile private var loaded = false
+    internal fun usesTree(tree: String): Boolean = !loaded || rules?.any { SafRoute.of(it.route)?.tree == tree } != false
     private var nextCheck = 0L
 
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "standing-folder-deliveries.json"))
@@ -80,9 +82,10 @@ internal object StandingFolderDeliveries {
     @Synchronized fun add(context: Context, rule: Standing, password: String): Boolean {
         load(context)
         val now = rules ?: return false
+        val chosen = SafRoute.of(rule.route) != null
         if (now.size >= MAX_RULES || now.any { it.route == rule.route && it.scope == rule.scope } ||
-            SftpReadRoutes.place(rule.route) == null && LocalFolderDeliveries.DavRoute.of(rule.route)?.place(password) == null ||
-            !LocalFolderDeliveries.keepStanding(context, rule.id, password)) return false
+            !chosen && SftpReadRoutes.place(rule.route) == null && LocalFolderDeliveries.DavRoute.of(rule.route)?.place(password) == null ||
+            !chosen && !LocalFolderDeliveries.keepStanding(context, rule.id, password)) return false
         nextCheck = 0L
         return save(context, now + rule).also { if (!it) LocalFolderDeliveries.endStanding(context, rule.id) }
     }
@@ -99,6 +102,7 @@ internal object StandingFolderDeliveries {
         val now = rules ?: return false
         if (!save(context, now.filter { it.id != id })) return false
         LocalFolderDeliveries.endStanding(context, id)
+        now.firstOrNull { it.id == id }?.let { LocalFolderDeliveries.releaseTree(context, it.route) }
         return true
     }
 
@@ -137,7 +141,7 @@ internal object StandingFolderDeliveries {
             if (match.problem != null) continue
             if (!current()) return
             if (LocalFolderDeliveries.rules[owner]?.owns(row) != true) {
-                val password = LocalFolderDeliveries.standingPassword(context, match.id)
+                val password = if (SafRoute.of(match.route) != null) "" else LocalFolderDeliveries.standingPassword(context, match.id)
                 if (password == null) {
                     change(context, match.id) { it.copy(problem = PASSWORD_NEEDED) }
                     return

@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -121,6 +122,54 @@ class LocalFolderDeliveryPanelTest {
         compose.onNodeWithText("0 waiting or sending, 0 delivered").assertExists()
         compose.onNodeWithText("Stop delivering these").performScrollTo().performClick()
         compose.waitUntil(5_000) { StandingFolderDeliveries.rules?.isEmpty() == true }
+    }
+
+    @Test fun aChosenFolderNeedsNoSignInAndIsGivenBackAfterItsLastUse() {
+        val tree = io.github.gamesbyian.chunks.storage.WritableTreeProvider.install(
+            java.nio.file.Files.createTempDirectory("chunks-card").toFile())
+        val registry = object : androidx.activity.result.ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+                input: I, options: androidx.core.app.ActivityOptionsCompat?) {
+                dispatchResult(requestCode, android.app.Activity.RESULT_OK, android.content.Intent().setData(tree))
+            }
+        }
+        val owner = object : androidx.activity.result.ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+        StandingFolderDeliveries.restart()
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.activity.compose.LocalActivityResultRegistryOwner provides owner) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalFolderDeliveryPanel(row(500_000))
+                    StandingFolderDeliverySection()
+                }
+            }
+        }
+        fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        fun kept() = app.contentResolver.persistedUriPermissions.map { it.uri }
+        click("$FOLDER_DELIVERY_TAG.chosen")
+        compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.chosen_confirm").assertIsNotEnabled()
+        click("$FOLDER_DELIVERY_TAG.choose")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Folder: My card").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(kept().isEmpty())
+        click("$FOLDER_DELIVERY_TAG.chosen_confirm")
+        compose.waitUntil(5_000) { LocalFolderDeliveries.rules[hash] != null }
+        compose.onNodeWithText("My card/Show").assertExists()
+        // A standing rule for the same folder.
+        click("$STANDING_DELIVERY_TAG.open")
+        click("$STANDING_DELIVERY_TAG.chosen")
+        click("$STANDING_DELIVERY_TAG.choose")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Folder: My card").fetchSemanticsNodes().isNotEmpty() }
+        click("$STANDING_DELIVERY_TAG.confirm")
+        compose.waitUntil(5_000) { StandingFolderDeliveries.rules?.size == 1 }
+        compose.onNodeWithText("Every download on this device → My card").assertExists()
+        val other = row(500_000).copy(infoHash = "b".repeat(40), name = "Other?")
+        StandingFolderDeliveries.arm(app, listOf(other)) { true }
+        assertEquals("Other?", LocalFolderDeliveries.rules.getValue("b".repeat(40)).folder)
+        compose.onNodeWithText("End this delivery").performScrollTo().performClick()
+        compose.waitUntil(5_000) { hash !in LocalFolderDeliveries.rules }
+        assertEquals(listOf(tree), kept())
+        compose.onNodeWithText("Stop delivering these").performScrollTo().performClick()
+        compose.waitUntil(5_000) { StandingFolderDeliveries.rules?.isEmpty() == true && kept().isEmpty() }
+        assertTrue(LocalFolderDeliveries.rules.isEmpty())
     }
 
     @Test fun differentFilesAreReplacedOnlyWhenChosen() {

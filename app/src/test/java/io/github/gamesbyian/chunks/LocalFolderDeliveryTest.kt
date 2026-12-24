@@ -242,6 +242,47 @@ class LocalFolderDeliveryTest {
         } finally { seeder.close() }
     }
 
+    @Test fun aFinishedTransferGoesToAChosenFolderWithoutAPasswordAndGivesAccessBack() {
+        val disk = temp.newFolder("card")
+        val tree = io.github.gamesbyian.chunks.storage.WritableTreeProvider.install(disk)
+        val resolver = app.contentResolver
+        val route = io.github.gamesbyian.chunks.storage.SafRoute(tree.toString(),
+            io.github.gamesbyian.chunks.storage.SafRoute.label(resolver, tree))
+        assertEquals("My card", route.label)
+        assertEquals(route, io.github.gamesbyian.chunks.storage.SafRoute.of(route.encode()))
+        val row = v1(payload("one"))
+        assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
+        val rule = LocalFolderDeliveries.Rule(requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis,
+            route.encode(), "Show", unmetered = false, charging = false)
+        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(LocalFolderDeliveries.confirm(app, rule, "", keepPassword = false))
+        LocalFolderDeliveries.restart()
+        StandingFolderDeliveries.load(app)
+        LocalFolderDeliveries.load(app)
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        assertDelivered(File(disk, "Show"))
+        // Another folder feature that ends does not take the access away.
+        AndroidTreeReadGrants.releaseUnused(app, tree)
+        assertTrue(AndroidTreeReadGrants.hasRead(app, tree))
+        // A changed copy is replaced only after the review, with no sign-in.
+        File(disk, "Show/one.mkv").writeText("changed")
+        assertTrue(LocalFolderDeliveries.update(app, rule.owner, "", keepPassword = false))
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        val review = LocalFolderDeliveries.rules.getValue(rule.owner)
+        assertEquals("changed", File(disk, "Show/one.mkv").readText())
+        assertTrue(LocalFolderDeliveries.replace(app, rule.owner, review.id, review.state.held, review.state.held.keys))
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        assertDelivered(File(disk, "Show"))
+        // Without access nothing is tried again and again.
+        resolver.releasePersistableUriPermission(tree, io.github.gamesbyian.chunks.storage.SafRoute.FLAGS)
+        assertTrue(LocalFolderDeliveries.update(app, rule.owner, "", keepPassword = false))
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        assertTrue(keepDeliveryFolder(app, route))
+        LocalFolderDeliveries.forget(app, rule.owner)
+        assertTrue(resolver.persistedUriPermissions.isEmpty())
+        assertDelivered(File(disk, "Show"))
+    }
+
     @Test fun aRestartWithoutASavedPasswordAsksAgainAndATakenFolderNeedsReview() {
         val disk = temp.newFolder("disk")
         val row = v1(payload("one"))

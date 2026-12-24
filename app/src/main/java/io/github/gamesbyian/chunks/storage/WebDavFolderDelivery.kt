@@ -50,7 +50,7 @@ internal class WebDavFolderDelivery(
     fun discard(from: State) {
         from.part?.let { discard(from, listOf(name, it)) }
         state = from
-        if (!names.restore()) throw Conflict("A replaced copy of ${from.asideOf} is still on the server as ${from.aside}.")
+        if (!names.restore()) throw Conflict("A replaced copy of ${from.asideOf} is still there as ${from.aside}.")
     }
 
     private fun discard(from: State, path: List<String>) {

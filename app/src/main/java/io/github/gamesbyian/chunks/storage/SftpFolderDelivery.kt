@@ -74,7 +74,7 @@ internal class SftpFolderDelivery(
             if (kind(sftp, path) != null) throw Conflict("$path is no longer the file Chunks was writing.")
         }
         if (!DeliveredNames(files(sftp, sftp), { from }, {}).restore())
-            throw Conflict("A replaced copy of ${from.asideOf} is still on the server as ${from.aside}.")
+            throw Conflict("A replaced copy of ${from.asideOf} is still there as ${from.aside}.")
     }
 
     /** An [IOException] may be tried again with the last saved state. */

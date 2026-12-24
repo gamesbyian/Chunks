@@ -41,7 +41,7 @@ internal class DeliveredNames(
             replacing = key.takeIf { there != null }
             upload()
             replacing = null
-            files.held(member.path, member.size) ?: throw Conflict("$key is no longer on the server.")
+            files.held(member.path, member.size) ?: throw Conflict("$key is no longer there.")
         } else there
         if (found.sha256 != state().sent[key]) {
             different[key] = found
@@ -56,32 +56,36 @@ internal class DeliveredNames(
     /** Whether [key]'s name may be taken while its new file is still being sent. */
     fun mayBeTaken(key: String) = key in state().replace
 
+    /** In the same folder as the file it replaces: not every storage app can move files between folders. */
+    private fun beside(key: String, name: String) = key.split('/').dropLast(1) + name
+
     /** Called with the new file complete, just before it gets [member]'s name. */
     fun makeRoom(member: Member) {
         if (replacing != member.key) return
         val earlier = state().aside
-        if (earlier != null && (state().asideOf != member.key || files.held(listOf(earlier), 0) != null))
-            throw Conflict("A replaced copy of ${state().asideOf} is still on the server as $earlier.")
+        if (earlier != null && (state().asideOf != member.key || files.held(beside(member.key, earlier), 0) != null))
+            throw Conflict("A replaced copy of ${state().asideOf} is still there as $earlier.")
         val name = earlier ?: (".chunks-" + UUID.randomUUID().toString().replace("-", "") + ".old")
         record(state().copy(aside = name, asideOf = member.key))
-        files.move(member.path, listOf(name))
+        files.move(member.path, beside(member.key, name))
     }
 
     private fun removeReplaced(key: String) {
         val name = state().aside?.takeIf { state().asideOf == key } ?: return
         val approved = state().held[key]
-        val old = files.held(listOf(name), approved?.size ?: 0) ?: return
-        if (old != approved) throw Conflict("The file $key replaces has changed. It is kept on the server as $name.")
-        files.remove(listOf(name))
+        val old = files.held(beside(key, name), approved?.size ?: 0) ?: return
+        if (old != approved) throw Conflict("The file $key replaces has changed. It is kept there as $name.")
+        files.remove(beside(key, name))
     }
 
     /** Gives an old file that was moved aside its name back, unless something has that name now. */
     fun restore(): Boolean {
         val name = state().aside ?: return true
         val path = requireNotNull(state().asideOf).split('/')
-        if (files.held(listOf(name), 0) != null) {
+        val aside = beside(requireNotNull(state().asideOf), name)
+        if (files.held(aside, 0) != null) {
             if (files.held(path, 0) != null) return false
-            files.move(listOf(name), path)
+            files.move(aside, path)
         }
         record(state().copy(aside = null, asideOf = null))
         return true
@@ -93,8 +97,8 @@ internal class DeliveredNames(
             record(state().copy(held = different.toMap(), replace = emptySet()))
         val first = different.keys.firstOrNull() ?: return
         throw Conflict(when {
-            different.size > 1 -> "${different.size} files on the server are different from yours."
-            first in state().sent -> "The server's copy of $first is different."
+            different.size > 1 -> "${different.size} files there are different from yours."
+            first in state().sent -> "The copy of $first there is different."
             else -> "$first was put there by something else."
         })
     }

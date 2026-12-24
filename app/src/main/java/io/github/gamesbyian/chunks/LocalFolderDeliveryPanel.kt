@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.seedingIdentity
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.storage.SafFolderDelivery
+import io.github.gamesbyian.chunks.storage.SafRoute
 import io.github.gamesbyian.chunks.storage.SftpReadPlace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,13 +48,15 @@ internal const val FOLDER_DELIVERY_TAG = "chunks.details.folder_delivery"
 internal fun LocalFolderDeliveryPanel(transfer: LocalTransferStatus) {
     val owner = transfer.seedingIdentity() ?: return
     val app = LocalContext.current.applicationContext
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { LocalFolderDeliveries.load(app) } }
+    // Both say whether a chosen folder is still needed when a delivery ends.
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app) } }
     key(owner, transfer.addedAtEpochMillis) {
         val rule = LocalFolderDeliveries.rules[owner]
         Column(Modifier.fillMaxWidth().testTag(FOLDER_DELIVERY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (rule == null) {
                 FolderDeliverySetup(transfer, owner)
                 WebDavFolderSetup(transfer, owner)
+                ChosenFolderSetup(transfer, owner)
             } else FolderDeliveryStatus(rule)
         }
     }
@@ -65,7 +71,8 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
     fun act(block: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { block() } } }
     Text("Deliver to a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     val dav = remember(rule.route) { LocalFolderDeliveries.DavRoute.of(rule.route) }
-    Text(if (dav != null) "${dav.user} · ${dav.folder}${rule.folder}"
+    val chosen = remember(rule.route) { SafRoute.of(rule.route) }
+    Text(if (chosen != null) "${chosen.label}/${SafFolderDelivery.shown(rule.folder)}" else if (dav != null) "${dav.user} · ${dav.folder}${rule.folder}"
         else "${place?.label.orEmpty()} · ${place?.root.orEmpty()}/${rule.folder}")
     val sent = LocalFolderDeliveries.sent[rule.owner]
     Text(rule.phase.label + (sent?.takeIf { rule.phase == LocalFolderDeliveries.Phase.SENDING }?.let { " · ${Units.bytes(it)} so far" } ?: "") +
@@ -85,15 +92,17 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
     if (rule.phase == LocalFolderDeliveries.Phase.REVIEW || rule.phase == LocalFolderDeliveries.Phase.RETRY)
         OutlinedButton({ act { LocalFolderDeliveries.again(app, rule.owner); LocalEngineService.start(app) } },
             Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Try again now") }
-    if (rule.state.aside != null) Text("The replaced copy of ${rule.state.asideOf} may still be on the server as ${rule.state.aside}.",
+    if (rule.state.aside != null) Text("The replaced copy of ${rule.state.asideOf} may still be ${rule.there()} as ${rule.state.aside}.",
         style = MaterialTheme.typography.bodySmall)
     if (rule.unfinished && rule.state.folder != io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.NONE)
-        Text("Ending it leaves the files already on the server.", style = MaterialTheme.typography.bodySmall)
+        Text("Ending it leaves the files already ${rule.there()}.", style = MaterialTheme.typography.bodySmall)
     if (rule.phase != LocalFolderDeliveries.Phase.DONE && rule.phase != LocalFolderDeliveries.Phase.ENDING) UnfinishedFile(rule)
     if (rule.phase != LocalFolderDeliveries.Phase.ENDING) OutlinedButton({ act { LocalFolderDeliveries.forget(app, rule.owner) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(if (rule.unfinished) "End this delivery" else "Clear this result")
     }
 }
+
+private fun LocalFolderDeliveries.Rule.there() = if (SafRoute.of(route) != null) "in the folder" else "on the server"
 
 /** Files on the server that differ from this device's, and the choice to replace some of them. */
 @Composable
@@ -103,13 +112,14 @@ private fun DifferentFiles(rule: LocalFolderDeliveries.Rule) {
     val held = rule.state.held
     var chosen by remember(rule.id, held) { mutableStateOf(emptySet<String>()) }
     var message by remember(rule.id, held) { mutableStateOf<String?>(null) }
-    Text("Different on the server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    val there = remember(rule.route) { rule.there() }
+    Text("Different $there", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("Your other files were delivered. Choose any of these to replace. Chunks sends your file first, moves the " +
-        "server's file aside, reads yours back, and then permanently deletes the server's. A file that has changed since this review is kept.",
+        "one $there aside, reads yours back, and then permanently deletes the old one. A file that has changed since this review is kept.",
         style = MaterialTheme.typography.bodySmall)
     held.entries.take(MAX_DIFFERENT_SHOWN).forEach { (path, file) ->
         FilterChip(path in chosen, { chosen = if (path in chosen) chosen - path else chosen + path },
-            { Text("$path · ${Units.bytes(file.size)} on the server · SHA-256 ${file.sha256.take(12)}…") },
+            { Text("$path · ${Units.bytes(file.size)} $there · SHA-256 ${file.sha256.take(12)}…") },
             modifier = Modifier.heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.different.$path"))
     }
     if (held.size > MAX_DIFFERENT_SHOWN) Text("${held.size - MAX_DIFFERENT_SHOWN} more are listed after these are settled.")
@@ -122,7 +132,7 @@ private fun DifferentFiles(rule: LocalFolderDeliveries.Rule) {
             if (!saved) message = "The choice could not be saved. Nothing was replaced." else LocalEngineService.start(app)
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.replace"), enabled = chosen.isNotEmpty()) {
-        Text(if (chosen.size == 1) "Replace 1 file on the server" else "Replace ${chosen.size} files on the server")
+        Text(if (chosen.size == 1) "Replace 1 file $there" else "Replace ${chosen.size} files $there")
     }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
@@ -142,10 +152,10 @@ private fun UnfinishedFile(rule: LocalFolderDeliveries.Rule) {
         scope.launch {
             asking = withContext(Dispatchers.IO) {
                 try { !LocalFolderDeliveryRunner.end(app, rule.owner, typed) } catch (_: java.io.IOException) { true }
-            }
+            } && SafRoute.of(rule.route) == null
         }
     }
-    Text("An unfinished upload of a file in ${rule.folder}, named $part, may still be on the server.", style = MaterialTheme.typography.bodySmall)
+    Text("An unfinished upload of a file in ${rule.folder}, named $part, may still be ${rule.there()}.", style = MaterialTheme.typography.bodySmall)
     if (asking) {
         Text("Sign in so Chunks can remove it.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(rule.route) != null) { password = it }
@@ -164,17 +174,20 @@ private fun FolderDeliveryUpdate(rule: LocalFolderDeliveries.Rule) {
     var open by remember(rule.id) { mutableStateOf(false) }
     if (!open) {
         OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.update")) {
-            Text("Update the folder on the server…")
+            Text(if (SafRoute.of(rule.route) != null) "Update the delivered folder…" else "Update the folder on the server…")
         }
         return
     }
+    val chosen = remember(rule.route) { SafRoute.of(rule.route) != null }
     var password by remember { mutableStateOf("") }
     var keep by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     Text("Chunks reads the delivered files back again and sends any wanted file that is missing there, including files " +
         "chosen since. A different file there is listed for review, never replaced on its own.", style = MaterialTheme.typography.bodySmall)
-    DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(rule.route) != null) { password = it }
-    KeepPassword(keep) { keep = it }
+    if (!chosen) {
+        DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(rule.route) != null) { password = it }
+        KeepPassword(keep) { keep = it }
+    }
     Button({
         val typed = password
         password = ""
@@ -186,7 +199,7 @@ private fun FolderDeliveryUpdate(rule: LocalFolderDeliveries.Rule) {
             else LocalEngineService.start(app)
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.update_confirm"),
-        enabled = password.isNotEmpty()) { Text("Check and send missing files") }
+        enabled = chosen || password.isNotEmpty()) { Text("Check and send missing files") }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
@@ -321,4 +334,75 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     OutlinedButton(close, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
+}
+
+/** Picks an Android folder. Access is only kept once a delivery is confirmed. */
+@Composable
+internal fun ChooseDeliveryFolder(chosen: SafRoute?, tag: String, change: (SafRoute) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) scope.launch {
+            change(withContext(Dispatchers.IO) { SafRoute(tree.toString(), SafRoute.label(context.contentResolver, tree)) })
+        }
+    }
+    var missing by remember { mutableStateOf(false) }
+    chosen?.let { Text("Folder: ${it.label}") }
+    OutlinedButton({
+        missing = try { picker.launch(null); false } catch (_: android.content.ActivityNotFoundException) { true }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)) { Text(if (chosen == null) "Choose a folder" else "Choose another folder") }
+    if (missing) Text("This device has no folder picker.", color = MaterialTheme.colorScheme.error)
+}
+
+/** Keeps access to a picked folder. False when its app does not allow that. */
+internal fun keepDeliveryFolder(context: android.content.Context, chosen: SafRoute): Boolean = try {
+    context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(chosen.tree), SafRoute.FLAGS)
+    true
+} catch (_: SecurityException) { false }
+
+@Composable
+private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val complete = transfer.metadataKnown && transfer.progressPpm == 1_000_000
+    var open by remember { mutableStateOf(false) }
+    if (!open) {
+        OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.chosen")) {
+            Text(if (complete) "Deliver the whole folder to a folder or storage app…" else "Deliver to a folder or storage app when finished…")
+        }
+        return
+    }
+    var chosen by remember { mutableStateOf<SafRoute?>(null) }
+    var folder by remember { mutableStateOf(transfer.name.filter { it != '/' && it != '\\' && it.code >= 32 && it.code != 127 }.take(200)) }
+    var conditions by remember { mutableStateOf(FolderRequirements()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    Text("Deliver to a folder or storage app", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text("Choose a folder on an SD card, a USB drive or in a storage app such as a cloud drive. When every wanted file is complete, " +
+        "Chunks copies them to a new folder there and reads every byte back through that app, which may upload them later. It " +
+        "replaces nothing there without asking, and keeps this transfer and its files here. An interrupted file starts again.",
+        style = MaterialTheme.typography.bodySmall)
+    ChooseDeliveryFolder(chosen, "$FOLDER_DELIVERY_TAG.choose") { chosen = it }
+    DeliveryField("New folder name", "chosen_folder", folder) { folder = it }
+    FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
+    FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
+    val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
+    Button({
+        val place = requireNotNull(chosen)
+        val rule = LocalFolderDeliveries.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, place.encode(),
+            folder.trim(), conditions.unmetered, conditions.charging)
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val kept = keepDeliveryFolder(app, place)
+                val confirmed = kept && try { LocalFolderDeliveries.confirm(app, rule, "", false) } catch (_: java.io.IOException) { false }
+                if (kept && !confirmed) LocalFolderDeliveries.releaseTree(app, rule.route)
+                confirmed
+            }
+            if (!saved) message = "Chunks could not keep access to this folder. Nothing was copied."
+            else if (complete) LocalEngineService.start(app)
+        }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.chosen_confirm"), enabled = chosen != null && named) {
+        Text(if (complete) "Deliver now" else "Deliver when finished")
+    }
+    message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    OutlinedButton({ open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
 }
