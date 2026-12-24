@@ -62,6 +62,7 @@ internal class DelugeReadOnlyRpc(
         /** Optional display facts. Unknown when absent or odd, never an inventory failure. */
         val ratioThousandths: Long? = null,
         val addedAtEpochMillis: Long? = null,
+        val finishedAtEpochMillis: Long? = null,
         /** Deluge's own count for wanted files. */
         val remainingWantedBytes: Long? = null,
         /** The Label plugin's label. Null while that plugin is off. */
@@ -140,7 +141,7 @@ internal class DelugeReadOnlyRpc(
             // the tracker scrape to its own known-address list, so their meaning is ambiguous.
             // distributed_copies is not read either: real Deluge 2 reports 0 for a job it seeds,
             // where libtorrent itself reports "not computed".
-            "num_seeds", "num_peers", "ratio", "time_added", "total_remaining",
+            "num_seeds", "num_peers", "ratio", "time_added", "completed_time", "total_remaining",
             // Absent, without an error, while the Label plugin is off.
             "label"
         ))
@@ -170,6 +171,7 @@ internal class DelugeReadOnlyRpc(
                 swarm = swarm(entry),
                 ratioThousandths = io.github.gamesbyian.chunks.model.ReportedTransferFacts.ratioThousandths(entry.opt("ratio")),
                 addedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(entry.opt("time_added")),
+                finishedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(entry.opt("completed_time")),
                 remainingWantedBytes = (entry.opt("total_remaining") as? Number)?.toString()?.toLongOrNull()?.takeIf { it >= 0 },
                 labels = io.github.gamesbyian.chunks.model.ReportedTransferFacts.labels(entry.opt("label"))
             )

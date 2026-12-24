@@ -150,9 +150,11 @@ internal suspend fun runRemotePolicyLoop(
                     ClientOperations(RTorrentStallClient(connectedRemote))
                 }
             }
-            // O043: the end of a timed limit.
-            savedConsent({ TimedLimits.rTorrentDue(context, savedId) && clientSaved(savedId) }) {
-                TimedLimits.tickRTorrent(context, savedId, ownerCurrent, RTorrentClientAdapter(connectedRemote))
+            // O040/O043: phone rules, then the end of a timed limit.
+            savedConsent({ (PhoneSpeedRules.due(context, savedId) || TimedLimits.rTorrentDue(context, savedId)) && clientSaved(savedId) }) {
+                val client = RTorrentClientAdapter(connectedRemote)
+                val held = PhoneSpeedRules.tick(context, savedId, savedId, ownerCurrent, { client })
+                TimedLimits.tickRTorrent(context, savedId, ownerCurrent, client) || held.sent
             }
             // O153: one saved permission per magnet, for one stopped job copy.
             savedConsent({ StandingRoutes.pending(context, savedId) && clientSaved(savedId) }) {

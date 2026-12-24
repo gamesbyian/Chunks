@@ -67,6 +67,7 @@ internal class TransmissionReadOnlyRpc(
         /** Optional display facts. Unknown when absent or odd, never an inventory failure. */
         val ratioThousandths: Long? = null,
         val addedAtEpochMillis: Long? = null,
+        val finishedAtEpochMillis: Long? = null,
         /** The client's own labels. Private text, never logged. */
         val labels: List<String>? = null
     )
@@ -95,11 +96,11 @@ internal class TransmissionReadOnlyRpc(
             val fields = if (requested == Dialect.JSON_RPC_2) listOf(
                 "id", "hash_string", "name", "total_size", "left_until_done",
                 "download_dir", "status", "rate_download", "rate_upload", "peers_connected",
-                "upload_ratio", "added_date", "labels"
+                "upload_ratio", "added_date", "done_date", "labels"
             ) else listOf(
                 "id", "hashString", "name", "totalSize", "leftUntilDone",
                 "downloadDir", "status", "rateDownload", "rateUpload", "peersConnected",
-                "uploadRatio", "addedDate", "labels"
+                "uploadRatio", "addedDate", "doneDate", "labels"
             )
             val params = JSONObject().put("fields", JSONArray(fields))
             return read("torrent-get", "torrent_get", params, requested, 2)
@@ -149,6 +150,9 @@ internal class TransmissionReadOnlyRpc(
                     item.opt(if (dialect == Dialect.JSON_RPC_2) "upload_ratio" else "uploadRatio")),
                 addedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(
                     item.opt(if (dialect == Dialect.JSON_RPC_2) "added_date" else "addedDate")),
+                // 0 when it only checked data that was already there.
+                finishedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(
+                    item.opt(if (dialect == Dialect.JSON_RPC_2) "done_date" else "doneDate")),
                 labels = io.github.gamesbyian.chunks.model.ReportedTransferFacts.labels(item.opt("labels"))
             )
         }

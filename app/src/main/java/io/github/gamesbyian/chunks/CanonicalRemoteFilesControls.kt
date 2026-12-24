@@ -81,6 +81,7 @@ internal fun CanonicalRemoteFilesControls(
     val identityMatches = canonicalRemoteFilesIdentityMatches(remote, transfer, aliasScope, mainView)
     val permitted = !snapshotStale && identityMatches
     if (identityMatches) RTorrentJobSettings(remote, transfer, permitted, onMutationStarted, onSettled)
+    if (identityMatches) RTorrentTransferPriorityControl(remote, transfer, permitted, onMutationStarted, onSettled)
     if (identityMatches) RTorrentPeerExchangeControl(remote, transfer, permitted, onMutationStarted, onSettled)
     var expanded by rememberSaveable(remote, aliasScope, transfer.hash) { mutableStateOf(false) }
     var refreshRevision by remember(remote, aliasScope, transfer.hash) { mutableIntStateOf(0) }

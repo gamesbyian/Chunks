@@ -42,7 +42,11 @@ data class RemoteTransfer(
     /** ruTorrent's label (d.custom1); empty when there is none, null when it was not read. */
     val label: String? = null,
     /** rTorrent d.hashing_failed: its file check could not finish, and it stays inactive until someone starts it again. */
-    val checkFailed: Boolean = false
+    val checkFailed: Boolean = false,
+    val connectedPeers: Int? = null, val connectedSeeds: Int? = null,
+    /** The `addtime` that Chunks, ruTorrent and Flood record. rTorrent itself keeps no add time that survives a restart. */
+    val addedAtEpochMillis: Long? = null,
+    val finishedAtEpochMillis: Long? = null
 ) {
     /** Started, but halted by rTorrent itself. A stopped transfer is not an error. */
     val halted: Boolean get() = started && checkFailed
@@ -633,7 +637,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         require(failed in 0L..1L) { "Invalid file check flag" }
         val label = (row.last() as? String)?.takeIf { it.length <= 4_096 }
             ?.let { ClientLabelText.ruTorrent(it).filterNot(Char::isISOControl).trim() }
-        return transferFromRow(row.take(EXTENDED_FIELDS.size), true).copy(metadataPending = flag == 1L, label = label, checkFailed = failed == 1L)
+        val extra = EXTENDED_FIELDS.size + 2
+        fun count(value: Any?) = nonNegativeNumber(value, "peer count").takeIf { it <= 10_000_000L }?.toInt()
+        val facts = io.github.gamesbyian.chunks.model.ReportedTransferFacts
+        return transferFromRow(row.take(EXTENDED_FIELDS.size), true).copy(metadataPending = flag == 1L, label = label,
+            checkFailed = failed == 1L, connectedPeers = count(row[extra]), connectedSeeds = count(row[extra + 1]),
+            finishedAtEpochMillis = facts.addedAtMillis(row[extra + 2]),
+            addedAtEpochMillis = facts.addedAtMillis((row[extra + 3] as? String)?.trim()?.toLongOrNull()))
     }
 
     /**
@@ -778,7 +788,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private suspend fun pagedRows(hashes: List<String>, getters: List<String>): List<List<Any?>> {
-        val calls = hashes.flatMap { hash -> getters.map { mapOf("methodName" to it, "params" to listOf(hash)) } }
+        val calls = hashes.flatMap { hash -> getters.map {
+            // "d.custom=addtime" is the getter d.custom with one fixed argument.
+            mapOf("methodName" to it.substringBefore('='), "params" to listOf(hash) +
+                it.substringAfter('=', "").let { argument -> if (argument.isEmpty()) emptyList() else listOf(argument) })
+        } }
         val results = extractRows(call("system.multicall", listOf(calls)))
         require(results.size == calls.size) { "Incomplete rTorrent multicall reply" }
         return results.chunked(getters.size).map { row ->
@@ -885,6 +899,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return (report as? Map<*, *>)?.get("dht") == "disable"
     }
 
+    /**
+     * What one load sets: the reviewed folder, and `addtime`, the custom value where ruTorrent and Flood record when a
+     * transfer was added. rTorrent keeps no such time itself.
+     */
+    private fun loadOptions(plan: StoppedRemoteAddPlan): List<String> =
+        listOfNotNull(("d.directory.set=" + plan.destination).takeUnless { plan.useRemoteDefault },
+            "d.custom.set=addtime," + System.currentTimeMillis() / 1_000)
+
     suspend fun loadStopped(plan: StoppedRemoteAddPlan, beforeLoad: suspend () -> Unit = {}): RemoteAddOutcome {
         val existing = listTransfers("main")
         if (existing.any { it.hash.equals(plan.expectedInfoHash, ignoreCase = true) }) {
@@ -897,8 +919,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         prepareLoad(plan, plan.namesTracker, beforeLoad)
         try {
-            val params: List<Any> = if (plan.useRemoteDefault) listOf("", plan.source)
-                else listOf("", plan.source, "d.directory.set=" + plan.destination)
+            val params = listOf<Any>("", plan.source) + loadOptions(plan)
             call("load.verbose", params)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
@@ -941,8 +962,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         if (lookupName(hash) != null) return RemoteAddOutcome.AlreadyPresent(hash)
         prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad)
         try {
-            val params: List<Any> = if (plan.useRemoteDefault) listOf("", newMetainfo)
-                else listOf("", newMetainfo, "d.directory.set=" + plan.destination)
+            val params = listOf<Any>("", newMetainfo) + loadOptions(plan)
             call("load.raw_verbose", params, beforeWrite)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
@@ -972,8 +992,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         prepareLoad(plan, plan.namesTracker, beforeLoad)
         try {
-            val params: List<Any> = if (plan.useRemoteDefault) listOf("", plan.source)
-                else listOf("", plan.source, "d.directory.set=" + plan.destination)
+            val params = listOf<Any>("", plan.source) + loadOptions(plan)
             call("load.start", params)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
@@ -999,8 +1018,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad)
         try {
-            val params: List<Any> = if (plan.useRemoteDefault) listOf("", newMetainfo)
-                else listOf("", newMetainfo, "d.directory.set=" + plan.destination)
+            val params = listOf<Any>("", newMetainfo) + loadOptions(plan)
             call("load.raw_start", params)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
@@ -2022,6 +2040,18 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             (row[5] as? Long)?.takeIf { it > 0 } ?: return null)
     }
 
+    /** This registration's priority among the client's transfers, in any run state. Null when it is not this exact job. */
+    internal suspend fun transferPriority(job: RemoteTransfer): RTorrentTransferPriority? {
+        if (!Regex("[0-9a-fA-F]{40}").matches(job.hash)) return null
+        val row = pagedRows(listOf(job.hash), listOf("d.hash", "d.name", "d.directory", "d.size_bytes", "d.is_meta",
+            "d.load_date", "d.priority")).single()
+        if (!(row[0] as? String).equals(job.hash, ignoreCase = true) ||
+            row.subList(1, 5) != listOf(job.name, job.directory, job.sizeBytes, 0L)) return null
+        val level = (row[6] as? Long)?.takeIf { it in 0L..3L } ?: return null
+        return RTorrentTransferPriority(RTorrentTransferPriority.Level.entries[level.toInt()], job.name, job.directory,
+            (row[5] as? Long)?.takeIf { it > 0 } ?: return null)
+    }
+
     internal suspend fun transferLimits(job: RemoteTransfer): RTorrentTransferLimits? {
         if (job.started || job.metadataPending == true || !Regex("[0-9a-fA-F]{40}").matches(job.hash) ||
             !job.directory.startsWith("/") || job.name.isBlank() || job.completedBytes !in 0L until job.sizeBytes) return null
@@ -2796,6 +2826,18 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     /** ONE write that adds one tracker to this transfer as [group]; never replayed. */
+    /**
+     * Free bytes on the disk of this transfer's folder. rTorrent keeps a transfer active when that disk is full. For a
+     * closed transfer it answers 0 whatever the disk holds, so only an open transfer has an answer.
+     */
+    internal suspend fun freeSpace(hash: String): Long? {
+        guardPeerTransfer(hash)
+        val bytes = call("d.free_diskspace", listOf(hash)) as? Long
+        val open = call("d.is_open", listOf(hash)) == 1L
+        guardPeerTransfer(hash)
+        return bytes?.takeIf { it >= 0 && open }
+    }
+
     /** ruTorrent's label for this transfer, and every label in use. rTorrent itself gives the field no meaning. */
     internal suspend fun readLabels(hash: String): Pair<String, List<String>>? {
         guardPeerTransfer(hash)
@@ -3162,7 +3204,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // F08.11 Check swarm: connected seeds and known-but-unconnected peers.
             "d.load_date", "d.peers_min", "d.peers_max", "d.uploads_min", "d.uploads_max",
             "d.downloads_min", "d.downloads_max", "d.peers_complete", "d.peers_not_connected",
-            "d.peer_exchange", "d.custom1"
+            "d.peer_exchange", "d.custom1", "d.free_diskspace", "d.priority"
         )
         private val FILE_READ_FIELDS = setOf(
             "f.path=", "f.size_bytes=", "f.priority=", "f.frozen_path=",
@@ -3214,6 +3256,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                         val args = fields["params"] as? List<*> ?: return@all false
                         (name in DIRECT_READ_METHODS && name.startsWith("d.") &&
                             args.size == 1 && args.single() is String) ||
+                            (name == "d.custom" && args.size == 2 && args[0] is String && args[1] == ADD_TIME.substringAfter('=')) ||
                             (name == "f.multicall" && args.size == 3 &&
                                 args[0] is String && args[1] == "" && args[2] == "f.path=")
                     }
@@ -3225,8 +3268,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val MINIMUM_FIELDS = listOf("d.hash=", "d.name=", "d.size_bytes=", "d.completed_bytes=",
             "d.state=", "d.directory=")
         val EXTENDED_FIELDS = MINIMUM_FIELDS + listOf("d.down.rate=", "d.up.rate=", "d.ratio=")
-        /** The metadata flag, the failed-check flag, then ruTorrent's label. */
-        val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.hashing_failed=", "d.custom1=")
+        private const val ADD_TIME = "d.custom=addtime"
+        /** The metadata and failed-check flags, connected peers and seeds, finish and add times, then ruTorrent's label. */
+        val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.hashing_failed=", "d.peers_connected=",
+            "d.peers_complete=", "d.timestamp.finished=", ADD_TIME, "d.custom1=")
         val identityPattern = Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")
     }
 }

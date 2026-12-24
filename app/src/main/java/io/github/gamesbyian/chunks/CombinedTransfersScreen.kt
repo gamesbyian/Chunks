@@ -416,6 +416,7 @@ private fun Context.findActivity(): Activity? {
 /** Shared sort keys. A row whose client does not report the value sorts last in both directions. */
 internal val CombinedSortChoices = listOf(
     UnifiedSortKey.NAME to "Name", UnifiedSortKey.ADDED_AT to "Date added",
+    UnifiedSortKey.FINISHED_AT to "Date finished",
     UnifiedSortKey.PROGRESS to "Progress", UnifiedSortKey.SIZE to "Size",
     UnifiedSortKey.DOWNLOAD_SPEED to "Download speed", UnifiedSortKey.UPLOAD_SPEED to "Upload speed",
     UnifiedSortKey.PEERS to "Peers", UnifiedSortKey.RATIO to "Ratio",
@@ -424,7 +425,7 @@ internal val CombinedSortChoices = listOf(
 
 internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (this) {
     UnifiedSortKey.NAME -> TransferSortOrdering.Kind.NAME
-    UnifiedSortKey.ADDED_AT -> TransferSortOrdering.Kind.ADDED
+    UnifiedSortKey.ADDED_AT, UnifiedSortKey.FINISHED_AT -> TransferSortOrdering.Kind.ADDED
     UnifiedSortKey.SIZE -> TransferSortOrdering.Kind.SIZE
     UnifiedSortKey.PROGRESS -> TransferSortOrdering.Kind.PROGRESS
     UnifiedSortKey.DOWNLOAD_SPEED, UnifiedSortKey.UPLOAD_SPEED -> TransferSortOrdering.Kind.SPEED
@@ -1285,7 +1286,7 @@ internal fun CombinedTransfersScreen(
         val copyOwner = combinedDetailCopyOwner(details, latestDetailScope, localSource,
             verifiedOwner.takeIf { focusedKey.environment == serverId }, focusedProtocol,
             focusedProtocol?.let { protocolPrivacyScopes[it.environment] }
-                ?: serverPrivacyScope.takeIf { serverId != null && focusedKey.environment == serverId },
+                ?: serverPrivacyScope.takeIf { focusedKey.environment == serverId },
             protocolOwnerCurrent)
         val focusedProtocolListing = focusedProtocol?.let { profile ->
             protocolSources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness }
@@ -1439,6 +1440,7 @@ internal fun CombinedTransfersScreen(
         Box(Modifier.weight(1f)) {
         UnifiedTransferDetailPanel(
             detail = details,
+            connection = (protocolMoveTargets + listOfNotNull(rtorrentMoveConnection)).firstOrNull { it.id == focusedKey.environment.value },
             privateOwnerScope = renameScope,
             rename = if (renameScope == null || details.observation?.aliasOwner != focusedKey) null else ({ transfer ->
                 val media by io.github.gamesbyian.chunks.media.rememberTransferMedia(
@@ -2836,6 +2838,13 @@ private fun CombinedClientBatchMove(
     val remotes = connections.filter { it.id != EnvironmentSnapshots.LOCAL.value }
     val chosen = if (!controls.selecting) emptyList() else sources.flatMap { it.transfers }.filter { it.key in controls.selected }
     val places = chosen.mapTo(mutableSetOf()) { it.key.environment }
+    if (remotes.any { EnvironmentId(it.id) in places }) CombinedBatchRequests(
+        chosen.filter { row -> remotes.any { it.id == row.key.environment.value } },
+        enabled = !controls.batchRunning && controls.quickRunning == null, connections = { remotes }, scope = scope,
+        current = current, onRunning = { controls.batchRunning = it }, onDone = { lines, touched ->
+            controls.batchResult = lines
+            onChanged(touched)
+        })
     if (remotes.any { EnvironmentId(it.id) in places }) CombinedBatchLabels(chosen,
         known = sources.filter { it.environment in places }.flatMap { it.transfers }.flatMap { it.clientLabels.orEmpty() }
             .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key },

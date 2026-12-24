@@ -47,7 +47,9 @@ internal object TimedLimits {
         val set: BandwidthTarget, val earlier: BandwidthTarget,
         val endsAtMillis: Long, val nextTryMillis: Long = endsAtMillis,
         /** The change back was sent and not confirmed: only a read may settle it. */
-        val sent: Boolean = false
+        val sent: Boolean = false,
+        /** Held by a [PhoneSpeedRules] rule, which moves the end while the phone's state lasts. */
+        val lease: Boolean = false
     ) {
         init { require(field == BandwidthField.DOWNLOAD || field == BandwidthField.UPLOAD) }
         val rTorrent get() = binding == profileId
@@ -55,7 +57,7 @@ internal object TimedLimits {
 
     data class Result(val profileId: String, val field: BandwidthField, val atMillis: Long, val text: String)
 
-    private fun limitOf(value: NativeBandwidth, field: BandwidthField) =
+    fun limitOf(value: NativeBandwidth, field: BandwidthField) =
         if (field == BandwidthField.DOWNLOAD) value.download else value.upload
 
     /** What to go back to. A limit that is off goes back to off; any separate saved rate is not kept. */
@@ -129,9 +131,9 @@ internal object TimedLimits {
             fun wire(target: BandwidthTarget) = if (target is BandwidthTarget.Limit) target.bytesPerSecond else 0L
             fun target(bytes: Long) = if (bytes == 0L) BandwidthTarget.Unlimited else BandwidthTarget.Limit(bytes.also { require(it > 0) })
             fun encode(t: Timed) = JSONObject().put("p", t.profileId).put("b", t.binding).put("f", t.field.name)
-                .put("s", wire(t.set)).put("e", wire(t.earlier)).put("at", t.endsAtMillis).put("next", t.nextTryMillis).put("sent", t.sent)
+                .put("s", wire(t.set)).put("e", wire(t.earlier)).put("at", t.endsAtMillis).put("next", t.nextTryMillis).put("sent", t.sent).put("lease", t.lease)
             fun decode(o: JSONObject) = Timed(o.getString("p"), o.getString("b"), BandwidthField.valueOf(o.getString("f")),
-                target(o.getLong("s")), target(o.getLong("e")), o.getLong("at"), o.getLong("next"), o.getBoolean("sent"))
+                target(o.getLong("s")), target(o.getLong("e")), o.getLong("at"), o.getLong("next"), o.getBoolean("sent"), o.optBoolean("lease"))
         }
     }
 
@@ -144,6 +146,8 @@ internal object TimedLimits {
         withContext(Dispatchers.IO) {
             if (field != BandwidthField.DOWNLOAD && field != BandwidthField.UPLOAD) return@withContext null
             val store = Store(context)
+            if (outcome is BandwidthEditOutcome.Verified || outcome is BandwidthEditOutcome.Pending || outcome is BandwidthEditOutcome.Uncertain)
+                PhoneSpeedRules.Store(context).overridden(target.profileId, field)
             if (outcome !is BandwidthEditOutcome.Verified) return@withContext if (durationMillis != null) "No end was set." else null
             val pending = store.limitsOrNull()?.singleOrNull { it.profileId == target.profileId && it.field == field }
             if (durationMillis == null) {
@@ -277,7 +281,8 @@ internal fun TimedLimitStatus(target: TimedSwitchTarget, refresh: Int, rate: (Lo
         OutlinedButton({ change { it.reset() } }, Modifier.heightIn(min = 48.dp)) { Text("Clear timed limits") }
         return
     }
-    limits.forEach { timed ->
+    // A phone rule shows and ends its own limit.
+    limits.filter { !it.lease || it.sent }.forEach { timed ->
         val earlier = (timed.earlier as? BandwidthTarget.Limit)?.let { rate(it.bytesPerSecond) } ?: "no limit"
         Text(if (timed.sent) "Setting the earlier ${name(timed.field)}; waiting to confirm it."
             else "The ${name(timed.field)} goes back to $earlier after ${format.format(Date(timed.endsAtMillis))} if it is unchanged then.")

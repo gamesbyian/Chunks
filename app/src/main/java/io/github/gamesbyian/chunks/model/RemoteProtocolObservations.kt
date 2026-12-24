@@ -87,6 +87,8 @@ internal object RemoteProtocolObservations {
             ratioThousandths = transfer.ratioThousandths,
             clientLabels = transfer.labels,
             addedAtEpochMillis = transfer.addedAtEpochMillis,
+            finishedAtEpochMillis = ReportedTransferFacts.finishedAt(transfer.finishedAtEpochMillis,
+                progress(transfer.totalBytes, transfer.completedBytes)),
             metadataPending = false.takeIf { transfer.totalBytes > 0 },
             // The server's directory is presentation evidence, never Place
             // authorization or proof that any path exists on this device.
@@ -130,6 +132,8 @@ internal object RemoteProtocolObservations {
             ratioThousandths = transfer.ratioThousandths,
             clientLabels = transfer.labels,
             addedAtEpochMillis = transfer.addedAtEpochMillis,
+            finishedAtEpochMillis = ReportedTransferFacts.finishedAt(transfer.finishedAtEpochMillis,
+                progress(transfer.selectedSizeBytes, transfer.completedBytes)),
             hasError = transfer.state in setOf("error", "missingFiles"),
             metadataPending = when {
                 transfer.hasMetadata == false || transfer.state in setOf("metaDL", "forcedMetaDL") -> true
@@ -168,6 +172,8 @@ internal object RemoteProtocolObservations {
             ratioThousandths = transfer.ratioThousandths,
             clientLabels = transfer.labels,
             addedAtEpochMillis = transfer.addedAtEpochMillis,
+            finishedAtEpochMillis = ReportedTransferFacts.finishedAt(transfer.finishedAtEpochMillis,
+                progress(transfer.totalSizeBytes, transfer.completedBytes)),
             hasError = transfer.state == "Error",
             metadataPending = false.takeIf { (transfer.totalSizeBytes ?: 0) > 0 },
             reportedSaveFolder = transfer.reportedSavePath?.takeIf { it.isNotBlank() },

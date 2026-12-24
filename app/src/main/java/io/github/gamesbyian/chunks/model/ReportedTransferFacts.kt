@@ -22,6 +22,12 @@ internal object ReportedTransferFacts {
     }
 
     /**
+     * When the transfer finished. Clients keep an earlier time after more files are chosen or data is lost, so it
+     * counts only while the transfer is complete.
+     */
+    fun finishedAt(reportedMillis: Long?, progressPpm: Int?): Long? = reportedMillis?.takeIf { it > 0 && progressPpm == 1_000_000 }
+
+    /**
      * The client's own labels, from one text or a list of them. Empty means that the client says there are none;
      * null means that it did not say, or said something else.
      */

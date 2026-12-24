@@ -56,25 +56,27 @@ class RemoteMalformedMutationAcknowledgementTest {
 
     @Test fun malformedAddAckDoesNotReplay() = runBlocking {
         Gateway { method, _ -> when (method) {
+            "dht.statistics" -> empty()
             "d.multicall2" -> empty()
             "d.name" -> absent()
             "load.verbose" -> broken()
             else -> error("Unexpected: $method")
         } }.use { g ->
             assertEquals(RemoteAddOutcome.Uncertain(hash), remote(g).loadStopped(plan()))
-            assertEquals(listOf("d.multicall2", "d.name", "load.verbose"), g.calls)
+            assertEquals(listOf("d.multicall2", "d.name", "dht.statistics", "load.verbose"), g.calls)
         }
     }
 
     @Test fun malformedPostAddReadbackDoesNotReplay() = runBlocking {
         Gateway { method, count -> when (method) {
+            "dht.statistics" -> empty()
             "d.multicall2" -> if (count == 1) empty() else broken()
             "d.name" -> absent()
             "load.verbose" -> value("<i8>0</i8>")
             else -> error("Unexpected: $method")
         } }.use { g ->
             assertEquals(RemoteAddOutcome.Uncertain(hash), remote(g).loadStopped(plan()))
-            assertEquals(listOf("d.multicall2", "d.name", "load.verbose", "d.multicall2"), g.calls)
+            assertEquals(listOf("d.multicall2", "d.name", "dht.statistics", "load.verbose", "d.multicall2"), g.calls)
         }
     }
 

@@ -35,6 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private sealed interface DiagnosisRun {
     data object Idle : DiagnosisRun
@@ -57,7 +58,7 @@ internal fun diagnosisLines(findings: List<SlowDownloadDiagnosis.Finding>): List
 
 /**
  * F08.12: user-started, cancellable "Diagnose slow download" for the exact transfer in canonical Details. It
- * watches the CURRENT reads Details already receives and sends no request, write or external test of its own.
+ * watches the CURRENT reads Details already receives. Its only request asks a remote client for its free space, once.
  */
 @Composable
 internal fun SlowDownloadDiagnosisSection(
@@ -75,7 +76,8 @@ internal fun SlowDownloadDiagnosisSection(
     }
     val watching = run as? DiagnosisRun.Watching
 
-    // One free-space reading per started check, on the IO dispatcher (no Compose-time I/O, no remote request).
+    // One free-space reading per started check, on the IO dispatcher (no Compose-time I/O). A remote client is
+    // asked once for its own disk; every other fact comes from the reads Details already receives.
     if (readFreeSpace != null && nextToken > 0) LaunchedEffect(detail.key, readOwner, nextToken) {
         freeSpace = null
         freeSpace = try {
@@ -166,7 +168,7 @@ internal fun SlowDownloadDiagnosisSection(
 /**
  * Free space on this device's volume that holds a Local transfer's engine-reported save folder. The folder must be
  * an absolute, normalized, existing directory (not a link); anything else is [SlowDownloadDiagnosis.FreeSpace.Unreadable].
- * Remote transfers are never read here: a remote path names another machine's disk. Call off the main thread.
+ * A remote path names another machine's disk, so only that client itself is asked. Call off the main thread.
  */
 internal object LocalSaveFolderFreeSpace {
     fun read(folder: String?, available: (File) -> Long = { android.os.StatFs(it.path).availableBytes }):
@@ -178,12 +180,22 @@ internal object LocalSaveFolderFreeSpace {
         return if (bytes >= 0) SlowDownloadDiagnosis.FreeSpace.Bytes(bytes) else SlowDownloadDiagnosis.FreeSpace.Unreadable
     }
 
-    /** The reader Details uses: Local reads its own volume; every other environment is not reported. */
-    fun readerFor(detail: UnifiedTransferDetail): suspend () -> SlowDownloadDiagnosis.FreeSpace =
+    /** The reader Details uses: Local reads its own volume, a remote client reports its own through [remote], if connected. */
+    fun readerFor(detail: UnifiedTransferDetail, remote: ProtocolMoveTarget? = null): suspend () -> SlowDownloadDiagnosis.FreeSpace =
         if (detail.key.environment != io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) {
-            { SlowDownloadDiagnosis.FreeSpace.NotReported }
+            { remoteSpace(detail, remote) }
         } else {
             val folder = detail.observation?.reportedSaveFolder
             ({ read(folder) })
         }
+
+    /** One read from the exact connected client of this transfer. */
+    private suspend fun remoteSpace(detail: UnifiedTransferDetail, remote: ProtocolMoveTarget?): SlowDownloadDiagnosis.FreeSpace {
+        val hash = detail.key.infoHash.takeIf { detail.key.identity.v1 != null && detail.key.identity.v2 == null }
+        if (remote == null || hash == null || remote.id != detail.key.environment.value || !remote.ownerCurrent())
+            return SlowDownloadDiagnosis.FreeSpace.NotReported
+        val bytes = withTimeoutOrNull(15_000) { remote.createOperations().client.freeSpaceFor(hash) }
+        return if (bytes == null || !remote.ownerCurrent()) SlowDownloadDiagnosis.FreeSpace.NotReported
+            else SlowDownloadDiagnosis.FreeSpace.Bytes(bytes)
+    }
 }

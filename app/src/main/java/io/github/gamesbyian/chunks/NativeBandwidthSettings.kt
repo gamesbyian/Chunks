@@ -365,6 +365,7 @@ internal fun NativeBandwidthSettings(
         if (timed != null) {
             if (modeEditor != null) TimedSwitchStatus(timed, refresh)
             TimedLimitStatus(timed, refresh, ::rate)
+            if (configured != null) PhoneSpeedRuleSection(timed, refresh, ::rate)
         }
         val field = editing
         val alternate = configured?.alternate

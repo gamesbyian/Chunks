@@ -45,15 +45,19 @@ class QBittorrentReadOnlyRpcTest {
     """.trimIndent())
 
     @Test fun ratioAndAddedDateReachTheTransferRowAndOddValuesStayUnknown() = runBlocking {
+        var finished: Long? = null
         suspend fun observed(extra: String) = io.github.gamesbyian.chunks.model.RemoteProtocolObservations.qbittorrent(io.github.gamesbyian.chunks.model.EnvironmentId("exact-profile"),
-            client(Scripted(loginOk(), ok("v5.0.0"), ok("2.11"), ok("[" + row(hash).trim().dropLast(1) + extra + "]"))).inspect()).single()
-        val known = observed(""","ratio":0.5,"added_on":1700000000}""")
+            client(Scripted(loginOk(), ok("v5.0.0"), ok("2.11"), ok("[" + row(hash).trim().dropLast(1) + extra + "]"))).inspect().also { finished = it.torrents.single().finishedAtEpochMillis }).single()
+        val known = observed(""","ratio":0.5,"added_on":1700000000,"completion_on":1700000600}""")
         assertEquals(500L, known.ratioThousandths)
         assertEquals("Selected size less completed", 60L, known.remainingWantedBytes)
         assertEquals(1_700_000_000_000L, known.addedAtEpochMillis)
-        for (extra in listOf("}", ""","ratio":9999,"added_on":-1}""", ""","ratio":-1,"added_on":"x"}""")) {
+        assertEquals(1_700_000_600_000L, finished)
+        assertEquals("an incomplete transfer is not finished", null, known.finishedAtEpochMillis)
+        for (extra in listOf("}", ""","ratio":9999,"added_on":-1,"completion_on":-1}""", ""","ratio":-1,"added_on":"x"}""")) {
             assertEquals(null, observed(extra).ratioThousandths)
             assertEquals(null, observed(extra).addedAtEpochMillis)
+            assertEquals(null, finished)
         }
     }
 

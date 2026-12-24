@@ -55,6 +55,8 @@ internal fun UnifiedTransferDetailPanel(
     /** Exact client identity (address/instance) for technical disclosure; the header stays short. */
     exactEnvironmentLabel: String? = null,
     copyOwner: DetailCopyOwner? = null,
+    /** The signed-in connection of this transfer's own remote client, for read-only facts. */
+    connection: ProtocolMoveTarget? = null,
     onOpenOwningList: (() -> Unit)? = null,
     /** Select this exact key for the existing confirmed lifecycle review; never dispatch on tap. */
     onReviewStartStop: (() -> Unit)? = null,
@@ -141,7 +143,7 @@ internal fun UnifiedTransferDetailPanel(
             TransferActionSection(transfer.key, copyOwner)
             transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
             TransferSwarmHealthSection(detail, copyOwner)
-            SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail))
+            SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail, connection))
             similar?.invoke(transfer)
         }
         if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)
@@ -271,6 +273,7 @@ internal fun UnifiedTransferDetailPanel(
             }
             val dates = listOfNotNull(
                 observation?.addedAtEpochMillis?.let { "Added" to it },
+                observation?.finishedAtEpochMillis?.let { "Finished" to it },
                 detail.observedAtEpochMillis?.let { "Last observed" to it }
             )
             if (dates.isNotEmpty()) SelectableDetailText(copyOwner, dates) {

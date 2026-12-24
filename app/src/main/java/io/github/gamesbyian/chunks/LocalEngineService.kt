@@ -181,10 +181,12 @@ class LocalEngineService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Downloads on this device", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Shown while Chunks is downloading or sharing on this device"
             })
+        LocalNoticeChannel.ensure(manager)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -457,7 +459,7 @@ class LocalEngineService : Service() {
         val text = LocalServiceTimeoutNotice.text(summary, policy)
         try {
             getSystemService(NotificationManager::class.java).notify(LocalServiceTimeoutNotice.NOTIFICATION_ID,
-                Notification.Builder(this, CHANNEL_ID)
+                Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle(LocalServiceTimeoutNotice.TITLE)
                     .setContentText(text)
@@ -480,7 +482,7 @@ class LocalEngineService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         try {
             getSystemService(NotificationManager::class.java).notify(LocalSpaceGuardText.NOTIFICATION_ID,
-                Notification.Builder(this, CHANNEL_ID)
+                Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
                     .setSmallIcon(android.R.drawable.stat_sys_warning)
                     .setContentTitle(LocalSpaceGuardText.TITLE)
                     .setContentText(text)
@@ -501,7 +503,7 @@ class LocalEngineService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         try {
             getSystemService(NotificationManager::class.java).notify(LocalDataBudgetText.NOTIFICATION_ID,
-                Notification.Builder(this, CHANNEL_ID)
+                Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
                     .setSmallIcon(android.R.drawable.stat_sys_warning)
                     .setContentTitle(LocalDataBudgetText.TITLE)
                     .setContentText(text)
@@ -539,13 +541,12 @@ class LocalEngineService : Service() {
 
     private fun postWatchdogNotice() {
         val manager = getSystemService(NotificationManager::class.java)
-        val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return
         if (stopping || privacyMode() != TransferLockMode.NEVER || !manager.areNotificationsEnabled() ||
-            channel.importance == NotificationManager.IMPORTANCE_NONE) return
+            !LocalNoticeChannel.open(manager, LocalNoticeChannel.PROBLEMS)) return
         val open = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        manager.notify(WATCHDOG_NOTICE_ID, Notification.Builder(this, CHANNEL_ID)
+        manager.notify(WATCHDOG_NOTICE_ID, Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Chunks stopped retrying")
             .setContentText("Open Transfers on this device for the reason.")

@@ -746,6 +746,16 @@ internal class TransmissionClient(
     override val renamesFiles: Boolean get() = true
     override suspend fun renameProblem(): String? = null
 
+    /** The smaller of the job's folder and the separate incomplete folder, when that one is in use. */
+    override suspend fun freeSpaceFor(hash: String): Long? {
+        val folder = torrent(hash)?.downloadDirectory ?: return null
+        val incomplete = nativeDownloads()?.incompleteDirectory?.takeIf { it.enabled }?.path
+        return listOfNotNull(folder, incomplete).distinct().map { path ->
+            (call("free-space", JSONObject().put("path", ClientHashes.requireDirectory(path)), mutating = false, exactResponse = true)
+                .opt("size-bytes") as? Number)?.toLong()?.takeIf { it >= 0 } ?: return null
+        }.min()
+    }
+
     /** The system error `free-space` reports for [path], or null when it answers with a size. */
     private suspend fun pathProblem(path: String): String? = try {
         val size = call("free-space", JSONObject().put("path", ClientHashes.requireDirectory(path)),

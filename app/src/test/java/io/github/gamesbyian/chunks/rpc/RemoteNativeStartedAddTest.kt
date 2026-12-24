@@ -63,6 +63,7 @@ class RemoteNativeStartedAddTest {
                 return@createContext
             }
             val answer = when (method) {
+                "dht.statistics" -> num(0)
                 "d.multicall2" -> "<value><array><data></data></array></value>"
                 "d.name" -> value(if (file) "test.txt" else "Test")
                 "d.hash" -> value(expectedHash)
@@ -134,7 +135,7 @@ class RemoteNativeStartedAddTest {
     @Test fun lostStartOnLoadAcknowledgementNeverReplaysMutation() {
         val (result, commands) = exercise(file = false, loseAcknowledgement = true)
         assertEquals(RemoteAddAndStart.StartNotVerified(hash, null), result)
-        assertEquals(listOf("d.multicall2", "d.name", "load.start"), commands)
+        assertEquals(listOf("d.multicall2", "d.name", "dht.statistics", "load.start"), commands)
     }
     @Test fun lostNativeStartAckCanBeReconciledWithoutAnotherWrite() {
         val (result, commands) = exercise(

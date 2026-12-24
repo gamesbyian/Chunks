@@ -9,7 +9,7 @@ import android.content.Context
 import android.content.Intent
 
 internal object WatchedFolderNotice {
-    private const val CHANNEL = "watched_folder_arrivals"
+    const val CHANNEL = "watched_folder_arrivals"
     const val ID = 4112
 
     fun available(context: Context): Boolean = try {

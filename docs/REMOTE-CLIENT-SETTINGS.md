@@ -519,3 +519,25 @@ remain until you close them.
 qBittorrent addresses a v2 or hybrid job by a shortened v2 hash. Details gives these jobs the same peer directions, connected peers, address bans, tracker status, tracker and web seed lists and file renaming that v1 jobs have. Every read is kept only while the exact registration (both hashes, added time and folder) is listed before and after it. Every change checks that registration first. A tracker, web seed or peer change is refused when the job is private or its privacy is unknown.
 
 The versions keep their own limits: renaming needs qBittorrent 5, and web seed edits need Web API 2.11.3. Rename receipts are kept under the complete identity. Start, Stop, Remove, folders, limits and priorities stay with their own verified controls.
+
+## rTorrent transfer priority (O029)
+
+rTorrent has no download queue, so there is no order to move a transfer in. Its own order between transfers is `d.priority`. Details of one rTorrent transfer can read it and set Low, Normal or High, stopped or running (`RTorrentTransferPriorityEditor`). Each change is one write after a fresh read of the exact registration, with readback. rTorrent's "off" is shown when something else set it, and never offered: rTorrent keeps such a transfer started, so Stop is the clear choice.
+
+## Phone rules for a client's limits (O040/F05.07)
+
+Remote clients never follow the phone's state by themselves. A person can add a rule for one saved client: while this phone is on Wi-Fi, on a metered connection or charging, keep the download or upload limit at a chosen rate.
+
+- The rule works only while Chunks is open and connected to that client. It only ever lowers a limit.
+- The limit is a half-hour lease that Chunks renews (`PhoneSpeedRules` on `TimedLimits`). It goes back when the phone's state ends, the rule is removed or Chunks stops. Going back is the same read-first single change as a timed limit.
+- If Chunks stops first, the background job ends the lease. Android may delay it, and it needs to reach the client. rTorrent has no such job: there the limit goes back when Chunks next connects, or in a background check if those are on.
+- The earlier limit is saved before the request leaves, so a lost reply is put right too.
+- If the person changes the limit meanwhile, the rule leaves the client alone until the phone's state ends. A limit set for a chosen time is also left alone.
+- If Android does not say what the phone's state is, nothing changes.
+- The client's speed page shows whether each rule is holding, waiting or not active. The command history names these changes "phone rule".
+
+## Finish, add and peer facts in the transfer list (O096)
+
+The combined list can sort by **Date finished** and show a **Finished date** field. Local, Transmission, qBittorrent, Deluge and rTorrent record that time; aria2 and BiglyBT show "Not reported". A client keeps an old finish time after more files are chosen, so Chunks shows it only while the transfer is complete. Transmission records none for a transfer whose data was already there when it was added.
+
+rTorrent rows also carry connected peers and seeds, so the Peers and Seeds sorts and fields work for it. rTorrent itself keeps no add time that survives a restart. ruTorrent and Flood record one in the custom value `addtime`; Chunks reads it and records it on its own rTorrent adds. Transfers added in another way show no added date.
