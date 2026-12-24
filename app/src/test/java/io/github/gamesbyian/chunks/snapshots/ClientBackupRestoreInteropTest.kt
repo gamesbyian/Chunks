@@ -34,13 +34,16 @@ class ClientBackupRestoreInteropTest {
                 TorrentMetainfoBuilder.Entry(listOf(file), 20_000) { ByteArray(20_000) { (it * n).toByte() }.inputStream() }
             }, trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
         }
-        val hashes = built.map { it.second.infoHashV1 }
+        val definitions = built.map { it.second.infoHashV1 }
+        val link = ByteArray(20).also(java.security.SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+        val hashes = definitions + link
         val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(SnapshotManifestV1.Manifest("chunks-android",
             "2026-12-24T00:00:00Z", SnapshotManifestV1.Source.LOCAL, built.mapIndexed { n, (name, torrent) ->
                 SnapshotManifestV1.Item(torrent.infoHashV1, name, SnapshotManifestV1.Recovery.METAINFO,
                     settings = SnapshotManifestV1.Settings(filePriorities = listOf(SnapshotFilePriorities.Level.SKIP,
                         SnapshotFilePriorities.Level.HIGH)).takeIf { n == 0 })
-            }.sortedBy { it.infoHashV1 }), built.associate { it.second.infoHashV1 to it.second.torrent }))
+            }.plus(SnapshotManifestV1.Item(link, "chunks-backup-link", SnapshotManifestV1.Recovery.MAGNET,
+                "magnet:?xt=urn:btih:$link&dn=chunks-backup-link&tr=http%3A%2F%2F127.0.0.1%3A1%2Fannounce")).sortedBy { it.infoHashV1 }), built.associate { it.second.infoHashV1 to it.second.torrent }))
         try {
             val before = client.torrents().map { it.hash }.toSet()
             val plan = ClientBackupPlan.read(archive, ops)
@@ -48,12 +51,13 @@ class ClientBackupRestoreInteropTest {
             val lines = mutableListOf<ClientBatchResult>()
             restoreBackupTo(ProtocolOperationReceiptOwner(), ops, "c".repeat(64), plan, hashes, requireNotNull(plan.defaultDirectory),
                 { _, _ -> true }, { true }) { lines += it }
-            assertEquals(listOf("Added stopped with its file choices", "Added stopped"), lines.map { it.text })
+            assertEquals(listOf("Added stopped with its file choices", "Added stopped",
+                "Added stopped as a magnet. It has no file list until you start it"), lines.map { it.text })
             assertEquals(before + hashes, client.torrents().map { it.hash }.toSet())
             hashes.forEach { assertEquals(ClientRunState.STOPPED, client.torrent(it)?.runState) }
             assertEquals(listOf(ClientFilePriority.SKIP, ClientFilePriority.HIGH), client.files(hashes[0]).sortedBy { it.index }.map { it.priority })
             assertTrue(ClientBackupPlan.read(archive, ops).missing.isEmpty())
-            println("CHUNKS_BACKUP_RESTORE: ${kind.name} definitions=2 state=stopped choices=verified")
+            println("CHUNKS_BACKUP_RESTORE: ${kind.name} definitions=2 magnets=1 state=stopped choices=verified")
         } finally {
             hashes.forEach { if (client.torrent(it) != null) ops.remove(it, deleteData = false) }
         }
