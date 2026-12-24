@@ -154,6 +154,10 @@ internal class DelugeClient(
     override suspend fun addPeer(hash: String, address: String, port: Int) = routed { core.addPeer(hash, address, port) }
     override suspend fun connectedPeers(hash: String) = routed { core.connectedPeers(hash) }
     override suspend fun recheck(hash: String) = routed { core.recheck(hash) }
+    override val renamesFiles get() = true
+    override suspend fun renameProblem() = routed { core.renameProblem() }
+    override suspend fun showsOnlyFirst(existing: String, absent: String) = routed { core.showsOnlyFirst(existing, absent) }
+    override suspend fun rename(hash: String, change: ClientRename) = routed { core.rename(hash, change) }
     suspend fun stoppedRates(hash: String) = routed { core.stoppedRates(hash) }
     suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
         routed { core.changeStoppedRate(before, field, target) }
@@ -443,6 +447,39 @@ internal class DelugeClientCore(
         if (row == null || !exact.equals(row.opt("hash") as? String, ignoreCase = true))
             throw IOException("Deluge did not confirm this transfer")
         return delugeConnectedPeers(row)
+    }
+
+    override val renamesFiles: Boolean get() = true
+
+    override suspend fun renameProblem(): String? {
+        connect()
+        return if (daemonMethods.orEmpty().containsAll(listOf("core.glob", "core.rename_files", "core.rename_folder"))) null
+            else "This Deluge does not rename files for Chunks"
+    }
+
+    private suspend fun pathShown(path: String): Boolean {
+        val exact = ClientHashes.requireDirectory(path)
+        // Every character that a glob reads as a pattern stands for itself.
+        val pattern = exact.map { if (it in "*?[") "[$it]" else it.toString() }.joinToString("")
+        val rows = call("core.glob", JSONArray().put(pattern)) as? JSONArray
+            ?: throw IOException("Deluge did not report this path")
+        if (rows.length() == 0) return false
+        if (rows.length() != 1 || rows.opt(0) != exact) throw IOException("Deluge did not report this path")
+        return true
+    }
+
+    override suspend fun showsOnlyFirst(existing: String, absent: String): Boolean {
+        connect()
+        return pathShown(existing) && !pathShown(absent)
+    }
+
+    override suspend fun rename(hash: String, change: ClientRename) {
+        val exact = ClientHashes.requireHash(hash)
+        connect()
+        if (change.index == null) call("core.rename_folder",
+            JSONArray().put(exact).put(change.from + "/").put(change.to + "/"), mutating = true)
+        else call("core.rename_files", JSONArray().put(exact)
+            .put(JSONArray().put(JSONArray().put(change.index).put(change.to))), mutating = true)
     }
 
     override suspend fun recheck(hash: String) {

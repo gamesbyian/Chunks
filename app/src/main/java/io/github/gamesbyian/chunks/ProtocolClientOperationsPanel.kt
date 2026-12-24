@@ -770,6 +770,10 @@ internal fun ProtocolClientOperationsPanel(
                 }),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Apply ${changed.size} priority change" + if (changed.size == 1) "" else "s") }
+            if (!selectingText) RemoteFileRenameEditor(operations.client, shown, clientLabel, enabled) { changes ->
+                run("Rename", ProtocolOperationKind.RENAME_FILES) { operations.rename(hash, shown, changes) }
+                files = null
+            }
             // Finish in Order through the same shared workflow: one guarded,
             // verified priorities write per step, never retried.
             val levelsNow = session?.filePriorities

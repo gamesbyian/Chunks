@@ -85,7 +85,7 @@ internal object LocalFileRenamePlan {
         }
     }
 
-    private fun folderDisagrees(path: String) =
+    fun folderDisagrees(path: String) =
         PlexNameAnalyzer.analyze(path).reasons.any { it.code.startsWith("season-folder-") }
 
     /** The subtitles of [review]'s [video], renamed to follow [name]; any other files are left alone. */
@@ -97,15 +97,18 @@ internal object LocalFileRenamePlan {
     }
 
     /** Subtitles of [video] in its own folder; one that could belong to two videos belongs to neither. */
-    fun subtitles(video: String, roster: List<LocalTransferFile>): List<Pair<LocalTransferFile, String>> {
+    fun subtitles(video: String, roster: List<LocalTransferFile>): List<Pair<LocalTransferFile, String>> =
+        subtitles(video, roster) { it.path }
+
+    fun <T> subtitles(video: String, roster: List<T>, path: (T) -> String): List<Pair<T, String>> {
         fun extension(path: String) = path.substringAfterLast('.', "").lowercase()
         if (extension(video) !in PlexNameAnalyzer.videoExtensions) return emptyList()
         val folder = video.dropLast(leaf(video).length)
-        val siblings = roster.filter { it.path.dropLast(leaf(it.path).length) == folder }
-        val videos = siblings.map { it.path }.filter { extension(it) in PlexNameAnalyzer.videoExtensions }
+        val siblings = roster.filter { path(it).dropLast(leaf(path(it)).length) == folder }
+        val videos = siblings.map(path).filter { extension(it) in PlexNameAnalyzer.videoExtensions }
         if (videos.count { it.substringBeforeLast('.').equals(video.substringBeforeLast('.'), true) } != 1) return emptyList()
-        return siblings.filter { extension(it.path) in PlexNameAnalyzer.subtitleExtensions }.mapNotNull { file ->
-            LocalMultiLibraryMediaStoreCopy.pairing(file.path, videos)
+        return siblings.filter { extension(path(it)) in PlexNameAnalyzer.subtitleExtensions }.mapNotNull { file ->
+            LocalMultiLibraryMediaStoreCopy.pairing(path(file), videos)
                 ?.takeIf { it.first == video.substringBeforeLast('.') }?.let { file to it.second }
         }
     }
