@@ -50,7 +50,7 @@ internal fun QBittorrentRegistrationPanel(
         Text("v2 info hash ${registration.identity.v2}")
         Text("API locator ${registration.locator}")
         QBittorrentRunControl(profile, registration, active.takeUnless { metadataPending }, refresh, ownerCurrent,
-            documentPicker = documentPicker, stopLookup = metadataPending && lookupActive)
+            documentPicker = documentPicker, stopLookup = metadataPending && lookupActive, copyOwner = copyOwner)
         if (metadataPending) {
             Text("Waiting for metadata. qBittorrent reports the magnet topics only. Fetch metadata and review files in qBittorrent, then refresh.")
             OutlinedButton(onClick = { if (ownerCurrent()) refresh() }, modifier = Modifier.heightIn(min = 48.dp)) {

@@ -1,0 +1,89 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.ClientFile
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientRename
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredView
+import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
+import io.github.gamesbyian.chunks.rpc.receiptHash
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Peers, trackers, web seeds and file names of a v2 or hybrid qBittorrent job: the same panels a v1 job gets. */
+@Composable
+internal fun ReportedTransferDetails(
+    profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, copyOwner: DetailCopyOwner?,
+    ownerCurrent: () -> Boolean,
+    submit: (ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit, writable: Boolean
+) {
+    val create = profile.operations ?: return
+    val view = remember(profile.identityWitness, registration) {
+        (create().client as? QBittorrentClient)?.takeIf { it.ownsProfile(profile.id) }
+            ?.let { QBittorrentRegisteredView(it, registration) }
+    } ?: return
+    val hash = registration.locator
+    val current = ownerCurrent()
+    RemotePeerDirectionsCheck(hash, profile.label, current, view, copyOwner)
+    RemoteDetailsPeers(hash, profile.label, current, view) { TimedSwitchTarget.saved(it, profile.id) }
+    RemoteTrackerStatusCheck(hash, profile.label, current, view, copyOwner)
+    RemoteDetailsSources(hash, profile.label, profile.id, current, view)
+    ReportedFileNames(view, profile.label, profile.id, current && writable) { files, changes ->
+        submit(ProtocolOperationKind.QBITTORRENT_RENAME) {
+            view.renameFiles(files, changes).also {
+                if (it is ClientOperationOutcome.Verified)
+                    RemoteRenameUndo.confirmed(profile.id, registration.receiptHash, changes)
+            }
+        }
+    }
+}
+
+/** Reads the names only when asked, then hands exact changes on. Sends nothing itself. */
+@Composable
+private fun ReportedFileNames(
+    view: QBittorrentRegisteredView, clientLabel: String, profileId: String, enabled: Boolean,
+    onRename: (List<ClientFile>, List<ClientRename>) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var files by remember(view) { mutableStateOf<List<ClientFile>?>(null) }
+    var reading by remember(view) { mutableStateOf(false) }
+    var failed by remember(view) { mutableStateOf(false) }
+    val shown = files
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (shown == null) OutlinedButton(enabled = enabled && !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            reading = true
+            failed = false
+            scope.launch {
+                try {
+                    files = withContext(Dispatchers.IO) { view.files(view.registration.locator) }
+                } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { failed = true }
+                finally { reading = false }
+            }
+        }) { Text(if (reading) "Reading file names…" else "Read file names to rename") }
+        else RemoteFileRenameEditor(view, shown, clientLabel, enabled,
+            RemoteRenameUndo.offer(profileId, view.registration.receiptHash, shown)) { changes ->
+            files = null
+            onRename(shown, changes)
+        }
+        if (failed) Text("The file names could not be read from $clientLabel.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}

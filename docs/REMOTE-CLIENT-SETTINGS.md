@@ -482,3 +482,9 @@ Only existing numeric settings reports participate. Profiles, credentials,
 folders and individual torrent overrides stay out. Clear loaded sections
 to remove the grouped comparison. Already opened individual comparisons
 remain until you close them.
+
+### Trackers, web seeds, peers and names of v2 and hybrid qBittorrent jobs
+
+qBittorrent addresses a v2 or hybrid job by a shortened v2 hash. Details gives these jobs the same peer directions, connected peers, address bans, tracker status, tracker and web seed lists and file renaming that v1 jobs have. Every read is kept only while the exact registration (both hashes, added time and folder) is listed before and after it. Every change checks that registration first. A tracker, web seed or peer change is refused when the job is private or its privacy is unknown.
+
+The versions keep their own limits: renaming needs qBittorrent 5, and web seed edits need Web API 2.11.3. Rename receipts are kept under the complete identity. Start, Stop, Remove, folders, limits and priorities stay with their own verified controls.
