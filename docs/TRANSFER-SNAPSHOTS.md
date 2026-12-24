@@ -105,6 +105,22 @@ The review counts definitions with choices. In Universal Add, review a verified
 definition and choose whether to apply compatible choices in **Files to download**.
 The destination, Place and start decision remain separate.
 
+## Restore to Transmission, qBittorrent or Deluge
+
+In a connected client's **Client settings**, **Choose a snapshot to restore from**
+compares the snapshot with a fresh complete list from that client. Only v1
+transfers with a verified original definition that the client does not hold are
+offered. Choose up to 32 and the folder on the client. The snapshot's own folder
+hint is never used.
+
+After one review, each definition is added stopped, one at a time, through the
+same receipt and readback as a job Copy. Saved file choices are applied while it
+is stopped, if the client can store every one of them. A saved display name is
+restored only where none exists. The first result that cannot be confirmed ends
+the run, nothing is repeated, and Details offers the read-only check. No payload
+is copied and nothing starts. Magnet records, v2 and hybrid definitions, aria2 and
+BiglyBT are not covered here; review those one at a time in Add where supported.
+
 ## Portable settings
 
 The optional settings export reads Chunks display aliases from the exact

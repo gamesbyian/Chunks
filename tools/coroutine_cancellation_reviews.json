@@ -520,6 +520,14 @@
   "reason": "JSONObject(response.body) only."
  },
  {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/ClientBackupRestore.kt",
+  "kind": "runCatching",
+  "fingerprint": "9dabe522a0999ac9879d5e86",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "The TorrentFile constructor only parses bytes and cannot suspend. A failure reports this one definition as changed before any request."
+ },
+ {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/SnapshotRemoteMetainfoCaptureV1.kt",
   "kind": "runCatching",
   "fingerprint": "dc614471d307545795177e88",

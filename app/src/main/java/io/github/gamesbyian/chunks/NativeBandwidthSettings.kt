@@ -233,6 +233,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                         latestWitness.value == boundWitness
                     }
                 }
+                io.github.gamesbyian.chunks.snapshots.ClientBackupRestore(profile, client) { latestWitness.value == boundWitness }
             }
         }
     }
