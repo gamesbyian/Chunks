@@ -133,6 +133,12 @@ internal class TransferAliasStore(context: Context) {
     ): Boolean {
         if (source.kind != UniversalAddSource.Kind.TORRENT_METAINFO || observed?.v2 == null ||
             source.reviewedIdentity != observed || source.expectedInfoHash != observed.v2) return false
+        return saveVerifiedRestoredAlias(profile, observed, alias)
+    }
+
+    /** Only for a NEW registration just verified with exactly this complete identity. */
+    fun saveVerifiedRestoredAlias(profile: EnvironmentId, observed: TorrentIdentity, alias: String): Boolean {
+        if (observed.v2 == null) return false
         val scope = ProtocolAliasScope.of(profile.value)
         val owner = UnifiedTransferKey.verified(profile, observed).storedIdentity()
         return saveIfAbsent(scope, owner, alias, proposed = false, verifiedBep52 = true) &&

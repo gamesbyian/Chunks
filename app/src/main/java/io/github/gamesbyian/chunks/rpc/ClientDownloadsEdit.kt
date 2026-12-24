@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+
 /**
  * Client-wide download defaults. Each value is null where the client has none. The default and
  * incomplete folders are shown only: a folder change needs a reviewed Place check before it can be
@@ -38,7 +40,7 @@ internal class ClientDownloadsEditor(
                 observed.incompleteDirectory == reviewed.incompleteDirectory &&
                 DownloadsField.entries.filter { it != field }.all { valueOf(observed, it) == valueOf(reviewed, it) } &&
                 ((valueOf(observed, field) == null) == (valueOf(reviewed, field) == null))
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_FILES) { client.actionEnvironment })
 
     suspend fun apply(reviewed: NativeDownloads, field: DownloadsField, on: Boolean): SettingEditOutcome<NativeDownloads> =
         edit.apply(reviewed, field, on)
@@ -75,7 +77,7 @@ internal class ClientDefaultFolderEditor(
             ClientHashes.sameDirectory(observed.defaultDirectory, target)
         override fun unchangedExcept(reviewed: NativeDownloads, observed: NativeDownloads, field: Unit) =
             observed.copy(defaultDirectory = reviewed.defaultDirectory) == reviewed
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_FILES) { client.actionEnvironment })
 
     private val second = ClientSettingEdit(object : ClientSettingFamily<NativeDownloads, Unit, NativeDownloads.Directory> {
         override suspend fun read() = client.nativeDownloads()
@@ -92,7 +94,7 @@ internal class ClientDefaultFolderEditor(
             } == true
         override fun unchangedExcept(reviewed: NativeDownloads, observed: NativeDownloads, field: Unit) =
             observed.copy(incompleteDirectory = reviewed.incompleteDirectory) == reviewed
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_FILES) { client.actionEnvironment })
 
     suspend fun apply(reviewed: NativeDownloads, directory: String): SettingEditOutcome<NativeDownloads> =
         edit.apply(reviewed, Unit, directory)

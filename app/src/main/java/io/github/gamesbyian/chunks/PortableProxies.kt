@@ -31,18 +31,23 @@ import io.github.gamesbyian.chunks.rpc.ClientRouteLookup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * O098: the proxies for web traffic and for each remote client's server, as addresses only. A proxy's sign-in never
+ * O098: the proxies for web traffic, for each remote client's server and for this device's peers, as addresses only. A proxy's sign-in never
  * leaves the device it was entered on. A proxy decides where traffic goes, so each imported one needs its own choice.
  */
 internal object PortableProxies {
     private const val MAX_ROWS = 100
 
-    /** One proxy: for a kind of web [traffic], or for one client [server]. [text] is that owner's own saved form. */
+    /**
+     * One proxy: for a kind of web [traffic], for one client [server], or with neither for this device's peers.
+     * [text] is that owner's own saved form, or [peerText].
+     */
     data class Entry(val traffic: WebTraffic?, val server: String?, val text: String) {
+        val peers get() = traffic == null && server == null
         override fun toString() = "PortableProxies.Entry(private)"
     }
 
@@ -54,6 +59,13 @@ internal object PortableProxies {
             catch (_: java.io.IOException) { null }
             catch (_: IllegalArgumentException) { null }
             catch (_: SecurityException) { null }
+        entry.peers -> try {
+            when (val saved = LocalPeerProxyStore(context).read()) {
+                null -> ""
+                is SavedPeerProxy.Usable -> peerText(saved.proxy)
+                is SavedPeerProxy.Unreadable -> null
+            }
+        } catch (_: RuntimeException) { null }
         else -> when (val found = ClientProxyStore.shared(context).lookup(requireNotNull(entry.server))) {
             ClientRouteLookup.None -> ""
             ClientRouteLookup.Unreadable -> null
@@ -62,15 +74,33 @@ internal object PortableProxies {
     }
 
     fun read(context: Context): Saved {
-        val all = WebTraffic.entries.map { Entry(it, null, "") } +
+        val all = listOf(Entry(null, null, "")) + WebTraffic.entries.map { Entry(it, null, "") } +
             ClientProxyStore.shared(context).origins().map { Entry(null, it, "") }
         val read = all.map { it to current(context, it) }.filter { it.second != "" }
         val entries = read.mapNotNull { (entry, text) -> text?.let { entry.copy(text = it) }?.takeIf(::valid) }
         return Saved(entries, read.size - entries.size)
     }
 
+    /** The peer proxy without its sign-in: protocol, address and, unless it carries everything, what it carries. */
+    fun peerText(proxy: LocalPeerProxy): String = proxy.kind.name.lowercase() + "://" + LocalPeerProxySettings.address(proxy) +
+        if (proxy.carries == LocalPeerProxy.Carries.ALL) "" else "#" + proxy.carries.name.lowercase()
+
+    /** Null unless [text] is exactly what [peerText] writes. */
+    fun peerProxy(text: String): LocalPeerProxy? {
+        val match = PEER.matchEntire(text) ?: return null
+        val (kind, host, port, carries) = match.destructured
+        return try {
+            LocalPeerProxy(host.removeSurrounding("[", "]"), port.toInt(), kind = LocalPeerProxy.Kind.valueOf(kind.uppercase()),
+                carries = if (carries.isEmpty()) LocalPeerProxy.Carries.ALL else LocalPeerProxy.Carries.valueOf(carries.uppercase()))
+                .takeIf { peerText(it) == text }
+        } catch (_: IllegalArgumentException) { null }
+    }
+
+    private val PEER = Regex("(socks5|http)://(\\[[0-9a-fA-F:.]{2,45}]|[A-Za-z0-9.-]{1,253}):([0-9]{1,5})(?:#(peers|trackers))?")
+
     fun encode(entries: List<Entry>): JSONArray? = if (entries.size !in 1..MAX_ROWS) null else JSONArray().apply {
         entries.forEach { entry ->
+            require(!entry.peers)
             put(JSONObject().apply { if (entry.traffic != null) put("traffic", entry.traffic.name) else put("server", entry.server) }
                 .put("proxy", entry.text))
         }
@@ -92,18 +122,31 @@ internal object PortableProxies {
     }
 
     private fun valid(entry: Entry): Boolean =
-        if (entry.traffic != null) entry.text.isNotBlank() && entry.text.length <= 8192 &&
+        if (entry.peers) peerProxy(entry.text) != null
+        else if (entry.traffic != null) entry.text.isNotBlank() && entry.text.length <= 8192 &&
             runCatching { entry.traffic.parse(entry.text) }.isSuccess
         else ClientAccount.of(requireNotNull(entry.server), "")?.origin == entry.server && ClientRoute.parse(entry.text)?.text == entry.text
 
     /** Writes one chosen proxy, only while this device still uses what the person compared it with. */
-    fun apply(context: Context, entry: Entry, compared: String): Boolean = when {
-        !valid(entry) || current(context, entry) != compared -> false
-        entry.traffic != null -> entry.traffic.save(compared, entry.text)
-        else -> ClientProxyStore.shared(context).save(requireNotNull(entry.server), requireNotNull(ClientRoute.parse(entry.text)))
+    fun apply(context: Context, entry: Entry, compared: String): Outcome = when {
+        !valid(entry) || current(context, entry) != compared -> Outcome(false)
+        entry.peers -> when (val result = LocalEngineHolder.usePeerProxy(context, requireNotNull(peerProxy(entry.text)))) {
+            is LocalPeerProxySettings.Result.Applied -> Outcome(true, result.message)
+            is LocalPeerProxySettings.Result.Refused -> Outcome(false, result.reason)
+        }
+        entry.traffic != null -> Outcome(entry.traffic.save(compared, entry.text))
+        else -> Outcome(ClientProxyStore.shared(context).save(requireNotNull(entry.server), requireNotNull(ClientRoute.parse(entry.text))))
     }
 
-    fun label(entry: Entry): String = entry.traffic?.label ?: requireNotNull(entry.server).removePrefix("https://")
+    data class Outcome(val saved: Boolean,
+        val detail: String = if (saved) "Saved on this device." else "Not saved. Its setting on this device may have changed.")
+
+    fun label(entry: Entry): String = if (entry.peers) "Peers and trackers on this device"
+        else entry.traffic?.label ?: requireNotNull(entry.server).removePrefix("https://")
+
+    fun shown(entry: Entry, text: String): String = if (!entry.peers) text else peerProxy(text)?.let {
+        "${LocalPeerProxySettings.kindName(it.kind)} proxy ${LocalPeerProxySettings.address(it)} · ${LocalPeerProxySettings.carriesName(it.carries)}"
+    } ?: text
 }
 
 @Composable
@@ -112,7 +155,7 @@ internal fun ProxyPart(entries: List<PortableProxies.Entry>) {
     val scope = rememberCoroutineScope()
     var here by remember(entries) { mutableStateOf<Map<PortableProxies.Entry, String?>?>(null) }
     var chosen by remember(entries) { mutableStateOf<Set<PortableProxies.Entry>>(emptySet()) }
-    var results by remember(entries) { mutableStateOf<Map<PortableProxies.Entry, Boolean>>(emptyMap()) }
+    var results by remember(entries) { mutableStateOf<Map<PortableProxies.Entry, PortableProxies.Outcome>>(emptyMap()) }
     var busy by remember(entries) { mutableStateOf(false) }
     LaunchedEffect(entries) { here = withContext(Dispatchers.IO) { entries.associateWith { PortableProxies.current(context, it) } } }
     Text("Proxies in the file", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
@@ -124,19 +167,18 @@ internal fun ProxyPart(entries: List<PortableProxies.Entry>) {
         val now = known[entry]
         val open = now != null && now != entry.text && entry !in results
         val state = when {
-            results[entry] == true -> "Saved on this device."
-            results[entry] == false -> "Not saved. Its setting on this device may have changed."
+            entry in results -> results.getValue(entry).detail
             now == null -> "The proxy saved here cannot be read. Change it in its own settings."
             now == entry.text -> "Already used here."
             now.isEmpty() && entry.traffic?.parent != null -> "Here: uses ${entry.traffic.parent.label}"
             now.isEmpty() -> "Here: no proxy"
-            else -> "Here: $now"
+            else -> "Here: ${PortableProxies.shown(entry, now)}"
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(entry in chosen, enabled = open && !busy, role = Role.Checkbox) {
             chosen = if (it) chosen + entry else chosen - entry
         }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(entry in chosen, null, enabled = open && !busy)
-            Text("${PortableProxies.label(entry)}\n${entry.text}\n$state")
+            Text("${PortableProxies.label(entry)}\n${PortableProxies.shown(entry, entry.text)}\n$state")
         }
     }
     OutlinedButton({
@@ -150,6 +192,6 @@ internal fun ProxyPart(entries: List<PortableProxies.Entry>) {
             } finally { busy = false }
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy && chosen.isNotEmpty()) { Text("Use ${chosen.size} chosen proxies") }
-    if (results.isNotEmpty()) Text("${results.count { it.value }} of ${results.size} proxies saved.",
+    if (results.isNotEmpty()) Text("${results.count { it.value.saved }} of ${results.size} proxies saved.",
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

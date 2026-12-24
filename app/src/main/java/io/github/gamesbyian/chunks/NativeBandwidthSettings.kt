@@ -86,7 +86,11 @@ internal fun RTorrentBandwidthSettingsEntry(
         val boundIdentity = remember(adapter) { identity }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             GroupedNativeSettings("rTorrent", adapter, { latestIdentity.value == boundIdentity }) {
-                NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
+                val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                val saved by androidx.compose.runtime.produceState<TimedSwitchTarget?>(null, app, identity) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RTorrentStallClient.saved(app, identity.value) }
+                }
+                NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE, timed = saved) {
                     remote.nativeBandwidth()?.let(BandwidthReading::Configured)
                 }
                 RTorrentDailyLimitsSettings(label, remember(remote) { io.github.gamesbyian.chunks.rpc.RTorrentDailyLimitsEditor(remote) }) {
@@ -233,6 +237,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                         latestWitness.value == boundWitness
                     }
                 }
+                io.github.gamesbyian.chunks.snapshots.ClientBackupRestore(profile, client) { latestWitness.value == boundWitness }
             }
         }
     }
@@ -357,7 +362,10 @@ internal fun NativeBandwidthSettings(
         }
         if (configured != null && editor != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-        if (timed != null) TimedSwitchStatus(timed, refresh)
+        if (timed != null) {
+            if (modeEditor != null) TimedSwitchStatus(timed, refresh)
+            TimedLimitStatus(timed, refresh, ::rate)
+        }
         val field = editing
         val alternate = configured?.alternate
         val switchTo = modeTarget
@@ -405,7 +413,7 @@ internal fun NativeBandwidthSettings(
                 }
             } else {
                 BandwidthEditReview(label, configured, field, restartNote, onCancel = { editing = null; importedTarget = null },
-                    initialTarget = importedTarget) { target ->
+                    initialTarget = importedTarget, timed = timed != null) { target, until ->
                     applying = true
                     scope.launch {
                         val outcome = try {
@@ -416,6 +424,8 @@ internal fun NativeBandwidthSettings(
                             BandwidthEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
                         }
                         result = editOutcomeText(fieldName(field), outcome)
+                        if (timed != null) TimedLimits.record(context, timed, field, configured, target, until, outcome)
+                            ?.let { result += " $it" }
                         editing = null
                         importedTarget = null
                         applying = false
@@ -437,12 +447,14 @@ internal fun NativeBandwidthSettings(
 @Composable
 private fun BandwidthEditReview(
     label: String, reviewed: NativeBandwidth, field: BandwidthField, restartNote: String?,
-    onCancel: () -> Unit, initialTarget: BandwidthTarget? = null, onApply: (BandwidthTarget) -> Unit
+    onCancel: () -> Unit, initialTarget: BandwidthTarget? = null,
+    timed: Boolean = false, onApply: (BandwidthTarget, Long?) -> Unit
 ) {
     val step = reviewed.nativeStepBytes ?: 1024L
     val stepName = if (step == 1024L) "KiB/s" else if (step == 1000L) "kB/s" else "× ${Units.bytes(step)}/s"
     var draft by remember(field) { mutableStateOf("") }
     var target by remember(field, reviewed, initialTarget) { mutableStateOf(initialTarget) }
+    var until by remember(field, reviewed, initialTarget) { mutableStateOf<Long?>(null) }
     val unlimitedAllowed = ClientBandwidthEditor.representable(reviewed, field, BandwidthTarget.Unlimited) == null
     val chosen = target
     if (chosen == null) {
@@ -469,8 +481,10 @@ private fun BandwidthEditReview(
                 "Alternative speeds and their schedule stay unchanged.")
         } else Text("Set the ${fieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks." + restartNote?.let { " $it" }.orEmpty())
+        if (timed && chosen !is BandwidthTarget.Stored && (field == BandwidthField.DOWNLOAD || field == BandwidthField.UPLOAD))
+            TimedSwitchChoice(until, limit = true) { until = it }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
+            Button(onClick = { onApply(chosen, until) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
             OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }

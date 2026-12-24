@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.SwarmHealthFacts
 import java.io.IOException
@@ -265,6 +266,7 @@ internal class BiglyBtRpc(
     suspend fun limits(): BiglyBtLimits = withContext(Dispatchers.IO) { limits(authenticate()) }
 
     fun limitEditor(current: () -> Boolean) = ClientSettingEdit(
+        record = ClientSettingRecord(TransferActionKind.CLIENT_SPEED) { queueScope }, family =
         object : ClientSettingFamily<BiglyBtLimits, BiglyLimit, Long> {
             override suspend fun read() = if (current()) limits() else null
 
@@ -287,6 +289,7 @@ internal class BiglyBtRpc(
 
     /** The default folder for later additions. BiglyBT keeps its unfinished files in the same place. */
     fun folderEditor(current: () -> Boolean) = ClientSettingEdit(
+        record = ClientSettingRecord(TransferActionKind.CLIENT_FILES) { queueScope }, family =
         object : ClientSettingFamily<BiglyBtLimits, Unit, String> {
             override suspend fun read() = if (current()) limits() else null
 

@@ -142,7 +142,7 @@ internal class AriaBatchQueue(private val read: Aria2Rpc.RegistrationRead, priva
     override val size get() = rows.size
     override val blocked get() = when {
         review.roster.mayChange || rows.size < 2 -> null
-        else -> "Every waiting aria2 job must be paused, and only finished seeds may be active."
+        else -> "The active aria2 jobs could not be confirmed. Refresh and try again."
     }
     override val receiptScope get() = read.queueScope
     override suspend fun holds(hash: String) = read.freshInventory().torrents.any { it.infoHash == hash }
@@ -155,7 +155,7 @@ internal class AriaBatchQueue(private val read: Aria2Rpc.RegistrationRead, priva
     }
     override suspend fun move(row: UnifiedTransferObservation, edge: BatchQueueEdge, authority: BatchQueueAuthority) =
         journaledQueueMove(authority, ProtocolOperationReceiptOwner.Key(read.queueScope, row.key.infoHash)) {
-            read.moveInPausedQueue(review, requireNotNull(native(row)), edge.aria)
+            read.moveInWaitingQueue(review, requireNotNull(native(row)), edge.aria)
         }
     private val BatchQueueEdge.aria get() = if (this == BatchQueueEdge.FRONT) Aria2QueueMove.FRONT else Aria2QueueMove.BACK
 }

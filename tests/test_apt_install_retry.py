@@ -51,7 +51,8 @@ exit 0
 
 
 class AptInstallRetryTest(unittest.TestCase):
-    def run_script(self, *packages, **env):
+    def run_script(self, *packages, job=None, **env):
+        """[job] is the runner folder a later install in the same CI job shares; None gives each run its own."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bin_dir = tmp / "bin"
@@ -68,7 +69,8 @@ class AptInstallRetryTest(unittest.TestCase):
             vendor_file = sources / "vendor.sources"
             vendor_file.write_text(VENDOR)
             full_env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
-                            APT_SOURCES_DIR=str(tmp / "apt"), STUB_INSTALLED=str(tmp / "installed"))
+                            APT_SOURCES_DIR=str(tmp / "apt"), STUB_INSTALLED=str(tmp / "installed"),
+                            RUNNER_TEMP=str(job or tmp))
             full_env.update({k: str(v) for k, v in env.items()})
             result = subprocess.run(["bash", str(SCRIPT), *packages], env=full_env,
                                     capture_output=True, text=True, timeout=60)
@@ -87,6 +89,25 @@ class AptInstallRetryTest(unittest.TestCase):
         self.assertIn("APT_FALLBACK: default mirror failed", result.stderr)
         self.assertIn("http://archive.ubuntu.com/ubuntu/", sources)
         self.assertNotIn("azure.archive", sources)
+
+    def test_a_mirror_that_failed_is_not_tried_again_in_the_same_job(self):
+        for scope in ([], ["--ubuntu-only"]):
+            with self.subTest(scope=scope), tempfile.TemporaryDirectory() as job:
+                first, _ = self.run_script(*scope, "rtorrent", job=job, STUB_FAIL_AZURE=1)
+                self.assertIn("APT_FALLBACK: installed via archive.ubuntu.com", first.stderr)
+                second, sources = self.run_script(*scope, "nginx", job=job, STUB_FAIL_AZURE=1)
+                self.assertEqual(0, second.returncode, second.stderr)
+                self.assertIn("already failed in this job", second.stderr)
+                self.assertNotIn("default mirror failed", second.stderr)
+                if scope:
+                    self.assertEqual(AZURE, sources, "the host's own source file stays intact")
+
+    def test_a_failure_of_both_mirrors_is_not_remembered(self):
+        with tempfile.TemporaryDirectory() as job:
+            self.run_script("rtorrent", job=job, STUB_ALWAYS_FAIL=1)
+            result, sources = self.run_script("rtorrent", job=job)
+            self.assertNotIn("APT_FALLBACK", result.stderr)
+            self.assertEqual(AZURE, sources)
 
     def test_scoped_ubuntu_install_ignores_unrelated_vendor_failure(self):
         result, sources = self.run_script("--ubuntu-only", "rtorrent", "nginx", STUB_FAIL_VENDOR=1)

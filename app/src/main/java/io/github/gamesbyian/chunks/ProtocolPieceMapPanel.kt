@@ -32,6 +32,7 @@ import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.ReportedPieceMap
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.receiptHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -52,6 +53,7 @@ internal fun QBittorrentRegistrationPanel(
         Text("API locator ${registration.locator}")
         QBittorrentRunControl(profile, registration, active.takeUnless { metadataPending }, refresh, ownerCurrent,
             documentPicker = documentPicker, stopLookup = metadataPending && lookupActive, copyOwner = copyOwner)
+        ReportedAnnounceControls(profile, registration, active == true, ownerCurrent)
         if (metadataPending) {
             Text("Waiting for metadata. qBittorrent reports the magnet topics only. Fetch metadata and review files in qBittorrent, then refresh.")
             OutlinedButton(onClick = { if (ownerCurrent()) refresh() }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -68,6 +70,22 @@ internal fun QBittorrentRegistrationPanel(
             if (folderPicker != null) ReportedFilesOnThisDevice(profile, registration, copyOwner, folderPicker, ownerCurrent)
         }
     }
+}
+
+/** The same tracker request and stall watch a v1 job gets, bound to this job's full identity. */
+@Composable
+private fun ReportedAnnounceControls(
+    profile: CombinedReadOnlyProtocolProfile, registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
+    active: Boolean, ownerCurrent: () -> Boolean
+) {
+    val create = profile.operations ?: return
+    val client = remember(profile.identityWitness, registration) {
+        (create().client as? QBittorrentClient)?.let { QBittorrentReportedClient(it, registration) }
+    } ?: return
+    RemoteAnnounceControl(registration.locator, profile.label, profile.id, current = ownerCurrent(), client = client,
+        identity = registration.receiptHash, ownerCurrent = ownerCurrent)
+    RemoteStallControl(registration.locator, profile.label, profile.id, running = active, current = ownerCurrent(),
+        client = client, ownerCurrent = ownerCurrent)
 }
 
 /** The same mapped-folder check a v1 job gets, bound to this job's full identity. */

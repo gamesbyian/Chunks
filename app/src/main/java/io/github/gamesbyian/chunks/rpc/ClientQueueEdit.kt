@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+
 /** One client-wide queue limit a person can change. */
 internal enum class QueueField(val thresholdKey: String? = null) {
     DOWNLOADS, SEEDS, TOTAL, QUEUEING, CHECKING, EXEMPT_SLOW, STALLED_MINUTES,
@@ -41,7 +43,7 @@ internal class ClientQueueEditor(
             Companion.satisfies(observed, field, target)
         override fun unchangedExcept(reviewed: NativeQueue, observed: NativeQueue, field: QueueField) =
             Companion.unchangedExcept(reviewed, observed, field)
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_QUEUE) { client.actionEnvironment })
 
     suspend fun apply(
         reviewed: NativeQueue, field: QueueField, target: QueueTarget,

@@ -7,7 +7,9 @@ internal enum class Aria2QueueMove(val label: String) {
 
 internal data class Aria2WaitingQueue internal constructor(
     val activeCount: Int, val stoppedCount: Int, val rows: List<Row>,
-    private val activeSeeds: Set<Aria2Rpc.Torrent> = emptySet()
+    private val activeSeeds: Set<Aria2Rpc.Torrent> = emptySet(),
+    /** Every active GID with its info hash, if it has one. Null when the active jobs could not be read twice alike. */
+    private val active: Map<String, String?>? = null
 ) {
     data class Row(val gid: String, val torrent: Aria2Rpc.Torrent?, val state: Aria2Rpc.State,
         private val directory: String, private val total: Long, private val completed: Long, private val uploaded: Long) {
@@ -15,7 +17,9 @@ internal data class Aria2WaitingQueue internal constructor(
     }
 
     val allActiveVerifiedSeeds get() = activeCount == activeSeeds.size
-    val mayChange: Boolean get() = allActiveVerifiedSeeds && rows.size > 1 && rows.all { it.state == Aria2Rpc.State.PAUSED }
+    val mayChange: Boolean get() = active?.size == activeCount && rows.size > 1
+    /** Waiting jobs start by themselves, from the front, as soon as an active one ends. */
+    val startsByItself: Boolean get() = rows.any { it.state == Aria2Rpc.State.WAITING }
 
     fun target(position: Int, move: Aria2QueueMove): Int? {
         if (!mayChange || position !in 1..rows.size || rows[position - 1].torrent == null) return null

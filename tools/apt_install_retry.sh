@@ -65,9 +65,18 @@ install_checked() {
   return 0
 }
 
-if apt_update && install_checked "$@"; then exit 0; fi
+use_primary_archive() {
+  local source_file
+  for source_file in "${source_files[@]}"; do
+    [ -f "$source_file" ] || continue
+    sudo sed -i -E \
+      's#https?://azure\.archive\.ubuntu\.com/ubuntu/?#http://archive.ubuntu.com/ubuntu/#g' "$source_file" || exit 1
+  done
+}
 
-echo "APT_FALLBACK: default mirror failed; retrying against archive.ubuntu.com" >&2
+# A mirror that failed once in this job is not waited for again: on 2026-12-24 two such waits
+# used 11 of the 30 minutes a real-client run has. Only this job's own temporary folder remembers it.
+marker="${RUNNER_TEMP:+$RUNNER_TEMP/chunks-apt-default-mirror-failed}"
 shopt -s nullglob
 if [ "$ubuntu_only" = 1 ]; then
   # The isolated copy alone is changed; third-party and host files are untouched.
@@ -75,13 +84,18 @@ if [ "$ubuntu_only" = 1 ]; then
 else
   source_files=("$SOURCES_DIR"/sources.list "$SOURCES_DIR"/sources.list.d/*.sources "$SOURCES_DIR"/sources.list.d/*.list)
 fi
-for source_file in "${source_files[@]}"; do
-  [ -f "$source_file" ] || continue
-  sudo sed -i -E \
-    's#https?://azure\.archive\.ubuntu\.com/ubuntu/?#http://archive.ubuntu.com/ubuntu/#g' "$source_file" || exit 1
-done
+if [ -n "$marker" ] && [ -e "$marker" ]; then
+  echo "APT_FALLBACK: default mirror already failed in this job; using archive.ubuntu.com" >&2
+  use_primary_archive
+fi
+
+if apt_update && install_checked "$@"; then exit 0; fi
+
+echo "APT_FALLBACK: default mirror failed; retrying against archive.ubuntu.com" >&2
+use_primary_archive
 if apt_update && install_checked "$@"; then
   echo "APT_FALLBACK: installed via archive.ubuntu.com" >&2
+  [ -z "$marker" ] || : > "$marker" || true
   exit 0
 fi
 echo "APT_FALLBACK: packages not installed after retries and mirror fallback: $*" >&2

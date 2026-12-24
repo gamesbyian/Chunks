@@ -322,6 +322,14 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
+  "fingerprint": "4dc39403dfdce05f8973e403",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The aria2 stall watch. The preceding cancellation handler rethrows when the loop is cancelled or the owner is still current; a revoked owner ends only this profile's pass. Each run is saved before anything is sent, so skipping an unreachable client cannot repeat one."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
+  "kind": "broad-catch",
   "fingerprint": "6dfa563b815f391576d62910",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
@@ -330,7 +338,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "ae1e21d6e80e311eed8bc0ca",
+  "fingerprint": "e36a95349cbf7c0252435720",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "A preceding catch (cancel: CancellationException) { if (parentJob?.isActive != true || ownerCurrent()) throw cancel } handles cancellation from the stall watch; the broad catch only keeps a possible write's readback fence."
@@ -512,6 +520,30 @@
   "reason": "JSONObject(response.body) only."
  },
  {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/ClientBackupRestore.kt",
+  "kind": "runCatching",
+  "fingerprint": "665c1daaf68578a70c5ad722",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Rechecking the archived definition is not suspending. A failure reports this one definition as unusable before any request."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/ClientBackupRestore.kt",
+  "kind": "runCatching",
+  "fingerprint": "8ede58ba7986a9b6030f58a9",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Matching the saved choices to the definition is not suspending. A failure leaves the verified stopped job without its choices."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/ClientBackupRestore.kt",
+  "kind": "runCatching",
+  "fingerprint": "9dabe522a0999ac9879d5e86",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "The TorrentFile constructor only parses bytes and cannot suspend. A failure reports this one definition as changed before any request."
+ },
+ {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/SnapshotRemoteMetainfoCaptureV1.kt",
   "kind": "runCatching",
   "fingerprint": "dc614471d307545795177e88",
@@ -658,7 +690,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/TemporarySpeedMode.kt",
   "kind": "broad-catch",
-  "fingerprint": "ca70f757680c2bff97544d93",
+  "fingerprint": "c23b7af4575904e55d910938",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The background pass rethrows cancellation when its job is stopped; a write-fence stop for one changed client ends only that client's attempt, which revert has already left for a later try."
@@ -744,19 +776,19 @@
   "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation; a possibly sent removal keeps its receipt. The inner handler rethrows cancellation outright."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LateRouteControl.kt",
-  "kind": "runCatching",
-  "fingerprint": "57ddb41ffc093600e877f51a",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "TimedSwitchTarget.saved is a blocking read of the saved client list and cannot suspend. A failure only hides the offer to save the permission."
-  },
-  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/StandingFolderDeliverySection.kt",
   "kind": "runCatching",
   "fingerprint": "6e0a740a1497f6425135b699",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Body is LocalArchiveRuleChoices.scopes, a plain fun that reads saved collections and folders; no suspension point inside runCatching."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TimedLimits.kt",
+  "kind": "broad-catch",
+  "fingerprint": "de1df325b509e99e013a1de0",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "Setting the earlier limit rethrows every CancellationException after restoring the unsent row for a later try; only a write recorded at the boundary stays marked sent."
  }
 ]

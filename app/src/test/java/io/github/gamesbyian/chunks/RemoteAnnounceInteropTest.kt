@@ -40,9 +40,8 @@ class RemoteAnnounceInteropTest {
     }
     @Test fun rtorrent() = journey("RTORRENT") { RTorrentClientAdapter(RTorrentRemote(it)) }
 
-    private fun journey(kind: String, connect: suspend (RemoteCredentials) -> TorrentClient): Unit = runBlocking {
-        assumeTrue("Real $kind not configured", env(kind, "URL").isNotBlank())
-        val client = connect(RemoteCredentials(env(kind, "URL"), env(kind, "USER"), env(kind, "PASS")))
+    /** Counts announces to one loopback tracker that asks for half an hour between ordinary ones. */
+    private suspend fun withTracker(use: suspend (port: Int, announces: AtomicInteger) -> Unit) {
         val announces = AtomicInteger()
         ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).use { server ->
             thread(isDaemon = true) {
@@ -60,18 +59,97 @@ class RemoteAnnounceInteropTest {
                     }
                 } catch (_: java.io.IOException) { }
             }
+            use(server.localPort, announces)
+        }
+    }
+
+    private suspend fun wait(seconds: Int, done: suspend () -> Boolean): Boolean {
+        repeat(seconds * 4) { if (done()) return true; delay(250) }
+        return done()
+    }
+
+    /** qBittorrent lists these jobs by a shortened v2 hash. Each request is bound to the full identity it reports. */
+    @Test fun qbittorrentV2AndHybrid(): Unit = runBlocking {
+        val kind = "QBITTORRENT"
+        val url = env(kind, "URL")
+        assumeTrue("Real $kind not configured", url.isNotBlank())
+        val client = QBittorrentClient(RemoteCredentials(url, env(kind, "USER"), env(kind, "PASS")))
+        for (v2Only in listOf(true, false)) withTracker { port, announces ->
+            val name = "chunks-announce-full-" + java.lang.Long.toString(System.nanoTime(), 36)
+            val bytes = ByteArray(32 * 1024).also(SecureRandom()::nextBytes)
+            val torrent = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(name,
+                listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
+                trackerTiers = listOf(listOf("http://127.0.0.1:$port/announce")),
+                pieceLength = 16 * 1024, hybrid = !v2Only), v2Only).torrent
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+            var cookie = ""
+            fun post(path: String, type: String, body: ByteArray): String =
+                (java.net.URL("${url.trimEnd('/')}/api/v2/$path").openConnection() as java.net.HttpURLConnection).run {
+                    requestMethod = "POST"; doOutput = true
+                    setRequestProperty("Content-Type", type); setRequestProperty("Referer", url)
+                    if (cookie.isNotEmpty()) setRequestProperty("Cookie", cookie)
+                    outputStream.use { it.write(body) }
+                    getHeaderField("Set-Cookie")?.let { cookie = it.substringBefore(';') }
+                    inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                }
+            fun form(vararg fields: Pair<String, String>) = fields.joinToString("&") {
+                "${it.first}=${java.net.URLEncoder.encode(it.second, "UTF-8")}" }.toByteArray()
+            val formType = "application/x-www-form-urlencoded"
+            post("auth/login", formType, form("username" to env(kind, "USER"), "password" to env(kind, "PASS")))
+            val locator = requireNotNull(identity.v2).take(40)
+            try {
+                assertEquals("Ok.", post("torrents/add", "multipart/form-data; boundary=x7", (
+                    "--x7\r\nContent-Disposition: form-data; name=\"torrents\"; filename=\"a.torrent\"\r\n" +
+                    "Content-Type: application/x-bittorrent\r\n\r\n").toByteArray() + torrent + "\r\n--x7--\r\n".toByteArray()))
+                suspend fun row() = client.torrents().singleOrNull { it.reportedBep52?.identity == identity }
+                assertTrue("never announced by itself", wait(30) { announces.get() > 0 })
+                assertTrue(wait(10) { row()?.runState == ClientRunState.DOWNLOADING })
+                delay(3_000)
+                val registration = requireNotNull(row()?.reportedBep52)
+                val environment = "interop-full-$name"
+                val exact = QBittorrentReportedClient(client, registration)
+                var before = announces.get()
+                assertEquals(RemoteAnnounce.Result.Accepted, RemoteAnnounce.ask(exact, environment, locator, { true }))
+                assertTrue("the tracker was not contacted again", wait(20) { announces.get() > before })
+                // Another registration of the same content is not this job.
+                val other = QBittorrentReportedClient(client, registration.copy(addedSeconds = registration.addedSeconds + 1))
+                assertTrue(RemoteAnnounce.ask(other, "$environment-other", locator, { true }) is RemoteAnnounce.Result.Refused)
+
+                // The consented stall watch reaches the same job.
+                val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+                val store = RemoteStallStore(context)
+                val profile = (if (v2Only) "a" else "b").repeat(64)
+                var now = 1_000_000L
+                assertTrue(store.arm(RemoteStallWatch(profile, "account", locator, RemoteStallAction.ANNOUNCE), now))
+                before = announces.get()
+                val sent = (0..10).map {
+                    now += 60_000
+                    RemoteStallRecovery.tick(context, profile, "account", { true }, elapsed = { now }, clock = { now }) {
+                        io.github.gamesbyian.chunks.rpc.ClientOperations(client)
+                    }
+                }
+                assertEquals(List(10) { false } + true, sent)
+                assertEquals(1, store.find(profile, locator)?.runs)
+                assertTrue("the stall watch did not reach the tracker", wait(20) { announces.get() > before })
+                println("CHUNKS_ANNOUNCE: QBITTORRENT identity=${if (v2Only) "v2" else "hybrid"} asked=contacted stall_watch=contacted")
+            } finally {
+                runCatching { post("torrents/delete", formType, form("hashes" to locator, "deleteFiles" to "false")) }
+            }
+        }
+    }
+
+    private fun journey(kind: String, connect: suspend (RemoteCredentials) -> TorrentClient): Unit = runBlocking {
+        assumeTrue("Real $kind not configured", env(kind, "URL").isNotBlank())
+        val client = connect(RemoteCredentials(env(kind, "URL"), env(kind, "USER"), env(kind, "PASS")))
+        withTracker { port, announces ->
             val name = "chunks-announce-" + java.lang.Long.toString(System.nanoTime(), 36)
             val bytes = ByteArray(32 * 1024).also(SecureRandom()::nextBytes)
             val source = ClientAddSource.TorrentFile(TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
                 listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
-                trackerTiers = listOf(listOf("http://127.0.0.1:${server.localPort}/announce")),
+                trackerTiers = listOf(listOf("http://127.0.0.1:${port}/announce")),
                 pieceLength = 16 * 1024, private = true)).torrent)
             try {
                 client.add(ClientAddRequest(source, null, startNow = true))
-                suspend fun wait(seconds: Int, done: suspend () -> Boolean): Boolean {
-                    repeat(seconds * 4) { if (done()) return true; delay(250) }
-                    return done()
-                }
                 assertTrue("$kind never announced by itself", wait(30) { announces.get() > 0 })
                 assertTrue(wait(10) { client.torrent(source.infoHash)?.runState == ClientRunState.DOWNLOADING })
                 delay(3_000)

@@ -103,6 +103,28 @@ class RemotePolicyLoopTest {
         }
     }
 
+    @Test fun aSavedLateCopyIsUsedOnlyForThisSavedAccountAndReleasesTheGate() = withRemote { remote ->
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val id = requireNotNull(RTorrentStallClient.idOf(remote))
+        val store = LateRouteGrantStore(context)
+        fun grant(target: String, hash: String) = LateRouteGrants.grant(hash.repeat(20), "/downloads", 1_000, target, target, "/media", 0, "gone")
+        assertTrue(store.add(grant(id, "c1")))
+        assertTrue(store.add(grant("another-account", "c2")))
+        val scope = requireNotNull(RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(remote.addAccountScope()))
+        for (saved in listOf(false, true)) {
+            val host = Host(remote) { }
+            runBlocking { withTimeoutOrNull(1_000) {
+                runRemotePolicyLoop(context, host, remote, remote.addAccountScope(), scope, tickMillis = 40) { saved }
+            } }
+            // Its rule no longer exists, so the permission ends without a request.
+            assertEquals(if (saved) LateRouteGrant.State.ENDED else LateRouteGrant.State.WAITING,
+                store.read()?.single { it.targetId == id }?.state)
+            assertEquals(LateRouteGrant.State.WAITING, store.read()?.single { it.targetId != id }?.state)
+            assertTrue(host.mutationGate.canStart)
+            assertEquals(emptyList<String>(), requests.toList())
+        }
+    }
+
     @Test fun aCredentialChangeBetweenTheChecksRevokesEveryTick() = withRemote { remote ->
         // The 2nd check of each tick is the owner-currency test; a Connect/Forget/lock-style
         // generation bump lands right before it, so no tick may ever act.

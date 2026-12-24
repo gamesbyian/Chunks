@@ -163,7 +163,8 @@ internal fun ProtocolClientOperationsPanel(
     listRefreshFailed: Boolean = false,
     remoteFolderPicker: RemotePathFolderPicker? = null,
     copyOwner: DetailCopyOwner? = null,
-    waitingForDownload: Boolean = false
+    waitingForDownload: Boolean = false,
+    unfinished: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     val fileEvidence = io.github.gamesbyian.chunks.media.LocalDetailFileEvidence.current
@@ -925,7 +926,7 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly) RemoteAnnounceControl(hash, clientLabel, sourceClientId, enabled, operations.client,
             ownerCurrent = isOwnerCurrent)
         if (!moveOnly)
-            RemoteStallControl(hash, clientLabel, sourceClientId, observedStarted == true, enabled, operations.client, isOwnerCurrent)
+            RemoteStallControl(hash, clientLabel, sourceClientId, observedStarted == true, enabled, operations.client, isOwnerCurrent, unfinished)
         // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
         if (!moveOnly && operations.client.reportsMetainfo) {
             val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }

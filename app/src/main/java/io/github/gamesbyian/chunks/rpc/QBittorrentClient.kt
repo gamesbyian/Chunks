@@ -28,6 +28,7 @@ internal class QBittorrentClient(
 ) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, FullIdentityJobPort, FullIdentitySeedPort {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
+    override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, credentials) }
     private val webRoot: URI = QBittorrentReadOnlyRpc.validateRoot(credentials.endpoint)
     private val origin = URI(webRoot.scheme, null, webRoot.host, webRoot.port, "/", null, null)
         .toString().removeSuffix("/")
@@ -466,7 +467,7 @@ internal class QBittorrentClient(
         val preferences = ExactRpcJson.objectBody(
             request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
         val values = buildMap {
-            for ((field, key) in QB_DISK_KEYS) {
+            for ((field, key) in diskSettingNames) {
                 if (!preferences.has(key)) continue
                 val raw = exactWireInteger(preferences.opt(key)) ?: return@optionalRead null
                 // The queue is bytes, unlike qBittorrent's MiB memory settings.
@@ -505,7 +506,7 @@ internal class QBittorrentClient(
     /** One `app/setPreferences` write of exactly one disk/cache key. */
     override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
         ClientDiskCacheEditor.representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
-        val key = QB_DISK_KEYS[field] ?: throw ClientRefusedException("qBittorrent has no such disk setting")
+        val key = diskSettingNames[field] ?: throw ClientRefusedException("qBittorrent has no such disk setting")
         val value = when (target) {
             DiskCacheTarget.Auto -> if (field == DiskCacheField.CACHE_SIZE) -1L
                 else throw ClientRefusedException("Choose a number")
@@ -2362,6 +2363,7 @@ internal class QBittorrentClient(
                 reportedBep52 = reported[h],
                 name = row.optString("name").ifBlank { h },
                 runState = stateOf(row.optString("state")),
+                stoppedByError = row.optString("state") == "error",
                 totalBytes = size?.takeIf { it > 0 },
                 completedBytes = done?.takeIf { size != null && it <= size },
                 downloadBytesPerSecond = row.optLong("dlspeed", -1).takeIf { it >= 0 },
@@ -2548,7 +2550,7 @@ internal class QBittorrentClient(
 
         /** 4.6.3 returned 202 preferences in a few KiB; anything far larger is not a preferences reply. */
         const val PREFERENCES_MAX_BYTES = 262_144
-        private val QB_DISK_KEYS = linkedMapOf(
+        val diskSettingNames = linkedMapOf(
             DiskCacheField.CACHE_SIZE to "disk_cache", DiskCacheField.CACHE_EXPIRY to "disk_cache_ttl",
             DiskCacheField.MEMORY_LIMIT to "memory_working_set_limit", DiskCacheField.ASYNC_IO_THREADS to "async_io_threads",
             DiskCacheField.HASHING_THREADS to "hashing_threads", DiskCacheField.FILE_POOL to "file_pool_size",

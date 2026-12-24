@@ -58,7 +58,7 @@ internal object RemoteAnnounce {
     }
 
     suspend fun ask(client: TorrentClient, environment: String, hash: String, ownerCurrent: () -> Boolean,
-                    clock: () -> Long = android.os.SystemClock::elapsedRealtime): Result {
+                    identity: String = hash, clock: () -> Long = android.os.SystemClock::elapsedRealtime): Result {
         if (!client.supportsAnnounce) return Result.Refused("This remote client takes no such request from Chunks.")
         val row = try { client.torrent(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
             return Result.Refused("The transfer could not be read first, so nothing was sent.")
@@ -71,7 +71,7 @@ internal object RemoteAnnounce {
         }
         if (!ownerCurrent()) return Result.Refused("The connection changed, so nothing was sent.")
         claim("$environment\u0000${hash.lowercase()}", clock())?.let { return Result.TooSoon(it) }
-        return TransferActionLog.remote(environment, hash, TransferActionKind.ANNOUNCE, ::recorded) { beforeWrite ->
+        return TransferActionLog.remote(environment, identity, TransferActionKind.ANNOUNCE, ::recorded) { beforeWrite ->
             try {
                 withContext(RemoteWriteOwnerFence(ownerCurrent)) {
                     RemoteWriteOwnerFence.check()
@@ -104,7 +104,7 @@ internal object RemoteAnnounce {
 /** One press sends one request for this exact transfer. [ownerCurrent] is checked again right before it is sent. */
 @Composable
 internal fun RemoteAnnounceControl(hash: String, clientLabel: String, environment: String, current: Boolean,
-                                   client: TorrentClient, ownerCurrent: () -> Boolean) {
+                                   client: TorrentClient, identity: String = hash, ownerCurrent: () -> Boolean) {
     if (!client.supportsAnnounce) return
     val scope = rememberCoroutineScope()
     val stillCurrent by rememberUpdatedState(current)
@@ -120,7 +120,8 @@ internal fun RemoteAnnounceControl(hash: String, clientLabel: String, environmen
             scope.launch {
                 try {
                     val result = withContext(Dispatchers.IO) {
-                        RemoteAnnounce.ask(client, environment, hash, { shown == asked && stillCurrent && owner() })
+                        RemoteAnnounce.ask(client, environment, hash, { shown == asked && stillCurrent && owner() },
+                            identity = identity)
                     }
                     message = RemoteAnnounce.describe(result, clientLabel)
                 } finally { asking = false }

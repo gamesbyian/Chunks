@@ -28,6 +28,7 @@ internal class TransmissionClient(
 ) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials
+    override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION, credentials) }
     private val endpoint: URI = TransmissionReadOnlyRpc.validateEndpoint(credentials.endpoint)
     private class RpcSession(val header: String) { val generation = Any() }
     @Volatile private var csrfSession: RpcSession? = null
@@ -945,7 +946,8 @@ internal class TransmissionClient(
             completedBytes = if (total != null && left != null && left <= total && metadataDone) total - left else null,
             downloadBytesPerSecond = row.optLong("rateDownload", -1).takeIf { it >= 0 },
             uploadBytesPerSecond = row.optLong("rateUpload", -1).takeIf { it >= 0 },
-            downloadDirectory = row.optString("downloadDir").takeIf { it.startsWith("/") }
+            downloadDirectory = row.optString("downloadDir").takeIf { it.startsWith("/") },
+            stoppedByError = state == ClientRunState.STOPPED && exactWireInteger(row.opt("error")) == 3L
         )
     }
 

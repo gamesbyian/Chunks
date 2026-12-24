@@ -280,7 +280,7 @@ private class Prepared(val bytes: ByteArray, val observed: Int, val recorded: In
 
 @Composable
 internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<String, String>,
-    enabled: Boolean, restoreLimit: Int? = null, change: (Map<String, String>) -> Unit
+    enabled: Boolean, restoreLimit: Int? = null, minimum: Int = 2, change: (Map<String, String>) -> Unit
 ) {
     var query by remember(items) { mutableStateOf("") }
     val matches = remember(items, query) {
@@ -291,7 +291,7 @@ internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<St
         label = { Text("Find a transfer by name or hash") }, singleLine = true)
     Text("${chosen.size} selected across all pages · ${matches.size} matching. " +
         if (restoreLimit == null) "Only selected transfers enter the snapshot."
-        else "Select 2 to $restoreLimit definitions for stopped restore. Filtering keeps your selection.")
+        else "Select $minimum to $restoreLimit definitions for stopped restore. Filtering keeps your selection.")
     val shown = matches.drop(page * 8).take(8)
     for ((hash, name) in shown) key(hash) {
         val checked = hash in chosen

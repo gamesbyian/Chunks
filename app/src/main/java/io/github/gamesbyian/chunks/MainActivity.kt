@@ -1245,7 +1245,8 @@ internal fun ChunksApp(
                 if (source.files.isEmpty() && source.fileCount == 1) listOf(source.name)
                 else source.files.filterNot { it.padding }.map { it.path }
             }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts ?: routingHosts, sizeBytes = routingSource?.sizeBytes,
-            sourcePresent = routingSource != null || routingMagnetHash != null, displayName = addAliasDraft.value)
+            sourcePresent = routingSource != null || routingMagnetHash != null, displayName = addAliasDraft.value,
+            privateTorrent = routingSource?.isPrivate)
     }
     val routingSuggestion = (routingResult as?
         io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.Result.Suggested)?.suggestion
@@ -1558,6 +1559,18 @@ internal fun ChunksApp(
                     else LocalMoveServer(aliasScope) { hash ->
                         TransferMoveObservations.server(connectedRemote, hash)
                     },
+                lateCopyTargets = if (pane != LocalPane.ADD || routingPolicy?.enabled != true) emptyList() else
+                    combinedProtocolProfiles.filter { it.operations != null }.map { profile ->
+                        val saved = profilesById(savedProtocolProfiles)[profile.id]
+                        ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness, ownerCurrent = {
+                            saved != null && saved.lastVerifiedAtMillis == profile.verifiedAtMillis &&
+                                savedProtocolProfiles.firstOrNull { it.id == profile.id } == saved
+                        }, createOperations = requireNotNull(profile.operations))
+                    } + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
+                    else ProtocolMoveTarget(connectedRTorrentId, "rTorrent", connectionWitness = connectedRemote,
+                        ownerCurrent = { server === connectedRemote }) {
+                        io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(connectedRemote))
+                    }),
                 onPrefillConsumed = { retainedAddOwner.handoff.claim(localHandoff) },
                 onPrepareRemote = { draft ->
                     prepareRemoteMagnet(draft)

@@ -64,6 +64,8 @@ On compact phone, remote and Combined rows, **swipe left** to reveal **Move** an
 
 The pure, read-only `SmartRoutingPreview` classifies supported file types offline and proposes exact configured client IDs. `SmartRoutingPolicyStore` now owns one versioned, revision-checked record for **only** enabled state, Ask fallback, ordered classifier rules and opaque exact client targets. Each stored remote ID is the existing SHA-256 environment ID, never an endpoint, credentials, tracker URL, magnet or title. Unknown/corrupt/future-version records are preserved and routing fails closed. Optimistic compare-and-set prevents an older Options draft from silently replacing a newer rule list; equal-priority rules follow **saved user order**, not alphabetic rule IDs.
 
+A rule can also require a private or a non-private torrent, and a name that does not contain a word (O152). Privacy is read from the torrent file. A magnet does not state it, so either privacy condition counts as missing evidence and Add asks. A name that is not known yet does not satisfy "does not contain". Automatic late job copies can use the name condition, and stop at a rule that needs privacy.
+
 **Verified engineering tier:** [#1846](https://github.com/gamesbyian/Chunks/pull/1846) merged at `2849f12` after four green source-exact workflows: Android/JVM (including Robolectric persistence/revision/identity tests), R8, complete native Add instrumentation (both shards and verifier), and documentation validation. No physical Pixel or real per-target routing acceptance was performed. **Neither an Options editor nor automatic Add target selection is wired yet.** No automatic Add, job-only Move, or payload operation is authorized. Integration next requires a real rule editor, explicit review, current exact-client capability/Place proof, one-shot Add tickets and installed Local/remote negative acceptance. The saved policy offers no automatic fallback beyond **Ask** at this stage.
 
 ### Opt-in pre-selection at Add (2026-11-18)
@@ -93,7 +95,11 @@ In Details, open **Copy or move job to another client…** while the magnet is p
 
 Every part is checked again when metadata arrives. A saved permission is marked as used on disk before anything is sent, so it copies at most once, even after a crash. It ends if the job, account or any routing rule changed, or if the job started downloading here. **Options > Smart Routing** lists every saved permission and its result. You can cancel one while it waits. **Leave existing jobs where they are** disables this route.
 
-rTorrent destinations and clients that are not saved offer only the 30-minute permission.
+A saved rTorrent client also offers both. Its background check copies only if the server asks for the saved login and still names the same address and account. Clients that are not saved offer only the 30-minute permission.
+
+**In Add.** Right after a stopped v1 magnet is registered on this device, Add offers the same review for each connected, saved client that a rule names. It offers only the 7-day permission, because leaving Add would end the other one. A magnet set to start after its metadata gets no offer.
+
+The copy carries no trackers. An rTorrent with `dht.mode.set = disable` accepts such a job and then drops it, so Chunks reads that mode first and refuses without sending anything. The same check covers every Add, Copy and restore of a job without trackers to rTorrent. Turn DHT on in that client to use this route.
 
 The selected rule must match first at 90% confidence or higher and meet its own minimum. Only stopped, public v1 definitions qualify, with one file or a folder of up to 2,000 files. Payload size is not limited, because no payload is sent. Every file must be wanted. Each must match the category, except subtitles, playlists, checksums and release notes by extension. Any other file refuses the whole job. A video counts as a film at 92% only when a name has both a year and a release quality; other videos stay at 65%. Rules for archives, documents and pictures are not offered, because names alone never reach 90% for them. The destination receives an info-only definition and can check existing data. The Local job remains in place. Retirement requires separate approval.
 

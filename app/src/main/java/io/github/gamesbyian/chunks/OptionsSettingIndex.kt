@@ -166,14 +166,16 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         fun search(rawQuery: String): List<LocalOptionsShortcut> {
             val ranked = rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where })
             val key = rawQuery.trim()
-            if ('_' !in key) return ranked
+            val named = if (!NativeSettingSearch.knows(key)) ranked
+                else listOf(REMOTE_CLIENT_SETTINGS) + (ranked - REMOTE_CLIENT_SETTINGS)
+            if ('_' !in key) return named
             fun matches(field: SettingDescriptor) = field.searchAliases.any { it.equals(key, ignoreCase = true) }
             val route = when {
                 matches(SettingsRegistry.localCountSlow) || SettingsRegistry.queueTuning.any(::matches) -> QUEUE_ACTIVITY
                 SettingsRegistry.peerTuning.any(::matches) -> CONNECTION_PRESET
-                else -> return ranked
+                else -> return named
             }
-            return listOf(route) + (ranked - route)
+            return listOf(route) + (named - route)
         }
     }
 }

@@ -37,7 +37,7 @@ internal data class LateRouteGrant(
         WAITING("Waiting for metadata"),
         SENT("Sent, but the result was not recorded. Check the client. Nothing is sent again"),
         COPIED("Copied"),
-        REFUSED("Not copied: the job, rule or client no longer matched what you allowed"),
+        REFUSED("Not copied: the client refused it, or the job, rule or client no longer matched what you allowed"),
         UNCONFIRMED("May have been copied. Check the client. Nothing is sent again"),
         ENDED("Ended: the transfer, client or rules changed"),
         EXPIRED("Ended: metadata did not arrive in time")

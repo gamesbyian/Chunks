@@ -140,4 +140,29 @@ class SmartRoutingSettingsScreenTest {
             .assertTextContains("Rule 1 suggests Wood", substring = true)
         assertEquals(2L, (store.read() as SmartRoutingPolicyStore.Read.Ready).revision)
     }
+
+    @Test fun aPrivateTorrentRuleIsChosenWithButtonsAndTriedBothWays() {
+        val store = SmartRoutingPolicyStore(context)
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, store.save(0L, SmartRoutingPolicyStore.Policy(enabled = true)))
+        compose.setContent {
+            ChunksTheme { SmartRoutingSettingsScreen(listOf(SmartRoutingTargetChoice(wood, "Wood")), onBack = {}) }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("New rule").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Private torrent").performScrollTo().performClick()
+        compose.onNodeWithTag("chunks.smart_routing.condition_value").assertDoesNotExist()
+        compose.onNodeWithText("Private").performScrollTo().performClick()
+        compose.onNodeWithText("Add condition").performScrollTo().performClick()
+        compose.onNodeWithText("Wood").performScrollTo().performClick()
+        compose.onNodeWithText("Add rule").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1. Matching conditions → Wood").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf(RoutingCondition.PrivateTorrent(true)),
+            (store.read() as SmartRoutingPolicyStore.Read.Ready).policy.rules.single().conditions)
+        compose.onNodeWithTag("chunks.smart_routing.try").performScrollTo().performTextReplacement("Album")
+        fun says(text: String) = compose.onNodeWithTag("chunks.smart_routing.try_result").performScrollTo().assertTextContains(text, substring = true)
+        says("Missing evidence: privacy")
+        compose.onNodeWithText("Try as private").performScrollTo().performClick()
+        says("Rule 1 suggests Wood")
+        compose.onNodeWithText("Try as public").performScrollTo().performClick()
+        says("No rule is sure enough")
+    }
 }
