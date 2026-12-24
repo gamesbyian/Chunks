@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.os.SystemClock
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.seedingIdentity
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
@@ -62,6 +63,21 @@ internal object LocalArchiveAutomaticRunner {
                         !approval.values.allows(review)) continue
                     fun authorized() = settings.stillApproved(approval) && canRun() &&
                         engine.fileCopyGeneration(observed.infoHash) == review.nativeToken
+                    /** Receipts fence every publication; only a refusal before any write may retry. */
+                    fun settle(attempt: Attempt, outcome: LocalZipTransferExtraction.Outcome?) {
+                        if (!authorized()) return
+                        val again = outcome is LocalZipTransferExtraction.Outcome.Refused
+                        if (again) refused[attempt] = (refused[attempt] ?: 0) + 1
+                        attempted[attempt] = if (again) SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
+                    }
+                    fun open(attempt: Attempt, archive: LocalZipTransferExtraction.Review, file: LocalTransferFile) =
+                        LocalZipTransferExtraction.extractAutomatically(app, engine, archive, file, approval.values.nested,
+                            approval.values.nestedSets, strict = (refused[attempt] ?: 0) < WAITS, authorized = ::authorized)
+                            .also { settle(attempt, it) }
+                    /** A RAR or 7z that holds archives these settings open is left to the pass that opens them. */
+                    fun holds(members: List<LocalArchiveOutputManifest.Member>) = LocalZipInnerSets.holds(
+                        members.map { it.path to it.size }, approval.values.nested, approval.values.nestedSets)
+                    fun openInside(attempt: Attempt, root: LocalArchiveRoot) { open(attempt, root.review, root.files.first()) }
                     for (candidate in review.candidates) {
                         if (!rar || !authorized()) break
                         if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.isEmpty() ||
@@ -80,8 +96,10 @@ internal object LocalArchiveAutomaticRunner {
                                 val reply = worker.decodeAttempt(legacy, inputs, output, budget) { backstopMs = it }
                                 retiredReply = reply != null
                                 reply?.manifest
-                            }, ::authorized)
-                        if (authorized()) {
+                            }, ::holds, ::authorized)
+                        if (outcome == LocalRarDownloadsExtraction.Outcome.HoldsArchives)
+                            openInside(attempt, LocalArchiveRoot.Rar(review, candidate))
+                        else if (authorized()) {
                             // An unconfirmed worker exchange has no publication authority and can
                             // be retried after its wall-clock backstop has had time to retire it.
                             attempted[attempt] = if (retiredReply ||
@@ -101,14 +119,7 @@ internal object LocalArchiveAutomaticRunner {
                         if (!LocalZipTransferExtraction.complete(file)) continue
                         val attempt = Attempt(review.nativeToken, file, approval.values)
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
-                        val outcome = LocalZipTransferExtraction.extractAutomatically(app, engine, zips, file, approval.values.nested,
-                            approval.values.nestedSets, strict = (refused[attempt] ?: 0) < WAITS, authorized = ::authorized)
-                        if (authorized()) {
-                            if (outcome is LocalZipTransferExtraction.Outcome.Refused) refused[attempt] = (refused[attempt] ?: 0) + 1
-                            // Receipts fence every publication; only a refusal before any write may retry.
-                            attempted[attempt] = if (outcome is LocalZipTransferExtraction.Outcome.Refused)
-                                SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
-                        }
+                        val outcome = open(attempt, zips, file)
                         if (outcome != null) return@pass
                     }
                     // Complete unencrypted 7z sets, likewise.
@@ -119,8 +130,9 @@ internal object LocalArchiveAutomaticRunner {
                         if (!group.canExtract) continue
                         val attempt = Attempt(review.nativeToken, group, approval.values)
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
-                        val outcome = LocalSevenZipDownloadsPublication.extractAutomatically(app, engine, sevens, group, ::authorized)
-                        if (authorized()) {
+                        val outcome = LocalSevenZipDownloadsPublication.extractAutomatically(app, engine, sevens, group, ::holds, ::authorized)
+                        if (outcome?.holdsArchives == true) openInside(attempt, LocalArchiveRoot.SevenZip(sevens, group))
+                        else if (authorized()) {
                             // Receipts fence every publication; only a refusal (no receipt written) may retry.
                             attempted[attempt] = if (outcome?.failed == LocalSevenZipDownloadsPublication.Outcome.Refused)
                                 SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE

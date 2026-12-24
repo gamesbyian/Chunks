@@ -80,9 +80,9 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
         ArchiveSwitch("Auto-extract archives", selected.enabled, editable) { save(selected.copy(enabled = it)) }
         ArchiveSwitch("Extract completed archives before torrent finishes", selected.enabled && selected.early,
             editable && selected.enabled) { save(selected.copy(early = it)) }
-        ArchiveSwitch("Also extract ZIPs inside ZIPs", selected.enabled && selected.nested,
+        ArchiveSwitch("Also extract ZIPs inside other archives", selected.enabled && selected.nested,
             editable && selected.enabled) { save(selected.copy(nested = it)) }
-        ArchiveSwitch("Also extract RAR and 7z archives inside ZIPs", selected.enabled && selected.nestedSets,
+        ArchiveSwitch("Also extract RAR and 7z archives inside other archives", selected.enabled && selected.nestedSets,
             editable && selected.enabled) { save(selected.copy(nestedSets = it)) }
         Text((if (packaged) "" else "This build does not include the Local RAR worker; ZIP and 7z still work. ") +
             "Approve automatic extraction in a Local transfer’s RAR, ZIP or 7z review, or with a rule below. " +
@@ -155,8 +155,8 @@ internal fun archiveTimingReport(saved: LocalArchiveAutomaticSettings.Values, wo
         "Local RAR worker · " + if (workerAvailable) "Available" else "Unavailable",
         "Saved automatic extraction · " + if (saved.enabled) "On" else "Off",
         "Saved early extraction · " + if (saved.early) "On" else "Off",
-        "Saved extraction of ZIPs inside ZIPs · " + if (saved.nested) "On" else "Off",
-        "Saved extraction of RAR and 7z inside ZIPs · " + if (saved.nestedSets) "On" else "Off",
+        "Saved extraction of ZIPs inside other archives · " + if (saved.nested) "On" else "Off",
+        "Saved extraction of RAR and 7z inside other archives · " + if (saved.nestedSets) "On" else "Off",
         "Timing for approved transfers · $timing"
     ).joinToString("\n")
 }
@@ -239,7 +239,7 @@ internal fun LocalArchiveTransferActions(
                                 " Every file of this archive is extracted, so its volumes can be checked for cleanup." else "")
                     }
                     is LocalRarDownloadsExtraction.Outcome.NeedsAttention -> "An extraction receipt needs review. Chunks kept the original volumes."
-                    LocalRarDownloadsExtraction.Outcome.Refused -> "Could not verify the selection. Check the password, volumes, format and available space."
+                    LocalRarDownloadsExtraction.Outcome.Refused, LocalRarDownloadsExtraction.Outcome.HoldsArchives -> "Could not verify the selection. Check the password, volumes, format and available space."
                 }
             } finally {
                 busy = false
@@ -308,6 +308,7 @@ internal fun LocalArchiveTransferActions(
                 Text("Extract now · file ${index + 1} · ${choice.requestedName}")
             }
         }
+        LocalArchivesInside(LocalArchiveRoot.Rar(review, candidate), choices.map { it.member }, !busy, engine)
         OutlinedButton(onClick = { choices = emptyList(); message = null; password = "" },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Close archive file review") }
     }
