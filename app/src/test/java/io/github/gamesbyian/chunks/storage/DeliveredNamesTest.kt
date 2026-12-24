@@ -174,6 +174,65 @@ class DeliveredNamesTest {
         }
     }
 
+    @Test fun anInterruptedFileContinuesInAnAndroidFolderOnlyFromTheBytesChunksWrote() {
+        val disk = temp.newFolder("card")
+        val tree = WritableTreeProvider.install(disk)
+        app.contentResolver.takePersistableUriPermission(tree, SafRoute.FLAGS)
+        val big = ByteArray(1_000_000).also { java.util.Random(7).nextBytes(it) }
+        var read = 0L
+        fun source(content: ByteArray) = SftpFolderDelivery.Member(listOf("sub", "big.bin"), content.size.toLong()) { use ->
+            use(object : java.io.ByteArrayInputStream(content) {
+                override fun read(target: ByteArray, offset: Int, length: Int) = super.read(target, offset, length).also { if (it > 0) read += it }
+            }, "")
+        }
+        fun interrupted(name: String): State {
+            var saved = State()
+            var going = true
+            assertThrows(IOException::class.java) {
+                SafFolderDelivery(app.contentResolver, tree, name, { going }, { saved = it }).run(listOf(source(big)), State()) { going = it < 600_000 }
+            }
+            read = 0
+            WritableTreeProvider.opened.clear()
+            // What is saved survives the process.
+            return io.github.gamesbyian.chunks.LocalFolderDeliveries.decode(org.json.JSONObject(
+                io.github.gamesbyian.chunks.LocalFolderDeliveries.encode(io.github.gamesbyian.chunks.LocalFolderDeliveries.Rule("o", "h", null, "r", name,
+                    unmetered = false, charging = false, state = saved)).toString())).state
+        }
+        fun finish(name: String, from: State): State {
+            val done = SafFolderDelivery(app.contentResolver, tree, name, { true }, {}).run(listOf(source(big)), from) {}
+            assertArrayEquals(big, File(disk, "$name/sub/big.bin").readBytes())
+            assertEquals(listOf("big.bin"), File(disk, "$name/sub").list()!!.toList())
+            assertEquals(setOf("sub/big.bin"), done.verified)
+            assertEquals(null, done.partHeld)
+            return done
+        }
+
+        val stopped = interrupted("continued")
+        val kept = requireNotNull(stopped.partHeld).size
+        assertTrue("$kept", kept in 600_000L until 1_000_000L)
+        assertTrue(stopped.progress >= kept && finish("continued", stopped).progress > stopped.progress)
+        assertEquals("only the rest is read again", 1_000_000L - kept, read)
+
+        // More was written than recorded, as when the process was ended: the rest is written over.
+        val longer = interrupted("longer")
+        File(disk, "longer/sub/${longer.part}").appendBytes(ByteArray(5_000) { 1 })
+        finish("longer", longer)
+        assertEquals(1_000_000L - requireNotNull(longer.partHeld).size, read)
+
+        for ((name, change) in mapOf<String, (File) -> Unit>("changed" to { it.writeBytes(it.readBytes().also { b -> b[9]++ }) },
+            "shorter" to { it.writeBytes(ByteArray(10)) }, "gone" to { it.delete() })) {
+            val from = interrupted(name)
+            change(File(disk, "$name/sub/${from.part}"))
+            finish(name, from)
+            assertEquals(name, 1_000_000L, read)
+        }
+
+        val cloud = interrupted("cloud")
+        WritableTreeProvider.writesOnce = true
+        assertTrue("it is not offered to continue there again", finish("cloud", cloud).restarts)
+        assertEquals(1_000_000L, read)
+    }
+
     @Test fun overWebDav() {
         val root = System.getenv("CHUNKS_WEBDAV_LOCAL_ROOT").orEmpty()
         val password = System.getenv("CHUNKS_WEBDAV_KEY").orEmpty()

@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.storage
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Conflict
@@ -10,7 +11,10 @@ import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Member
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
 import java.io.FileNotFoundException
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
@@ -43,7 +47,8 @@ internal data class SafRoute(val tree: String, val label: String) {
  *
  * Android does not promise that a storage app creates a new file when asked to. So every file is made under a random
  * private name, and is written only when the app returns a file that was not listed before, has exactly that name and
- * is empty. It gets its own name when complete, and counts as delivered once every byte was read back.
+ * is empty. It gets its own name when complete, and counts as delivered once every byte was read back. An interrupted
+ * one continues only after its first bytes were read back as exactly the ones Chunks wrote.
  */
 internal class SafFolderDelivery(
     private val resolver: ContentResolver, private val tree: Uri, private val name: String,
@@ -89,13 +94,16 @@ internal class SafFolderDelivery(
             folders[emptyList()] = create(root, Document.MIME_TYPE_DIR, shown(name)).id
             record(state.copy(folder = Folder.CREATED))
         } else folders[emptyList()] = existing?.takeIf { it.folder }?.id ?: throw Conflict("${shown(name)} is no longer there.")
-        discardPart()
+        // An unfinished file is kept only while its member still has to be sent.
+        val partOf = state.partOf
+        if (partOf == null || state.partHeld == null || members.none { it.key == partOf && it.key !in state.verified } ||
+            !names.mayBeTaken(partOf) && find(partOf.split('/')) != null) discardPart()
         if (members.none { it.key == state.asideOf }) names.restore()
         var settled = 0L
         for (member in members) {
             val before = settled
             if (member.key !in state.verified) names.settle(member, ::discardPart) {
-                discardPart()
+                if (state.partOf != member.key) discardPart()
                 upload(member) { progress(before + it) }
                 progress(before + member.size)
             }
@@ -109,41 +117,118 @@ internal class SafFolderDelivery(
 
     private fun upload(member: Member, progress: (Long) -> Unit) = member.read { input, sha256 ->
         val parent = parents(member.path.dropLast(1))
+        val digest = MessageDigest.getInstance("SHA-256")
+        val kept = continued(parent, member, digest, progress)
+        if (kept == null) digest.reset()
+        val part = if (kept != null) requireNotNull(state.part) else begin(parent, member)
+        var sent = if (kept != null) requireNotNull(state.partHeld).size else 0L
+        var written = sha256
+        var whole = ""
+        (kept ?: provider { resolver.openOutputStream(uri((child(parent, part) ?: throw IOException("The new file is not listed.")).id), "w")
+            ?: throw IOException("The file could not be written.") }).use { output ->
+            val buffer = ByteArray(BLOCK)
+            var saved = sent
+            fun keep() {
+                if (state.restarts || sent == 0L || sent == saved) return
+                record(state.copy(partHeld = Held(sent, (digest.clone() as MessageDigest).digest().hex())))
+                saved = sent
+            }
+            try {
+                skip(input, sent)
+                while (sent < member.size) {
+                    active()
+                    val count = input.read(buffer, 0, minOf(member.size - sent, BLOCK.toLong()).toInt())
+                    if (count <= 0) throw IOException("The file on this device changed")
+                    output.write(buffer, 0, count)
+                    digest.update(buffer, 0, count)
+                    sent += count
+                    if (sent - saved >= CHECKPOINT) keep()
+                    progress(sent)
+                }
+            } catch (failure: Exception) {
+                // What is there so far is worth keeping; the reason it stopped matters more than a failure to note that.
+                try { keep() } catch (_: IOException) {}
+                throw failure
+            }
+            val all = digest.digest().hex()
+            // A server's file is read once: its checked bytes are named by what was written.
+            written = sha256.ifEmpty { all }
+            whole = all
+        }
+        if (kept != null && written != whole) {
+            discardPart()
+            throw IOException("The file on this device changed")
+        }
+        active()
+        record(state.copy(sent = state.sent + (member.key to written),
+            partHeld = Held(sent, whole).takeIf { !state.restarts && sent > 0 }))
+        names.makeRoom(member)
+        rename(parent, child(parent, part) ?: throw IOException("The new file is not listed."), shown(member.path.last()))
+        record(state.copy(part = null, partOf = null, partHeld = null))
+    }
+
+    /** A new empty private file for [member]. */
+    private fun begin(parent: String, member: Member): String {
+        discardPart()
         val part = ".chunks-" + UUID.randomUUID().toString().replace("-", "") + ".part"
-        record(state.copy(part = part, partOf = member.key))
+        record(state.copy(part = part, partOf = member.key, partHeld = null))
         val made = create(parent, "application/octet-stream", part)
         if (made.flags and NEEDED != NEEDED) {
             if (made.flags and Document.FLAG_SUPPORTS_DELETE != 0) discardPart()
             throw Conflict("The app behind this folder does not let Chunks write, rename and remove files there.")
         }
-        var written = sha256
-        provider { resolver.openOutputStream(uri(made.id), "w") ?: throw IOException("The file could not be written.") }.use { output ->
+        return part
+    }
+
+    /**
+     * The unfinished file of [member], open right after the bytes this delivery recorded, with [digest] over them. Null
+     * when there is none, its first bytes are not exactly those, or the folder's app cannot continue a file.
+     */
+    private fun continued(parent: String, member: Member, digest: MessageDigest, progress: (Long) -> Unit): OutputStream? {
+        val held = state.partHeld?.takeIf { state.partOf == member.key && it.size in 1..member.size } ?: return null
+        val doc = child(parent, state.part ?: return null)?.takeIf { !it.folder && it.flags and NEEDED == NEEDED } ?: return null
+        var at = 0L
+        provider { resolver.openInputStream(uri(doc.id)) ?: throw FileNotFoundException() }.use { input ->
             val buffer = ByteArray(BLOCK)
-            var sent = 0L
-            val digest = MessageDigest.getInstance("SHA-256")
-            while (sent < member.size) {
+            while (at < held.size) {
                 active()
-                val count = input.read(buffer, 0, minOf(member.size - sent, BLOCK.toLong()).toInt())
-                if (count <= 0) throw IOException("The file on this device changed")
-                output.write(buffer, 0, count)
+                val count = input.read(buffer, 0, minOf(held.size - at, BLOCK.toLong()).toInt())
+                if (count <= 0) return null
                 digest.update(buffer, 0, count)
-                sent += count
-                progress(sent)
+                at += count
+                progress(at)
             }
-            // A server's file is read once: its checked bytes are named by what was written.
-            written = sha256.ifEmpty { digest.digest().hex() }
         }
+        if ((digest.clone() as MessageDigest).digest().hex() != held.sha256) return null
         active()
-        record(state.copy(sent = state.sent + (member.key to written)))
-        names.makeRoom(member)
-        rename(parent, child(parent, part) ?: throw IOException("The new file is not listed."), shown(member.path.last()))
-        record(state.copy(part = null, partOf = null))
+        var opened: FileOutputStream? = null
+        try {
+            val output = ParcelFileDescriptor.AutoCloseOutputStream(
+                resolver.openFileDescriptor(uri(doc.id), "rw") ?: throw FileNotFoundException()).also { opened = it }
+            val channel = output.channel
+            if (channel.size() > held.size) channel.truncate(held.size)
+            channel.position(held.size)
+            if (channel.size() == held.size && channel.position() == held.size) return output
+        } catch (_: IOException) {} catch (_: RuntimeException) {}
+        try { opened?.close() } catch (_: IOException) {}
+        record(state.copy(partHeld = null, restarts = true))
+        return null
+    }
+
+    private fun skip(input: InputStream, count: Long) {
+        var left = count
+        while (left > 0) {
+            active()
+            val skipped = input.skip(left)
+            if (skipped > 0) left -= skipped
+            else if (input.read() < 0) throw IOException("The file on this device changed") else left--
+        }
     }
 
     private fun discardPart() {
         if (state.part == null) return
         removePart()
-        record(state.copy(part = null, partOf = null))
+        record(state.copy(part = null, partOf = null, partHeld = null))
     }
 
     private fun removePart() {
@@ -258,6 +343,8 @@ internal class SafFolderDelivery(
 
     companion object {
         private const val BLOCK = 64 * 1024
+        /** An ended process loses at most this much. A stopped one loses nothing. */
+        private const val CHECKPOINT = 64L * 1024 * 1024
         private const val MAX_ROWS = 50_000
         private const val NEEDED = Document.FLAG_SUPPORTS_WRITE or Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_DELETE
         private val COLUMNS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
