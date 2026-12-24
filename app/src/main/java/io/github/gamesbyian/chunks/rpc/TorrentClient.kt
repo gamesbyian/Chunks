@@ -303,6 +303,10 @@ internal interface TorrentClient {
     /** A fresh complete list, or null when this client version does not report it. */
     suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources? = null
 
+    /** One write of the same trackers in this tier order. The client takes only a whole list, read just before. */
+    suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>): Unit =
+        throw ClientRefusedException("This client does not reorder tracker tiers")
+
     /** One write that adds or removes one address. [fresh] is the list read just before. Only another read proves it. */
     suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?): Unit =
         throw ClientRefusedException("This client does not change trackers or web seeds")

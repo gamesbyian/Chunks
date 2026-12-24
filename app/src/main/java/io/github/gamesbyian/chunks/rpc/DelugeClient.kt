@@ -67,6 +67,7 @@ internal class DelugeClient(
     override suspend fun sources(hash: String, kind: ClientSourceKind) = routed { core.sources(hash, kind) }
     override suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?) =
         routed { core.changeSource(hash, kind, fresh, add, remove) }
+    override suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>) = routed { core.orderTrackers(hash, tiers) }
 
     override suspend fun session() = routed { core.session() }
     override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) =
@@ -322,7 +323,14 @@ internal class DelugeClientCore(
             val tracker = value as? JSONObject ?: throw IOException("Invalid Deluge tracker row")
             ClientSource(tracker.opt("url") as? String ?: throw IOException("Invalid Deluge tracker row"),
                 (tracker.opt("tier") as? Number)?.toInt() ?: throw IOException("Invalid Deluge tracker row"))
-        }, adds = edits, removes = edits)
+        }, adds = edits, removes = edits, orders = edits)
+    }
+
+    override suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>) {
+        connect()
+        val list = JSONArray()
+        tiers.forEachIndexed { tier, sources -> sources.forEach { list.put(JSONObject().put("url", it.address).put("tier", tier)) } }
+        call("core.set_torrent_trackers", JSONArray().put(ClientHashes.requireHash(hash)).put(list), mutating = true)
     }
 
     /** Deluge takes only the whole list, so [fresh] is written back with this one difference. */

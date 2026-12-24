@@ -327,8 +327,8 @@ Details on a connected client reads its trackers and web seeds on request, by sc
 | Client | Trackers | Web seeds |
 | --- | --- | --- |
 | qBittorrent | Add, remove | Read; add and remove from WebAPI 2.11.3 (5.1) |
-| Transmission | Add, remove | Read; it has no command to change them |
-| Deluge | Add, remove | Not reported |
+| Transmission | Add, remove; tier order from 4.0 | Read; it has no command to change them |
+| Deluge | Add, remove, tier order | Not reported |
 | rTorrent | Add only; it has no remove command | Not supported by the client |
 | aria2, BiglyBT | Not offered | Not offered |
 
@@ -339,7 +339,10 @@ Details on a connected client reads its trackers and web seeds on request, by sc
 - Deluge accepts only a whole list. A tracker that someone else changes there between that read and the write would be lost.
 - WebAPI 2.11.2 (qBittorrent 5.0) covers versions that read an encoded address differently, so removing an address that
   contains `%` or `|` is refused there.
-- The client may contact a new server at once. Tracker tiers are shown but cannot be reordered.
+- The client may contact a new server at once.
+- **Change tier order…** moves one whole tier one place earlier on Transmission and Deluge, after showing the new order. Only the
+  order may differ in the later read. Both clients take the whole list for this, so the caution about Deluge above applies to
+  Transmission here too. qBittorrent and rTorrent show tiers but Chunks cannot reorder them there.
 
 ### Local full-queue deletion consent
 

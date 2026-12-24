@@ -45,7 +45,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * O219/O220 on a remote client: add or remove one tracker or web seed of one public transfer. The list is read again
+ * O219/O220 on a remote client: add or remove one tracker or web seed of one public transfer, or move a
+ * tracker tier one place earlier. The list is read again
  * just before the change and must be the one the person saw. A change counts only when another fresh read shows
  * exactly that change and nothing else. A lost reply is never retried.
  */
@@ -68,13 +69,9 @@ internal object RemoteSources {
                        add: String?, remove: ClientSource?, waitMs: Long = 500): Result {
         require((add == null) != (remove == null))
         if (add != null) problem(kind, add)?.let { return Result.Refused(it) }
-        when (try { client.privateTorrent(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }) {
-            true -> return Result.Refused("This torrent is private, so its sources stay as its tracker set them.")
-            null -> return Result.Refused("The remote client did not say whether this torrent is private, so nothing was changed.")
-            false -> Unit
-        }
-        val fresh = read(client, hash, kind) ?: return Result.Refused("The list could not be read, so nothing was changed.")
-        if (!fresh.same(shown)) return Result.Refused("The list changed since it was shown. Check it again; nothing was changed.")
+        privacyRefusal(client, hash)?.let { return it }
+        val fresh = read(client, hash, kind) ?: return UNREAD
+        if (!fresh.same(shown)) return CHANGED
         val named = (add ?: requireNotNull(remove).address).let(ClientSourceText::canonical)
         val matches = fresh.entries.filter { ClientSourceText.canonical(it.address) == named }
         if (add != null) {
@@ -86,10 +83,46 @@ internal object RemoteSources {
             if (matches.size != 1) return Result.Refused("That address is listed more than once, so it cannot be removed exactly.")
         }
         val action = if (kind == ClientSourceKind.TRACKER) TransferActionKind.TRACKERS else TransferActionKind.WEB_SEEDS
-        return TransferActionLog.remote(environment, hash, action, ::recorded) { beforeWrite ->
+        fun addresses(list: ClientSources) = list.entries.map { ClientSourceText.canonical(it.address) }.sorted()
+        val wanted = addresses(fresh).let { if (add != null) (it + named).sorted() else it - named }
+        return send(client, environment, hash, kind, action, fresh, wanted, ::addresses, waitMs) {
+            client.changeSource(hash, kind, fresh, add, matches.firstOrNull())
+        }
+    }
+
+    /** Exchange one whole tier with the one before it. The trackers themselves stay exactly the same. */
+    suspend fun promote(client: TorrentClient, environment: String?, hash: String, shown: ClientSources, tier: Int,
+                        waitMs: Long = 500): Result {
+        privacyRefusal(client, hash)?.let { return it }
+        val fresh = read(client, hash, ClientSourceKind.TRACKER) ?: return UNREAD
+        if (!fresh.same(shown)) return CHANGED
+        if (!fresh.orders) return Result.Refused("This remote client does not reorder tracker tiers for Chunks.")
+        val order = fresh.promoted(tier) ?: return Result.Refused("That tier is already first. Nothing was changed.")
+        // A client may number its tiers anew, so only which trackers share a tier and the order of the tiers count.
+        fun tiers(list: List<List<ClientSource>>) = list.map { t -> t.map { ClientSourceText.canonical(it.address) }.sorted() }
+        fun ranked(list: ClientSources) = tiers(list.entries.groupBy { it.tier ?: -1 }.toSortedMap().values.toList())
+        return send(client, environment, hash, ClientSourceKind.TRACKER, TransferActionKind.TRACKERS, fresh, tiers(order), ::ranked, waitMs) {
+            client.orderTrackers(hash, order)
+        }
+    }
+
+    private val UNREAD = Result.Refused("The list could not be read, so nothing was changed.")
+    private val CHANGED = Result.Refused("The list changed since it was shown. Check it again; nothing was changed.")
+
+    private suspend fun privacyRefusal(client: TorrentClient, hash: String): Result? =
+        when (try { client.privateTorrent(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }) {
+            true -> Result.Refused("This torrent is private, so its sources stay as its tracker set them.")
+            null -> Result.Refused("The remote client did not say whether this torrent is private, so nothing was changed.")
+            false -> null
+        }
+
+    private suspend fun <T> send(client: TorrentClient, environment: String?, hash: String, kind: ClientSourceKind,
+                                 action: TransferActionKind, before: ClientSources, wanted: T, view: (ClientSources) -> T,
+                                 waitMs: Long, write: suspend () -> Unit): Result =
+        TransferActionLog.remote(environment, hash, action, ::recorded) { beforeWrite ->
             beforeWrite()
             val lost = try {
-                client.changeSource(hash, kind, fresh, add, matches.firstOrNull()); false
+                write(); false
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: ClientRefusedException) {
@@ -99,24 +132,21 @@ internal object RemoteSources {
             } catch (_: Exception) {
                 true
             }
-            confirm(client, hash, kind, fresh, named, add != null, lost, waitMs)
+            confirm(client, hash, kind, view(before), wanted, view, lost, waitMs)
         }
-    }
 
-    private suspend fun confirm(client: TorrentClient, hash: String, kind: ClientSourceKind, before: ClientSources, named: String,
-                                adding: Boolean, lost: Boolean, waitMs: Long): Result {
-        fun addresses(list: ClientSources) = list.entries.map { ClientSourceText.canonical(it.address) }.sorted()
-        val wanted = addresses(before).let { if (adding) (it + named).sorted() else it - named }
-        var last: List<String>? = null
+    private suspend fun <T> confirm(client: TorrentClient, hash: String, kind: ClientSourceKind, before: T, wanted: T,
+                                    view: (ClientSources) -> T, lost: Boolean, waitMs: Long): Result {
+        var last: T? = null
         repeat(8) { attempt ->
             if (attempt > 0) delay(waitMs)
-            last = read(client, hash, kind)?.let(::addresses) ?: last
+            last = read(client, hash, kind)?.let(view) ?: last
             if (last == wanted) return Result.Verified
         }
         val seen = last
         return when {
-            seen == null || lost && seen == addresses(before) -> Result.Uncertain
-            seen == addresses(before) -> Result.NotConfirmed("The remote client answered, but its list has not changed.")
+            seen == null || lost && seen == before -> Result.Uncertain
+            seen == before -> Result.NotConfirmed("The remote client answered, but its list has not changed.")
             else -> Result.NotConfirmed("The list changed, but not in exactly the way that was asked. Check it again.")
         }
     }
@@ -180,6 +210,16 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
             request++
         }
     }
+    fun promote(tier: Int) {
+        val shown = list ?: return
+        busy = true
+        removing = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { RemoteSources.promote(client, environment, hash, shown, tier) }
+            message = RemotePeerBans.describe(result, clientLabel, "$clientLabel now lists that tier one place earlier.")
+            request++
+        }
+    }
     val button = Modifier.heightIn(min = 48.dp)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = { message = null; removing = null; request++ }, enabled = current && !busy,
@@ -206,12 +246,48 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
                 style = MaterialTheme.typography.bodySmall)
             if (!shown.removes) Text("Chunks cannot ${if (shown.adds) "remove" else "change"} ${noun}s on this $clientLabel.",
                 style = MaterialTheme.typography.bodySmall)
+            if (shown.orders) SourceTierOrder(shown, clientLabel, tag, current && !busy, ::promote)
             if (shown.adds) SourceAdd(kind, noun, tag, clientLabel, current && !busy) { address ->
                 change(address, null, "$clientLabel now lists ${RemoteSources.name(ClientSource(address))} for this transfer.")
             }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$tag.message")) }
+    }
+}
+
+/** Each tier after the first can be moved one place earlier, after its new order was shown. */
+@Composable
+private fun SourceTierOrder(shown: ClientSources, clientLabel: String, tag: String, enabled: Boolean, promote: (Int) -> Unit) {
+    val tiers = remember(shown) { shown.entries.mapNotNull { it.tier }.distinct().sorted() }
+    if (tiers.size < 2 || shown.entries.size > MAX_SOURCES_SHOWN) return
+    var open by remember(shown) { mutableStateOf(false) }
+    var chosen by remember(shown) { mutableStateOf<Int?>(null) }
+    val button = Modifier.heightIn(min = 48.dp)
+    if (!open) {
+        OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = button.testTag("$tag.order")) { Text("Change tier order…") }
+        return
+    }
+    val tier = chosen
+    if (tier == null) {
+        Text("A client usually asks the trackers of the first tier first. Choose a tier to move one place earlier.",
+            style = MaterialTheme.typography.bodyMedium)
+        tiers.drop(1).forEach { row ->
+            OutlinedButton(onClick = { chosen = row }, enabled = enabled, modifier = button) { Text("Move tier $row earlier") }
+        }
+        OutlinedButton(onClick = { open = false }, modifier = button) { Text("Keep this order") }
+        return
+    }
+    val order = remember(shown, tier) { shown.promoted(tier) } ?: return
+    Text("New order on $clientLabel:", style = MaterialTheme.typography.bodyMedium)
+    order.forEachIndexed { index, sources ->
+        Text("${index + 1}. " + sources.joinToString(" · ") { RemoteSources.name(it) }, style = MaterialTheme.typography.bodySmall)
+    }
+    Text("$clientLabel takes only the whole list, so a tracker that someone else changes there at the same moment could be lost. " +
+        "It may contact its trackers again.", style = MaterialTheme.typography.bodySmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { promote(tier) }, enabled = enabled, modifier = button.testTag("$tag.order.confirm")) { Text("Use this order") }
+        OutlinedButton(onClick = { chosen = null; open = false }, modifier = button) { Text("Keep this order") }
     }
 }
 

@@ -74,6 +74,20 @@ class RemoteSourcesInteropTest {
             var before: Set<String> = emptySet()
             repeat(40) { if (before.isEmpty()) { before = trackers(); if (before.isEmpty()) kotlinx.coroutines.delay(250) } }
             assertEquals(setOf(tracker, second), before)
+            val order = list(ClientSourceKind.TRACKER)
+            assertEquals(kind == RemoteBackendKind.TRANSMISSION || kind == RemoteBackendKind.DELUGE, order.orders)
+            suspend fun first() = list(ClientSourceKind.TRACKER).entries.minBy { requireNotNull(it.tier) }.address
+            if (order.orders) {
+                val last = order.entries.maxOf { requireNotNull(it.tier) }
+                assertEquals(tracker, first())
+                assertEquals(RemotePeerBans.Result.Verified, RemoteSources.promote(client, null, hash, order, last))
+                assertEquals(second, first())
+                assertTrue("an old list", RemoteSources.promote(client, null, hash, order, last) is RemotePeerBans.Result.Refused)
+                val again = list(ClientSourceKind.TRACKER)
+                assertEquals(before, again.entries.map { it.address }.toSet())
+                assertEquals(RemotePeerBans.Result.Verified, RemoteSources.promote(client, null, hash, again, again.entries.maxOf { requireNotNull(it.tier) }))
+                assertEquals(tracker, first())
+            }
             val third = "https://third.invalid/a%2Fb/announce?passkey=x%26y"
             assertEquals(RemotePeerBans.Result.Verified, change(ClientSourceKind.TRACKER, third, null))
             assertEquals(before + third, trackers())
@@ -99,7 +113,7 @@ class RemoteSourcesInteropTest {
                     assertEquals(0, list(ClientSourceKind.WEB_SEED).entries.size)
                 } else assertTrue(change is RemotePeerBans.Result.Refused)
             }
-            println("CHUNKS_REMOTE_SOURCES: ${kind.name} version=$version removes=$removes web_seeds=$seeds")
+            println("CHUNKS_REMOTE_SOURCES: ${kind.name} version=$version removes=$removes web_seeds=$seeds tier_order=${order.orders}")
         } finally {
             if (added) runCatching { client.remove(hash, deleteData = false) }
         }
