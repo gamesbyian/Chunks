@@ -119,7 +119,7 @@ internal fun TransferActionHistoryOptions(modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Command history", style = MaterialTheme.typography.titleMedium)
         Text("Keeps the last ${TransferActionStore.MAX_ROWS} commands Chunks sent, for up to 30 days, on this device only. " +
-            "It holds no names, addresses or folders. Clearing it changes no transfer.",
+            "It includes changes to a client's own settings, but not the values. It holds no names, addresses or folders. Clearing it changes no transfer.",
             style = MaterialTheme.typography.bodySmall)
         val on = enabled
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$ACTION_HISTORY_TAG.enabled").toggleable(

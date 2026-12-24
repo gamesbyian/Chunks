@@ -53,6 +53,7 @@ internal class DelugeClient(
 ) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
     private val core = DelugeClientCore(credentials, daemonHostId, wire, routing)
     private val host = daemonHostId
+    override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE, credentials, daemonHostId) }
     override val kind = TorrentClientKind.DELUGE
 
     private suspend fun <T> routed(block: suspend () -> T): T = routing.bracket(host, block)

@@ -28,7 +28,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalPeerAddress
 import io.github.gamesbyian.chunks.model.RemoteConnectedPeer
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.ClientSettingRecord
 import io.github.gamesbyian.chunks.rpc.ClientWriteUncertainException
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
@@ -53,10 +57,13 @@ internal object RemotePeerBans {
         data class Refused(val reason: String) : Result
     }
 
-    suspend fun ban(client: TorrentClient, address: String): Result {
+    suspend fun ban(client: TorrentClient, address: String): Result =
+        recorded(client, ClientSettingRecord.WHOLE_CLIENT, TransferActionKind.PEER_BAN) { sent -> banNow(client, address, sent) }
+
+    private suspend fun banNow(client: TorrentClient, address: String, sent: () -> Unit): Result {
         val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Only one exact IP address can be banned.")
         if (!client.supportsPeerBans) return Result.Refused("This remote client cannot ban peers from Chunks.")
-        val lost = write { client.banPeerAddress(exact) } ?: return Result.Refused("The remote client refused the ban.")
+        val lost = write(sent) { client.banPeerAddress(exact) } ?: return Result.Refused("The remote client refused the ban.")
         val after = read(client) ?: return Result.Uncertain
         return when {
             exact in after -> Result.Verified
@@ -66,12 +73,15 @@ internal object RemotePeerBans {
     }
 
     /** [beforeWrite] runs once, right before the request; it may stop the change by throwing. */
-    suspend fun unban(client: TorrentClient, address: String, beforeWrite: () -> Unit = {}): Result {
+    suspend fun unban(client: TorrentClient, address: String, beforeWrite: () -> Unit = {}): Result =
+        recorded(client, ClientSettingRecord.WHOLE_CLIENT, TransferActionKind.PEER_BAN) { sent -> unbanNow(client, address, beforeWrite, sent) }
+
+    private suspend fun unbanNow(client: TorrentClient, address: String, beforeWrite: () -> Unit, sent: () -> Unit): Result {
         val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Only one exact IP address can be unbanned.")
         if (!client.supportsPeerBans) return Result.Refused("This remote client cannot change bans from Chunks.")
         val before = read(client) ?: return Result.Refused("The banned list could not be read, so nothing was changed.")
         if (exact !in before) return Result.Verified
-        val lost = run { beforeWrite(); write { client.unbanPeerAddress(exact) } } ?: return Result.Refused("The remote client refused the change.")
+        val lost = run { beforeWrite(); write(sent) { client.unbanPeerAddress(exact) } } ?: return Result.Refused("The remote client refused the change.")
         val after = read(client) ?: return Result.Uncertain
         val othersLost = (before - exact) - after
         return when {
@@ -84,7 +94,10 @@ internal object RemotePeerBans {
     }
 
     /** Private torrents are refused: their peers may come only from the torrent's own tracker. */
-    suspend fun add(client: TorrentClient, hash: String, address: String, port: Int, waitMs: Long = 1_500): Result {
+    suspend fun add(client: TorrentClient, hash: String, address: String, port: Int, waitMs: Long = 1_500): Result =
+        recorded(client, hash, TransferActionKind.PEERS) { sent -> addNow(client, hash, address, port, waitMs, sent) }
+
+    private suspend fun addNow(client: TorrentClient, hash: String, address: String, port: Int, waitMs: Long, sent: () -> Unit): Result {
         val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Enter one exact IP address and port.")
         if (port !in 1..65535) return Result.Refused("Enter one exact IP address and port.")
         if (!client.supportsPeerAdd) return Result.Refused("This remote client does not take peers from Chunks.")
@@ -94,7 +107,7 @@ internal object RemotePeerBans {
             false -> Unit
         }
         if (connected(client, hash, exact, port) == true) return Result.Verified
-        val lost = write { client.addPeer(hash, exact, port) } ?: return Result.Refused("The remote client refused the peer.")
+        val lost = write(sent) { client.addPeer(hash, exact, port) } ?: return Result.Refused("The remote client refused the peer.")
         repeat(8) {
             delay(waitMs)
             if (connected(client, hash, exact, port) == true) return Result.Verified
@@ -103,9 +116,12 @@ internal object RemotePeerBans {
             "connected yet. The peer may be offline, unreachable or not have this torrent.")
     }
 
-    suspend fun drop(client: TorrentClient, hash: String, address: String, port: Int, waitMs: Long = 500): Result {
+    suspend fun drop(client: TorrentClient, hash: String, address: String, port: Int, waitMs: Long = 500): Result =
+        recorded(client, hash, TransferActionKind.PEERS) { sent -> dropNow(client, hash, address, port, waitMs, sent) }
+
+    private suspend fun dropNow(client: TorrentClient, hash: String, address: String, port: Int, waitMs: Long, sent: () -> Unit): Result {
         if (!client.supportsPeerDrop) return Result.Refused("This remote client cannot disconnect one peer.")
-        val lost = write { client.dropPeer(hash, address, port) }
+        val lost = write(sent) { client.dropPeer(hash, address, port) }
             ?: return Result.Refused("The remote client did not disconnect that peer. It may have left already.")
         repeat(6) {
             if (connected(client, hash, address, port) == false) return Result.Verified
@@ -123,8 +139,19 @@ internal object RemotePeerBans {
         null
     }
 
+    /** O077: the change in the command history, without its address. */
+    private suspend fun recorded(client: TorrentClient, identity: String, kind: TransferActionKind,
+                                 change: suspend (sent: () -> Unit) -> Result): Result =
+        TransferActionLog.remote(client.actionEnvironment, identity, kind, { result: Result -> when (result) {
+            Result.Verified -> TransferActionResult.VERIFIED
+            is Result.NotConfirmed -> TransferActionResult.ACCEPTED
+            Result.Uncertain -> TransferActionResult.UNCERTAIN
+            is Result.Refused -> TransferActionResult.REFUSED
+        } }, change)
+
     /** True when the reply was lost after sending, false when answered, null when refused before any change. */
-    private suspend fun write(block: suspend () -> Unit): Boolean? = try {
+    private suspend fun write(sent: () -> Unit, block: suspend () -> Unit): Boolean? = try {
+        sent()
         block(); false
     } catch (cancel: CancellationException) {
         throw cancel

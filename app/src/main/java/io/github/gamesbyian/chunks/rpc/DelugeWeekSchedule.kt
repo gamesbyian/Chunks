@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -100,7 +101,7 @@ internal class DelugeScheduleEditor(private val client: DelugeClient, readbackAt
             DelugeScheduleField.SLOW_DOWN -> observed.hours == reviewed.hours && observed.slow?.copy(down = reviewed.slow?.down) == reviewed.slow
             DelugeScheduleField.SLOW_UP -> observed.hours == reviewed.hours && observed.slow?.copy(up = reviewed.slow?.up) == reviewed.slow
         }
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_SCHEDULE) { client.actionEnvironment })
 
     suspend fun apply(reviewed: DelugeWeekSchedule, field: DelugeScheduleField, target: DelugeScheduleTarget): SettingEditOutcome<DelugeWeekSchedule> =
         edit.apply(reviewed, field, target)

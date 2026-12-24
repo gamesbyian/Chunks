@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionRule
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -303,7 +305,9 @@ internal object TemporarySpeedMode {
             try {
                 val owner = { !cancelled() && RemoteCredentialLock.current(generation) && !locked(profile) &&
                     profiles().firstOrNull { it.id == profile.id } == profile }
-                o.settle(now(), owner, clientFor(profile))
+                kotlinx.coroutines.withContext(TransferActionRule(TransferActionOrigin.TIMER)) {
+                    o.settle(now(), owner, clientFor(profile))
+                }
             } catch (cancel: CancellationException) {
                 // Only a stop of the job ends the pass; a changed owner affects this client only.
                 if (cancelled()) throw cancel

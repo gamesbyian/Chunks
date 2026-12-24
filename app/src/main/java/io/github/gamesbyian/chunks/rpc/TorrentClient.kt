@@ -223,6 +223,9 @@ internal interface TorrentClient {
     /** Whether [peerDirections] is implemented for this client kind (so Details offers the check). */
     val reportsPeerDirections: Boolean get() = false
 
+    /** O077: the exact client and account in the command history; null records nothing. */
+    val actionEnvironment: String? get() = null
+
     /**
      * F04.11: this client bans exact single peer addresses for every transfer it runs, and Chunks can read the
      * banned list back. When false, [connectedPeers], [bannedPeerAddresses], [banPeerAddress] and

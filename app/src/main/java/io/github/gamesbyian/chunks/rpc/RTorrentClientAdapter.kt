@@ -20,6 +20,7 @@ internal class RTorrentClientAdapter(
     private val remote: RTorrentRemote
 ) : TorrentClient {
     override val kind = TorrentClientKind.RTORRENT
+    override val actionEnvironment get() = remote.actionEnvironment
     override val provesNoSharedPayloadBeforeDelete = true // RTorrentRemote refuses SHARED_FILES before ruTorrent erasedata
     override suspend fun nativeBandwidth() = remote.nativeBandwidth()
     override suspend fun nativeNetwork() = remote.nativeNetwork()

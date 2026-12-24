@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+
 /**
  * Client-wide network and peer settings. Each value is null where the client has none. Listen
  * port and encryption are shown only: changing either can make the client unreachable or refuse
@@ -74,7 +76,7 @@ internal class ClientNetworkEditor(
             Companion.satisfies(observed, field, target)
         override fun unchangedExcept(reviewed: NativeNetwork, observed: NativeNetwork, field: NetworkField) =
             Companion.unchangedExcept(reviewed, observed, field)
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_CONNECTION) { client.actionEnvironment })
 
     suspend fun apply(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget): SettingEditOutcome<NativeNetwork> =
         edit.apply(reviewed, field, target)

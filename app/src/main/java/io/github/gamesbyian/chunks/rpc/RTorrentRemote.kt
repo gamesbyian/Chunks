@@ -173,7 +173,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         io.github.gamesbyian.chunks.RemoteVerifiedUiIdentity.aliasScopeOf(auth)
 
     /** The exact client and account in the action history; null records nothing. */
-    private val actionEnvironment: String? by lazy {
+    internal val actionEnvironment: String? by lazy {
         runCatching {
             io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(addAccountScope())?.value
         }.getOrNull()

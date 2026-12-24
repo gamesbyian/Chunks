@@ -28,6 +28,7 @@ internal class TransmissionClient(
 ) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials
+    override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION, credentials) }
     private val endpoint: URI = TransmissionReadOnlyRpc.validateEndpoint(credentials.endpoint)
     private class RpcSession(val header: String) { val generation = Any() }
     @Volatile private var csrfSession: RpcSession? = null

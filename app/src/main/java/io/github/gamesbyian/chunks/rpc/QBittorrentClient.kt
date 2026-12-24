@@ -28,6 +28,7 @@ internal class QBittorrentClient(
 ) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, FullIdentityJobPort {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
+    override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, credentials) }
     private val webRoot: URI = QBittorrentReadOnlyRpc.validateRoot(credentials.endpoint)
     private val origin = URI(webRoot.scheme, null, webRoot.host, webRoot.port, "/", null, null)
         .toString().removeSuffix("/")

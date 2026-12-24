@@ -15,6 +15,10 @@ enum class TransferActionKind(val label: String) {
     TRACKERS("Edit trackers"), WEB_SEEDS("Edit web seeds"), ANNOUNCE("Ask trackers for peers"),
     LIMIT("Transfer limit"), QUEUE("Queue order"), COPY_JOB("Copy job"), RETIRE_SOURCE("Finish job move"),
     OPTION("Transfer option"), METADATA("Fetch metadata"), SMART_SEEDING("Smart Seeding"), FINISH_IN_ORDER("Finish in Order"),
+    PEERS("Transfer peers"), PEER_BAN("Peer ban"),
+    CLIENT_SPEED("Client speed limits"), CLIENT_SCHEDULE("Client speed schedule"), CLIENT_QUEUE("Client queue"),
+    CLIENT_SEEDING("Client seeding limits"), CLIENT_CONNECTION("Client connection settings"),
+    CLIENT_FILES("Client folders and file settings"),
     DELIVER("Deliver files"), PUBLISH("Copy files to Downloads"), EXTRACT("Extract archive files")
 }
 
@@ -30,7 +34,7 @@ enum class TransferActionOrigin(val label: String) {
     PERSON("you"), RETRY("retry after an error"), STALL("stall watch"), CONDITIONS("transfer conditions"),
     STORAGE("storage hold"), DATA_LIMIT("data limit"), SEEDING("Smart Seeding"), ORDER("Finish in Order"),
     SERVICE("engine service"), FEED("automatic intake"), DELIVERY("folder delivery"), ARCHIVES("automatic extraction"),
-    ROUTING("Smart Routing")
+    ROUTING("Smart Routing"), TIMER("a time you set")
 }
 
 /** Names the rule behind the commands a coroutine sends. */

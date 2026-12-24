@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+
 /**
  * F04.21 / O070 client-wide disk, cache and file settings that the client itself reports. Only
  * fields present in the client's own read exist here; nothing is inferred from a version list.
@@ -48,7 +50,7 @@ internal class ClientDiskCacheEditor(
         override fun unchangedExcept(reviewed: NativeDiskCache, observed: NativeDiskCache, field: DiskCacheField) =
             reviewed.copy(values = reviewed.values - field) == observed.copy(values = observed.values - field) &&
                 (field in observed.values)
-    }, readbackAttempts, readbackDelayMillis)
+    }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_FILES) { client.actionEnvironment })
 
     suspend fun apply(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget): SettingEditOutcome<NativeDiskCache> =
         edit.apply(reviewed, field, target)

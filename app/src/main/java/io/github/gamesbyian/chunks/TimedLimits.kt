@@ -16,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionRule
 import io.github.gamesbyian.chunks.rpc.BandwidthEditOutcome
 import io.github.gamesbyian.chunks.rpc.BandwidthField
 import io.github.gamesbyian.chunks.rpc.BandwidthTarget
@@ -234,7 +236,9 @@ internal object TimedLimits {
     /** One pass for an exact saved rTorrent client. True when a change was, or may have been, sent. */
     suspend fun tickRTorrent(context: Context, id: String, owner: () -> Boolean, client: TorrentClient,
                              now: Long = System.currentTimeMillis()): Boolean =
-        due(context, id, now).fold(false) { sent, timed -> end(context, timed, now, owner, client) || sent }
+        withContext(TransferActionRule(TransferActionOrigin.TIMER)) {
+            due(context, id, now).fold(false) { sent, timed -> end(context, timed, now, owner, client) || sent }
+        }
 }
 
 /** Pending ends of this client's timed limits, each with a way to keep the limit, and the last results. */

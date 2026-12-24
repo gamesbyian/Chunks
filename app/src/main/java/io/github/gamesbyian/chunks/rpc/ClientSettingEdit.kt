@@ -1,5 +1,10 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -36,6 +41,26 @@ internal sealed interface SettingEditOutcome<out S> {
     data class Uncertain(val reason: String) : SettingEditOutcome<Nothing>
 }
 
+internal fun SettingEditOutcome<*>.recorded(): TransferActionResult = when (this) {
+    is SettingEditOutcome.Verified, is SettingEditOutcome.Unchanged -> TransferActionResult.VERIFIED
+    is SettingEditOutcome.Refused, is SettingEditOutcome.ChangedSinceReview -> TransferActionResult.REFUSED
+    is SettingEditOutcome.Pending -> TransferActionResult.ACCEPTED
+    is SettingEditOutcome.Uncertain -> TransferActionResult.UNCERTAIN
+}
+
+/** The saved-client ID these credentials would have. */
+internal fun actionEnvironment(kind: RemoteBackendKind, credentials: RemoteCredentials, delugeHost: String? = null): String? = try {
+    RemoteBackendIdentity.of(kind, credentials.endpoint, credentials.username, delugeHost).value
+} catch (_: IllegalArgumentException) { null }
+
+/** O077: how a change of the client itself, not of one transfer, appears in the command history. */
+internal class ClientSettingRecord(val kind: TransferActionKind, val environment: () -> String?) {
+    companion object {
+        /** Stands where a transfer's digest would be. No torrent has it. */
+        const val WHOLE_CLIENT = "0000000000000000000000000000000000000000"
+    }
+}
+
 /**
  * The shared setting edit workflow: a fresh read must equal the reviewed observation
  * (compare-before-write), exactly one write of one field is sent under the caller's write fence,
@@ -45,10 +70,18 @@ internal sealed interface SettingEditOutcome<out S> {
 internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
     private val family: ClientSettingFamily<S, F, T>,
     private val readbackAttempts: Int = 6,
-    private val readbackDelayMillis: Long = 500
+    private val readbackDelayMillis: Long = 500,
+    /** Null for a setting of one transfer, whose caller records it. */
+    private val record: ClientSettingRecord? = null
 ) {
     suspend fun apply(
         reviewed: S, field: F, target: T, checkBeforeWrite: (suspend () -> String?)? = null
+    ): SettingEditOutcome<S> = if (record == null) applyNow(reviewed, field, target, checkBeforeWrite) {}
+        else TransferActionLog.remote(record.environment(), ClientSettingRecord.WHOLE_CLIENT, record.kind,
+            SettingEditOutcome<S>::recorded) { applyNow(reviewed, field, target, checkBeforeWrite, it) }
+
+    private suspend fun applyNow(
+        reviewed: S, field: F, target: T, checkBeforeWrite: (suspend () -> String?)?, recordWrite: () -> Unit
     ): SettingEditOutcome<S> {
         family.representable(reviewed, field, target)?.let { return SettingEditOutcome.Refused(it) }
         val fresh = read() ?: return SettingEditOutcome.ChangedSinceReview(null)
@@ -60,6 +93,7 @@ internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
             context.ensureActive()
             RemoteWriteOwnerFence.check()
             context[ClientOperationWriteBoundary]?.beforeWrite()
+            recordWrite()
             family.write(reviewed, field, target)
         } catch (cancel: CancellationException) {
             throw cancel

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -288,6 +289,7 @@ internal class Aria2Rpc(
 
         /** One `dir` write for later downloads; jobs already registered keep their own folder. */
         fun folderEditor(current: () -> Boolean) = ClientSettingEdit(
+            record = ClientSettingRecord(TransferActionKind.CLIENT_FILES) { queueScope }, family =
             object : ClientSettingFamily<Aria2FolderOption, Unit, String> {
                 override suspend fun read() = if (current()) defaultFolder() else null
                 override fun representable(reviewed: Aria2FolderOption, field: Unit, target: String) = when {
@@ -308,6 +310,7 @@ internal class Aria2Rpc(
             })
 
         fun limitEditor(current: () -> Boolean) = ClientSettingEdit(
+            record = ClientSettingRecord(TransferActionKind.CLIENT_SPEED) { queueScope }, family =
             object : ClientSettingFamily<Aria2GlobalLimits, Aria2Limit, Long> {
                 override suspend fun read() = if (current()) limits() else null
 
