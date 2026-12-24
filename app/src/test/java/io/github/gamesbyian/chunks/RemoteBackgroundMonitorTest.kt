@@ -490,7 +490,7 @@ class RemoteBackgroundMonitorTest {
             check()
             assertEquals(1, notices.last().errors)
             assertTrue(entry().summary, entry().summary!!.endsWith("1 with a failed file check"))
-            failed = 0; notices.subList(1, notices.size).clear(); automated.removeLast()
+            failed = 0; notices.subList(1, notices.size).clear(); automated.removeAt(automated.lastIndex)
             val report = RemoteTrafficHistory.report(RemoteTrafficHistory.Store(context).samples(rt.id, binding), clock, 86_400_000)
             assertEquals(4_000L to 600L, report.downloaded to report.uploaded)
             assertEquals(setOf("view.size_not_visible", "d.multicall2", "system.multicall"), seen.toSet())
