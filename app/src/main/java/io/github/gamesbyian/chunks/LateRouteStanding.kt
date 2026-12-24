@@ -36,8 +36,11 @@ import org.json.JSONObject
  * through its own grant, which is claimed once and checked again in full.
  */
 internal data class StandingRoute(val targetId: String, val targetBinding: String, val directory: String,
-                                  val policyRevision: Long, val removeHere: Boolean) {
-    init { require(targetId.isNotBlank() && targetBinding.isNotBlank() && directory.isNotBlank() && policyRevision >= 0) }
+                                  val policyRevision: Long, val removeHere: Boolean,
+                                  /** Covers only magnets added from here on. */
+                                  val allowedAt: Long = System.currentTimeMillis()) {
+    init { require(targetId.isNotBlank() && targetBinding.isNotBlank() && directory.isNotBlank() && policyRevision >= 0 && allowedAt > 0) }
+    fun covers(magnet: StandingMagnet) = magnet.at >= allowedAt
 }
 
 /** One magnet that Add registered on this device while a standing permission applied. */
@@ -47,6 +50,7 @@ internal data class StandingMagnet(val hash: String, val place: String, val adde
 }
 
 internal class StandingRouteStore(context: Context) {
+    private val grants = LateRouteGrantStore(context)
     data class State(val routes: List<StandingRoute>, val magnets: List<StandingMagnet>)
 
     private val prefs = context.applicationContext.getSharedPreferences("chunks_standing_routes_v1", Context.MODE_PRIVATE)
@@ -56,7 +60,8 @@ internal class StandingRouteStore(context: Context) {
         try {
             val saved = JSONObject(prefs.getString(K_STATE, null) ?: return@synchronized State(emptyList(), emptyList()))
             State(saved.getJSONArray("routes").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
-                StandingRoute(o.getString("target"), o.getString("binding"), o.getString("directory"), o.getLong("policy"), o.getBoolean("removeHere"))
+                StandingRoute(o.getString("target"), o.getString("binding"), o.getString("directory"), o.getLong("policy"), o.getBoolean("removeHere"),
+                    o.getLong("allowed"))
             } } }, saved.getJSONArray("magnets").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
                 StandingMagnet(o.getString("hash"), o.getString("place"), o.getLong("added"), o.getLong("at"))
             } } })
@@ -65,10 +70,21 @@ internal class StandingRouteStore(context: Context) {
 
     fun allow(route: StandingRoute) = change { it.copy(routes = it.routes.filterNot { r -> r.targetId == route.targetId } + route) }
 
-    /** Waiting magnets that no other permission covers are forgotten too. */
-    fun forbid(targetId: String) = change {
-        val routes = it.routes.filterNot { r -> r.targetId == targetId }
-        State(routes, if (routes.isEmpty()) emptyList() else it.magnets)
+    /** Also withdraws every unused grant this permission gave. A copy that was already sent is not undone. */
+    fun forbid(targetId: String): Boolean = synchronized(LOCK) {
+        change {
+            val routes = it.routes.filterNot { r -> r.targetId == targetId }
+            State(routes, it.magnets.filter { m -> routes.any { r -> r.covers(m) } })
+        } && grants.withdrawStanding { it.targetId == targetId }
+    }
+
+    /** The person keeps this job only here, whether or not it already has its grant. */
+    fun keep(hash: String): Boolean = synchronized(LOCK) { drop(hash) && grants.withdrawStanding { it.hash == hash } }
+
+    /** Gives [magnet] its grant only while both it and [route] are still saved, so it cannot cross [keep] or [forbid]. */
+    fun give(magnet: StandingMagnet, route: StandingRoute, grant: LateRouteGrant): Boolean = synchronized(LOCK) {
+        val state = read() ?: return@synchronized false
+        magnet in state.magnets && route in state.routes && grants.add(grant)
     }
 
     fun wait(magnet: StandingMagnet) = change {
@@ -90,7 +106,7 @@ internal class StandingRouteStore(context: Context) {
             prefs.edit().putString(K_STATE, JSONObject()
                 .put("routes", JSONArray().apply { next.routes.forEach { put(JSONObject().put("target", it.targetId)
                     .put("binding", it.targetBinding).put("directory", it.directory).put("policy", it.policyRevision)
-                    .put("removeHere", it.removeHere)) } })
+                    .put("removeHere", it.removeHere).put("allowed", it.allowedAt)) } })
                 .put("magnets", JSONArray().apply { next.magnets.forEach { put(JSONObject().put("hash", it.hash)
                     .put("place", it.place).put("added", it.addedAt).put("at", it.at)) } }).toString()).commit()
         } catch (_: RuntimeException) { false }
@@ -126,7 +142,7 @@ internal object StandingRoutes {
     /** True when [targetId] has something to do: a waiting permission, or a waiting magnet it may cover. */
     fun pending(context: Context, targetId: String): Boolean =
         LateRouteGrantStore(context).read().orEmpty().any { it.targetId == targetId && it.state == LateRouteGrant.State.WAITING } ||
-            StandingRouteStore(context).read()?.let { s -> s.magnets.isNotEmpty() && s.routes.any { it.targetId == targetId } } == true
+            StandingRouteStore(context).read()?.let { s -> s.routes.any { r -> r.targetId == targetId && s.magnets.any(r::covers) } } == true
 
     /**
      * Gives each waiting magnet whose details are here its one grant, if the first matching rule names [targetId]. A magnet no
@@ -156,14 +172,14 @@ internal object StandingRoutes {
                 policy.policy.rules.mapNotNull { it.targetEnvironmentId }.distinct().map {
                     SmartRoutingAddSuggestion.Candidate(it, "", live = true, acceptsAdd = true, placeKnown = true) },
                 files.map { it.path }, files.sumOf { it.sizeBytes })
-            if (first == null || state.routes.none { it.targetId == first.environmentId && applies(it, policy) }) {
+            if (first == null || state.routes.none { it.targetId == first.environmentId && applies(it, policy) && it.covers(magnet) }) {
                 store.drop(magnet.hash)
                 continue
             }
             if (first.environmentId != targetId) continue
             val rule = LateRoute.eligible(policy, targetId).firstOrNull { it.id == first.ruleId }
-            if (rule != null && first.confidence >= 90) grants.add(LateRouteGrants.grant(magnet.hash, magnet.place, magnet.addedAt,
-                targetId, binding, route.directory, policy.revision, rule.id, now, route.removeHere))
+            if (rule != null && first.confidence >= 90) store.give(magnet, route, LateRouteGrants.grant(magnet.hash, magnet.place, magnet.addedAt,
+                targetId, binding, route.directory, policy.revision, rule.id, now, route.removeHere, standing = true))
             store.drop(magnet.hash)
         }
     }
@@ -181,15 +197,15 @@ internal fun standingMagnetStatus(hash: String, target: ProtocolMoveTarget): Boo
         route = withContext(Dispatchers.IO) {
             val state = store.read()
             state?.routes?.singleOrNull { it.targetId == target.id }?.takeIf { found ->
-                state.magnets.any { it.hash == hash && it.live(System.currentTimeMillis()) } &&
+                state.magnets.any { it.hash == hash && it.live(System.currentTimeMillis()) && found.covers(it) } &&
                     StandingRoutes.applies(found, SmartRoutingPolicyStore(app).read())
             }
         }
     }
     val waiting = route ?: return false
-    Text("When its details arrive, Chunks copies this job once to ${target.label} if a rule for it matches first" +
+    Text("Once its details are here, Chunks copies this job once to ${target.label} if a rule for it matches first" +
         (if (waiting.removeHere) ", then removes the job here. Files stay." else ". The job here stays."))
-    OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { store.drop(hash) } }, modifier = Modifier.heightIn(min = 48.dp)) {
+    OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { store.keep(hash) } }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Keep this job only here")
     }
     return true
@@ -229,12 +245,19 @@ internal fun StandingRouteList(labels: Map<String, String>, policyRevision: Long
                 OutlinedButton({ change {
                     val policy = SmartRoutingPolicyStore(app).read() as? SmartRoutingPolicyStore.Read.Ready
                     // Only for the rules on screen.
-                    if (policy?.revision == policyRevision) store.allow(route.copy(policyRevision = policyRevision))
+                    if (policy?.revision == policyRevision) store.allow(route.copy(policyRevision = policyRevision,
+                        allowedAt = System.currentTimeMillis()))
                 } }, Modifier.heightIn(min = 48.dp)) { Text("Allow $label with the current rules") }
             }
             OutlinedButton({ change { store.forbid(route.targetId) } }, Modifier.heightIn(min = 48.dp)) { Text("Stop copying later magnets to $label") }
         }
     }
-    val waiting = saved.magnets.count { it.live(System.currentTimeMillis()) }
-    if (waiting > 0) Text(if (waiting == 1) "1 magnet is waiting for its details." else "$waiting magnets are waiting for their details.")
+    saved.magnets.filter { m -> m.live(System.currentTimeMillis()) && saved.routes.any { it.targetId in applying && it.covers(m) } }.forEach { magnet ->
+        key(magnet.hash) {
+            Text("Magnet ${magnet.hash.take(8)}… may still be copied when its details and the client are available.")
+            OutlinedButton({ change { store.keep(magnet.hash) } }, Modifier.heightIn(min = 48.dp)) {
+                Text("Keep ${magnet.hash.take(8)}… only here")
+            }
+        }
+    }
 }

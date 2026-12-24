@@ -27,6 +27,7 @@ internal class OverallRateClient<S : Any> private constructor(
     private val write: suspend (S, BandwidthField, Long) -> Unit
 ) : TorrentClient by InventoryReadClient(kind, read = { emptyList() }) {
     override val actionEnvironment get() = environment()
+    override val marksBandwidthWrite get() = kind == TorrentClientKind.BIGLYBT
     private var last: Pair<S, NativeBandwidth>? = null
 
     override suspend fun nativeBandwidth(): NativeBandwidth? {

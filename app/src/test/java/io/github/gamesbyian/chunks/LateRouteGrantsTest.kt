@@ -237,6 +237,56 @@ class LateRouteGrantsTest {
         assertTrue(standing.reset())
     }
 
+    /** Keep and Stop hold at every point before a copy is claimed, and a new permission never reaches back. */
+    @Test fun keepAndStopWithdrawWhatAStandingPermissionHasNotSentYet() {
+        val standing = StandingRouteStore(context)
+        assertTrue(standing.reset())
+        val grants = LateRouteGrantStore(context)
+        grants.read()?.forEach { grants.remove(it.id) }
+        val magnet = StandingMagnet("d".repeat(40), "/downloads", 1_000, 5_000)
+        fun grant(hash: String = magnet.hash, client: String = targetId, given: Boolean = true) =
+            LateRouteGrants.grant(hash, "/downloads", 1_000, client, "account", "/media", 1, "music", standing = given)
+        val old = StandingRoute(targetId, "account", "/media", 1, removeHere = false, allowedAt = 5_000)
+        assertTrue(standing.allow(old)); assertTrue(standing.wait(magnet))
+        assertTrue(standing.give(magnet, old, grant()))
+        assertTrue(standing.keep(magnet.hash))
+        assertEquals(emptyList<LateRouteGrant>(), grants.read())
+        assertFalse("kept while its details were being read", standing.give(magnet, old, grant()))
+
+        assertTrue(standing.wait(magnet))
+        val later = old.copy(removeHere = true, allowedAt = 5_001)
+        assertTrue(standing.allow(later))
+        assertFalse("allowed again only for later magnets", StandingRoutes.pending(context, targetId))
+        assertFalse("the earlier permission is gone", standing.give(magnet, old, grant()))
+        assertEquals(emptyList<LateRouteGrant>(), grants.read())
+
+        val sent = grant("e".repeat(40)); val own = grant("f".repeat(40), given = false); val other = grant("1".repeat(40), "b".repeat(64))
+        for (g in listOf(grant(), sent, own, other)) assertTrue(grants.add(g))
+        assertTrue(grants.claim(sent))
+        assertTrue(standing.forbid(targetId))
+        assertEquals("a sent copy, a single permission and another client stay",
+            setOf(sent.hash, own.hash, other.hash), grants.read()?.map { it.hash }?.toSet())
+        assertEquals(LateRouteGrant.State.SENT, grants.read()?.single { it.hash == sent.hash }?.state)
+        assertEquals(emptyList<StandingMagnet>(), standing.read()?.magnets)
+        assertTrue(standing.reset())
+    }
+
+    @Test fun aWaitingMagnetCanBeKeptFromOptions() {
+        policies()
+        val now = (SmartRoutingPolicyStore(context).read() as SmartRoutingPolicyStore.Read.Ready).revision
+        val standing = StandingRouteStore(context)
+        assertTrue(standing.reset())
+        val at = System.currentTimeMillis()
+        assertTrue(standing.allow(StandingRoute(targetId, "account", "/media", now, removeHere = true, allowedAt = at)))
+        assertTrue(standing.wait(StandingMagnet("d".repeat(40), "/downloads", 1_000, at)))
+        rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column { StandingRouteList(mapOf(targetId to "Studio"), now) } } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Keep dddddddd… only here").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Keep dddddddd… only here").performClick()
+        rule.waitUntil(5_000) { standing.read()?.magnets?.isEmpty() == true }
+        assertEquals("the permission itself stays", 1, standing.read()?.routes?.size)
+        assertTrue(standing.reset())
+    }
+
     @Test fun smartRoutingShowsAStandingPermissionThatRestsAfterARuleChange() {
         policies()
         val policies = SmartRoutingPolicyStore(context)
@@ -324,8 +374,8 @@ class LateRouteGrantsTest {
             val grant = requireNotNull(LateRouteGrantStore(context).read()).single()
             assertEquals(listOf(hash, targetId, "account", target.place.path, "music"),
                 listOf(grant.hash, grant.targetId, grant.targetBinding, grant.directory, grant.ruleId))
-            assertEquals(listOf(StandingRoute(targetId, "account", target.place.path, grant.policyRevision, removeHere = false)),
-                StandingRouteStore(context).read()?.routes)
+            val allowed = requireNotNull(StandingRouteStore(context).read()).routes.single()
+            assertEquals(StandingRoute(targetId, "account", target.place.path, grant.policyRevision, removeHere = false, allowed.allowedAt), allowed)
         } finally { holder.set(LocalEngineHolder, before) }
     }
 

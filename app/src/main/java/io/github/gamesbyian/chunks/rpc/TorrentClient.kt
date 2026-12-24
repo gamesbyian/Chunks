@@ -78,6 +78,9 @@ internal interface TorrentClient {
     /** Fresh effective limits when the client cannot expose configured values separately. */
     suspend fun effectiveBandwidth(): EffectiveBandwidth? = null
 
+    /** See [ClientSettingFamily.marksWrite]. */
+    val marksBandwidthWrite: Boolean get() = false
+
     /**
      * ONE client-wide write of [field] to [target], sending only that field's native keys.
      * Called only by [ClientBandwidthEditor] after a fresh read equal to [reviewed]; never

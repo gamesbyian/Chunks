@@ -270,6 +270,7 @@ internal class BiglyBtRpc(
 
     fun limitFamily(current: () -> Boolean): ClientSettingFamily<BiglyBtLimits, BiglyLimit, Long> =
         object : ClientSettingFamily<BiglyBtLimits, BiglyLimit, Long> {
+            override val marksWrite get() = true
             override suspend fun read() = if (current()) limits() else null
 
             override fun representable(reviewed: BiglyBtLimits, field: BiglyLimit, target: Long) = when {
@@ -293,6 +294,7 @@ internal class BiglyBtRpc(
     fun folderEditor(current: () -> Boolean) = ClientSettingEdit(
         record = ClientSettingRecord(TransferActionKind.CLIENT_FILES) { queueScope }, family =
         object : ClientSettingFamily<BiglyBtLimits, Unit, String> {
+            override val marksWrite get() = true
             override suspend fun read() = if (current()) limits() else null
 
             override fun representable(reviewed: BiglyBtLimits, field: Unit, target: String) = when {
@@ -316,6 +318,8 @@ internal class BiglyBtRpc(
             val request = JSONObject().put("method", "session-set").put("tag", 16L)
                 .put("arguments", JSONObject().put(key, value)).toString().toByteArray(Charsets.UTF_8)
             RemoteWriteOwnerFence.check()
+            // Only now: a job that moved during the reads above must not count as a sent change.
+            currentCoroutineContext()[ClientOperationWriteBoundary]?.beforeWrite()
             arguments(exchange(request, session.authorization, session.csrf), 16L)
             Unit
         }

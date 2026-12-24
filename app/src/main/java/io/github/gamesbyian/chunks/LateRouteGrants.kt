@@ -41,6 +41,8 @@ internal data class LateRouteGrant(
     val grantedAt: Long, val expiresAt: Long,
     /** Separately allowed: once that client shows the copy, the job here is removed. Its files are always kept. */
     val removeHere: Boolean = false,
+    /** Given by a [StandingRoute], and withdrawn with it while unused. */
+    val standing: Boolean = false,
     val state: State = State.WAITING, val settledAt: Long = 0
 ) {
     enum class State(val text: String) {
@@ -98,6 +100,13 @@ internal class LateRouteGrantStore(context: Context) {
     /** Withdraws a waiting permission or forgets a finished one. Nothing is sent and no client changes. */
     fun remove(id: String): Boolean = change { rows -> rows.filterNot { it.id == id }.takeIf { it.size != rows.size } }
 
+    /** Ends unused grants that a standing permission gave, in one edit, so a claimed one is never erased. */
+    fun withdrawStanding(which: (LateRouteGrant) -> Boolean): Boolean {
+        fun unused(g: LateRouteGrant) = g.standing && g.state == LateRouteGrant.State.WAITING && which(g)
+        // Unreadable permissions cannot act either.
+        return synchronized(LOCK) { read().orEmpty().none(::unused) || change { rows -> rows.filterNot(::unused) } }
+    }
+
     private fun replace(expected: LateRouteGrant, next: LateRouteGrant) = change { rows ->
         if (rows.none { it == expected }) null else rows.map { if (it == expected) next else it }
     }
@@ -124,12 +133,12 @@ internal class LateRouteGrantStore(context: Context) {
         private fun encode(g: LateRouteGrant) = JSONObject().put("id", g.id).put("hash", g.hash).put("place", g.place)
             .put("added", g.addedAt).put("target", g.targetId).put("binding", g.targetBinding).put("directory", g.directory)
             .put("policy", g.policyRevision).put("rule", g.ruleId).put("at", g.grantedAt).put("until", g.expiresAt)
-            .put("removeHere", g.removeHere)
+            .put("removeHere", g.removeHere).put("standing", g.standing)
             .put("state", g.state.name).put("settled", g.settledAt)
 
         private fun decode(o: JSONObject) = LateRouteGrant(o.getString("id"), o.getString("hash"), o.getString("place"),
             o.getLong("added"), o.getString("target"), o.getString("binding"), o.getString("directory"), o.getLong("policy"),
-            o.getString("rule"), o.getLong("at"), o.getLong("until"), o.optBoolean("removeHere"), LateRouteGrant.State.valueOf(o.getString("state")),
+            o.getString("rule"), o.getLong("at"), o.getLong("until"), o.optBoolean("removeHere"), o.optBoolean("standing"), LateRouteGrant.State.valueOf(o.getString("state")),
             o.getLong("settled"))
     }
 }
@@ -336,7 +345,8 @@ internal object LateRouteGrants {
         }
 
     fun grant(hash: String, place: String, addedAt: Long, targetId: String, binding: String, directory: String,
-              policyRevision: Long, ruleId: String, now: Long = System.currentTimeMillis(), removeHere: Boolean = false) =
+              policyRevision: Long, ruleId: String, now: Long = System.currentTimeMillis(), removeHere: Boolean = false,
+              standing: Boolean = false) =
         LateRouteGrant(UUID.randomUUID().toString(), hash, place, addedAt, targetId, binding, directory, policyRevision, ruleId,
-            now, now + LateRouteGrant.LIFETIME_MS, removeHere)
+            now, now + LateRouteGrant.LIFETIME_MS, removeHere, standing)
 }

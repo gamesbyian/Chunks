@@ -896,7 +896,19 @@ class BiglyBtQueueRpcTest {
         val timed = requireNotNull(store.limitsOrNull()).single()
         val now = timed.endsAtMillis
         assertFalse("another owner sends nothing", io.github.gamesbyian.chunks.TimedLimits.end(context, timed, now, { false }, client))
+        // A job that moves between the last two reads: nothing is sent, and the end stays due.
+        val held = requireNotNull(store.limitsOrNull()).single()
+        val busy = object : TorrentClient by client {
+            override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
+                fixture.alterSibling = { it.put("addedDate", 99) }
+                client.setNativeBandwidth(reviewed, field, target)
+            }
+        }
+        assertFalse(io.github.gamesbyian.chunks.TimedLimits.end(context, held, held.nextTryMillis, { true }, busy))
+        assertEquals(1, fixture.writes.size)
+        fixture.alterSibling = {}
         val waiting = requireNotNull(store.limitsOrNull()).single()
+        assertFalse(waiting.sent)
         assertTrue(io.github.gamesbyian.chunks.TimedLimits.end(context, waiting, waiting.nextTryMillis, { true }, client))
         assertEquals(listOf("speed-limit-up" to 41L, "speed-limit-up" to earlier), fixture.writes)
         assertTrue(requireNotNull(store.limitsOrNull()).isEmpty())

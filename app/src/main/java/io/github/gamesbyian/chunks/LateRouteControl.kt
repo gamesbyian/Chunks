@@ -35,7 +35,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         policy = withContext(Dispatchers.IO) { store.read() as? SmartRoutingPolicyStore.Read.Ready }
     }
     LateRouteGrantStatus(hash, target)
-    if (pending == true && standingMagnetStatus(hash, target)) return
+    if (standingMagnetStatus(hash, target)) return
     val snapshot = policy ?: return
     val choices = remember(snapshot, target.id) { LateRoute.eligible(snapshot, target.id) }
     if (choices.isEmpty()) return
@@ -262,6 +262,8 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
                         row.savePath == proposed.registration.place && LateRouteGrantStore(app).add(LateRouteGrants.grant(
                             proposed.hash, row.savePath, added, target.id, saved, proposed.directory,
                             proposed.policy.revision, proposed.rule.id, removeHere = removeHere)) &&
+                        // This magnet now has its own permission; no other one may judge it later.
+                        StandingRouteStore(app).drop(proposed.hash) &&
                         (!always || StandingRouteStore(app).allow(StandingRoute(target.id, saved, proposed.directory,
                             proposed.policy.revision, removeHere)))
                 }

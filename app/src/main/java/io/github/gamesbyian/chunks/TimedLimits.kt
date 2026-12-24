@@ -216,7 +216,9 @@ internal object TimedLimits {
             is BandwidthEditOutcome.Unchanged -> store.finish(row, now, "The earlier limit is back.")
             is BandwidthEditOutcome.ChangedSinceReview -> if (dispatched || outcome.observed != null)
                 store.finish(row, now, "Limits changed since, so they were left as they are.") else store.replace(saved, later)
-            is BandwidthEditOutcome.Refused -> store.finish(row, now, "The client refused the earlier limit: ${outcome.reason}")
+            // Refused before sending, although the limit can be set: the client was busy. Try again later.
+            is BandwidthEditOutcome.Refused -> if (!dispatched && ClientBandwidthEditor.representable(current, saved.field, saved.earlier) == null)
+                store.replace(saved, later) else store.finish(row, now, "The client refused the earlier limit: ${outcome.reason}")
             // The next read settles it.
             is BandwidthEditOutcome.Pending, is BandwidthEditOutcome.Uncertain -> if (!dispatched) store.replace(saved, later)
         }

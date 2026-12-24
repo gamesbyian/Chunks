@@ -40,6 +40,7 @@ internal class ClientBandwidthEditor(
     private val readbackDelayMillis: Long = 500
 ) {
     private val family = object : ClientSettingFamily<NativeBandwidth, BandwidthField, BandwidthTarget> {
+        override val marksWrite get() = client.marksBandwidthWrite
         override suspend fun read() = client.nativeBandwidth()
         override suspend fun write(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
             client.setNativeBandwidth(reviewed, field, target)

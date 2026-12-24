@@ -2011,7 +2011,7 @@ internal fun LocalEngineScreen(
                     }
                     if (pane == LocalPane.ADD && lastAddedMayCopyLater && lateCopyTargets.isNotEmpty())
                         observedAdd?.let { added ->
-                            transfers.singleOrNull { it.infoHash == added.infoHash && !it.metadataKnown }?.let {
+                            transfers.singleOrNull { it.infoHash == added.infoHash }?.let {
                                 LateRouteAfterAdd(it, lateCopyTargets, enabled = !busy && !inventoryStale)
                             }
                         }
