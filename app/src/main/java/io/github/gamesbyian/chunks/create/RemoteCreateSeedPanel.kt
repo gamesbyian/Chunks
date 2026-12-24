@@ -236,7 +236,8 @@ internal suspend fun askSeed(created: TorrentMetainfoBuilder.Created, target: Re
     if (source.isPrivate) return "This torrent is private, so only its tracker may introduce peers."
     if (!source.isActive) return "${target.label} is not running this torrent now."
     return when (val at = ServerToLocalCopy.peerAddress(source, resolve, null)) {
-        is ServerToLocalCopy.PeerAddress.Refused -> "Chunks could not find an address for ${target.label}."
+        is ServerToLocalCopy.PeerAddress.Refused ->
+            if (at.addressProblem) "Chunks could not find an address for ${target.label}." else at.reason
         is ServerToLocalCopy.PeerAddress.At -> {
             val port = source.listenPort.toInt()
             val answer = SeedHandshake.ask(resolve(at.literal).first(), port, hash.lowercase(), created.pieceCount)
