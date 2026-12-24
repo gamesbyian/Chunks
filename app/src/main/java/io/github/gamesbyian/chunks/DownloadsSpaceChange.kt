@@ -37,6 +37,8 @@ internal data class DownloadsSpaceChange(
             return samplePath(found.origin.savePath)?.takeIf { it.device == device }
         }
 
+        fun at(folder: java.io.File): DownloadsSpaceChange? = samplePath(folder.absolutePath)
+
         private fun samplePath(path: String): DownloadsSpaceChange? = try {
             val device = Os.stat(path).st_dev
             val fs = Os.statvfs(path)

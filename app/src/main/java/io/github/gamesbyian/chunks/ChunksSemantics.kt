@@ -31,6 +31,9 @@ internal object ChunksSemantics {
     /** Submit a reviewed connection; stable across keyboard and roster layout. */
     const val CONNECTION_CONNECT = "chunks.connection.connect"
     const val PROTOCOL_OPERATIONS = "chunks.protocol.operations"
+    const val PROTOCOL_RENAME = "chunks.protocol.rename"
+    const val PROTOCOL_RENAME_NAME = "chunks.protocol.rename.name"
+    const val PROTOCOL_RENAME_CONFIRM = "chunks.protocol.rename.confirm"
     const val PROTOCOL_PRIORITY_FILES = "chunks.protocol.priority_files"
     const val PROTOCOL_START_STOP = "chunks.protocol.start_stop"
     /** Read-only re-read of the client's list when Details controls are out of date. */

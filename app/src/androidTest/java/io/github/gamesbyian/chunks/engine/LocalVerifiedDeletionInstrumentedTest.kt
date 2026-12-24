@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.LocalDeleteSpace
+import io.github.gamesbyian.chunks.awaitDeleteReadback
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.nio.file.Files
@@ -81,12 +83,17 @@ class LocalVerifiedDeletionInstrumentedTest {
             payload.writeBytes(content)
             refused()
             val fresh = requireNotNull(engine.reviewVerifiedDeletion(row))
+            java.io.RandomAccessFile(payload, "rw").use { it.fd.sync() }
+            val held = requireNotNull(LocalDeleteSpace.allocated(fresh.scope.files.map { File(it.path) }))
+            assertTrue("$held", held in 32_768L..1_048_576L)
             val receipt = engine.removeVerifiedPayload(row, fresh)
             assertEquals(LocalDeleteDataDispatch.REQUESTED, receipt.dispatch)
             val deadline = System.nanoTime() + 15_000_000_000L
             while (receipt.payloadReadback() == LocalDeleteDataReadback.UNAVAILABLE && System.nanoTime() < deadline)
                 Thread.sleep(50)
             assertEquals(LocalDeleteDataReadback.ABSENT, receipt.payloadReadback())
+            kotlinx.coroutines.runBlocking { awaitDeleteReadback(receipt) }
+            assertNotNull(requireNotNull(receipt.volumeBefore).delta(requireNotNull(receipt.volumeAfter)))
             assertEquals(1 to 0, engine.nativeDeletionAlertCounts())
             assertFalse(payload.exists())
             assertArrayEquals(edited, original.readBytes())

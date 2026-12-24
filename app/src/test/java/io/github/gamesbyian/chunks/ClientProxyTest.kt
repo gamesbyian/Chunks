@@ -214,6 +214,9 @@ class ClientProxyTest {
         context.getSharedPreferences("chunks_client_proxies_v1", 0).edit().putString(account.origin, "socks5://").commit()
         assertEquals(ClientRouteLookup.Unreadable, own.lookup(account.origin))
         assertEquals(listOf(account.origin), own.origins())
+        assertTrue("another port of the same server", own.covers("BOX.test") && !own.covers("other.test"))
+        context.getSharedPreferences("chunks_client_proxies_v1", 0).edit().putString("https://[2001:db8::1]:443", "x").commit()
+        assertTrue(own.covers("2001:db8::1") && own.covers("[2001:db8::1]") && own.remove("https://[2001:db8::1]:443"))
         assertTrue(own.remove(account.origin))
     }
 }

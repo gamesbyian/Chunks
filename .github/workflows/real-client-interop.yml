@@ -172,6 +172,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.ProtocolUploadCapInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.SeedingDryRunRealClientTest \
             --tests io.github.gamesbyian.chunks.rpc.ApplyToExistingInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \

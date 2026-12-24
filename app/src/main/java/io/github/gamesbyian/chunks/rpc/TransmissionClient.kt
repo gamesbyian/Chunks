@@ -688,6 +688,24 @@ internal class TransmissionClient(
             .put("location", ClientHashes.requireDirectory(directory)).put("move", moveData), mutating = true)
     }
 
+    override val renamesFiles: Boolean get() = true
+    override suspend fun renameProblem(): String? = null
+
+    /** `free-space` answers for any existing path, a file included, and reports a system error for a missing one. */
+    private suspend fun pathShown(path: String): Boolean = try {
+        val size = call("free-space", JSONObject().put("path", ClientHashes.requireDirectory(path)),
+            mutating = false, exactResponse = true).opt("size-bytes") as? Number
+            ?: throw IOException("Transmission did not report this path")
+        size.toLong() >= 0
+    } catch (_: ClientNotFoundException) { false }
+
+    override suspend fun showsOnlyFirst(existing: String, absent: String): Boolean =
+        pathShown(existing) && !pathShown(absent)
+
+    override suspend fun rename(hash: String, change: ClientRename) {
+        call("torrent-rename-path", ids(hash).put("path", change.from).put("name", change.name), mutating = true)
+    }
+
     override suspend fun reannounce(hash: String) {
         call("torrent-reannounce", ids(hash), mutating = true)
     }
@@ -940,7 +958,8 @@ internal class TransmissionClient(
                         if (result != "success") {
                             // The server parsed and executed the request and
                             // reported a definite refusal (e.g. invalid metainfo).
-                            throw ClientRefusedException("Transmission refused this request")
+                            throw if (method == "free-space") ClientNotFoundException("Transmission does not show this path")
+                                else ClientRefusedException("Transmission refused this request")
                         }
                         return@withContext root.optJSONObject("arguments") ?: JSONObject()
                     }

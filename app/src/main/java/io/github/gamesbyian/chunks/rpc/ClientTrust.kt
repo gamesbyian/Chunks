@@ -178,6 +178,9 @@ internal sealed interface ClientRouteLookup {
 
 internal fun interface ClientRouteSource {
     fun lookup(origin: String): ClientRouteLookup
+
+    /** Whether any address of [host] has a saved proxy, readable or not. */
+    fun covers(host: String): Boolean = false
 }
 
 /** The one place a client connection takes its route and certificate rules from, read again for every request. */

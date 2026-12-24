@@ -21,7 +21,7 @@ internal enum class ProtocolOperationKind(val label: String) {
     QBITTORRENT_RECOVERY("Check existing data"), QBITTORRENT_METADATA_STOP("Stop metadata lookup"),
     QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"),
     QBITTORRENT_QUEUE_ORDER("Change queue order"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
-    SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
+    SET_LOCATION("Change folder"), MOVE_FILES("Move files"), RENAME_FILES("Rename files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
     FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), STALL_RECOVERY("Stall watch"), QUEUE_ORDER("Change queue order"),
     RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit"),
@@ -45,6 +45,7 @@ internal val ProtocolOperationKind.action: TransferActionKind
         ProtocolOperationKind.FILE_PRIORITIES, ProtocolOperationKind.FIRST_LAST_PRIORITY -> TransferActionKind.FILE_PRIORITY
         ProtocolOperationKind.SET_LOCATION -> TransferActionKind.LOCATION
         ProtocolOperationKind.MOVE_FILES -> TransferActionKind.MOVE_FILES
+        ProtocolOperationKind.RENAME_FILES -> TransferActionKind.RENAME_FILE
         ProtocolOperationKind.REMOVE, ProtocolOperationKind.FULL_REMOVE_JOB -> TransferActionKind.REMOVE
         ProtocolOperationKind.REMOVE_DATA -> TransferActionKind.REMOVE_DATA
         ProtocolOperationKind.COPY_TARGET, ProtocolOperationKind.FULL_COPY_TARGET -> TransferActionKind.COPY_JOB

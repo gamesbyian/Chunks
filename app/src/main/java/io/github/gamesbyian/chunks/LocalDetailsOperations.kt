@@ -903,6 +903,7 @@ private fun VerifiedFileDeletionReview(
     var reading by remember { mutableStateOf(false) }
     var blocked by remember { mutableStateOf(false) }
     var approval by remember { mutableStateOf<LocalVerifiedDeletion?>(null) }
+    var space by remember { mutableStateOf<Long?>(null) }
     val checked = approval
     if (checked == null) {
         Text("To delete data, stop the transfer and verify up to 32 original files totaling up to 8 MiB. Shared or reattached files are excluded.")
@@ -911,7 +912,10 @@ private fun VerifiedFileDeletionReview(
                 reading = true
                 scope.launch {
                     try {
-                        approval = withContext(Dispatchers.IO) { engine()?.reviewVerifiedDeletion(shown) }
+                        val found = withContext(Dispatchers.IO) { engine()?.reviewVerifiedDeletion(shown)?.let { review ->
+                            review to LocalDeleteSpace.allocated(review.scope.files.map { java.io.File(it.path) }) } }
+                        space = found?.second
+                        approval = found?.first
                         blocked = approval == null
                     } catch (cancel: kotlinx.coroutines.CancellationException) {
                         throw cancel
@@ -926,10 +930,10 @@ private fun VerifiedFileDeletionReview(
     val multiple = checked.scope.files.size > 1
     if (multiple) {
         Text("Permanently delete all ${checked.scope.files.size} files (${checked.scope.bytes} bytes) and remove this transfer? " +
-            "This includes matching files already here before Add. This cannot be undone. Space reclaimed is unknown.")
+            "This includes matching files already here before Add. This cannot be undone. " + LocalDeleteSpace.describe(space))
         checked.scope.files.forEach { Text("${it.path} · ${it.bytes} bytes") }
     } else Text("Permanently delete ${checked.scope.files.single().path} (${checked.scope.bytes} bytes) and remove this transfer? " +
-        "This also deletes a matching file that was already here before Add. This cannot be undone. Space reclaimed is unknown.")
+        "This also deletes a matching file that was already here before Add. This cannot be undone. " + LocalDeleteSpace.describe(space))
     OutlinedButton(enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA), onClick = {
             dismiss()
@@ -951,7 +955,7 @@ internal fun localDeleteBackingText(observation: LocalDeleteDataPreview?): Strin
     when (observation) {
         is LocalDeleteDataPreview.Blocked -> "${observation.reason}. You can remove the transfer and keep its data."
         is LocalDeleteDataPreview.Reviewed -> "Reviewed ${observation.fileCount} torrent file paths for shared backing. " +
-            "Space reclaimed is unknown. This deletes the torrent's files in this folder, including matching files that were " +
+            LocalDeleteSpace.describe(observation.allocatedBytes) + " This device stops sharing them. This deletes the torrent's files in this folder, including matching files that were " +
             "already there before Add. Unrelated files are kept. This cannot be undone. Chunks checks the result."
         null -> "Delete-data is unavailable for this transfer while its file mapping or inventory cannot be verified. " +
             "Keeping data remains available."
@@ -967,6 +971,7 @@ internal suspend fun awaitDeleteReadback(receipt: LocalDeleteDataReceipt, timeou
         delay(150)
         value = receipt.payloadReadback()
     }
+    if (value == LocalDeleteDataReadback.ABSENT) receipt.volumeAfter = LocalDeleteSpace.volume(receipt.targets)
     return value
 }
 
@@ -980,7 +985,8 @@ internal fun localDeleteDataFeedback(receipt: LocalDeleteDataReceipt, readback: 
             "Deletion was not requested: this transfer is no longer in the local device engine."
         LocalDeleteDataDispatch.REQUESTED, LocalDeleteDataDispatch.UNCERTAIN -> when (readback) {
             LocalDeleteDataReadback.ABSENT ->
-                "Verified: the reviewed transfer was removed, native deletion completed and all its exact payload files are absent. Unrelated folder contents were not requested for deletion."
+                "Verified: the reviewed transfer was removed, native deletion completed and all its exact payload files are absent. Unrelated folder contents were not requested for deletion." +
+                    LocalDeleteSpace.result(receipt)?.let { "\n$it" }.orEmpty()
             LocalDeleteDataReadback.STILL_PRESENT ->
                 "Native deletion finished but at least one reviewed payload file remains. The operation is incomplete. Recheck the folder before any new action."
             LocalDeleteDataReadback.NATIVE_FAILED ->
