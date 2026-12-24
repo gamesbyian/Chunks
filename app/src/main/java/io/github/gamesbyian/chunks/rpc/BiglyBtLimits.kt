@@ -7,11 +7,26 @@ internal enum class BiglyLimit(val key: String, val label: String) {
     DOWNLOADS("download-queue-size", "Active downloads"),
     TOTAL("active-queue-size", "All active transfers"),
     RATE("speed-limit-down", "Download speed limit"),
+    UPLOAD("speed-limit-up", "Upload speed limit"),
     RATIO("seedRatioLimit", "Stop ratio"),
     START("start-added-torrents", "Automatic start for new transfers"),
-    SUFFIX("rename-partial-files", "Incomplete file suffix");
+    SUFFIX("rename-partial-files", "Incomplete file suffix"),
+    PORT("peer-port", "Incoming TCP port"),
+    ENCRYPTION("encryption", "Peer encryption");
 
-    val isSwitch get() = this == START || this == SUFFIX
+    val isSwitch get() = this == START || this == SUFFIX || this == ENCRYPTION
+    val isRate get() = this == RATE || this == UPLOAD
+
+    /** These decide which jobs run or stop seeding, so every job must be stopped and identified first. */
+    val needsStoppedQueue get() = this == DOWNLOADS || this == TOTAL || this == RATIO
+
+    /** Whether any client could report [value], for a saved report from another one. */
+    fun plausible(value: Long) = when {
+        isSwitch -> value in 0L..1L
+        this == RATIO -> value in RATIO_RANGE
+        this == PORT -> value in PORT_RANGE
+        else -> value in 0L..Int.MAX_VALUE.toLong()
+    }
 
     fun input(value: Long): String = if (this == RATIO)
         java.math.BigDecimal.valueOf(value, 2).stripTrailingZeros().toPlainString() else value.toString()
@@ -29,19 +44,23 @@ internal enum class BiglyLimit(val key: String, val label: String) {
         }
         if (!isSwitch) return target
         require(target in 0L..1L)
+        if (this == ENCRYPTION) return if (target == 1L) "required" else "preferred"
         return target == 1L
     }
 
     fun display(value: Long) = when {
+        this == ENCRYPTION -> if (value == 1L) "Required" else "Preferred"
         isSwitch -> if (value == 1L) "On" else "Off"
+        this == PORT -> value.toString()
         this == RATIO -> if (value == 0L) "Off" else input(value)
-        this == RATE -> if (value == 0L) "Unlimited" else "$value KiB/s"
+        isRate -> if (value == 0L) "Unlimited" else "$value KiB/s"
         value == 0L -> "0 reported"
         else -> value.toString()
     }
 
     companion object {
         val RATIO_RANGE = 0L..100_000L
+        val PORT_RANGE = 1L..65_535L
         private val RATIO_TEXT = Regex("[0-9]{1,4}([.][0-9]{1,2})?")
     }
 }
@@ -62,25 +81,33 @@ internal data class BiglyBtLimits private constructor(
     val peersGlobal: Long?,
     val peersPerTransfer: Long?,
     val readOnlyDetails: List<String>,
-    val listenPort: Long? = null
+    val listenPort: Long? = null,
+    val encryptionRequired: Boolean? = null,
+    val randomPort: Boolean? = null,
+    val folder: String? = null
 ) {
     private fun value(field: BiglyLimit): Long? = when (field) {
         BiglyLimit.DOWNLOADS -> downloads
         BiglyLimit.TOTAL -> total
         BiglyLimit.RATIO -> stopRatioHundredths
         BiglyLimit.RATE -> downloadRate
+        BiglyLimit.UPLOAD -> uploadRate
         BiglyLimit.START -> automaticStart?.let { if (it) 1L else 0L }
         BiglyLimit.SUFFIX -> suffix?.let { if (it) 1L else 0L }
+        BiglyLimit.PORT -> listenPort
+        BiglyLimit.ENCRYPTION -> encryptionRequired?.let { if (it) 1L else 0L }
     }
 
     operator fun get(field: BiglyLimit) = requireNotNull(value(field))
     val reported get() = BiglyLimit.entries.filter { value(it) != null }
 
     fun available(field: BiglyLimit): LongRange = when {
-        queue.rows.any { !it.stoppedAndKnown } -> LongRange.EMPTY
+        field.needsStoppedQueue && queue.rows.any { !it.stoppedAndKnown } -> LongRange.EMPTY
         field == BiglyLimit.RATIO -> if (stopRatioHundredths != null) BiglyLimit.RATIO_RANGE else LongRange.EMPTY
         field.isSwitch -> if (value(field) != null) 0L..1L else LongRange.EMPTY
-        field == BiglyLimit.RATE -> if (downloadRate != null && uploadRate != null) 0L..2_097_151L else LongRange.EMPTY
+        // BiglyBT picks its own port at launch while this is on, so a chosen one would not last.
+        field == BiglyLimit.PORT -> if (listenPort != null && randomPort == false) BiglyLimit.PORT_RANGE else LongRange.EMPTY
+        field.isRate -> if (downloadRate != null && uploadRate != null) 0L..2_097_151L else LongRange.EMPTY
         downloads !in 1L..total || total > ClientQueueEditor.MAX_SLOTS -> LongRange.EMPTY
         field == BiglyLimit.DOWNLOADS -> 1L..total
         else -> downloads..ClientQueueEditor.MAX_SLOTS
@@ -109,13 +136,17 @@ internal data class BiglyBtLimits private constructor(
             BiglyLimit.RATE -> copy(downloadRate = other.downloadRate)
             BiglyLimit.START -> copy(automaticStart = other.automaticStart)
             BiglyLimit.SUFFIX -> copy(suffix = other.suffix)
+            BiglyLimit.UPLOAD -> copy(uploadRate = other.uploadRate)
+            BiglyLimit.PORT -> copy(listenPort = other.listenPort)
+            BiglyLimit.ENCRYPTION -> copy(encryptionRequired = other.encryptionRequired)
         }
+
+    fun unchangedExceptFolder(other: BiglyBtLimits) = other == copy(folder = other.folder)
 
     override fun toString() = "BiglyBT queue settings (redacted)"
 
     companion object {
-        val detailKeys = listOf("peer-port", "peer-port-random-on-start", "encryption", "dht-enabled",
-            "seedRatioLimited")
+        val detailKeys = listOf("peer-port-random-on-start", "dht-enabled", "seedRatioLimited", "download-dir")
 
         // XMWebUI widens the native float to a double, e.g. 1.1 becomes 1.100000023841858.
         // Accept only the exact native representation that writing these hundredths recreates.
@@ -126,15 +157,8 @@ internal data class BiglyBtLimits private constructor(
         }
 
         private fun details(values: JSONObject, readOnlyRatio: Double?) = buildList {
-            values.exactFileInteger("peer-port")?.takeIf { it in 1L..65535L }?.let {
-                add("Incoming TCP port · $it (read-only)")
-            }
             (values.opt("peer-port-random-on-start") as? Boolean)?.let {
                 add("Random port on launch · " + (if (it) "On" else "Off") + " (read-only)")
-            }
-            when (values.opt("encryption")) {
-                "required" -> add("Encryption · Required (read-only)")
-                "preferred" -> add("Encryption · Preferred (read-only)")
             }
             // XMWebUI includes the initializing state in its DHT flag.
             (values.opt("dht-enabled") as? Boolean)?.let {
@@ -167,7 +191,10 @@ internal data class BiglyBtLimits private constructor(
                 values.opt(BiglyLimit.START.key) as? Boolean, values.opt(BiglyLimit.SUFFIX.key) as? Boolean,
                 values.exactFileInteger("peer-limit-global")?.takeIf { it >= 0 },
                 values.exactFileInteger("peer-limit-per-torrent")?.takeIf { it >= 0 }, details(values, ratio.takeIf { editable == null }),
-                values.exactFileInteger("peer-port")?.takeIf { it in 1L..65_535L })
+                values.exactFileInteger("peer-port")?.takeIf { it in BiglyLimit.PORT_RANGE },
+                when (values.opt("encryption")) { "required" -> true; "preferred" -> false; else -> null },
+                values.opt("peer-port-random-on-start") as? Boolean,
+                (values.opt("download-dir") as? String)?.takeIf(BiglyBtAddPlan::usableFolder))
         }
     }
 }

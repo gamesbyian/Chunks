@@ -105,12 +105,16 @@ class InstalledBiglyBtQueueTest {
             press("Read BiglyBT queue")
             assertEquals(after, shown())
             press("Close BiglyBT queue")
-            press("Open BiglyBT queue limits")
+            press("Open BiglyBT client settings")
             fun change(label: String, target: Int, cancel: Boolean = false) {
                 press("Change $label")
-                val rate = label == "Download speed limit"
+                val rate = label.endsWith("speed limit")
                 val expected = if (!rate) target.toString() else if (target == 0) "Unlimited" else "$target KiB/s"
-                LazyComposeActions.replaceText(rule, hasText(if (rate) "Download KiB/s" else "BiglyBT slots"), target.toString())
+                LazyComposeActions.replaceText(rule, hasText(when {
+                    rate -> label.substringBefore(' ') + " KiB/s"
+                    label == "Incoming TCP port" -> "Port"
+                    else -> "BiglyBT slots"
+                }), target.toString())
                 press("Review BiglyBT limit")
                 if (cancel) press("Cancel limit edit")
                 else {
@@ -125,6 +129,19 @@ class InstalledBiglyBtQueueTest {
             change("All active transfers", 4)
             change("Download speed limit", 125)
             change("Download speed limit", 0)
+            change("Upload speed limit", 40)
+            change("Upload speed limit", 0)
+            change("Incoming TCP port", 51_515)
+            press("Change Default folder")
+            LazyComposeActions.replaceText(rule, hasText("Default folder on BiglyBT"), "/fixture/other")
+            press("Review BiglyBT folder")
+            press("Apply BiglyBT folder")
+            rule.waitUntil(55_000) { count("Verified on BiglyBT · Default folder · /fixture/other") == 1 }
+            press("Change Default folder")
+            LazyComposeActions.replaceText(rule, hasText("Default folder on BiglyBT"), "/fixture/default")
+            press("Review BiglyBT folder")
+            press("Apply BiglyBT folder")
+            rule.waitUntil(55_000) { count("Verified on BiglyBT · Default folder · /fixture/default") == 1 }
             for (ratio in listOf("2.25", "0")) {
                 press("Change Stop ratio")
                 LazyComposeActions.replaceText(rule, hasText("Stop ratio"), ratio)
@@ -142,6 +159,11 @@ class InstalledBiglyBtQueueTest {
             toggle("Automatic start for new transfers", "On")
             toggle("Incomplete file suffix", "On")
             toggle("Incomplete file suffix", "Off")
+            toggle("Peer encryption", "Required")
+            toggle("Peer encryption", "Preferred")
+            press("Measure client traffic")
+            rule.waitUntil(30_000) { rule.onAllNodes(hasText("BiglyBT · all time · Down ", substring = true))
+                .fetchSemanticsNodes().size == 1 }
             press("Back to inventory")
             press("Close inspection")
             LazyComposeActions.activateOnce(rule, hasTestTag("protocol-profile-view-" + saved.id), 45_000)

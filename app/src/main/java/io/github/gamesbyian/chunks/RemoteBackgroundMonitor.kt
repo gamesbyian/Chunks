@@ -201,8 +201,9 @@ internal object RemoteBackgroundMonitor {
     /** Completion handoffs exist for these. rTorrent and BiglyBT are only monitored. */
     fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2
 
-    /** Clients that report byte counters of their own. */
-    fun tracksTraffic(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT
+    /** Clients that report byte counters of their own. aria2 reports only current speeds and each listed job's progress. */
+    fun tracksTraffic(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) ||
+        p.backend == RemoteBackendKind.RTORRENT || p.backend == RemoteBackendKind.BIGLYBT
 
     /** The person's lock for this exact server and account; an unknown scope counts as locked. */
     fun privacyLocked(context: Context, p: RememberedRemoteProtocolProfiles.Profile): Boolean {
@@ -445,7 +446,8 @@ internal object RemoteBackgroundMonitor {
 
 /** BiglyBT's whole job list with error states, private jobs included. Every command is refused. */
 internal class BiglyMonitorClient(private val rpc: io.github.gamesbyian.chunks.rpc.BiglyBtRpc) : TorrentClient by
-    io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT, read = { emptyList() }) {
+    io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT,
+        traffic = rpc::trafficTotals, read = { emptyList() }) {
     override suspend fun torrents(): List<io.github.gamesbyian.chunks.rpc.ClientTorrent> = rpc.monitor().jobs
         .filter { it.metadataKnown }.map { job ->
             // Selected bytes stand for the payload only when every file is wanted.

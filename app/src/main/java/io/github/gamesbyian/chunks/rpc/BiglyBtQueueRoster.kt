@@ -32,8 +32,15 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
             it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069'
         } } ?: "Job name unavailable"
 
+        /** A running job's counters move between reads; a stopped one's must not. */
+        internal fun withoutLiveCounters() = if (stopped) this else
+            copy(downloaded = downloaded?.let { 0L }, uploaded = uploaded?.let { 0L })
+
         override fun toString() = "BiglyBT queue row (redacted)"
     }
+
+    /** For client-wide settings that do not depend on what each job has transferred. */
+    fun withoutLiveCounters() = BiglyBtQueueRoster(rows.map(Row::withoutLiveCounters), seedCount)
 
     val allStoppedAndKnown: Boolean get() = rows.isNotEmpty() && rows.all(Row::stoppedAndKnown)
 

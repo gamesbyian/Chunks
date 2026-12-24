@@ -50,7 +50,7 @@ class BiglyBtReadOnlyRpcTest {
             ClientRunState.ERROR, ClientRunState.CHECKING), listed.map { it.runState })
         assertEquals("%040x".format(1), listed.single {
             io.github.gamesbyian.chunks.media.CompletionHandoff.finished(it, client.kind) }.hash)
-        assertNull(client.trafficTotals())
+        assertNull("totals BiglyBT did not report stay unknown", client.trafficTotals())
         assertTrue(runCatching { client.setStarted(listed.first().hash, false) }.exceptionOrNull() is ClientRefusedException)
         val unknown = job(6, 0, 6, 9)
         assertRefused { io.github.gamesbyian.chunks.BiglyMonitorClient(
@@ -285,7 +285,7 @@ class BiglyBtReadOnlyRpcTest {
         val json = JSONObject(request.body.toString(Charsets.UTF_8))
         val method = json.getString("method")
         calls += method
-        assertTrue(method in setOf("session-get", "torrent-get"))
+        assertTrue(method in setOf("session-get", "torrent-get", "session-stats"))
         val tag = json.getInt("tag")
         when {
             request.authorization == null -> reply(401, fields = mapOf("WWW-Authenticate" to listOf("Basic realm=\"fixture\"")))

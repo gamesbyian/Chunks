@@ -179,6 +179,6 @@ class PortableNativeSettingsTest {
         assertTrue(comparison.any { it.contains("Current: 0 reported · Saved: 0 reported · Same") })
         assertTrue(comparison.any { it.contains("Current: On · Saved: Off · Different") })
         assertTrue(comparison.any { it.contains("Current: Not reported · Saved: 42 KiB/s") })
-        assertTrue(comparison.any { it.contains("read-only") && it.contains("Current: 20 KiB/s · Saved: Not included") })
+        assertTrue(comparison.any { !it.contains("read-only") && it.contains("Current: 20 KiB/s · Saved: Not included") })
     }
 }
