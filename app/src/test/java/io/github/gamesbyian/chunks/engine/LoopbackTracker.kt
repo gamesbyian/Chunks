@@ -11,6 +11,8 @@ internal class LoopbackTracker : AutoCloseable {
     /** Only well-formed first announces. Repeat and stop events cannot satisfy a start witness. */
     val starts = java.util.concurrent.atomic.AtomicInteger()
     private val peers = java.util.concurrent.ConcurrentHashMap<String, MutableSet<InetSocketAddress>>()
+    /** Clients are served apart: one that never finishes its request must not hold back every other announce. */
+    private val workers = java.util.concurrent.Executors.newCachedThreadPool { Thread(it, "loopback-tracker").apply { isDaemon = true } }
     private val server = com.sun.net.httpserver.HttpServer.create(
         InetSocketAddress("127.0.0.1", 0), 8).apply {
         createContext("/announce") { exchange ->
@@ -44,6 +46,7 @@ internal class LoopbackTracker : AutoCloseable {
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
+        executor = workers
         start()
     }
 
@@ -72,5 +75,17 @@ internal class LoopbackTracker : AutoCloseable {
         return if (bytes.size == 20) bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) } else null
     }
 
-    override fun close() = server.stop(0)
+    /** Every connection to this tracker: whether this process holds its other end, and the bytes still queued. */
+    fun connections(): List<String> = runCatching {
+        val port = "%04X".format(server.address.port)
+        val own = java.io.File("/proc/self/fd").listFiles().orEmpty().mapNotNull {
+            runCatching { java.nio.file.Files.readSymbolicLink(it.toPath()).toString() }.getOrNull()
+        }.toSet()
+        listOf("/proc/net/tcp", "/proc/net/tcp6").flatMap { java.io.File(it).readLines().drop(1) }
+            .map { it.trim().split(Regex("\\s+")) }
+            .filter { it[2].endsWith(":$port") }
+            .map { "state=${it[3]} queued=${it[4]} uid=${it[7]} thisProcess=${"socket:[${it[9]}]" in own}" }
+    }.getOrElse { listOf(it.javaClass.simpleName) }
+
+    override fun close() { server.stop(0); workers.shutdownNow() }
 }
