@@ -2114,6 +2114,18 @@ internal class QBittorrentClient(
         }
     }
 
+    /** Whether this exact registration is private; null when unreported, still without metadata, or no longer the same job. */
+    suspend fun reportedPrivacy(expected: QBittorrentReportedIdentity): Boolean? {
+        suspend fun row(): JSONObject? {
+            val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=${expected.locator}"))
+            return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, expected.locator) { it.optString("hash") }
+                ?.takeIf { QBittorrentReportedIdentity.read(it, expected.locator) == expected && metadataPending(it) != true }
+        }
+        val before = row() ?: return null
+        val generation = loginGeneration
+        return reportedPrivate(expected.locator, before)?.takeIf { row() != null && generation === loginGeneration }
+    }
+
     /** This registration's own upload limit; null when it is no longer the same job. */
     suspend fun reportedUploadCap(expected: QBittorrentReportedIdentity): Long? {
         val generation = loginGeneration

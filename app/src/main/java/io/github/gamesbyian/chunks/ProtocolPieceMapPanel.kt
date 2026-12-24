@@ -58,6 +58,7 @@ internal fun QBittorrentRegistrationPanel(
             }
         } else {
             ReportedDefinitionControls(profile, registration, ownerCurrent)
+            ReportedToLocalCopyControl(profile, registration, ownerCurrent)
             LocalToClientFillControl(profile, registration, ownerCurrent)
             if (folderPicker != null) ReportedFilesOnThisDevice(profile, registration, copyOwner, folderPicker, ownerCurrent)
         }

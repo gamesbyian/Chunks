@@ -20,7 +20,9 @@ import org.libtorrent4j.swig.torrent_flags_t
 /** Read-only source review before Add. Never a pending transfer, resume record or command owner. */
 internal class LocalPeerDefinition private constructor(private val topics: TorrentMagnetTopics, private val trackers: List<String>,
     val selected: Set<Int>?, private val lookupTracker: Int? = null,
-    private val mirrors: List<String> = emptyList()) {
+    private val mirrors: List<String> = emptyList(),
+    /** Exact peer addresses the magnet names (BEP 9 `x.pe`), only from the interactive Local form. */
+    val namedPeers: List<InetSocketAddress> = emptyList()) {
     val trackerOnly get() = lookupTracker != null
 
     /** Narrow only the scratch lookup. Keep the original ordered tiers in the Add draft. */
@@ -33,7 +35,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
 
     /** The same request once its metadata names a v2 half: both digests are required, and the v2 swarm can prove its layers. */
     private fun withV2(v2: String) = LocalPeerDefinition(TorrentMagnetTopics.parse("magnet:?xt=urn:btih:$digest&xt=urn:btmh:1220$v2"),
-        trackers, selected, lookupTracker, mirrors)
+        trackers, selected, lookupTracker, mirrors, namedPeers)
 
     /** The hybrid request to continue with, or null when [info] is complete as v1. */
     fun hybridOf(info: TorrentInfo): LocalPeerDefinition? =
@@ -48,6 +50,8 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
     override fun toString() = "Local peer metadata request"
 
     companion object {
+        private const val MAX_NAMED_PEERS = 8
+
         // Existing btmh-only link routing must never take over a pending hybrid Add.
         fun parse(text: String): LocalPeerDefinition? = forLocalReview(text)?.takeIf { it.requiredV1 == null }
 
@@ -64,6 +68,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                 val trackerLimit = if (topics.btmh == null) 64 else 16
                 val trackers = mutableListOf<String>()
                 val mirrors = mutableListOf<String>()
+                val peers = mutableListOf<InetSocketAddress>()
                 var selected: Set<Int>? = null
                 for (field in text.substring(8).split('&')) {
                     if ('=' !in field) return null
@@ -95,10 +100,14 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                                 uri.scheme == "udp" && uri.port < 1) return null
                             trackers += value
                         }
+                        "x.pe" -> {
+                            if (!allowSelection || peers.size >= MAX_NAMED_PEERS || value.length > 64) return null
+                            peers += LocalPeerAddress.endpoint(value)?.takeIf { it !in peers } ?: return null
+                        }
                         else -> return null // Never discard file selection, exact sources or peer hints.
                     }
                 }
-                LocalPeerDefinition(topics, trackers.toList(), selected, mirrors = mirrors.toList())
+                LocalPeerDefinition(topics, trackers.toList(), selected, mirrors = mirrors.toList(), namedPeers = peers.toList())
             } catch (_: IllegalArgumentException) { null }
             catch (_: java.net.URISyntaxException) { null }
         }
