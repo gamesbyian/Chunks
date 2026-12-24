@@ -68,13 +68,13 @@ internal data class ReviewedQueueRoster private constructor(
     fun targetProblem(hash: String, generation: String, owner: LocalFolderOwner? = null): String? {
         val row = rows.singleOrNull { it.hash == hash } ?: return null
         return when {
+            row.localIdentity?.v2 != null && owner == null ->
+                "Review this transfer under its full identity."
             row.nativeGeneration != null && row.nativeGeneration != generation ->
-                "This Local registration changed. Refresh Transfers before reviewing its order."
+                "This registration changed. Refresh Transfers before reviewing its order."
             owner != null && (row.localIdentity != owner.identity || row.place != owner.place ||
                 row.nativeGeneration != owner.token || owner.token != generation) ->
                 "The transfer identity, registration or folder changed. Refresh Transfers."
-            row.localIdentity?.v2 != null && owner == null ->
-                "Review this transfer under its full identity."
             else -> null
         }
     }
@@ -143,11 +143,11 @@ internal data class ReviewedQueueRoster private constructor(
         }
 
         fun qBittorrent(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
-            read(owner, torrents, "priority", 1, ::qBittorrentRow)
+            read(owner, torrents, "priority", 1) { qBittorrentRow(it) }
 
-        private fun legacyDownloads(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
+        private fun legacyDownloads(owner: Any, torrents: JSONArray, full: Map<String, QBittorrentReportedIdentity>): ReviewedQueueRoster =
             read(owner, torrents, "priority", 1) { row ->
-                val registration = qBittorrentRow(row)
+                val registration = qBittorrentRow(row, full)
                 val state = row.opt("state") as? String
                 val paused = state == "pausedDL"
                 // This version has no stopped states, and a paused job cannot also be forced.
@@ -159,6 +159,8 @@ internal data class ReviewedQueueRoster private constructor(
         /** Keep every seed in equality checks even though only downloads have positions. */
         fun qBittorrentOrder(owner: Any, torrents: JSONArray, legacy: Boolean = false): ReviewedQueueRoster {
             if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")
+            // Also refuses two registrations that share any v1 or v2 topic.
+            val full = QBittorrentReportedIdentity.roster(torrents)
             val downloads = JSONArray()
             val seeds = mutableListOf<Row>()
             val hashes = HashSet<String>()
@@ -166,34 +168,37 @@ internal data class ReviewedQueueRoster private constructor(
                 val row = torrents.optJSONObject(i) ?: throw IOException("Invalid client queue row")
                 if (!hashes.add(row.exactQueueHash("hash"))) throw IOException("Duplicate queue registration")
                 if (row.exactFileInteger("priority") == 0L) {
-                    requireSeedRegistration(row)
+                    requireSeedRegistration(row, full)
                     val total = row.exactFileInteger("total_size")
                     val stopped = row.opt("state") == if (legacy) "pausedUP" else "stoppedUP"
                     if (total == null || total <= 0 || legacy && stopped && row.opt("force_start") != false)
                         throw IOException("Unconfirmed qBittorrent seed")
-                    seeds += qBittorrentRow(row).copy(totalBytes = total, stopped = stopped)
+                    seeds += qBittorrentRow(row, full).copy(totalBytes = total, stopped = stopped)
                 } else {
                     if (row.opt("state") == "stoppedUP") throw IOException("Unexpected stopped seed position")
                     downloads.put(row)
                 }
             }
-            val ranked = if (legacy) legacyDownloads(owner, downloads) else qBittorrent(owner, downloads)
+            val ranked = if (legacy) legacyDownloads(owner, downloads, full)
+                else read(owner, downloads, "priority", 1) { qBittorrentRow(it, full) }
             return ranked.copy(seeds = seeds.sortedBy(Row::hash)).comparableWhileRunning()
         }
 
         /** Finished seeds share priority zero and do not form part of the download order. */
-        fun requireSeedRegistration(row: JSONObject) {
-            val registered = qBittorrentRow(row)
+        fun requireSeedRegistration(row: JSONObject, full: Map<String, QBittorrentReportedIdentity> = emptyMap()) {
+            val registered = qBittorrentRow(row, full)
             if (row.exactFileInteger("priority") != 0L || row.exactFileInteger("amount_left") != 0L ||
                 registered.completedBytes != row.exactFileInteger("total_size") ||
                 exactProgressFraction(row.opt("progress")) != 1.0)
                 throw IOException("Unconfirmed qBittorrent seed")
         }
 
-        private fun qBittorrentRow(row: JSONObject): Row {
+        /** [full] holds the v2 and hybrid registrations the caller can keep apart. Without it, only v1 rows are accepted. */
+        private fun qBittorrentRow(row: JSONObject, full: Map<String, QBittorrentReportedIdentity> = emptyMap()): Row {
             val hash = row.exactQueueHash("hash")
-            // TorrentID is a truncated v2 digest for hybrid/v2 rows. Require explicit v1 proof.
-            if (row.opt("infohash_v1") != hash || row.opt("infohash_v2") != "")
+            val registration = full[hash]
+            // TorrentID is a truncated v2 digest for hybrid/v2 rows. Require explicit v1 proof or both whole digests.
+            if (registration == null && (row.opt("infohash_v1") != hash || row.opt("infohash_v2") != ""))
                 throw IOException("Queue contains a transfer without an exact v1 identity")
             val added = row.exactFileInteger("added_on")?.takeIf { it > 0 }
                 ?: throw IOException("Unknown qBittorrent registration time")
@@ -203,7 +208,8 @@ internal data class ReviewedQueueRoster private constructor(
             val completed = row.exactFileInteger("completed")?.takeIf { it >= 0 }
                 ?: throw IOException("Unknown qBittorrent completed bytes")
             return Row(hash, added, state, state == "stoppedDL" || state == "stoppedUP",
-                row.exactFilePath("save_path"), stagedPath, completed)
+                row.exactFilePath("save_path"), stagedPath, completed,
+                nativeGeneration = registration?.queueOwner?.token, localIdentity = registration?.identity)
         }
 
         fun deluge(owner: Any, torrents: JSONObject): ReviewedQueueRoster {

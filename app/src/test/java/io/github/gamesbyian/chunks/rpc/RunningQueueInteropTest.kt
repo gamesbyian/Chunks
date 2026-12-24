@@ -72,4 +72,72 @@ class RunningQueueInteropTest {
             hashes.forEach { runCatching { client.remove(it, deleteData = true) } }
         }
     }
+
+    /** O029/O137: a v2 and a hybrid job share the queue, and each can move under its whole identity. */
+    @Test fun qbittorrentMovesV2AndHybridJobs(): Unit = runBlocking {
+        assumeTrue("Real qBittorrent not configured", env("QBITTORRENT", "URL").isNotBlank())
+        val url = env("QBITTORRENT", "URL").trimEnd('/')
+        val client = QBittorrentClient(RemoteCredentials(env("QBITTORRENT", "URL"), env("QBITTORRENT", "USER"), env("QBITTORRENT", "PASS")))
+        var cookie = ""
+        fun post(path: String, type: String, body: ByteArray): String =
+            (java.net.URL("$url/api/v2/$path").openConnection() as java.net.HttpURLConnection).run {
+                requestMethod = "POST"; doOutput = true
+                setRequestProperty("Content-Type", type); setRequestProperty("Referer", url)
+                if (cookie.isNotEmpty()) setRequestProperty("Cookie", cookie)
+                outputStream.use { it.write(body) }
+                getHeaderField("Set-Cookie")?.let { cookie = it.substringBefore(';') }
+                inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            }
+        fun form(vararg fields: Pair<String, String>) = fields.joinToString("&") {
+            "${it.first}=${java.net.URLEncoder.encode(it.second, "UTF-8")}" }.toByteArray()
+        val formType = "application/x-www-form-urlencoded"
+        post("auth/login", formType, form("username" to env("QBITTORRENT", "USER"), "password" to env("QBITTORRENT", "PASS")))
+        val locators = ArrayList<String>()
+        try {
+            // Three stopped, empty jobs: v1, v2 and hybrid.
+            for (kind in 0..2) {
+                val name = "chunks-typed-queue-" + java.lang.Long.toString(System.nanoTime(), 36)
+                val bytes = ByteArray(64 * 1024).also(SecureRandom()::nextBytes)
+                val request = TorrentMetainfoBuilder.Request(name,
+                    listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
+                    trackerTiers = emptyList(), pieceLength = 16 * 1024, hybrid = kind == 2)
+                val torrent = if (kind == 0) TorrentMetainfoBuilder.build(request).torrent
+                    else TorrentMetainfoBuilder.buildForShare(request, v2Only = kind == 1).torrent
+                locators += if (kind == 0) ClientAddSource.TorrentFile(torrent).infoHash
+                    else requireNotNull(TorrentMetainfoReader.inspectV2(torrent).identity.v2).take(40)
+                val part = { field: String -> "--x7\r\nContent-Disposition: form-data; name=\"$field\"\r\n\r\ntrue\r\n" }
+                assertEquals("Ok.", post("torrents/add", "multipart/form-data; boundary=x7", (part("paused") + part("stopped") +
+                    "--x7\r\nContent-Disposition: form-data; name=\"torrents\"; filename=\"a.torrent\"\r\n" +
+                    "Content-Type: application/x-bittorrent\r\n\r\n").toByteArray() + torrent + "\r\n--x7--\r\n".toByteArray()))
+            }
+            suspend fun registered(at: Int) = client.torrents().singleOrNull { it.hash == locators[at] }?.reportedBep52
+            suspend fun roster(): ReviewedQueueRoster {
+                repeat(40) {
+                    val seen = runCatching { client.queueRoster() }.getOrNull()
+                    val settled = client.torrents().filter { it.hash in locators }.all { it.runState == ClientRunState.STOPPED }
+                    if (settled && seen != null && locators.all { seen.position(it) != null }) return seen
+                    delay(250)
+                }
+                return client.queueRoster()
+            }
+            roster()
+            var written = 0
+            withContext(ClientOperationWriteBoundary { written++ }) {
+                val past = client.moveInStoppedQueue(locators[0], roster(), QueueOrderMove.BACK)
+                assertTrue("v1 past typed jobs: $past", past is ClientOperationOutcome.Verified)
+                for (at in 1..2) {
+                    val registration = requireNotNull(registered(at))
+                    val review = roster()
+                    val target = if (review.position(locators[at]) == 1) QueueOrderMove.BACK else QueueOrderMove.FRONT
+                    val moved = client.moveReportedInQueue(registration, review, target)
+                    assertTrue("typed job $at: $moved", moved is ClientOperationOutcome.Verified)
+                    assertEquals(if (target == QueueOrderMove.FRONT) 1 else review.size, client.queueRoster().position(locators[at]))
+                }
+            }
+            assertEquals(3, written)
+            println("CHUNKS_RUNNING_QUEUE: qBittorrent moved a v2 and a hybrid job, and a v1 job past both")
+        } finally {
+            runCatching { post("torrents/delete", formType, form("hashes" to locators.joinToString("|"), "deleteFiles" to "true")) }
+        }
+    }
 }

@@ -38,6 +38,7 @@ import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import io.github.gamesbyian.chunks.rpc.delugeQueueOrderVersions
+import io.github.gamesbyian.chunks.rpc.receiptHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,10 +76,11 @@ internal interface BatchQueue {
 private const val NOT_STOPPED = "Every transfer in this client's queue must be stopped before its order can change."
 
 private suspend fun journaledQueueMove(
-    authority: BatchQueueAuthority, key: ProtocolOperationReceiptOwner.Key, move: suspend () -> ClientOperationOutcome
+    authority: BatchQueueAuthority, key: ProtocolOperationReceiptOwner.Key,
+    kind: ProtocolOperationKind = ProtocolOperationKind.QUEUE_ORDER, move: suspend () -> ClientOperationOutcome
 ): ClientOperationOutcome {
     val receipts = authority.receipts
-    val ticket = receipts.begin(key, RemoteCredentialLock.capture().toString(), ProtocolOperationKind.QUEUE_ORDER)
+    val ticket = receipts.begin(key, RemoteCredentialLock.capture().toString(), kind)
         ?: return ClientOperationOutcome.Refused(key.hash, "An earlier request needs checking first")
     return try {
         var sent = false
@@ -102,15 +104,16 @@ internal class StoppedBatchQueue(
     override val size get() = roster.size
     override val blocked: String? get() = null
     override val caution get() = if (roster.allStopped) null else runningQueueNote(roster.notStopped)
-    private fun hash(row: UnifiedTransferObservation) = row.key.identity.legacyLocator()
+    private fun hash(row: UnifiedTransferObservation) = row.qbittorrentRegistration?.takeIf { !local }?.locator ?: row.key.identity.legacyLocator()
     private fun fullOwner(row: UnifiedTransferObservation): LocalFolderOwner? {
-        if (!local || row.key.identity.v2 == null) return null
+        if (row.key.identity.v2 == null) return null
+        if (!local) return row.qbittorrentRegistration?.takeIf { it.identity == row.key.identity && client is QBittorrentClient }?.queueOwner
         return LocalFolderOwner(row.key.identity, row.localRegistration ?: return null, row.reportedSaveFolder ?: return null)
     }
     override fun position(row: UnifiedTransferObservation) = roster.position(hash(row))
     override fun problem(row: UnifiedTransferObservation): String? = when {
         row.localIdentityUnresolved || row.key.identity.v2 != null && fullOwner(row) == null -> "Review its order in Details."
-        else -> roster.targetProblem(hash(row), row.localRegistration.orEmpty(), fullOwner(row))
+        else -> roster.targetProblem(hash(row), fullOwner(row)?.token ?: row.localRegistration.orEmpty(), fullOwner(row))
     }
     override fun moved(row: UnifiedTransferObservation, edge: BatchQueueEdge) =
         roster.move(hash(row), edge.native, fullOwner(row))?.let { StoppedBatchQueue(client, clientId, it) }
@@ -119,6 +122,11 @@ internal class StoppedBatchQueue(
         val hash = hash(row)
         if (!awaitLocalList(clientId)) return ClientOperationOutcome.Refused(hash, "Waiting for a fresh list of this device")
         val full = fullOwner(row)
+        val registration = row.qbittorrentRegistration
+        if (full != null && client is QBittorrentClient && registration != null) return journaledQueueMove(authority,
+            ProtocolOperationReceiptOwner.Key(clientId, registration.receiptHash), ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER) {
+            client.moveReportedInQueue(registration, roster, edge.native)
+        }
         if (full != null) return (client as LocalTorrentClient).moveVerifiedQueue(full, roster, edge.native,
             authority.receipts, authority.current)
         return journaledQueueMove(authority, ProtocolOperationReceiptOwner.Key(clientId, hash)) {

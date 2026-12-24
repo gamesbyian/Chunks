@@ -256,7 +256,24 @@ internal class QBittorrentClient(
 
     override suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
-    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, direction, QUEUE_READBACK_DELAYS_MS) { exact, beforeWrite ->
+    ): ClientOperationOutcome = moveInQueue(hash, reviewed, direction, null)
+
+    /** Moves one v2 or hybrid job. The whole registration is matched in the queue; the locator only addresses the request. */
+    internal suspend fun moveReportedInQueue(
+        expected: QBittorrentReportedIdentity, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
+    ): ClientOperationOutcome {
+        val key = expected.receiptHash
+        return when (val result = moveInQueue(expected.locator, reviewed, direction, expected.queueOwner)) {
+            is ClientOperationOutcome.Verified -> result.copy(hash = key)
+            is ClientOperationOutcome.Pending -> result.copy(hash = key)
+            is ClientOperationOutcome.Refused -> result.copy(hash = key)
+            is ClientOperationOutcome.Uncertain -> result.copy(hash = key)
+        }
+    }
+
+    private suspend fun moveInQueue(
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove, owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner?
+    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, direction, QUEUE_READBACK_DELAYS_MS, local = owner) { exact, beforeWrite ->
         val action = when (direction) {
             QueueOrderMove.FRONT -> "topPrio"
             QueueOrderMove.EARLIER -> "increasePrio"

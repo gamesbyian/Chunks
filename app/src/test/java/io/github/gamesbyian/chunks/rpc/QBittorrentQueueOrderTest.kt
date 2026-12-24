@@ -261,6 +261,42 @@ class QBittorrentQueueOrderTest {
         }
     }
 
+    @Test fun v2AndHybridJobsKeepTheirWholeIdentityAndCanMove(): Unit = runBlocking {
+        val v2 = "e".repeat(40) + "0".repeat(24)
+        val hybrid = "f".repeat(40) + "1".repeat(24)
+        fun typed(topic: String, position: Int, v1: String = "", added: Int = 1711111111) = org.json.JSONObject(row(topic.take(40), position))
+            .put("infohash_v1", v1).put("infohash_v2", topic).put("added_on", added).toString()
+        fun queue(first: Int, second: Int, third: Int, v1: String = b, added: Int = 1711111111) =
+            "[${row(a, first)},${typed(v2, second)},${typed(hybrid, third, v1, added)}]"
+        for (version in listOf("v4.6.3", "v5.3.1")) {
+            fun native(rows: String) = if (version == "v4.6.3") rows.replace("stopped", "paused") else rows
+            // A v1 job moves past them, then the hybrid job moves itself.
+            val wire = Wire(native(queue(1, 2, 3)), native(queue(1, 2, 3)), native(queue(3, 1, 2)),
+                native(queue(3, 1, 2)), native(queue(3, 1, 2)), native(queue(3, 2, 1)), version = version)
+            val client = client(wire)
+            val review = client.queueRoster()
+            val registration = requireNotNull(QBittorrentReportedIdentity.read(
+                org.json.JSONObject(typed(hybrid, 3, b)), hybrid.take(40)))
+            assertNull("a shortened locator cannot name the job", review.move(hybrid.take(40), QueueOrderMove.FRONT))
+            assertNotNull(review.targetProblem(hybrid.take(40), ""))
+            assertNull(review.targetProblem(hybrid.take(40), registration.queueOwner.token, registration.queueOwner))
+            withContext(ClientOperationWriteBoundary {}) {
+                assertTrue(client.moveInStoppedQueue(a, review, QueueOrderMove.BACK) is ClientOperationOutcome.Verified)
+                val moved = client.moveReportedInQueue(registration, client.queueRoster(), QueueOrderMove.FRONT)
+                assertTrue(moved is ClientOperationOutcome.Verified)
+                assertEquals(registration.receiptHash, moved.hash)
+                // A different registration of the same job was never reviewed.
+                val replaced = registration.copy(addedSeconds = 1711111112)
+                assertTrue(client.moveReportedInQueue(replaced, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
+            }
+            assertEquals(listOf("hashes=$a", "hashes=${hybrid.take(40)}"), wire.writes)
+            try {
+                client(Wire(native(queue(1, 2, 3, v1 = a)), version = version)).queueRoster()
+                fail("Two jobs with one v1 topic cannot be told apart")
+            } catch (_: IOException) { }
+        }
+    }
+
     @Test fun runningJobsAndSeedsKeepTheirRegistrationsThroughAMove(): Unit = runBlocking {
         val d = "d".repeat(40)
         fun live(done: Int, moved: Boolean = false, held: String = "stopped", added: Int = 1711111111) =
