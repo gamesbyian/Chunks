@@ -242,6 +242,10 @@ compares the complete native list and saves resume data. This changes the
 runtime list without modifying the original definition. Announcement
 timing and the server that answers first remain uncertain.
 
+## O219 · Asking a remote client's trackers
+
+Details for one v1 transfer on Transmission, qBittorrent, Deluge or rTorrent offers **Ask trackers for peers**. It reads the transfer first, sends one request only when the client reports it downloading or seeding, and waits a minute before another for the same client and transfer. The request is recorded in the command history. An accepted request is not reported as an answer: **Check trackers** shows what the client last heard. Transmission 4.0.5 answers "success" and ignores a request that comes before its own minimum interval has passed. aria2 and BiglyBT are not offered this, and neither are v2 or hybrid qBittorrent jobs.
+
 ## O219 and O218 · Local announce policy
 
 **Tracker list…** in Local Details reports a snapshot of the native next

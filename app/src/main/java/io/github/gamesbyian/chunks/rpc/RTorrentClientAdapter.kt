@@ -37,6 +37,7 @@ internal class RTorrentClientAdapter(
         throw ClientRefusedException("rTorrent refused the peer change")
     }
     override val reportsTrackerStatus: Boolean get() = true
+    override val supportsAnnounce: Boolean get() = true
     override suspend fun trackerStatus(hash: String) = remote.readTrackerStatus(hash)
     override val reportsSwarmHealth: Boolean get() = true
     override suspend fun swarmHealth(hash: String) = remote.readSwarmHealth(hash)
@@ -302,6 +303,7 @@ internal class RTorrentClientAdapter(
         torrentRow(exact)
         try { remote.call("d.tracker_announce", listOf(exact)) } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (_: RpcFault) { throw ClientRefusedException("rTorrent refused the tracker request")
         } catch (_: Exception) { throw ClientWriteUncertainException("rTorrent announce reply lost") }
     }
 

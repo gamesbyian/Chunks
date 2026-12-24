@@ -740,6 +740,7 @@ internal class QBittorrentClient(
     }
 
     override val reportsTrackerStatus: Boolean get() = true
+    override val supportsAnnounce: Boolean get() = true
 
     /** qBittorrent's per-transfer tracker list (`torrents/trackers`); only each row's status code is counted. */
     override suspend fun trackerStatus(hash: String): io.github.gamesbyian.chunks.model.TrackerFacts? {

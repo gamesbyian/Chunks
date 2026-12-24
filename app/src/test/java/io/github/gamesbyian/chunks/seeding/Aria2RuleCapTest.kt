@@ -4,6 +4,10 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
 import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpcTest
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import kotlinx.coroutines.runBlocking
@@ -50,8 +54,20 @@ class Aria2RuleCapTest {
         repeat(2) { assertEquals(RemoteSeeding.Tick.NO_WRITE, tick(token)) }
         row.put("infoHash", "cd".repeat(20)).put("gid", "c123000000000003")
         fixture.lostReply = true
+        val recorded = mutableListOf<List<Any>>()
+        TransferActionLog.sink = object : TransferActionLog.Sink {
+            override fun requested(environment: String, identity: String, kind: TransferActionKind,
+                                   origin: TransferActionOrigin): Long {
+                recorded += listOf(environment, identity, kind, origin)
+                return recorded.size.toLong()
+            }
+            override fun settled(id: Long, result: TransferActionResult) { recorded += listOf(id, result) }
+        }
         assertEquals(RemoteSeeding.Tick.STOP_ATTEMPTED, tick(token))
         assertEquals(listOf("max-upload-limit" to "24576"), fixture.writes)
+        TransferActionLog.sink = null
+        assertEquals(listOf(listOf(profile, "cd".repeat(20), TransferActionKind.LIMIT, TransferActionOrigin.SEEDING),
+            listOf(1L, TransferActionResult.UNCERTAIN)), recorded)
         fixture.lostReply = false
         options.put("max-upload-limit", "65536")
         assertEquals(RemoteSeeding.Tick.NO_WRITE, tick(token))

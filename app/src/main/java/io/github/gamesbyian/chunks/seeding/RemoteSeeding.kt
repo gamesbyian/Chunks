@@ -373,7 +373,7 @@ internal object RemoteSeeding {
         return run(context, protocolEnvironment(profileId), now, scope,
             enabled = { switch.ariaActivation(authority) == activation }) { _, enabled ->
             Aria2SeedingPort(read, now, { ownerCurrent() && enabled() },
-                SeedingAddChoice.nativeStore(context, profileId)) { hash ->
+                SeedingAddChoice.nativeStore(context, profileId), environment = profileId) { hash ->
                 receipts.reservePolicy(profileId, hash, ProtocolOperationKind.SMART_SEEDING)
             }
         }

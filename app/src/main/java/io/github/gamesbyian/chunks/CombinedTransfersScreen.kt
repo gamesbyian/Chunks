@@ -1638,6 +1638,10 @@ internal fun CombinedTransfersScreen(
                         RemoteTrackerStatusCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             current = !operationsStale, client = peerClient, copyOwner = copyOwner)
+                        RemoteAnnounceControl(boundRow.hash,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            focusedKey.environment.value, current = !operationsStale, client = peerClient,
+                            ownerCurrent = { copyOwner?.current() == true })
                         // F08.11: rTorrent's list read has no swarm counts; one read-only read on request.
                         RemoteSwarmHealthCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",

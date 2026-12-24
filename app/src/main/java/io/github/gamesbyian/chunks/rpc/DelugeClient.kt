@@ -58,6 +58,7 @@ internal class DelugeClient(
     private suspend fun <T> routed(block: suspend () -> T): T = routing.bracket(host, block)
 
     override val reportsTrackerStatus: Boolean get() = true
+    override val supportsAnnounce: Boolean get() = true
     override suspend fun latestTrackerAnnounce(hash: String) = routed { core.latestTrackerAnnounce(hash) }
 
     override suspend fun session() = routed { core.session() }
