@@ -170,4 +170,31 @@ class ClientRenameTest {
         assertEquals("torrents/renameFolder|hash=$hash&oldPath=Show&newPath=Film", calls.last())
         assertTrue(qbittorrent("2.9.3", "[]", mutableListOf()).renameProblem()!!.contains("qBittorrent 5"))
     }
+
+    /** 4.0 answers `free-space` for files too; 4.1 only for folders. Errors are in the server's own language. */
+    @Test fun transmissionTellsAFileFromAFreeNameOnBothServerGenerations() = runBlocking {
+        val folders = setOf("/srv", "/srv/Show", "/srv/Film")
+        val files = setOf("/srv/Show/a.mkv", "/srv/Show/taken.mkv", "/srv/Note")
+        for (foldersOnly in listOf(false, true)) {
+            val client = TransmissionClient(RemoteCredentials("https://example.invalid/transmission/rpc", "alice", "test"),
+                TransmissionReadOnlyRpc.Wire { request ->
+                    val body = org.json.JSONObject(String(request.body))
+                    assertEquals("free-space", body.getString("method"))
+                    val path = body.getJSONObject("arguments").getString("path")
+                    val result = when {
+                        path in folders || path in files && !foldersOnly -> "success"
+                        path in files -> "Ist kein Verzeichnis"
+                        else -> "Datei oder Verzeichnis nicht gefunden"
+                    }
+                    TransmissionReadOnlyRpc.Response(200, emptyMap(), org.json.JSONObject().put("result", result).put("arguments",
+                        org.json.JSONObject().put("path", path).put("size-bytes", if (result == "success") 5 else -1)).toString())
+                })
+            assertTrue(client.showsOnlyFirst("/srv/Show/a.mkv", "/srv/Show/b.mkv"))
+            assertEquals(false, client.showsOnlyFirst("/srv/Show/a.mkv", "/srv/Show/taken.mkv"))
+            assertEquals(false, client.showsOnlyFirst("/srv/Show/z.mkv", "/srv/Show/b.mkv"))
+            assertTrue(client.showsOnlyFirst("/srv/Show", "/srv/New"))
+            assertEquals(false, client.showsOnlyFirst("/srv/Show", "/srv/Film"))
+            assertEquals("a file holds the folder's new name", false, client.showsOnlyFirst("/srv/Show", "/srv/Note"))
+        }
+    }
 }

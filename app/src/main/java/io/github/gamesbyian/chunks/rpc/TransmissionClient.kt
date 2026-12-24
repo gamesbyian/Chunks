@@ -691,16 +691,24 @@ internal class TransmissionClient(
     override val renamesFiles: Boolean get() = true
     override suspend fun renameProblem(): String? = null
 
-    /** `free-space` answers for any existing path, a file included, and reports a system error for a missing one. */
-    private suspend fun pathShown(path: String): Boolean = try {
+    /** Null when `free-space` answers for [path], otherwise the system error it reports, in the server's own language. */
+    private suspend fun pathError(path: String): String? = try {
         val size = call("free-space", JSONObject().put("path", ClientHashes.requireDirectory(path)),
             mutating = false, exactResponse = true).opt("size-bytes") as? Number
             ?: throw IOException("Transmission did not report this path")
-        size.toLong() >= 0
-    } catch (_: ClientNotFoundException) { false }
+        if (size.toLong() < 0) throw IOException("Transmission did not report this path")
+        null
+    } catch (missing: ClientNotFoundException) { missing.message.orEmpty() }
 
-    override suspend fun showsOnlyFirst(existing: String, absent: String): Boolean =
-        pathShown(existing) && !pathShown(absent)
+    /**
+     * Transmission 4.0 answers `free-space` for a file. 4.1 answers only for folders and reports "Not a directory" for a
+     * file, so an error alone does not say that nothing is there. The error for a name that cannot exist does.
+     */
+    override suspend fun showsOnlyFirst(existing: String, absent: String): Boolean {
+        val nothing = pathError(absent.substringBeforeLast('/') + "/.chunks-" + java.util.UUID.randomUUID())
+            ?: throw IOException("Transmission reports a path that cannot exist")
+        return pathError(existing) != nothing && pathError(absent) == nothing
+    }
 
     override suspend fun rename(hash: String, change: ClientRename) {
         call("torrent-rename-path", ids(hash).put("path", change.from).put("name", change.name), mutating = true)
@@ -958,7 +966,7 @@ internal class TransmissionClient(
                         if (result != "success") {
                             // The server parsed and executed the request and
                             // reported a definite refusal (e.g. invalid metainfo).
-                            throw if (method == "free-space") ClientNotFoundException("Transmission does not show this path")
+                            throw if (method == "free-space") ClientNotFoundException(result.take(200))
                                 else ClientRefusedException("Transmission refused this request")
                         }
                         return@withContext root.optJSONObject("arguments") ?: JSONObject()
