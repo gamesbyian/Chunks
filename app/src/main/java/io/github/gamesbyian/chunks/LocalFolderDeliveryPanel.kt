@@ -69,9 +69,10 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
     val place = remember(rule.route) { SftpReadRoutes.place(rule.route) }
     var password by remember(rule.id) { mutableStateOf("") }
     fun act(block: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { block() } } }
-    Text("Deliver to a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     val dav = remember(rule.route) { LocalFolderDeliveries.DavRoute.of(rule.route) }
     val chosen = remember(rule.route) { SafRoute.of(rule.route) }
+    Text(if (chosen != null) "Deliver to a folder" else "Deliver to a server", style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.semantics { heading() })
     Text(if (chosen != null) "${chosen.label}/${SafFolderDelivery.shown(rule.folder)}" else if (dav != null) "${dav.user} · ${dav.folder}${rule.folder}"
         else "${place?.label.orEmpty()} · ${place?.root.orEmpty()}/${rule.folder}")
     val sent = LocalFolderDeliveries.sent[rule.owner]
