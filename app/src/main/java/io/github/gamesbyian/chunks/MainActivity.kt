@@ -1558,6 +1558,18 @@ internal fun ChunksApp(
                     else LocalMoveServer(aliasScope) { hash ->
                         TransferMoveObservations.server(connectedRemote, hash)
                     },
+                lateCopyTargets = if (pane != LocalPane.ADD || routingPolicy?.enabled != true) emptyList() else
+                    combinedProtocolProfiles.filter { it.operations != null }.map { profile ->
+                        val saved = profilesById(savedProtocolProfiles)[profile.id]
+                        ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness, ownerCurrent = {
+                            saved != null && saved.lastVerifiedAtMillis == profile.verifiedAtMillis &&
+                                savedProtocolProfiles.firstOrNull { it.id == profile.id } == saved
+                        }, createOperations = requireNotNull(profile.operations))
+                    } + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
+                    else ProtocolMoveTarget(connectedRTorrentId, "rTorrent", connectionWitness = connectedRemote,
+                        ownerCurrent = { server === connectedRemote }) {
+                        io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(connectedRemote))
+                    }),
                 onPrefillConsumed = { retainedAddOwner.handoff.claim(localHandoff) },
                 onPrepareRemote = { draft ->
                     prepareRemoteMagnet(draft)

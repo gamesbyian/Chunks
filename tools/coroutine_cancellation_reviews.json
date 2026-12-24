@@ -752,14 +752,6 @@
   "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation; a possibly sent removal keeps its receipt. The inner handler rethrows cancellation outright."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LateRouteControl.kt",
-  "kind": "runCatching",
-  "fingerprint": "f6f1b7a8cb891c86ccbfd5f9",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "TimedSwitchTarget.saved is a blocking read of the saved client list and cannot suspend. A failure only hides the offer to save the permission."
-  },
-  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/StandingFolderDeliverySection.kt",
   "kind": "runCatching",
   "fingerprint": "6e0a740a1497f6425135b699",
