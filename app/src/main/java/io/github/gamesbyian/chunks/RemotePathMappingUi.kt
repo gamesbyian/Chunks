@@ -368,6 +368,9 @@ internal fun RemoteFilesOnThisDevice(
                     { rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty() },
                     { live -> bytes(treeFactory(app, rule.treeUri), live) })
             })
+            if (binding != null && privacyScope != null) MappedSidecarChecks(found, {
+                latestCurrent && binding.first in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+            }) { file, live -> file.checkedBytes?.invoke(treeFactory(context, binding.first.treeUri), live) }
             val openScope = rememberCoroutineScope()
             var opening by remember { mutableStateOf(false) }
             MappedFileResults(found, copyOwner, if (canReview && !opening) ({ file -> reviewing = file }) else null,

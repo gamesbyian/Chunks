@@ -76,7 +76,9 @@ internal object LocalFileInspection {
         file: LocalTransferFile,
         cancelled: () -> Boolean = { false },
         includeLegacy: Boolean = false,
-        onProgress: (Long) -> Unit = {}
+        onProgress: (Long) -> Unit = {},
+        /** Receives the confirmed start of the file, up to a checksum document's limit. */
+        content: ((ByteArray) -> Unit)? = null
     ): Outcome {
         fun refused(reason: String) = Outcome.Refused(reason)
         fun stillReviewed(): Boolean {
@@ -96,16 +98,33 @@ internal object LocalFileInspection {
             if (!present(selectedRoot, file)) return refused("The exact regular file could not be found at its expected size.")
             val root = selectedRoot.canonicalFile
             val preview = wantsPreview(file.path)
-            val observed = readFile(root, file, captureLimit = if (preview) MAX_PREVIEW_BYTES else 0,
+            val observed = readFile(root, file, captureLimit = if (content != null) LocalChecksumManifest.MAX_BYTES else if (preview) MAX_PREVIEW_BYTES else 0,
                 cancelled = cancelled, includeLegacy = includeLegacy, onProgress = onProgress
             )
             if (cancelled() || !stillReviewed() || !present(selectedRoot, file) || selectedRoot.canonicalFile != root)
                 return refused("The inspection was cancelled or the source changed during reading.")
+            content?.invoke(observed.captured)
             Outcome.Observed(file, observed.sha256,
-                if (preview) inertText(observed.captured) else null,
+                if (preview && content == null) inertText(observed.captured) else null,
                 preview && file.sizeBytes > observed.captured.size.toLong(), observed.legacy)
         } catch (_: Exception) {
             refused("The file could not be read twice with matching bytes. No checksum was accepted.")
+        }
+    }
+
+    /** A checksum file inside the transfer, read back the same way and joined to the files beside it. */
+    fun sidecar(engine: LocalTorrentEngine, review: Review, file: LocalTransferFile,
+                cancelled: () -> Boolean): LocalChecksumManifest.ReviewResult {
+        if (!ChecksumSidecar.readable(file.path, file.sizeBytes))
+            return LocalChecksumManifest.ReviewResult.Refused("Choose a checksum file of 256 KiB or less.")
+        var bytes: ByteArray? = null
+        val outcome = inspect(engine, review, file, cancelled) { bytes = it }
+        val content = bytes ?: return LocalChecksumManifest.ReviewResult.Refused(
+            (outcome as? Outcome.Refused)?.reason ?: "The checksum file could not be read.")
+        return when (val parsed = ChecksumSidecar.rows(file.path, content)) {
+            is ChecksumSidecar.Parsed.Refused -> LocalChecksumManifest.ReviewResult.Refused(parsed.reason)
+            is ChecksumSidecar.Parsed.Rows -> LocalChecksumManifest.ReviewResult.Ready(
+                LocalChecksumManifest.plan(parsed.algorithm, parsed.rows, review.files))
         }
     }
 
