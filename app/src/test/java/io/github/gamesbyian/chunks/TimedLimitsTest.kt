@@ -114,6 +114,12 @@ class TimedLimitsTest {
         assertTrue(store.limitsOrNull()!!.isEmpty())
     }
 
+    @Test fun anEarlierLimitTheClientCannotTakeBackGetsNoEnd() {
+        val client = Client(free.copy(download = NativeBandwidth.Limit(true, 1500)))
+        assertTrue(set(client, 102_400, hour)!!.startsWith("The earlier limit cannot be set again"))
+        assertTrue(store.limitsOrNull()!!.isEmpty())
+    }
+
     @Test fun aLimitSomeoneChangedIsLeftAloneAndAnUnreachableClientWaits() {
         val client = Client(free)
         set(client, 102_400, hour)

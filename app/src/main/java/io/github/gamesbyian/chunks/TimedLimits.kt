@@ -152,6 +152,10 @@ internal object TimedLimits {
             // A second timed change still goes back to the limit from before the first one.
             val before = limitOf(reviewed, field)
             val earlier = pending?.takeIf { it.binding == target.binding && !it.sent && targetOf(before) == it.set }?.earlier ?: targetOf(before)
+            if (ClientBandwidthEditor.representable(reviewed, field, earlier) != null) {
+                store.forget(target.profileId, field)
+                return@withContext "The earlier limit cannot be set again exactly, so no end was set."
+            }
             val timed = Timed(target.profileId, target.binding, field, set, earlier, now + durationMillis)
             when {
                 !store.put(timed) -> "Its end could not be saved, so it stays."
