@@ -247,8 +247,8 @@ internal class Aria2Rpc(
         suspend fun reviewQueue(): QueueReview = this@Aria2Rpc.reviewQueue()
         suspend fun freshInventory(): Snapshot = this@Aria2Rpc.inspect()
         val queueScope get() = this@Aria2Rpc.queueScope
-        suspend fun moveInPausedQueue(review: QueueReview, row: Aria2WaitingQueue.Row, move: Aria2QueueMove) =
-            this@Aria2Rpc.moveInPausedQueue(review, row, move)
+        suspend fun moveInWaitingQueue(review: QueueReview, row: Aria2WaitingQueue.Row, move: Aria2QueueMove) =
+            this@Aria2Rpc.moveInWaitingQueue(review, row, move)
 
         /** A restarted daemon needs a new baseline. Never expose its session ID. */
         fun policyScope(profileId: String): String {
@@ -1254,37 +1254,36 @@ internal class Aria2Rpc(
         QueueReview(queueBinding, readOrder(session), session)
     }
 
-    /** Active payloads must be complete seeds. Upload counters and rates can change during review. */
+    /** Active jobs hold no place in this order. Their bytes and rates can change during review, their registrations cannot. */
     private suspend fun readOrder(session: String): Aria2WaitingQueue {
-        suspend fun seeds(): Set<Torrent>? {
-            val active = try { jobs(Method.ACTIVE, setOf(State.ACTIVE), keys) }
-            catch (_: MetadataUnavailable) { return null }
-            val seeds = active.map { job ->
-                val torrent = job.torrent ?: return null
-                if (torrent.seeder != true || torrent.totalBytes == null || torrent.completedBytes != torrent.totalBytes)
-                    return null
-                torrent.stableRegistration()
-            }
-            if (seeds.map { it.gid }.distinct().size != seeds.size ||
-                seeds.map { it.infoHash }.distinct().size != seeds.size) return null
-            return seeds.toSet()
-        }
+        suspend fun activeJobs() = try { jobs(Method.ACTIVE, setOf(State.ACTIVE), keys, allowHandoff = true) }
+            catch (_: MetadataUnavailable) { null }
+        fun seeds(active: List<Job>): Set<Torrent>? = active.map { job ->
+            job.torrent?.takeIf { it.seeder == true && it.totalBytes != null && it.completedBytes == it.totalBytes }
+                ?.stableRegistration() ?: return null
+        }.toSet()
+        fun registrations(active: List<Job>) = active.associate { it.gid to it.torrent?.infoHash }
         if (sessionId() != session) throw IOException("aria2 restarted before queue review")
-        val active = seeds()
+        val first = activeJobs()
         val waiting = readWaitingQueue()
-        val verified = active != null && active.size == waiting.activeCount &&
-            waiting.rows.none { row -> active.any { it.gid == row.gid || it.infoHash == row.torrent?.infoHash } } &&
-            active == seeds()
+        val second = activeJobs()
+        val ids = first?.let(::registrations)
+        val hashes = ids?.values?.filterNotNull().orEmpty()
+        val verified = first != null && second != null && ids == registrations(second) && ids?.size == waiting.activeCount &&
+            hashes.distinct().size == hashes.size &&
+            waiting.rows.none { row -> row.gid in ids || row.torrent?.infoHash?.let(hashes::contains) == true }
         if (sessionId() != session) throw IOException("aria2 restarted during queue review")
         if (waiting.activeCount == 0 && !verified) throw IOException("aria2 activity changed during queue review")
-        return if (verified) waiting.copy(activeSeeds = requireNotNull(active)) else waiting
+        if (!verified) return waiting
+        val seeding = seeds(requireNotNull(first))?.takeIf { it == seeds(requireNotNull(second)) }
+        return waiting.copy(activeSeeds = seeding.orEmpty(), active = ids)
     }
 
-    suspend fun moveInPausedQueue(review: QueueReview, row: Aria2WaitingQueue.Row,
+    suspend fun moveInWaitingQueue(review: QueueReview, row: Aria2WaitingQueue.Row,
         move: Aria2QueueMove): ClientOperationOutcome =
-        moveInPausedQueue(review, row, review.roster.target(review.roster.rows.indexOf(row) + 1, move) ?: 0)
+        moveInWaitingQueue(review, row, review.roster.target(review.roster.rows.indexOf(row) + 1, move) ?: 0)
 
-    suspend fun moveInPausedQueue(review: QueueReview, row: Aria2WaitingQueue.Row,
+    suspend fun moveInWaitingQueue(review: QueueReview, row: Aria2WaitingQueue.Row,
         target: Int): ClientOperationOutcome {
         val hash = row.torrent?.infoHash.orEmpty()
         if (review.binding !== queueBinding || hash.isEmpty())
@@ -1292,7 +1291,7 @@ internal class Aria2Rpc(
         val reviewed = review.roster
         val position = reviewed.rows.indexOf(row) + 1
         if (!reviewed.mayChange || position == 0 || target !in 1..reviewed.rows.size || position == target)
-            return ClientOperationOutcome.Refused(hash, "Choose a different position in the paused queue.")
+            return ClientOperationOutcome.Refused(hash, "Choose a different position in the waiting queue.")
         val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
             ?: return ClientOperationOutcome.Refused(hash, "A queue move needs an authorized receipt.")
         var dispatched = false

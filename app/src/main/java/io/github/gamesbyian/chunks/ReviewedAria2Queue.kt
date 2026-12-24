@@ -88,7 +88,7 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                         val outcome = withTimeout(55_000) {
                             withContext(ClientOperationWriteBoundary {
                                 check(current() && receipts.possibleWrite(ticket))
-                            }) { client.moveInPausedQueue(currentReview, row, move) }
+                            }) { client.moveInWaitingQueue(currentReview, row, move) }
                         }
                         receipts.complete(ticket, outcome)
                         status = when (outcome) {
@@ -151,10 +151,6 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
     val move = planned
     if (checked != null && roster != null && !busy) {
         if (row == null) {
-            QueueBlockers(remember(checked) { roster.rows.map {
-                if (it.state == Aria2Rpc.State.WAITING) listOf("Waiting for a slot. Pause this job before reordering.")
-                else emptyList()
-            } }) { page = it }
             QueueFinder(remember(checked) { roster.rows.map {
                 listOfNotNull(it.torrent?.name, it.torrent?.infoHash, it.gid).joinToString(" ")
             } }, "Find by name, hash or GID") { page = it }
@@ -166,7 +162,7 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                 if (roster.activeCount > 0) add(if (roster.allActiveVerifiedSeeds)
                     "Active seeds outside this order · ${roster.activeCount}" else "Active jobs · ${roster.activeCount}")
                 if (roster.rows.isNotEmpty() && !roster.mayChange) {
-                    add("Queue moves require at least two waiting jobs, all paused. Any active jobs must be verified complete seeds.")
+                    add("Queue moves need at least two waiting jobs and a confirmed list of active jobs.")
                 }
                 shown.forEachIndexed { index, job ->
                     add("${first + index + 1} · ${job.torrent?.name?.takeIf { it.none(Char::isISOControl) } ?: "Other download"}")
@@ -211,7 +207,9 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                 val expected = roster.moved(row, move)
                 expected.rows.getOrNull(move - 2)?.let { Text("After GID ${it.gid}") }
                 expected.rows.getOrNull(move)?.let { Text("Before GID ${it.gid}") }
-                if (roster.activeCount > 0) Text("The ${roster.activeCount} active seeds will continue seeding.")
+                if (roster.activeCount > 0) Text(if (roster.allActiveVerifiedSeeds) "The ${roster.activeCount} active seeds will continue seeding."
+                    else "The ${roster.activeCount} active jobs keep running and have no place in this order.")
+                if (roster.startsByItself) Text("aria2 starts waiting jobs from the front as places become free, so this changes which starts next.")
                 OutlinedButton(onClick = { apply(checked, row, move) }, enabled = !unresolved, modifier = touch) {
                     Text("Confirm aria2 queue move")
                 }

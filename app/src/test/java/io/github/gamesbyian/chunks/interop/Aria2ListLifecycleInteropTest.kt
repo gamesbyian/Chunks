@@ -119,6 +119,54 @@ class Aria2ListLifecycleInteropTest {
         gids.forEach { call("aria2.remove", it) }
     }
 
+    /** O029/O137: the order of a running queue decides which job aria2 starts next. */
+    @Test fun aRunningRealAria2StartsTheJobMovedToTheFront() = runBlocking {
+        val url = env("ARIA2_URL")
+        val secret = env("ARIA2_SECRET")
+        assumeTrue("A real aria2 is not configured", url.isNotEmpty())
+        fun call(method: String, vararg params: Any): Any {
+            val body = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method)
+                .put("params", JSONArray().put("token:$secret").also { list -> params.forEach(list::put) })
+            val connection = URL(url).openConnection() as java.net.HttpURLConnection
+            connection.doOutput = true
+            connection.outputStream.use { it.write(body.toString().encodeToByteArray()) }
+            return JSONObject(connection.inputStream.readBytes().decodeToString()).get("result")
+        }
+        val limit = (call("aria2.getGlobalOption") as JSONObject).getString("max-concurrent-downloads")
+        call("aria2.changeGlobalOption", JSONObject().put("max-concurrent-downloads", "1"))
+        val gids = (1..4).map { index ->
+            val name = "chunks-running-$index-" + System.nanoTime()
+            val torrent = ("d8:announce20:http://127.0.0.1:1/a4:infod6:lengthi1048576e4:name" + name.length + ":" + name +
+                "12:piece lengthi1048576e6:pieces20:" + "a".repeat(20) + "ee").encodeToByteArray()
+            call("aria2.addTorrent", Base64.getEncoder().encodeToString(torrent)) as String
+        }
+        fun state(gid: String) = (call("aria2.tellStatus", gid) as JSONObject).getString("status")
+        try {
+            assertEquals(listOf("active", "waiting", "waiting", "waiting"), gids.map(::state))
+            val rpc = Aria2Rpc(url, secret)
+            val review = rpc.reviewQueue()
+            assertEquals(gids.drop(1), review.roster.rows.map { it.gid })
+            val outcome = kotlinx.coroutines.withContext(io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary {}) {
+                rpc.moveInWaitingQueue(review, review.roster.rows.last(), io.github.gamesbyian.chunks.rpc.Aria2QueueMove.FRONT)
+            }
+            assertEquals("$outcome", true, outcome is io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Verified)
+            assertEquals(listOf(3, 1, 2).map(gids::get), rpc.reviewQueue().roster.rows.map { it.gid })
+            assertEquals("the active job was not touched", "active", state(gids[0]))
+            call("aria2.forceRemove", gids[0])
+            for (i in 0 until 40) if (state(gids[3]) != "active") kotlinx.coroutines.delay(250) else break
+            assertEquals(listOf("waiting", "waiting", "active"), gids.drop(1).map(::state))
+            // The review from before the change no longer describes this queue.
+            val stale = kotlinx.coroutines.withContext(io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary { error("sent") }) {
+                rpc.moveInWaitingQueue(review, review.roster.rows.first(), io.github.gamesbyian.chunks.rpc.Aria2QueueMove.BACK)
+            }
+            assertEquals(true, stale is io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Refused)
+            println("CHUNKS_QUEUE: ARIA2 running_move=verified started_next=moved_job")
+        } finally {
+            gids.forEach { runCatching { call("aria2.forceRemove", it) } }
+            call("aria2.changeGlobalOption", JSONObject().put("max-concurrent-downloads", limit))
+        }
+    }
+
     /** O044: with one slot, stopping the stalled job must hand its place to the waiting one. */
     @Test fun aConsentedStallStopFreesTheOnlySlotOfARealAria2() = runBlocking {
         val url = env("ARIA2_URL")
