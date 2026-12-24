@@ -7,9 +7,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 
 /** A disposable OpenSSH server on loopback with its own keys, for this process's user only. */
-internal class LocalOpenSsh(private val work: File, options: String = "") : AutoCloseable {
+internal class LocalOpenSsh(private val work: File, options: String = "",
+                            val user: String = System.getProperty("user.name")) : AutoCloseable {
     val port = ServerSocket(0).use { it.localPort }
-    val user: String = System.getProperty("user.name")
     val pin: String
     val log = File(work, "log")
     private val process: Process

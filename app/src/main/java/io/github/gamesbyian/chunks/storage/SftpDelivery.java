@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.storage;
 
 import java.io.IOException;
 import java.net.URI;
+import java.security.MessageDigest;
 import java.util.EnumSet;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -38,6 +39,28 @@ public final class SftpDelivery {
         return new SftpDelivery(this, uid);
     }
     public static final int MAX_ATTEMPTS = 8;
+    public static final long MAX_BYTES = 64L * 1024 * 1024 * 1024;
+    /** Up to this size every block waits for its reply and the private name is read back before it is published. */
+    private static final int SMALL = 8 * 1024 * 1024;
+    private static final int PIPELINED = 32;
+    private static final int LARGE_BLOCK = 32768;
+    private static final long COPY_STEP = 64L * 1024 * 1024;
+
+    /** The exact bytes to deliver. They stay the same, and can be read again, for as long as one call runs. */
+    public interface Content {
+        long size();
+        /** Fills exactly {@code length} bytes or fails. */
+        void read(long offset, byte[] into, int length) throws IOException;
+
+        static Content of(byte[] bytes) {
+            return new Content() {
+                public long size() { return bytes.length; }
+                public void read(long offset, byte[] into, int length) {
+                    System.arraycopy(bytes, Math.toIntExact(offset), into, 0, length);
+                }
+            };
+        }
+    }
 
     public SftpDelivery(String address, String user, String pin) {
         this(address, user, pin, (host, port, current) -> null);
@@ -88,7 +111,7 @@ public final class SftpDelivery {
     public enum Phase { PREFIX, WRITE, STAGE_CHECK, FINAL_CHECK }
 
     public interface Receipt {
-        default void progress(Phase phase, int count) {}
+        default void progress(Phase phase, long count) {}
         void beforeCreate() throws IOException;
         void created(int uid) throws IOException;
         default String[] previousAttempts() { return new String[0]; }
@@ -112,51 +135,63 @@ public final class SftpDelivery {
 
     public boolean deliver(String password, String id, byte[] bytes, boolean resume,
                            BooleanSupplier current, Receipt receipt) throws IOException {
+        return deliver(password, id, Content.of(bytes), resume, current, receipt);
+    }
+
+    public boolean deliver(String password, String id, Content bytes, boolean resume,
+                           BooleanSupplier current, Receipt receipt) throws IOException {
         check(!password.isEmpty() && password.length() <= 512);
         return transfer(passwordLogin(password, current), id, bytes, resume, current, receipt);
     }
 
     public interface Receiver {
-        void verified(int offset, byte[] data, int length) throws IOException;
+        void verified(long offset, byte[] data, int length) throws IOException;
     }
 
-    /** Read only the missing suffix of an acknowledged copy. The caller verifies its private prefix. */
-    public void retrieve(String password, String id, byte[] expected, int offset, BooleanSupplier current,
+    /** Read only the missing suffix of an acknowledged copy, block by block against the expected bytes.
+     * The caller verifies its private prefix. */
+    public void retrieve(String password, String id, Content expected, long offset, BooleanSupplier current,
                          Receiver receiver) throws IOException {
-        check(expectedOwner > 0 && !password.isEmpty() && password.length() <= 512 &&
-                id.matches("[a-f0-9]{32}") && expected.length > 0 && expected.length <= 8388608 &&
-                offset >= 0 && offset <= expected.length);
-        try (SSHClient ssh = connect(passwordLogin(password, current), current);
+        check(!password.isEmpty() && password.length() <= 512);
+        retrieve(passwordLogin(password, current), id, expected, offset, current, receiver);
+    }
+
+    void retrieve(Login login, String id, Content expected, long offset, BooleanSupplier current,
+                  Receiver receiver) throws IOException {
+        check(expectedOwner > 0 && id.matches("[a-f0-9]{32}") && sized(expected.size()) &&
+                offset >= 0 && offset <= expected.size());
+        try (SSHClient ssh = connect(login, current);
              SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             String path = root + "/copy-" + id + ".bin";
-            check(current.getAsBoolean() && regular(sftp.lstat(path), uid) == expected.length);
+            check(current.getAsBoolean() && regular(sftp.lstat(path), uid) == expected.size());
             try (RemoteFile file = sftp.open(path, EnumSet.of(READ))) {
-                check(regular(file.fetchAttributes(), uid) == expected.length);
-                byte[] block = new byte[16384];
-                while (offset < expected.length) {
-                    check(current.getAsBoolean());
-                    int count = file.read(offset, block, 0, Math.min(block.length, expected.length - offset));
-                    check(count > 0 && count <= expected.length - offset);
-                    for (int i = 0; i < count; i++) check(expected[offset + i] == block[i]);
-                    check(current.getAsBoolean());
-                    receiver.verified(offset, block, count);
-                    offset += count;
-                }
-                check(current.getAsBoolean() && regular(file.fetchAttributes(), uid) == expected.length);
+                check(regular(file.fetchAttributes(), uid) == expected.size());
+                same(file, expected, offset, expected.size(), current, receiver);
+                check(current.getAsBoolean() && regular(file.fetchAttributes(), uid) == expected.size());
             }
         }
     }
 
     /** This path never creates a stage or retries a missing delivery. */
     public boolean readBack(String password, String id, byte[] bytes, BooleanSupplier current) throws IOException {
-        check(!password.isEmpty() && password.length() <= 512 && id.matches("[a-f0-9]{32}") &&
-                bytes.length > 0 && bytes.length <= 8388608);
-        try (SSHClient ssh = connect(passwordLogin(password, current), current);
+        return readBack(password, id, bytes.length, digest(bytes), current);
+    }
+
+    /** The whole published copy is read and must have exactly this size and SHA-256. */
+    public boolean readBack(String password, String id, long size, String sha256, BooleanSupplier current)
+            throws IOException {
+        check(!password.isEmpty() && password.length() <= 512);
+        return readBack(passwordLogin(password, current), id, size, sha256, current);
+    }
+
+    boolean readBack(Login login, String id, long size, String sha256, BooleanSupplier current) throws IOException {
+        check(id.matches("[a-f0-9]{32}") && sized(size) && sha256.matches("[a-f0-9]{64}"));
+        try (SSHClient ssh = connect(login, current);
              SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             check(current.getAsBoolean());
-            verify(sftp, root + "/copy-" + id + ".bin", uid, bytes, current);
+            verify(sftp, root + "/copy-" + id + ".bin", uid, size, sha256, current, ignored -> {});
             return current.getAsBoolean() && inspect(sftp) == uid && current.getAsBoolean();
         }
     }
@@ -193,20 +228,30 @@ public final class SftpDelivery {
     /** Compare the final file or the longest acknowledged partial. Never create, copy, rename or retry. */
     public Progress progress(String password, String id, byte[] bytes, String[] attempts, BooleanSupplier current)
             throws IOException {
-        check(!password.isEmpty() && password.length() <= 512 && id.matches("[a-f0-9]{32}") &&
-                bytes.length > 0 && bytes.length <= 8388608 && attempts.length <= MAX_ATTEMPTS);
-        try (SSHClient ssh = connect(passwordLogin(password, current), current);
+        return progress(password, id, Content.of(bytes), attempts, current);
+    }
+
+    public Progress progress(String password, String id, Content bytes, String[] attempts, BooleanSupplier current)
+            throws IOException {
+        check(!password.isEmpty() && password.length() <= 512);
+        return progress(passwordLogin(password, current), id, bytes, attempts, current);
+    }
+
+    Progress progress(Login login, String id, Content bytes, String[] attempts, BooleanSupplier current)
+            throws IOException {
+        check(id.matches("[a-f0-9]{32}") && sized(bytes.size()) && attempts.length <= MAX_ATTEMPTS);
+        try (SSHClient ssh = connect(login, current);
              SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             check(current.getAsBoolean());
             String target = root + "/copy-" + id + ".bin";
             boolean published = exists(sftp, target);
-            Stage selected = published ? new Stage(target, bytes.length) : longest(sftp, uid, id, attempts, current);
-            check(selected.size <= bytes.length && regular(sftp.lstat(selected.path), uid) == selected.size &&
+            Stage selected = published ? new Stage(target, bytes.size()) : longest(sftp, uid, id, attempts, current);
+            check(selected.size <= bytes.size() && regular(sftp.lstat(selected.path), uid) == selected.size &&
                     current.getAsBoolean());
             try (RemoteFile file = sftp.open(selected.path, EnumSet.of(READ))) {
                 check(regular(file.fetchAttributes(), uid) == selected.size);
-                compare(file, bytes, (int) selected.size, current);
+                compare(file, bytes, selected.size, current);
             }
             check(current.getAsBoolean() && inspect(sftp) == uid && exists(sftp, target) == published &&
                     regular(sftp.lstat(selected.path), uid) == selected.size && current.getAsBoolean());
@@ -216,7 +261,14 @@ public final class SftpDelivery {
 
     boolean transfer(Login login, String id, byte[] bytes, boolean resume,
                      BooleanSupplier current, Receipt receipt) throws IOException {
-        check(id.matches("[a-f0-9]{32}") && bytes.length > 0 && bytes.length <= 8388608);
+        return transfer(login, id, Content.of(bytes), resume, current, receipt);
+    }
+
+    boolean transfer(Login login, String id, Content bytes, boolean resume,
+                     BooleanSupplier current, Receipt receipt) throws IOException {
+        check(id.matches("[a-f0-9]{32}") && sized(bytes.size()));
+        // One extra reading of a small copy costs little. A large one is read in full once, under its final name.
+        boolean twice = bytes.size() <= SMALL;
         String stage = root + "/.chunks-" + id + ".part";
         String target = root + "/copy-" + id + ".bin";
         try (SSHClient ssh = connect(login, current); SFTPClient sftp = ssh.newSFTPClient()) {
@@ -225,7 +277,7 @@ public final class SftpDelivery {
                 check(resume);
             } else {
                 check(current.getAsBoolean());
-                checkSpace(sftp.getSFTPEngine(), bytes.length);
+                checkSpace(sftp.getSFTPEngine(), bytes.size());
                 String output = stage;
                 if (resume) {
                     // No inode binding in v3. A replaced stage (including a hard link) must
@@ -237,8 +289,8 @@ public final class SftpDelivery {
                     String attempt = UUID.randomUUID().toString().replace("-", "");
                     output = root + "/.chunks-" + id + "-" + attempt + ".part";
                     try (CopyHandle old = open(sftp, longest.path, false)) {
-                        check(size == regular(old.fetchAttributes(), uid) && size <= bytes.length);
-                        compare(old, bytes, (int) size, current);
+                        check(size == regular(old.fetchAttributes(), uid) && size <= bytes.size());
+                        compare(old, bytes, size, current);
                         check(current.getAsBoolean());
                         receipt.beforeResume(attempt);
                         check(inspect(sftp) == uid && current.getAsBoolean());
@@ -246,10 +298,11 @@ public final class SftpDelivery {
                             check(regular(fresh.fetchAttributes(), uid) == 0 && inspect(sftp) == uid);
                             receipt.resumeCreated(uid);
                             check(current.getAsBoolean());
-                            if (size > 0) old.copyPrefix(fresh, size);
-                            compare(fresh, bytes, (int) size, current);
-                            receipt.progress(Phase.PREFIX, (int) size);
-                            writeTail(fresh, bytes, (int) size, current, receipt);
+                            old.copyPrefix(fresh, size, current);
+                            if (twice) compare(fresh, bytes, size, current);
+                            check(fresh.length() == size);
+                            receipt.progress(Phase.PREFIX, size);
+                            writeTail(fresh, bytes, size, current, receipt);
                         }
                     }
                 } else {
@@ -261,7 +314,8 @@ public final class SftpDelivery {
                         writeTail(file, bytes, 0, current, receipt);
                     }
                 }
-                verify(sftp, output, uid, bytes, current, n -> receipt.progress(Phase.STAGE_CHECK, n));
+                if (twice) check(verify(sftp, output, uid, bytes, current, n -> receipt.progress(Phase.STAGE_CHECK, n)));
+                else check(regular(sftp.lstat(output), uid) == bytes.size());
                 check(inspect(sftp) == uid && !exists(sftp, target) && current.getAsBoolean());
                 // Ordinary v3 RENAME only. The OpenSSH POSIX extension would replace bystanders.
                 sftp.rename(output, target);
@@ -269,8 +323,8 @@ public final class SftpDelivery {
             check(current.getAsBoolean());
             try (SSHClient reader = connect(login, current); SFTPClient remote = reader.newSFTPClient()) {
                 check(inspect(remote) == uid && (resume || !exists(remote, stage)));
-                verify(remote, target, uid, bytes, current, n -> receipt.progress(Phase.FINAL_CHECK, n));
-                return current.getAsBoolean();
+                return verify(remote, target, uid, bytes, current, n -> receipt.progress(Phase.FINAL_CHECK, n)) &&
+                        current.getAsBoolean();
             }
         }
     }
@@ -288,16 +342,27 @@ public final class SftpDelivery {
         check(unit > 0 && available >= 1 + (bytes - 1) / unit);
     }
 
-    private static void writeTail(RemoteFile file, byte[] bytes, int offset, BooleanSupplier current, Receipt receipt)
+    private static boolean sized(long size) { return size > 0 && size <= MAX_BYTES; }
+
+    private static void writeTail(RemoteFile file, Content bytes, long offset, BooleanSupplier current, Receipt receipt)
             throws IOException {
-        int start = offset;
-        while (offset < bytes.length) {
-            int count = Math.min(16384, bytes.length - offset);
-            check(file.length() == offset && current.getAsBoolean());
-            file.write(offset, bytes, offset, count);
+        long start = offset, size = bytes.size();
+        boolean small = size <= SMALL;
+        byte[] block = new byte[small ? 16384 : LARGE_BLOCK];
+        // The server applies one handle's writes in order, so a cut-off file is always a prefix. A resume checks it.
+        var output = small ? null : file.new RemoteFileOutputStream(offset, PIPELINED);
+        while (offset < size) {
+            int count = (int) Math.min(block.length, size - offset);
+            check((!small || file.length() == offset) && current.getAsBoolean());
+            bytes.read(offset, block, count);
+            if (small) file.write(offset, block, 0, count);
+            else output.write(block, 0, count);
             offset += count;
             receipt.progress(Phase.WRITE, offset - start);
         }
+        // Collects every outstanding reply, including a full disk or quota.
+        if (!small) output.flush();
+        check(file.length() == size);
     }
 
     // SSHJ exposes extended requests and protected file handles, but no copy-data wrapper.
@@ -306,11 +371,17 @@ public final class SftpDelivery {
             super(engine, path, handle);
         }
 
-        void copyPrefix(CopyHandle destination, long length) throws IOException {
-            Request request = requester.newExtendedRequest("copy-data").putString(handle)
-                    .putUInt64(0).putUInt64(length).putString(destination.handle).putUInt64(0);
-            requester.request(request).retrieve(requester.getTimeoutMs(), TimeUnit.MILLISECONDS)
-                    .ensureStatusPacketIsOK();
+        /** In steps, so that a long copy on the server's disk cannot outlast one reply's timeout. */
+        void copyPrefix(CopyHandle destination, long length, BooleanSupplier current) throws IOException {
+            for (long offset = 0; offset < length;) {
+                check(current.getAsBoolean());
+                long count = Math.min(COPY_STEP, length - offset);
+                Request request = requester.newExtendedRequest("copy-data").putString(handle)
+                        .putUInt64(offset).putUInt64(count).putString(destination.handle).putUInt64(offset);
+                requester.request(request).retrieve(requester.getTimeoutMs(), TimeUnit.MILLISECONDS)
+                        .ensureStatusPacketIsOK();
+                offset += count;
+            }
         }
     }
 
@@ -392,36 +463,80 @@ public final class SftpDelivery {
         return attrs.getSize();
     }
 
-    private static void verify(SFTPClient sftp, String path, int uid, byte[] bytes,
-                               BooleanSupplier current) throws IOException {
-        verify(sftp, path, uid, bytes, current, ignored -> {});
-    }
-
-    private static void verify(SFTPClient sftp, String path, int uid, byte[] bytes, BooleanSupplier current,
-                               java.util.function.IntConsumer progress) throws IOException {
-        check(regular(sftp.lstat(path), uid) == bytes.length);
+    /** The complete file under this name, compared with the expected bytes. */
+    private static boolean verify(SFTPClient sftp, String path, int uid, Content bytes, BooleanSupplier current,
+                                  java.util.function.LongConsumer progress) throws IOException {
+        check(regular(sftp.lstat(path), uid) == bytes.size());
         try (RemoteFile file = sftp.open(path, EnumSet.of(READ))) {
-            check(regular(file.fetchAttributes(), uid) == bytes.length);
-            compare(file, bytes, bytes.length, current, progress);
+            check(regular(file.fetchAttributes(), uid) == bytes.size());
+            same(file, bytes, 0, bytes.size(), current, (offset, data, count) -> progress.accept(offset + count));
+            check(ends(file, bytes.size()));
+        }
+        return true;
+    }
+
+    /** The complete file under this name, by digest. */
+    private static void verify(SFTPClient sftp, String path, int uid, long size, String sha256, BooleanSupplier current,
+                               java.util.function.LongConsumer progress) throws IOException {
+        check(regular(sftp.lstat(path), uid) == size);
+        try (RemoteFile file = sftp.open(path, EnumSet.of(READ))) {
+            check(regular(file.fetchAttributes(), uid) == size);
+            MessageDigest digest = sha256();
+            blocks(file, 0, size, current, (offset, data, count) -> {
+                digest.update(data, 0, count);
+                progress.accept(offset + count);
+            });
+            check(ends(file, size) && hex(digest.digest()).equals(sha256));
         }
     }
 
-    private static void compare(RemoteFile file, byte[] bytes, int length, BooleanSupplier current) throws IOException {
-        compare(file, bytes, length, current, ignored -> {});
+    private static void compare(RemoteFile file, Content bytes, long length, BooleanSupplier current) throws IOException {
+        same(file, bytes, 0, length, current, (offset, data, count) -> {});
+        check(ends(file, length));
     }
 
-    private static void compare(RemoteFile file, byte[] bytes, int length, BooleanSupplier current,
-                                java.util.function.IntConsumer progress) throws IOException {
-        byte[] buffer = new byte[16384];
-        for (int offset = 0; offset < length;) {
+    private static boolean ends(RemoteFile file, long length) throws IOException {
+        return file.read(length, new byte[1], 0, 1) == -1 && file.length() == length;
+    }
+
+    /** Stops at the first byte that differs. */
+    private static void same(RemoteFile file, Content expected, long from, long to, BooleanSupplier current,
+                             Receiver receiver) throws IOException {
+        byte[] ours = new byte[LARGE_BLOCK];
+        blocks(file, from, to, current, (offset, theirs, count) -> {
+            expected.read(offset, ours, count);
+            for (int i = 0; i < count; i++) check(theirs[i] == ours[i]);
             check(current.getAsBoolean());
-            int count = file.read(offset, buffer, 0, Math.min(buffer.length, length - offset));
-            check(count > 0 && count <= length - offset);
-            for (int i = 0; i < count; i++) check(buffer[i] == bytes[offset + i]);
+            receiver.verified(offset, theirs, count);
+        });
+    }
+
+    private static void blocks(RemoteFile file, long from, long to, BooleanSupplier current, Receiver receiver)
+            throws IOException {
+        boolean small = to - from <= SMALL;
+        byte[] block = new byte[small ? 16384 : LARGE_BLOCK];
+        var ahead = small ? null : file.new ReadAheadRemoteFileInputStream(PIPELINED, from);
+        for (long offset = from; offset < to;) {
+            check(current.getAsBoolean());
+            int want = (int) Math.min(block.length, to - offset);
+            int count = small ? file.read(offset, block, 0, want) : ahead.read(block, 0, want);
+            check(count > 0 && count <= want);
+            receiver.verified(offset, block, count);
             offset += count;
-            progress.accept(offset);
         }
-        check(file.read(length, buffer, 0, 1) == -1 && file.length() == length);
+    }
+
+    private static MessageDigest sha256() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+
+    private static String digest(byte[] bytes) { return hex(sha256().digest(bytes)); }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder text = new StringBuilder();
+        for (byte value : bytes) text.append(Character.forDigit(value >> 4 & 15, 16)).append(Character.forDigit(value & 15, 16));
+        return text.toString();
     }
 
     private static void check(boolean condition) throws IOException {

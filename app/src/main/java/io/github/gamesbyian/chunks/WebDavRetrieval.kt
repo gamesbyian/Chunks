@@ -96,6 +96,19 @@ internal object WebDavRetrieval {
         return bytes.takeIf { current() }
     }
 
+    /** [relayBytes] for any size. A file too large to hold is read from its verified private copy, then removed. */
+    @Synchronized internal fun <T : Any> withRelay(context: Context, source: LocalWebDavDelivery.Source,
+        place: WebDavDelivery.ReviewedPlace, record: LocalWebDavReceiptJournal.Pending, target: String,
+        current: () -> Boolean, use: (io.github.gamesbyian.chunks.storage.SftpDelivery.Content) -> T?): T? {
+        if (record.size <= MAX_DAV_UPLOAD_BYTES)
+            return relayBytes(context, source, place, record, target, {}, current)
+                ?.let { use(io.github.gamesbyian.chunks.storage.SftpDelivery.Content.of(it)) }
+        val stage = File(context.cacheDir,
+            "dav-${sha256("relay-v1:$target:${record.place}:${record.source}:${record.id}:${record.digest}".toByteArray())}.part")
+        if (!download(context, source, place, record, stage, {}, current)) return null
+        return try { SftpFileContent(stage).use { use(it) } } finally { stage.delete() }
+    }
+
     private fun receive(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
         record: LocalWebDavReceiptJournal.Pending, stage: File, checkpoint: (Long) -> Unit,
         current: () -> Boolean): Pair<ByteArray, Long>? {

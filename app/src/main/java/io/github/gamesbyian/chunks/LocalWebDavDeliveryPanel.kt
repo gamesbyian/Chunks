@@ -211,7 +211,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                 }
             } else if (review == null) {
-                Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file. Media review and SFTP copies of a delivered file stop at 8 MiB. Supports single files and direct files from folders with up to 32 wanted files. V1 folders need every file selected, no padding and no shared pieces for the chosen file.")
+                Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file. Media review of a delivered file stops at 8 MiB. Supports single files and direct files from folders with up to 32 wanted files. V1 folders need every file selected, no padding and no shared pieces for the chosen file.")
                 OutlinedTextField(address, { password = ""; address = it.take(2048); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(username, { password = ""; username = it.take(128); status = null }, enabled = !busy, singleLine = true,
@@ -304,7 +304,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                             records.drop(page * 5).take(5) == displayed
                     }
                     val holdable = source.size <= MAX_DAV_UPLOAD_BYTES
-                    if (!holdable) Text("Files over 8 MiB can be retrieved, rechecked, compared and copied to another WebDAV folder here. Media review and SFTP copies stop at 8 MiB.")
+                    if (!holdable) Text("Media review here stops at 8 MiB. Larger files can be retrieved, rechecked, compared and copied.")
                     if (displayed.isNotEmpty()) {
                         if (holdable) DeliveryDocumentPicker(displayed, !busy, ::startCurrent) { uri ->
                             run(source, false, displayed, compareLocal = true, document = uri)
@@ -343,7 +343,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                                     record.digest, record.etag, active)?.takeIf { saved() }
                             }
                         }
-                        WebDavPlaceCopy(source, destination, record, enabled && !busy, sftp = holdable) {
+                        WebDavPlaceCopy(source, destination, record, enabled && !busy) {
                             !busy && startCurrent() && review?.first === source && review?.second === destination &&
                                 history === records && records.drop(page * 5).take(5) == displayed &&
                                 engine() === source.engine
