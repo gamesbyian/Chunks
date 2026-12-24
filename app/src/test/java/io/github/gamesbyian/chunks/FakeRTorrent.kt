@@ -93,7 +93,7 @@ internal class FakeRTorrent(
                     when (view) { "started" -> it.started; "stopped" -> !it.started; else -> true }
                 }.map { j ->
                     array(listOf(str(j.hash), str(j.name), num(1000), num(0), num(if (j.started) 1 else 0),
-                        str(j.directory), num(0), num(0), num(0)) + if (metadata) listOf(num(if (metadataPending) 1 else 0), str(j.label)) else emptyList())
+                        str(j.directory), num(0), num(0), num(0)) + if (metadata) listOf(num(if (metadataPending) 1 else 0), num(if (activationBlocked) 1 else 0), str(j.label)) else emptyList())
                 }
                 array(rows)
             }
