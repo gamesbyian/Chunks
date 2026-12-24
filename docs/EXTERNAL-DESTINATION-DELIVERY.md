@@ -86,3 +86,13 @@ The [two-provider installed test](https://github.com/gamesbyian/Chunks/actions/r
 ## Dependencies and related artifacts
 
 Preconditions: native collision and owned-file safety; reliable Add/Start/Stop/resume; verified stable local source; existing independent SAF publication provenance; clear local/remote environment identity; remote credential security; journal/retry infrastructure. These outrank optional provider expansion. Related: [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [EXISTING-SERVICE-INTEGRATIONS](EXISTING-SERVICE-INTEGRATIONS.md), [EXTERNAL-FILE-ACCESS](EXTERNAL-FILE-ACCESS.md), [SPEC-COVERAGE](SPEC-COVERAGE.md), [WORK-QUEUE](WORK-QUEUE.md).
+
+## Copying a server transfer's files to a folder on this device
+
+After **Find on this device** in the Details of a transfer on a connected client, **Copy these files to a folder here** writes the found files to one new folder in a place picked with Android's folder picker. The source is the mapped folder, SFTP or WebDAV place that found them.
+
+- Every block read from the server passes the torrent's piece check before it is written. Bytes at the ends of files in a partly downloaded v1 pack that cannot be checked are counted in the result.
+- Writing, private names and reading back are those of a delivery to a picked folder. An existing folder of that name is never used, and nothing on the server changes.
+- One copy runs at a time and others wait. It continues while the app is in the background. **Stop copying** keeps finished files.
+- After a stop or a restart, a copy continues only when the files have been found again. Finished files are not copied twice; an unfinished file starts again.
+- Removing the folder mapping stops a running copy within about a second. **End this copy** removes only the unfinished private file.

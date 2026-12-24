@@ -22,7 +22,7 @@ internal class SftpFolderDelivery(
     private val connect: () -> SSHClient, private val root: String, private val name: String,
     private val current: () -> Boolean, private val save: (State) -> Unit
 ) {
-    /** [read] lends the verified local bytes and their SHA-256. */
+    /** [read] lends the verified bytes and their SHA-256, which is empty when only [SafFolderDelivery] will learn it. */
     class Member(val path: List<String>, val size: Long, val read: ((InputStream, String) -> Unit) -> Unit) {
         val key = path.joinToString("/")
     }
