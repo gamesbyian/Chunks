@@ -137,6 +137,13 @@ class InstalledClientProxyTest {
             ProxySignIns.source = signIns
         }
     }
+
+    /** O088: certificate tools write notes around a PEM block, and Android 15's own reader refuses such a file. */
+    @Test fun aPrivateAuthorityIsReadFromAnAnnotatedFileOnAndroid() {
+        val root = io.github.gamesbyian.chunks.engine.SslTorrentFixture.ROOT
+        val read = ClientTrust.authorityFile("Certificate:\n    Issuer: example\n$root\nnotes\n".toByteArray())
+        assertEquals(ClientTrust.authorityFile(root.toByteArray()).authority, read.authority)
+    }
 }
 
 /** A minimal proxy that only tunnels, recording each requested target and everything it was sent before the tunnel. */

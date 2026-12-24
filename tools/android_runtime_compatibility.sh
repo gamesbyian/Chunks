@@ -247,7 +247,8 @@ if [[ "$scope" == secret-input ]]; then
            'SecurePasswordInputInstrumentedTest#enlargedTextKeepsPasswordToggleOperableAndRespectsDisable'
            'SecurePasswordInputInstrumentedTest#serviceKeyKeepsCursorAndHidesAgainAfterPause'
            'InstalledClientProxyTest#aServerWithAProxyIsReachedOnlyThroughItOnAndroid'
-           'InstalledClientProxyTest#aProxySignInReachesOnlyThatProxyOnAndroid')
+           'InstalledClientProxyTest#aProxySignInReachesOnlyThatProxyOnAndroid'
+           'InstalledClientProxyTest#aPrivateAuthorityIsReadFromAnAnnotatedFileOnAndroid')
 fi
 if [[ "$scope" == local-intake ]]; then
     cases=('InstalledLocalIntakeTest#onlyNewAuthorizedTrackerlessMagnetsReachTheLocalEngineOnce')
