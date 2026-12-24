@@ -1,5 +1,10 @@
 package io.github.gamesbyian.chunks.seeding
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.model.TransferActionRule
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.Aria2TransferLimit
 import io.github.gamesbyian.chunks.rpc.Aria2TransferLimits
@@ -7,6 +12,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /** One authenticated inventory. A resolved magnet binds both reciprocal GIDs. */
 internal class Aria2SeedingPort(
@@ -15,6 +21,8 @@ internal class Aria2SeedingPort(
     private val current: () -> Boolean,
     /** Jobs whose limits the person chose at Add: aria2 enforces those itself, so rules leave them alone. */
     private val chosenAtAdd: SeedingController.AssignmentStore? = null,
+    /** The exact saved client in the command history; null records nothing. */
+    private val environment: String? = null,
     private val reserve: (String) -> AutoCloseable?
 ) : StopTrackingPort {
     private val upload = Aria2TransferLimit.UPLOAD
@@ -71,8 +79,13 @@ internal class Aria2SeedingPort(
             return false
         // The controller has durably marked capPending. End this poll after one possible change.
         stopAttempted = true
-        return runBlocking(RemoteWriteOwnerFence(current) + ClientOperationWriteBoundary { check(current()) }) {
-            read.setUpload(row, limits, bytesPerSecond) is ClientOperationOutcome.Verified
+        return runBlocking(RemoteWriteOwnerFence(current) + TransferActionRule(TransferActionOrigin.SEEDING)) {
+            TransferActionLog.remote(environment, infoHash, TransferActionKind.LIMIT,
+                { if (it) TransferActionResult.VERIFIED else TransferActionResult.UNCERTAIN }) { beforeWrite ->
+                withContext(ClientOperationWriteBoundary { check(current()); beforeWrite() }) {
+                    read.setUpload(row, limits, bytesPerSecond) is ClientOperationOutcome.Verified
+                }
+            }
         }
     }
 

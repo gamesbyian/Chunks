@@ -51,7 +51,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
         finally { busy = false }
     }
     LaunchedEffect(rpc) { refresh() }
-    AlertDialog(onDismissRequest = close, title = { Text("BiglyBT queue limits") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text("BiglyBT client settings") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(notice)
             Text("These settings affect this entire client. XMWebUI has no independent seeding or checking limit here.")
@@ -70,9 +70,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                     val rows = before.reported.map { field -> field.label + " · " + field.display(before[field]) } +
                         listOfNotNull("Queue size · ${before.queue.rows.size}", before.queue.seedCount?.let {
                             "Separate queues · ${before.queue.rows.size - it} downloads · $it seeds"
-                        }, before.uploadRate?.let {
-                            "Reported upload limit · " + BiglyLimit.RATE.display(it) + " (read-only)"
-                        }, before.peersGlobal?.let { "Reported global peer limit · $it (read-only)" },
+                        }, before.folder?.let { "Default folder · $it" }, before.peersGlobal?.let { "Reported global peer limit · $it (read-only)" },
                         before.peersPerTransfer?.let { "Reported peers per transfer · $it (read-only)" }) + before.readOnlyDetails
                     CopyableClientSettingValues(before, rows, "Copy BiglyBT limits") {
                         current() && !busy && limits === before
@@ -83,6 +81,26 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                         comparison = comparisonReport,
                         reviewable = { field, value -> PortableNativeSettings.reviewable(before, field, value) },
                         onReview = { portableDraft = it }) { current() && !busy && limits === before }
+                    before.folder?.let { shown ->
+                        BiglyDefaultFolderForm(before, shown) { chosen ->
+                            if (busy || !current() || limits !== before) return@BiglyDefaultFolderForm
+                            busy = true
+                            message = ""
+                            comparison = null
+                            scope.launch {
+                                val result = withTimeoutOrNull(60_000L) {
+                                    withContext(RemoteWriteOwnerFence(::current)) {
+                                        rpc.folderEditor(::current).apply(before, Unit, chosen)
+                                    }
+                                }
+                                if (current()) {
+                                    limits = (result as? SettingEditOutcome.Verified)?.observed
+                                    message = biglyOutcome(result, "Default folder · $chosen")
+                                }
+                                busy = false
+                            }
+                        }
+                    }
                     BiglyLimitForm(before, portableDraft) { field, count ->
                         if (busy || !current() || limits !== before) return@BiglyLimitForm
                         busy = true
@@ -96,13 +114,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                             if (current()) {
                                 comparison = UnconfirmedSetting.after(result, field, before[field], count)
                                 limits = (result as? SettingEditOutcome.Verified)?.observed
-                                message = when (result) {
-                                    is SettingEditOutcome.Verified -> "Verified on BiglyBT · ${field.label} · ${field.display(count)}"
-                                    is SettingEditOutcome.Unchanged -> "Already set. Nothing sent."
-                                    is SettingEditOutcome.Refused, is SettingEditOutcome.ChangedSinceReview ->
-                                        "No change sent. Review the latest limits and stopped jobs."
-                                    else -> "Change unconfirmed. Refresh before another edit. No automatic retry."
-                                }
+                                message = biglyOutcome(result, "${field.label} · ${field.display(count)}")
                             }
                             busy = false
                         }
@@ -110,19 +122,54 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                 }
             }
             limits?.takeIf { !busy && current() }?.let { read ->
+                ForegroundTrafficPanel(rpc, "BiglyBT", ::current, rpc::trafficTotals)
                 ClientPortFromHere("BiglyBT", rpc, ::current) {
                     val host = java.net.URI(account.credentials.endpoint).host?.removePrefix("[")?.removeSuffix("]")
                     if (host == null) null else read.listenPort?.let { RemotePeerSource.listener(host, it, "BiglyBT") }
                 }
+                io.github.gamesbyian.chunks.snapshots.ListedClientInventory(
+                    remember(rpc) { io.github.gamesbyian.chunks.snapshots.InventoryRoster.of(rpc) }, "BiglyBT", ::current)
             }
             OutlinedButton(enabled = !busy && current(), onClick = {
                 busy = true
                 scope.launch { refresh() }
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh BiglyBT limits") }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh BiglyBT settings") }
         }
     }, confirmButton = {
         OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
     })
+}
+
+private fun biglyOutcome(result: SettingEditOutcome<BiglyBtLimits>?, change: String) = when (result) {
+    is SettingEditOutcome.Verified -> "Verified on BiglyBT · $change"
+    is SettingEditOutcome.Unchanged -> "Already set. Nothing sent."
+    is SettingEditOutcome.Refused, is SettingEditOutcome.ChangedSinceReview ->
+        "No change sent. Review the latest settings and jobs."
+    else -> "Change unconfirmed. Refresh before another edit. No automatic retry."
+}
+
+@Composable
+internal fun BiglyDefaultFolderForm(owner: Any, shown: String, apply: (String) -> Unit) {
+    var draft by remember(owner) { mutableStateOf<String?>(null) }
+    var review by remember(owner) { mutableStateOf(false) }
+    val typed = draft
+    val button = Modifier.heightIn(min = 48.dp)
+    if (typed == null) {
+        OutlinedButton(onClick = { draft = shown }, modifier = button) { Text("Change Default folder") }
+        return
+    }
+    val valid = BiglyBtRpc.validFolder(typed) && typed != shown
+    if (review && valid) {
+        Text("Default folder · $shown → $typed")
+        Text("Other apps adding to this client use this folder. Unfinished files go there too. Current jobs are not moved. " +
+            "Chunks does not check that the folder exists or can be written.")
+        Button(onClick = { apply(typed) }, modifier = button) { Text("Apply BiglyBT folder") }
+    } else {
+        OutlinedTextField(value = typed, onValueChange = { draft = it.take(1024) }, singleLine = true,
+            label = { Text("Default folder on BiglyBT") }, isError = !BiglyBtRpc.validFolder(typed))
+        Button(onClick = { review = true }, enabled = valid, modifier = button) { Text("Review BiglyBT folder") }
+    }
+    TextButton(onClick = { review = false; draft = null }, modifier = button) { Text("Cancel folder change") }
 }
 
 @Composable
@@ -138,7 +185,8 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
     if (field == null) {
         if (before.available(BiglyLimit.DOWNLOADS).isEmpty()) {
             QueueBlockers(remember(before) { before.queue.rows.map { it.blockers() } }, before.queue::positionLabel)
-            Text("All edits require a stopped, identified queue. Slot changes also require positive limits with downloads within the total.")
+            Text("Slots and the stop ratio can change only while every job is stopped and identified. Slot changes also " +
+                "require positive limits with downloads within the total.")
         }
         before.reported.filter { !before.available(it).isEmpty() }.forEach {
             OutlinedButton(onClick = { selected = it; text = it.input(before[it]); review = false },
@@ -149,7 +197,10 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
     if (field.isSwitch) {
         val target = 1L - before[field]
         Text("${field.label} · ${field.display(before[field])} → ${field.display(target)}")
-        Text(if (field == BiglyLimit.START)
+        if (field == BiglyLimit.ENCRYPTION) Text(if (target == 1L)
+            "Peers that cannot encrypt will be refused, which can leave transfers with fewer or no peers."
+        else "BiglyBT will also accept peers that cannot encrypt.")
+        else Text(if (field == BiglyLimit.START)
             "This changes the default for additions that use BiglyBT’s start preference. Chunks still requests stopped Add. No current job will be started."
         else "This changes how BiglyBT names incomplete files for new transfers. Other apps using this client share the default.")
         Button(onClick = { apply(field, target) }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -165,8 +216,12 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
         if (field == BiglyLimit.RATIO) {
             Text("This changes BiglyBT’s client-wide seeding rule. Zero disables the stop ratio. " +
                 "BiglyBT decides when to stop seeding. The change may persist and does not start any jobs.")
-        } else if (field == BiglyLimit.RATE) {
-            Text("This changes the client-wide download cap. BiglyBT may persist it. No Start or upload change will be requested.")
+        } else if (field.isRate) {
+            Text("This changes the client-wide " + (if (field == BiglyLimit.RATE) "download" else "upload") +
+                " cap for every running job. BiglyBT may persist it. No Start or other change will be requested.")
+        } else if (field == BiglyLimit.PORT) {
+            Text("Peers can reach this client only if its router or firewall forwards the new port. " +
+                "Chunks does not change that. UDP and tracker ports are not changed.")
         } else Text("All ${before.queue.rows.size} jobs are stopped. This changes future admission for the entire client. " +
             "More active transfers can use more bandwidth. BiglyBT may persist the change.")
         Button(onClick = { apply(field, count) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply BiglyBT limit") }
@@ -179,10 +234,13 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
         }, singleLine = true, label = { Text(when {
             ratio -> field.label
             field == BiglyLimit.RATE -> "Download KiB/s"
+            field == BiglyLimit.UPLOAD -> "Upload KiB/s"
+            field == BiglyLimit.PORT -> "Port"
             else -> "BiglyBT slots"
         }) })
         if (ratio) Text("Enter 0 to 1000 with up to two decimals. Zero disables the stop ratio.")
-        else if (field == BiglyLimit.RATE) Text("Enter 1 to ${range.last} KiB/s or 0 for unlimited.")
+        else if (field == BiglyLimit.PORT) Text("Choose ${range.first} to ${range.last}.")
+        else if (field.isRate) Text("Enter 1 to ${range.last} KiB/s or 0 for unlimited.")
         else Text("Choose ${range.first} to ${range.last}. Downloads cannot exceed overall activity.")
         Button(onClick = { review = true }, enabled = count != null,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT limit") }

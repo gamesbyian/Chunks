@@ -50,7 +50,7 @@ class BiglyBtReadOnlyRpcTest {
             ClientRunState.ERROR, ClientRunState.CHECKING), listed.map { it.runState })
         assertEquals("%040x".format(1), listed.single {
             io.github.gamesbyian.chunks.media.CompletionHandoff.finished(it, client.kind) }.hash)
-        assertNull(client.trafficTotals())
+        assertNull("totals BiglyBT did not report stay unknown", client.trafficTotals())
         assertTrue(runCatching { client.setStarted(listed.first().hash, false) }.exceptionOrNull() is ClientRefusedException)
         val unknown = job(6, 0, 6, 9)
         assertRefused { io.github.gamesbyian.chunks.BiglyMonitorClient(
@@ -102,6 +102,27 @@ class BiglyBtReadOnlyRpcTest {
         assertRefused {
             adapter(mutableListOf(), catalog = { tag -> roster(other().put("addedDate", tag)) }).transfers()
         }
+    }
+
+    @Test fun aWholeInventoryKeepsPrivateJobsAndLeavesOutWhatBiglyBtDoesNotShowToBeV1() = runBlocking {
+        val hashes = listOf("a", "b", "c", "d", "e").map { it.repeat(40) }
+        fun magnet(hash: String, more: String = "") = "magnet:?xt=urn:btih:$hash&dn=Job$more&tr=https%3A%2F%2Fprivate.invalid"
+        val jobs = listOf(JSONObject(row(hashes[0].uppercase(), 1)).put("magnetLink", magnet(hashes[0])),
+            JSONObject(row(hashes[1], 2)).put("isPrivate", true).put("magnetLink", magnet(hashes[1])),
+            JSONObject(row(hashes[2], 3)).put("magnetLink", magnet(hashes[2], "&xt=urn:btmh:1220" + "f".repeat(64))),
+            JSONObject(row(hashes[3], 4, partial = true)).put("magnetLink", magnet(hashes[3])),
+            JSONObject(row(hashes[4], 5)))
+        val calls = mutableListOf<String>()
+        val roster = io.github.gamesbyian.chunks.snapshots.InventoryRoster.of(adapter(calls, inventory = """{"torrents":$jobs}"""))
+        val capture = io.github.gamesbyian.chunks.snapshots.captureListedInventory(roster, null, java.time.Instant.EPOCH, { true })
+        assertEquals(hashes.take(2), capture.manifest.items.map { it.infoHashV1 })
+        assertEquals(hashes.drop(2).toSet(), capture.omitted.map { it.identity }.toSet())
+        val bytes = capture.toArchive()
+        val opened = io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1.decode(bytes)
+        assertEquals(capture.manifest, opened.manifest)
+        assertEquals(0, opened.restorableCount)
+        assertFalse("private.invalid" in io.github.gamesbyian.chunks.snapshots.SnapshotArchiveV1.decode(bytes).manifestJson.decodeToString())
+        assertTrue(calls.all { it == "session-get" || it == "torrent-get" })
     }
 
     @Test fun catalogReportsRecheckRegistrationTimeAndTopicOnBothSelectedReads() = runBlocking {
@@ -285,7 +306,7 @@ class BiglyBtReadOnlyRpcTest {
         val json = JSONObject(request.body.toString(Charsets.UTF_8))
         val method = json.getString("method")
         calls += method
-        assertTrue(method in setOf("session-get", "torrent-get"))
+        assertTrue(method in setOf("session-get", "torrent-get", "session-stats"))
         val tag = json.getInt("tag")
         when {
             request.authorization == null -> reply(401, fields = mapOf("WWW-Authenticate" to listOf("Basic realm=\"fixture\"")))

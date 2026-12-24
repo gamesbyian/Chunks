@@ -242,6 +242,21 @@ compares the complete native list and saves resume data. This changes the
 runtime list without modifying the original definition. Announcement
 timing and the server that answers first remain uncertain.
 
+## O219 · Asking a remote client's trackers
+
+Details for one v1 transfer on Transmission, qBittorrent, Deluge or rTorrent offers **Ask trackers for peers**. It reads the transfer first, sends one request only when the client reports it downloading or seeding, and waits a minute before another for the same client and transfer. The request is recorded in the command history. An accepted request is not reported as an answer: **Check trackers** shows what the client last heard. Transmission 4.0.5 answers "success" and ignores a request that comes before its own minimum interval has passed. aria2 and BiglyBT are not offered this, and neither are v2 or hybrid qBittorrent jobs.
+
+## O035, O044 · Recovering a stalled download on a remote client
+
+Details on a saved Transmission, qBittorrent, Deluge or rTorrent client offers **Watch for stalls**. A stall is 10 minutes in which the client's own list shows the download running with a zero download rate and an unchanged completed size. A longer gap than two minutes between readings, any progress or another state starts the window again. The person chooses one response:
+
+- **Ask trackers for peers**, up to three times, waiting 20 and then 40 minutes between them. This also covers a magnet that is still looking for metadata.
+- **Stop once**, confirmed by a fresh read.
+
+The consent (`RemoteStallWatch`) is saved for one job on one account. Each run is saved before it is sent, so a lost reply or a stopped app spends it and nothing repeats it. The evidence is not saved, so a restart begins a new window. The watch ends when the job disappears or finishes, or when the account changes. It runs while Chunks is open and connected, not in background checks. rTorrent lists a paused or hashing job as started, so there Chunks also reads that the job is active and not hashing right before it acts. History shows these commands as sent by the stall watch.
+
+Not offered: rTorrent, aria2, BiglyBT, unsaved clients, and v2 or hybrid qBittorrent jobs.
+
 ## O219 and O218 · Local announce policy
 
 **Tracker list…** in Local Details reports a snapshot of the native next

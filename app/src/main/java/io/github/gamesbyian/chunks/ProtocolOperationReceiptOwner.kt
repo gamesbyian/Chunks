@@ -19,10 +19,11 @@ internal enum class ProtocolOperationKind(val label: String) {
     ARIA_METADATA_STOP("Pause metadata"), ARIA_METADATA("Fetch metadata"), ARIA_SELECTION("Magnet file selection"),
     QBITTORRENT_CAP("Upload limit"), QBITTORRENT_DOWNLOAD_CAP("Download limit"),
     QBITTORRENT_RECOVERY("Check existing data"), QBITTORRENT_METADATA_STOP("Stop metadata lookup"),
-    QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
+    QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"),
+    QBITTORRENT_QUEUE_ORDER("Change queue order"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), RENAME_FILES("Rename files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
-    FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order"),
+    FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), STALL_RECOVERY("Stall watch"), QUEUE_ORDER("Change queue order"),
     RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit"),
     TRANSFER_SEQUENTIAL("Sequential download"), BIGLY_SEQUENTIAL("Sequential download"),
     FIRST_LAST_PRIORITY("First and last piece priority"),
@@ -49,10 +50,11 @@ internal val ProtocolOperationKind.action: TransferActionKind
         ProtocolOperationKind.REMOVE_DATA -> TransferActionKind.REMOVE_DATA
         ProtocolOperationKind.COPY_TARGET, ProtocolOperationKind.FULL_COPY_TARGET -> TransferActionKind.COPY_JOB
         ProtocolOperationKind.RETIRE_SOURCE, ProtocolOperationKind.FULL_RETIRE_SOURCE -> TransferActionKind.RETIRE_SOURCE
-        ProtocolOperationKind.QUEUE_ORDER, ProtocolOperationKind.RETURN_TO_QUEUE -> TransferActionKind.QUEUE
+        ProtocolOperationKind.QUEUE_ORDER, ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER, ProtocolOperationKind.RETURN_TO_QUEUE -> TransferActionKind.QUEUE
         ProtocolOperationKind.TRANSFER_SEQUENTIAL, ProtocolOperationKind.BIGLY_SEQUENTIAL -> TransferActionKind.OPTION
         ProtocolOperationKind.FINISH_IN_ORDER -> TransferActionKind.FINISH_IN_ORDER
         ProtocolOperationKind.SMART_SEEDING -> TransferActionKind.SMART_SEEDING
+        ProtocolOperationKind.STALL_RECOVERY -> TransferActionKind.OPTION
     }
 
 internal val ProtocolOperationKind.ariaMagnet: Boolean
@@ -64,7 +66,12 @@ internal val ProtocolOperationKind.reportedQBittorrent: Boolean
     get() = this == ProtocolOperationKind.QBITTORRENT_RECOVERY ||
         this == ProtocolOperationKind.QBITTORRENT_METADATA_STOP || this == ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP ||
         this == ProtocolOperationKind.QBITTORRENT_CAP || this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
+        this == ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER ||
         this == ProtocolOperationKind.QBITTORRENT_START || this == ProtocolOperationKind.QBITTORRENT_STOP
+
+/** One client has one queue, so one unconfirmed move holds back every other one there. */
+private val ProtocolOperationKind.queueOrder: Boolean
+    get() = this == ProtocolOperationKind.QUEUE_ORDER || this == ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER
 
 /** Job Copy/Move of a v2 or hybrid job, journaled under its complete identity on either side. */
 internal val ProtocolOperationKind.fullJob: Boolean
@@ -98,6 +105,8 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         val kind: ProtocolOperationKind, internal val sequence: Long) {
         /** The action history's row for this command. Information only; null for a restored receipt. */
         internal var action: TransferActionLog.Pending? = null
+        /** The rule that asked, when it was not the person's own command. Information only. */
+        internal var rule: io.github.gamesbyian.chunks.model.TransferActionOrigin? = null
     }
 
     enum class Phase { POLICY_RUNNING, PREFLIGHT, POSSIBLE_WRITE, UNKNOWN, ACK_PENDING, REGISTRATION_ABSENT,
@@ -255,8 +264,8 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
 
     private fun acquire(key: Key, generation: String?, kind: ProtocolOperationKind, phase: Phase): Ticket? {
         if (blocksWrite(key)) return null
-        if (kind == ProtocolOperationKind.QUEUE_ORDER && entries.values.any {
-                it.blocksWrites && it.ticket.key.profileId == key.profileId && it.ticket.kind == kind
+        if (kind.queueOrder && entries.values.any {
+                it.blocksWrites && it.ticket.key.profileId == key.profileId && it.ticket.kind.queueOrder
             }) return null
         if (key !in entries && entries.size >= capacity) {
             val evict = entries.values.filterNot { it.blocksWrites }.minByOrNull { it.ticket.sequence }
@@ -275,7 +284,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
             entries[ticket.key] = current
             return false
         }
-        ticket.action = TransferActionLog.begin(ticket.key.profileId, ticket.key.hash, ticket.kind.action)
+        ticket.action = TransferActionLog.begin(ticket.key.profileId, ticket.key.hash, ticket.kind.action, ticket.rule)
         return true
     }
 

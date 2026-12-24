@@ -202,8 +202,9 @@ internal object RemoteBackgroundMonitor {
     fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2 ||
         p.backend == RemoteBackendKind.RTORRENT || p.backend == RemoteBackendKind.BIGLYBT
 
-    /** Clients that report byte counters of their own. */
-    fun tracksTraffic(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT
+    /** Clients that report byte counters of their own. aria2 reports only current speeds and each listed job's progress. */
+    fun tracksTraffic(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) ||
+        p.backend == RemoteBackendKind.RTORRENT || p.backend == RemoteBackendKind.BIGLYBT
 
     /** The person's lock for this exact server and account; an unknown scope counts as locked. */
     fun privacyLocked(context: Context, p: RememberedRemoteProtocolProfiles.Profile): Boolean {
@@ -405,6 +406,18 @@ internal object RemoteBackgroundMonitor {
         } catch (_: Exception) {
             // The handoff still runs.
         }
+        // O153: only while this device's own engine is already running and its transfers have no lock.
+        if (automatable(profile)) try {
+            val privacy = TransferPrivacyPolicyStore(context)
+            LateRouteGrants.tick(context, ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id),
+                ownerCurrent = owner) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) },
+                CompletionHandoff.clientBinding(profile),
+                localAllowed = { privacy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER }, ownerCurrent = owner)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // The handoff still runs.
+        }
         CompletionHandoff.runner(context).tick(profile.id, CompletionHandoff.clientBinding(profile), owner) { client }
     }
 
@@ -449,7 +462,8 @@ internal object RemoteBackgroundMonitor {
 
 /** BiglyBT's whole job list with error states, private jobs included. Every command is refused. */
 internal class BiglyMonitorClient(private val rpc: io.github.gamesbyian.chunks.rpc.BiglyBtRpc) : TorrentClient by
-    io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT, read = { emptyList() }) {
+    io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT,
+        traffic = rpc::trafficTotals, read = { emptyList() }) {
     override suspend fun torrents(): List<io.github.gamesbyian.chunks.rpc.ClientTorrent> = rpc.monitor().jobs
         .filter { it.metadataKnown }.map { job ->
             // Selected bytes stand for the payload only when every file is wanted.

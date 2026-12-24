@@ -63,8 +63,16 @@ class BiglyPortableSettingsReviewTest {
         assertEquals(listOf(BiglyLimit.START to 0L), sent)
     }
 
-    @Test fun readOnlyUploadLimitCannotBecomeAnEdit() {
+    @Test fun savedUploadLimitIsReviewedBeforeItsOneWrite() {
         show(NativeSettingsDraft("speed-limit-up", 20))
+        rule.onNodeWithText("Upload speed limit · 10 KiB/s → 20 KiB/s").assertExists()
+        assertTrue(sent.isEmpty())
+        rule.onNodeWithText("Apply BiglyBT limit").performScrollTo().performClick()
+        assertEquals(listOf(BiglyLimit.UPLOAD to 20L), sent)
+    }
+
+    @Test fun aSavedPortThisClientDoesNotReportCannotBecomeAnEdit() {
+        show(NativeSettingsDraft("peer-port", 51_515))
         rule.onNodeWithText("Change Download speed limit").assertExists()
         rule.onNodeWithText("Apply BiglyBT limit").assertDoesNotExist()
         assertTrue(sent.isEmpty())

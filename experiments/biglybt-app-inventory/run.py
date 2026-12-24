@@ -22,7 +22,7 @@ PLUGIN = "94a2653484c891be318c97c05df2ac10da66fefbdb82a79d2b5a955a558ae3ba"
 JDK = "eclipse-temurin@sha256:8fa8154a51eb54bcc7d2579576ed1003beeb81e1efd6b9b2e2bee92d3e42ece3"
 ROUTE = "/transmission/rpc"
 ON_CONTAINER = "exec 3<>/dev/tcp/127.0.0.1/18096 && cat >&3 && cat <&3"
-READ_ACCESSORS = {"session-get", "torrent-get"}
+READ_ACCESSORS = {"session-get", "session-stats", "torrent-get"}
 
 
 def docker(*args, data=None, check=True):
@@ -197,7 +197,10 @@ def main(engine, plugin, command, *, queue_exercise=None):
             )
             if queue_exercise is None:
                 serve(container, secret, expected_hash, command)
-                assert snapshot() == before
+                after = snapshot()
+                # Synthetic hashes, native IDs, percentages and states only.
+                assert after == before, {digest: (before.get(digest), after.get(digest))
+                                         for digest in before.keys() | after.keys() if before.get(digest) != after.get(digest)}
                 assert {path: hashlib.sha256(path.read_bytes()).digest() for path in markers} == markers
                 print("CHUNKS_BIGLY_FIXTURE: both exact stopped rows, unresolved metadata and original payload bytes preserved", flush=True)
             else:

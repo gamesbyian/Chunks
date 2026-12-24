@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientConnectionPreset
 import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
 import io.github.gamesbyian.chunks.rpc.NativeNetwork
 import io.github.gamesbyian.chunks.rpc.NetworkField
@@ -227,6 +228,48 @@ class NativeNetworkEditTest {
         }
         assertEquals(original, daemon.value)
         assertNull(io.github.gamesbyian.chunks.rpc.ConnectionPresetJournal.earlier("client-a"))
+    }
+
+    /** The process journal is empty after Chunks closes; only a saved client's own record remains. */
+    @Test fun goBackSurvivesChunksClosingForASavedClient() {
+        val journal = io.github.gamesbyian.chunks.rpc.ConnectionPresetJournal
+        journal.clearForTest()
+        val store = ConnectionPresetStore(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        val original = NativeNetwork(6881, null, true, true, true, true,
+            NativeNetwork.Limit(true, 500), NativeNetwork.Limit(false, -1), unlimitedPeersExpressible = true,
+            uploadSlotsGlobal = NativeNetwork.Limit(true, 20), uploadSlotsPerTorrent = NativeNetwork.Limit(true, 4))
+        val daemon = LimitDaemon(original)
+        var screen by mutableStateOf("saved:a")
+        rule.setContent {
+            ChunksTheme {
+                val key = screen
+                if (key.isEmpty()) Text("Elsewhere") else androidx.compose.runtime.key(key) {
+                    NativeNetworkSettings("Box", "qBittorrent", ClientNetworkEditor(daemon, 2, 0),
+                        presetJournalKey = "witness", presetSavedKey = key) { daemon.nativeNetwork() }
+                }
+            }
+        }
+        fun shown(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+        fun reopen(key: String) {
+            screen = ""
+            rule.waitUntil(10_000) { shown("Elsewhere") }
+            journal.clearForTest()
+            screen = key
+            rule.waitUntil(10_000) { shown("Review More connections") }
+        }
+        rule.waitUntil(10_000) { shown("Review Lighter on the client") }
+        rule.onNodeWithText("Review Lighter on the client").performClick()
+        rule.onNodeWithText("Apply preset").performClick()
+        rule.waitUntil(10_000) { shown("Go back to the earlier values") }
+        assertEquals(ClientConnectionPreset.values(original), store.read("saved:a"))
+        reopen("saved:b")
+        rule.onNodeWithText("Go back to the earlier values").assertDoesNotExist()
+        reopen("saved:a")
+        rule.waitUntil(10_000) { shown("Go back to the earlier values") }
+        rule.onNodeWithText("Go back to the earlier values").performClick()
+        rule.onNodeWithText("Peer connections per transfer · 30 → unlimited").assertExists()
+        rule.onNodeWithText("Go back").performClick()
+        rule.waitUntil(10_000) { daemon.value == original && store.read("saved:a") == null }
     }
 
     private fun reviewTwelveSlots(daemon: SlotDaemon) {

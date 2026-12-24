@@ -10,7 +10,7 @@
 
 **Still open:** full settings/collection/tracker portability, automatic v2/hybrid restore, unattended interrupted-batch continuation, historical path remapping, physical Android provider/process-death/TalkBack and protected-host snapshot qualification. Remote export remains inventory-only unless the exact account's optional metainfo capability is independently verified. No snapshot transfers payload bytes or automatically replays an uncertain Add; definition restoration and separately approved settings changes retain distinct authority.
 
-## Selected aria2 and BiglyBT inventories
+## aria2 and BiglyBT inventories
 
 From a verified transfer in Details, review a single inventory record and
 either cancel or open Android sharing. Both review and export check the
@@ -19,11 +19,18 @@ time, reported name and v1 hash. Treat these as sensitive. Cancelling the
 review discards the prepared bytes before publication. Opening the chooser
 does not confirm delivery.
 
-The schema 1 sources `aria2` and `biglybt` accept exactly one inventory
-record. Import and export reject zero hashes, recovery definitions, magnets,
-settings and directory hints for these sources. The record supports
-inspection only. It conveys no account binding or restore authority. Older
-readers may reject these source kinds.
+In Client settings, prepare an inventory of the whole client or of chosen
+transfers. The list must read the same twice, and once more before sharing.
+BiglyBT records a job only when its metadata is complete and its own magnet
+shows one v1 topic; private jobs count, and their tracker addresses are not
+kept. aria2 reports only v1 hashes, so it cannot tell a hybrid from an
+ordinary torrent. The review says how many jobs were left out.
+
+The schema 1 sources `aria2` and `biglybt` accept one or more inventory
+records. Import and export reject zero hashes, recovery definitions, magnets,
+settings and directory hints for these sources. These records support
+inspection only. They convey no account binding or restore authority. Older
+readers may reject these source kinds or files with several records.
 
 ## Matching an inventory or magnet entry to a separate torrent
 

@@ -182,7 +182,8 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
             "aria2" to io.github.gamesbyian.chunks.rpc.Aria2Limit.entries.map { it.key },
             "BiglyBT" to listOf("seedratiolimit", "download-queue-enabled", "speed-limit-down-enabled", "speed-limit-up-enabled",
                 "download-queue-size", "active-queue-size", "speed-limit-down", "speed-limit-up",
-                "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files") +
+                "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files",
+                "peer-port", "encryption") +
                 io.github.gamesbyian.chunks.rpc.BiglyBtLimits.detailKeys.map { it.lowercase() },
             "Transmission" to listOf("queue-stalled-enabled", "queue-stalled-minutes", "download-queue-size", "seed-queue-size", "speed-limit-down", "speed-limit-up",
                 "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files", "alt-speed-time-day",

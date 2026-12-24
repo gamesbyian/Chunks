@@ -242,7 +242,7 @@ internal class QBittorrentClient(
     override suspend fun queueRoster(): ReviewedQueueRoster {
         val version = text(request("GET", "app/version", maxResponseBytes = 128), 128)
         val owner = queueOwners[version]
-            ?: throw IOException("Reviewed queue moves require qBittorrent 4.6.3, 5.1.0 or 5.3.1")
+            ?: throw IOException("Reviewed queue moves require qBittorrent 4.6.3, 5.1.0, 5.1.4 or 5.3.1")
         // Keep only this switch from the exact preferences read. The rest can contain secrets.
         val preferences = ExactRpcJson.objectBody(
             request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
@@ -256,7 +256,24 @@ internal class QBittorrentClient(
 
     override suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
-    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, direction, QUEUE_READBACK_DELAYS_MS) { exact, beforeWrite ->
+    ): ClientOperationOutcome = moveInQueue(hash, reviewed, direction, null)
+
+    /** Moves one v2 or hybrid job. The whole registration is matched in the queue; the locator only addresses the request. */
+    internal suspend fun moveReportedInQueue(
+        expected: QBittorrentReportedIdentity, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
+    ): ClientOperationOutcome {
+        val key = expected.receiptHash
+        return when (val result = moveInQueue(expected.locator, reviewed, direction, expected.queueOwner)) {
+            is ClientOperationOutcome.Verified -> result.copy(hash = key)
+            is ClientOperationOutcome.Pending -> result.copy(hash = key)
+            is ClientOperationOutcome.Refused -> result.copy(hash = key)
+            is ClientOperationOutcome.Uncertain -> result.copy(hash = key)
+        }
+    }
+
+    private suspend fun moveInQueue(
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove, owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner?
+    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, direction, QUEUE_READBACK_DELAYS_MS, local = owner) { exact, beforeWrite ->
         val action = when (direction) {
             QueueOrderMove.FRONT -> "topPrio"
             QueueOrderMove.EARLIER -> "increasePrio"
@@ -779,6 +796,7 @@ internal class QBittorrentClient(
     }
 
     override val reportsTrackerStatus: Boolean get() = true
+    override val supportsAnnounce: Boolean get() = true
 
     /** qBittorrent's per-transfer tracker list (`torrents/trackers`); only each row's status code is counted. */
     override suspend fun trackerStatus(hash: String): io.github.gamesbyian.chunks.model.TrackerFacts? {
@@ -2383,7 +2401,7 @@ internal class QBittorrentClient(
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
         const val NON_REMOVAL_ADMISSION_VERSION = "v5.1.0"
         val admissionVersions = setOf(REVIEWED_QUEUE_VERSION, NON_REMOVAL_ADMISSION_VERSION, LEGACY_TRANSFER_VERSION)
-        val queueOrderVersions = setOf(REVIEWED_QUEUE_VERSION, "v5.1.0", LEGACY_TRANSFER_VERSION)
+        val queueOrderVersions = setOf(REVIEWED_QUEUE_VERSION, "v5.1.4", "v5.1.0", LEGACY_TRANSFER_VERSION)
         // The 5.3.1 daemon publishes the libtorrent queue through its 1500 ms default
         // refresh. Observe through that window after one ACK, without sending a second write.
         private val QUEUE_READBACK_DELAYS_MS = listOf(0L, 250L, 500L, 1000L, 1000L)

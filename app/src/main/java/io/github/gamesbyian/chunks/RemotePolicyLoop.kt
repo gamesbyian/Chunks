@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
@@ -56,7 +57,9 @@ internal suspend fun runRemotePolicyLoop(
     expectedScope: String,
     privacyScope: String,
     /** The tick period; tests shorten it. */
-    tickMillis: Long = 30_000L
+    tickMillis: Long = 30_000L,
+    /** A stall watch acts only for a client that is still saved, because only then can it be seen and stopped. */
+    stallSaved: (String) -> Boolean = { RTorrentStallClient.saved(context, it) != null }
 ): Nothing {
     val privacyStore = TransferPrivacyPolicyStore(context)
     val store = FinishInOrderStore(context, expectedScope)
@@ -99,6 +102,33 @@ internal suspend fun runRemotePolicyLoop(
                 if (host.currentServer === connectedRemote) {
                     if (tick == RemoteSeeding.Tick.NO_WRITE || tick == RemoteSeeding.Tick.NOT_RUN)
                         host.mutationGate.abandonKnownNoWrite()
+                    else {
+                        host.mutationGate.settled()
+                        host.requestReadback()
+                        host.isStale = true
+                        host.refresh()
+                    }
+                }
+            }
+        }
+        // O035/O044: consented recovery of a stalled download on this exact saved client.
+        val stallId = RTorrentStallClient.idOf(connectedRemote)
+        if (stallId != null && ownerCurrent() && !host.isLoading && !host.isStale && withContext(Dispatchers.IO) {
+                RemoteStallStore(context).read().orEmpty().any { it.profileId == stallId && !it.finished } &&
+                    stallSaved(stallId)
+            } && ownerCurrent() && !host.isLoading && !host.isStale && host.mutationGate.tryStart()) {
+            var sent = true
+            try {
+                sent = RemoteStallRecovery.tick(context, stallId, stallId, ownerCurrent, reserve = { AutoCloseable { } }) {
+                    ClientOperations(RTorrentStallClient(connectedRemote))
+                }
+            } catch (cancel: CancellationException) {
+                if (parentJob?.isActive != true || ownerCurrent()) throw cancel
+            } catch (_: Exception) {
+                // A possible write retains the readback fence.
+            } finally {
+                if (host.currentServer === connectedRemote) {
+                    if (!sent) host.mutationGate.abandonKnownNoWrite()
                     else {
                         host.mutationGate.settled()
                         host.requestReadback()

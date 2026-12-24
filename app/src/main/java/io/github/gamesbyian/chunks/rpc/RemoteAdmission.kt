@@ -129,7 +129,7 @@ internal class RemoteAdmission private constructor(
             countsSlow: Boolean, roster: org.json.JSONObject, version: String): RemoteAdmission {
             require(version in delugeAdmissionVersions)
             require(limits.total != null && limits.queueing == null && limits.checking == null)
-            require(roster.length() in 1..ReviewedQueueRoster.MAX_DELUGE_ROWS)
+            require(roster.length() in 1..ReviewedQueueRoster.MAX_ROWS)
             val jobs = roster.keys().asSequence().map { id ->
                 require(ClientHashes.requireHash(id) == id)
                 val row = roster.getJSONObject(id)

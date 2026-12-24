@@ -214,8 +214,7 @@ class BiglyBtQueueRpcTest {
         val fixture = Fixture()
         val client = fixture.client()
         val before = client.limits()
-        assertEquals(listOf("Incoming TCP port · 61737 (read-only)", "Random port on launch · Off (read-only)",
-            "Encryption · Preferred (read-only)", "DHT · Enabled or starting (read-only)"), before.readOnlyDetails)
+        assertEquals(listOf("Random port on launch · Off (read-only)", "DHT · Enabled or starting (read-only)"), before.readOnlyDetails)
         assertEquals(150L, before[BiglyLimit.RATIO])
         fixture.details.put("peer-port", 61738)
         assertTrue(client.limitEditor { true }.apply(before, BiglyLimit.TOTAL, 7) is SettingEditOutcome.ChangedSinceReview)
@@ -302,6 +301,52 @@ class BiglyBtQueueRpcTest {
         assertTrue(edit.apply(client.limits(), field, 0) is SettingEditOutcome.Verified)
         assertEquals(listOf("speed-limit-down" to 125L, "speed-limit-down" to 0L), fixture.writes)
         assertEquals(50L, fixture.uploadRate)
+    }
+
+    @Test fun connectionSettingsChangeWhileJobsRunAndQueueRulesDoNot() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val edit = client.limitEditor { true }
+        fixture.started = true
+        var moved = 0L
+        fixture.alterSibling = { it.put("status", 4).put("status.biglybt", 50).put("downloadedEver", ++moved) }
+        for (field in listOf(BiglyLimit.TOTAL, BiglyLimit.DOWNLOADS, BiglyLimit.RATIO))
+            assertTrue(edit.apply(client.limits(), field, 2) is SettingEditOutcome.Refused)
+        assertTrue(edit.apply(client.limits(), BiglyLimit.UPLOAD, 37) is SettingEditOutcome.Verified)
+        assertTrue(edit.apply(client.limits(), BiglyLimit.PORT, 65_536) is SettingEditOutcome.Refused)
+        assertTrue(edit.apply(client.limits(), BiglyLimit.PORT, 51_515) is SettingEditOutcome.Verified)
+        assertTrue(edit.apply(client.limits(), BiglyLimit.ENCRYPTION, 1) is SettingEditOutcome.Verified)
+        assertEquals("Required", BiglyLimit.ENCRYPTION.display(client.limits()[BiglyLimit.ENCRYPTION]))
+        assertEquals(listOf("speed-limit-up" to 37L, "peer-port" to 51_515L, "encryption" to 1L), fixture.writes)
+        fixture.details.put("peer-port-random-on-start", true)
+        assertTrue("a launch would replace it", edit.apply(client.limits(), BiglyLimit.PORT, 51_516) is SettingEditOutcome.Refused)
+        assertEquals(3, fixture.writes.size)
+    }
+
+    @Test fun trafficTotalsAreTheClientsOwnAndNeverGuessed() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        assertEquals(ClientTrafficTotals(900, 70, ClientTrafficTotals.Scope.ALL_TIME), client.trafficTotals())
+        assertEquals(client.trafficTotals(), io.github.gamesbyian.chunks.BiglyMonitorClient(client).trafficTotals())
+        for (bad in listOf(JSONObject.NULL, -1, "900", 1.5)) {
+            fixture.received = bad
+            assertEquals(null, client.trafficTotals())
+        }
+        assertTrue(fixture.writes.isEmpty())
+    }
+
+    @Test fun defaultFolderIsReviewedWrittenOnceAndReadBack() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val edit = client.folderEditor { true }
+        val before = client.limits()
+        for (bad in listOf("", "/", "relative", "/a/../b", "/fixture/other/"))
+            assertTrue(bad, edit.apply(before, Unit, bad) is SettingEditOutcome.Refused)
+        assertTrue(fixture.client().folderEditor { true }.apply(before, Unit, "/fixture/other") is SettingEditOutcome.Refused)
+        val done = edit.apply(before, Unit, "/fixture/other")
+        assertTrue(done is SettingEditOutcome.Verified && done.observed.folder == "/fixture/other")
+        assertTrue(edit.apply(before, Unit, "/fixture/third") is SettingEditOutcome.ChangedSinceReview)
+        assertEquals(1, fixture.writes.size)
     }
 
     @Test fun verifiedSettingsUseOneExactKeyAndNeverRepeatAnUnknownWrite() = runBlocking {
@@ -887,6 +932,7 @@ class BiglyBtQueueRpcTest {
         var missingRate = false
         var autoStart: Any = true
         var suffix = false
+        var received: Any = 900
         var started = false
         var splitSeed: Char? = null
         var defaultFolder: String? = "/fixture/default"
@@ -925,6 +971,11 @@ class BiglyBtQueueRpcTest {
                         .put("speed-limit-up", uploadRate).put("speed-limit-up-enabled", uploadRate > 0)
                         .put("speed-limit-down", if (downloadRate == 0L) 92L else downloadRate)
                         .apply { if (!missingRate) put("speed-limit-down-enabled", downloadRate > 0) })
+                    method == "session-stats" -> {
+                        assertEquals("[\"cumulative-stats\"]", args.getJSONArray("fields").toString())
+                        reply(tag, JSONObject().put("cumulative-stats",
+                            JSONObject().put("downloadedBytes", received).put("uploadedBytes", 70)))
+                    }
                     method == "session-set" -> {
                         assertEquals(1, args.length())
                         if (args.has("start-added-torrents") || args.has("rename-partial-files")) {
@@ -939,6 +990,18 @@ class BiglyBtQueueRpcTest {
                         } else if (args.has("speed-limit-down")) {
                             downloadRate = args.getLong("speed-limit-down")
                             writes += "speed-limit-down" to downloadRate
+                        } else if (args.has("speed-limit-up")) {
+                            uploadRate = args.getLong("speed-limit-up")
+                            writes += "speed-limit-up" to uploadRate
+                        } else if (args.has("peer-port")) {
+                            details.put("peer-port", args.getLong("peer-port"))
+                            writes += "peer-port" to args.getLong("peer-port")
+                        } else if (args.has("encryption")) {
+                            details.put("encryption", args.getString("encryption"))
+                            writes += "encryption" to if (args.getString("encryption") == "required") 1L else 0L
+                        } else if (args.has("download-dir")) {
+                            defaultFolder = args.getString("download-dir")
+                            writes += "download-dir" to 1L
                         } else {
                             active = args.getLong("active-queue-size")
                             writes += "active-queue-size" to active

@@ -36,7 +36,9 @@ import io.github.gamesbyian.chunks.rpc.NetworkTarget
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** The client's network and peer settings; switches and peer limits change one reviewed field at a time. */
@@ -47,6 +49,8 @@ internal fun NativeNetworkSettings(
     ownerCurrent: () -> Boolean = { true },
     /** The exact verified client this screen is bound to; keeps Go back across leaving the screen. */
     presetJournalKey: String? = null,
+    /** The same client when it is saved, by profile and account; keeps Go back after Chunks closes. */
+    presetSavedKey: String? = null,
     load: suspend () -> NativeNetwork?
 ) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
@@ -60,6 +64,13 @@ internal fun NativeNetworkSettings(
     var presetPlan by remember(editor) { mutableStateOf<PresetPlan?>(null) }
     var beforePreset by remember(editor, presetJournalKey) {
         mutableStateOf(presetJournalKey?.let(ConnectionPresetJournal::earlier))
+    }
+    val presetStore = androidx.compose.ui.platform.LocalContext.current.applicationContext.let { app ->
+        remember(app) { ConnectionPresetStore(app) }
+    }
+    LaunchedEffect(editor, presetSavedKey) {
+        val saved = presetSavedKey?.let { withContext(Dispatchers.IO) { presetStore.read(it) } }
+        if (saved != null && beforePreset == null && !applying) beforePreset = saved
     }
     val runner = remember(editor) { ClientConnectionPresetRunner(editor) }
     val comparisonReport = rememberSettingsComparison(editor, kind)
@@ -107,7 +118,13 @@ internal fun NativeNetworkSettings(
                     var progress: ClientConnectionPresetRunner.Run? = null
                     guard.start(scope, reviewedAuthority, stillReviewed = { presetPlan === plan && network === current },
                         begin = { applying = true },
-                        edit = { runner.run(current, plan.changes) { progress = it }.outcome },
+                        edit = {
+                            // Saved before the first change, so the way back survives a stop in the middle.
+                            if (!plan.reversal) presetSavedKey?.let { key ->
+                                withContext(Dispatchers.IO) { presetStore.write(key, ClientConnectionPreset.values(current)) }
+                            }
+                            runner.run(current, plan.changes) { progress = it }.outcome
+                        },
                         settle = { outcome ->
                             val applied = progress?.applied.orEmpty()
                             val complete = outcome is SettingEditOutcome.Verified || outcome is SettingEditOutcome.Unchanged
@@ -116,10 +133,12 @@ internal fun NativeNetworkSettings(
                             result = presetOutcomeText(plan, applied, stoppedAt, outcome)
                             beforePreset = when {
                                 plan.reversal && stoppedAt == null -> null
-                                !plan.reversal && applied.isNotEmpty() -> current
+                                // An unconfirmed first step may still have changed the client.
+                                !plan.reversal && (applied.isNotEmpty() || outcome is SettingEditOutcome.Uncertain) -> ClientConnectionPreset.values(current)
                                 else -> beforePreset
                             }
                             presetJournalKey?.let { ConnectionPresetJournal.record(it, beforePreset) }
+                            presetSavedKey?.let { presetStore.write(it, beforePreset, wait = false) }
                             presetPlan = null
                             refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
                         },

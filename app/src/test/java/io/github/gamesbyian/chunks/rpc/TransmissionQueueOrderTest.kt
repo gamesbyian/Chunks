@@ -165,7 +165,28 @@ class TransmissionQueueOrderTest {
         assertEquals(listOf("torrent-get", "torrent-get"), wire.calls.map { it.getString("method") })
     }
 
-    @Test fun rejectsAmbiguousAndNonStoppedRostersBeforeDispatch() = runBlocking {
+    @Test fun runningQueueMovesWhileActivityChangesButNotWhenAJobIsStoppedOrReplaced() = runBlocking {
+        fun live(first: Int, second: Int, moved: Boolean = false, id: Int = 7) = roster(
+            row(a, if (moved) 1 else 0, first), row(b, if (moved) 0 else 1, second), row(c, 2, id = id))
+        val wire = Wire(live(4, 3), live(6, 3), """{"result":"success"}""", live(3, 4, moved = true))
+        val client = client(wire)
+        val review = client.queueRoster()
+        assertFalse(review.allStopped)
+        assertEquals(2, review.notStopped)
+        assertTrue(withContext(ClientOperationWriteBoundary {}) {
+            client.moveInStoppedQueue(b, review, QueueOrderMove.FRONT)
+        } is ClientOperationOutcome.Verified)
+        for (changed in listOf(live(0, 3), live(4, 3, id = 8), live(4, 3, moved = true))) {
+            val stale = Wire(live(4, 3), changed)
+            val other = client(stale)
+            val reviewed = other.queueRoster()
+            assertTrue(withContext(ClientOperationWriteBoundary { fail("No dispatch") }) {
+                other.moveInStoppedQueue(b, reviewed, QueueOrderMove.FRONT)
+            } is ClientOperationOutcome.Refused)
+        }
+    }
+
+    @Test fun rejectsAmbiguousRostersAndAPlaceTheJobAlreadyHas() = runBlocking {
         val broken = listOf(
             roster(row(a, 0), row(b, 0)),
             roster(row(a, 0), row(b, 2)),
@@ -183,7 +204,7 @@ class TransmissionQueueOrderTest {
         val client = client(wire)
         val active = client.queueRoster()
         assertTrue(withContext(ClientOperationWriteBoundary { fail("No dispatch") }) {
-            client.moveInStoppedQueue(b, active, QueueOrderMove.FRONT)
+            client.moveInStoppedQueue(b, active, QueueOrderMove.BACK)
         } is ClientOperationOutcome.Refused)
         assertEquals(1, wire.calls.size)
     }

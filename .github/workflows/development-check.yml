@@ -107,6 +107,9 @@ jobs:
           "${runner[@]}" bash tools/retry_gradle_maven_central_429.sh --no-daemon "${tasks[@]}"
           python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
           python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Name each failing assertion by its line, never its message
+        if: failure() && steps.focus.outputs.selected == 'true'
+        run: python3 tools/interop/failing_test_lines.py app/build/test-results/testDebugUnitTest || true
       - name: Require actual execution for focused testing
         if: always() && steps.focus.outputs.selected == 'true'
         env:

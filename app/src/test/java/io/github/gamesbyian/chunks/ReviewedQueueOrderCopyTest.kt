@@ -67,7 +67,7 @@ class ReviewedQueueOrderCopyTest {
         rule.runOnIdle { assertEquals(2, applied) }
     }
 
-    @Test fun blockedOrderShowsNativePositionsAndRefreshesWithoutDispatch() {
+    @Test fun runningOrderSaysWhatAMoveCanSetOffAndRefreshesWithoutDispatch() {
         val selected = "b".repeat(40)
         val sibling = "a".repeat(40)
         var reads = 0
@@ -94,11 +94,13 @@ class ReviewedQueueOrderCopyTest {
             }
         }
         rule.onNodeWithText("Review queue order").performClick()
-        rule.onNodeWithText("Positions without a confirmed stop (1)\n1\n", substring = true).assertExists()
+        rule.onNodeWithText("Full client queue · position 2 of 2. 1 not stopped. A move can let this client start or pause " +
+            "other transfers under its own limits.").assertExists()
         rule.onNodeWithText(sibling, substring = true).assertDoesNotExist()
         rule.onNodeWithText("/private", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("Move to front…").assertDoesNotExist()
+        rule.onNodeWithText("Move to front…").assertExists()
         rule.onNodeWithText("Review queue order").performClick()
+        rule.onNodeWithText("Full client queue · position 2 of 2. All transfers are stopped.").assertExists()
         rule.onNodeWithText("Move to front…").assertExists()
         assertEquals(2, reads)
     }

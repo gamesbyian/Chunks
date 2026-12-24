@@ -22,6 +22,8 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rememberGuardedSettingApply
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import java.time.Instant
@@ -31,15 +33,45 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal data class InventoryEntry(val hash: String, val name: String, val unresolved: Boolean = false)
+
+/** What one client can say about all its jobs: their names and hashes, and which hashes it shows to be v1. */
+internal class InventoryRoster(
+    val source: SnapshotManifestV1.Source, val read: suspend () -> List<InventoryEntry>,
+    /** What this client's inventory leaves out or cannot tell apart. */
+    val limits: String = "Hybrid, v2 and unconfirmed jobs are left out.",
+    val proven: suspend (List<String>, (Int) -> Unit) -> Set<String>
+) {
+    companion object {
+        fun of(source: SnapshotManifestV1.Source, client: TorrentClient) = InventoryRoster(source,
+            { client.torrents().map { InventoryEntry(it.hash, it.name, it.reportedBep52 != null) } }) { hashes, progress ->
+            client.provenV1(hashes, progress)
+        }
+
+        /** aria2 supports v1 alone. A magnet still waiting for its metadata is not a confirmed torrent. */
+        fun of(rpc: Aria2Rpc): InventoryRoster {
+            suspend fun jobs() = rpc.inspectForCatalog().snapshot.torrents
+            return InventoryRoster(SnapshotManifestV1.Source.ARIA2, { jobs().map { InventoryEntry(it.infoHash, it.name, it.metadataPending) } },
+                "aria2 reports only v1 hashes, so a hybrid torrent looks like an ordinary one here. Magnets without metadata " +
+                    "and downloads that are not torrents are left out.") { hashes, _ ->
+                jobs().filterNot { it.metadataPending }.map { it.infoHash }.toSet().intersect(hashes.toSet())
+            }
+        }
+
+        fun of(rpc: BiglyBtRpc) = InventoryRoster(SnapshotManifestV1.Source.BIGLYBT,
+            { rpc.inspect().jobs.map { InventoryEntry(it.reportedHash.lowercase(), it.name) } }) { hashes, _ -> rpc.provenV1(hashes) }
+    }
+}
+
 /**
  * O209: names and proven v1 hashes from one unchanged reading of the client. [chosen] limits it to exactly those
  * transfers; one that changed or lost its proof fails the whole snapshot rather than narrowing it.
  */
 internal suspend fun captureListedInventory(
-    source: SnapshotManifestV1.Source, client: TorrentClient, chosen: Map<String, String>?, at: Instant,
+    roster: InventoryRoster, chosen: Map<String, String>?, at: Instant,
     current: () -> Boolean, progress: (Int, Int) -> Unit = { _, _ -> }
 ): SnapshotInventoryCaptureV1.Capture {
-    suspend fun read() = client.torrents().also {
+    suspend fun read() = roster.read().also {
         require(it.size <= SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS && current())
     }
     // The snapshot file is ordered by hash. A client may list the same jobs in any order.
@@ -47,10 +79,10 @@ internal suspend fun captureListedInventory(
     val rows = if (chosen == null) before else before.filter { chosen[it.hash] == it.name }.also {
         require(chosen.isNotEmpty() && it.size == chosen.size)
     }
-    val proven = client.provenV1(rows.map { it.hash }) { done -> progress(done, rows.size) }
+    val proven = roster.proven(rows.map { it.hash }) { done -> progress(done, rows.size) }
     val after = read().associate { it.hash to it.name }
     require(rows.all { after[it.hash] == it.name } && (chosen != null || after.size == rows.size))
-    val capture = SnapshotInventoryCaptureV1.listed(source, rows, proven, at)
+    val capture = SnapshotInventoryCaptureV1.listed(roster.source, rows, proven, at)
     require(chosen == null || capture.omitted.isEmpty())
     return capture
 }
@@ -63,17 +95,21 @@ internal fun ListedClientInventory(client: TorrentClient, label: String, ownerCu
         TorrentClientKind.DELUGE -> SnapshotManifestV1.Source.DELUGE
         else -> null
     }
-    if (source != null) {
-        val guard = rememberGuardedSettingApply(client, ownerCurrent)
-        key(client, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision,
-            RemoteCredentialLock.capture()) { ListedInventory(client, source, label, guard) }
-    }
+    if (source != null) ListedClientInventory(remember(client) { InventoryRoster.of(source, client) }, label, ownerCurrent)
+}
+
+/** [roster] must be the same object for as long as it is the same client. */
+@Composable
+internal fun ListedClientInventory(roster: InventoryRoster, label: String, ownerCurrent: () -> Boolean) {
+    val guard = rememberGuardedSettingApply(roster, ownerCurrent)
+    key(roster, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision,
+        RemoteCredentialLock.capture()) { ListedInventory(roster, label, guard) }
 }
 
 private class ListedReview(val capture: SnapshotInventoryCaptureV1.Capture, val bytes: ByteArray, val chosen: Map<String, String>?)
 
 @Composable
-private fun ListedInventory(client: TorrentClient, source: SnapshotManifestV1.Source, label: String, guard: GuardedSettingApply) {
+private fun ListedInventory(roster: InventoryRoster, label: String, guard: GuardedSettingApply) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val owner = remember(guard) { guard.capture() }
@@ -101,7 +137,7 @@ private fun ListedInventory(client: TorrentClient, source: SnapshotManifestV1.So
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Transfer inventory: names and v1 hashes from a fresh $label read. $label does not give out original " +
-            ".torrent files, so this cannot restore transfers. Hybrid, v2 and unconfirmed jobs are left out.")
+            ".torrent files, so this cannot restore transfers. " + roster.limits)
         val list = rows
         OutlinedButton(enabled = !busy, modifier = touch, onClick = {
             if (list != null) {
@@ -109,7 +145,7 @@ private fun ListedInventory(client: TorrentClient, source: SnapshotManifestV1.So
                 chosen = emptyMap()
                 notice = ""
             } else run("Reading available transfers…") {
-                val found = client.torrents().map { it.hash to it.name }
+                val found = roster.read().map { it.hash to it.name }
                 check(owner.current())
                 rows = found
                 notice = if (found.isEmpty()) "No transfers available." else ""
@@ -119,7 +155,7 @@ private fun ListedInventory(client: TorrentClient, source: SnapshotManifestV1.So
         OutlinedButton(enabled = !busy && (list == null || chosen.isNotEmpty()), modifier = touch, onClick = {
             val subset = chosen.takeIf { list != null }
             run("Reading $label transfers…") {
-                val capture = captureListedInventory(source, client, subset, Instant.now(), owner::current) { done, total ->
+                val capture = captureListedInventory(roster, subset, Instant.now(), owner::current) { done, total ->
                     notice = "Checking hashes $done of $total…"
                 }
                 if (capture.inventoriedCount == 0) notice = "No transfer had a confirmed v1 hash."
@@ -152,10 +188,10 @@ private fun ListedInventory(client: TorrentClient, source: SnapshotManifestV1.So
                 TextButton(enabled = !busy, modifier = touch, onClick = {
                     run("Checking $label again…") {
                         fun same() = ready === review && owner.current()
-                        val again = captureListedInventory(source, client, review.chosen,
+                        val again = captureListedInventory(roster, review.chosen,
                             Instant.parse(review.capture.manifest.createdAtUtc), ::same)
                         check(again == review.capture && same())
-                        OwnedDiagnosticShare.shareReviewed(context, "chunks-${source.wire}-inventory.chunksnap",
+                        OwnedDiagnosticShare.shareReviewed(context, "chunks-${roster.source.wire}-inventory.chunksnap",
                             review.bytes, "application/octet-stream", "transfer inventory", ::same)
                         ready = null
                         notice = "Opened sharing for one inventory. Saving depends on the receiving app."

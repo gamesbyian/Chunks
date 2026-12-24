@@ -56,8 +56,8 @@
       "id": "remote-preset-journal-crosses-clients",
       "invariant": "Go back is offered only for the exact verified client whose preset it reverses",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt",
-      "old": "    @Synchronized fun earlier(key: String): NativeNetwork? = earlier[key]\n",
-      "new": "    @Synchronized fun earlier(key: String): NativeNetwork? = earlier.values.lastOrNull()\n",
+      "old": "    @Synchronized fun earlier(key: String): PresetValues? = earlier[key]\n",
+      "new": "    @Synchronized fun earlier(key: String): PresetValues? = earlier.values.lastOrNull()\n",
       "tests": [
         "*NativeNetworkEditTest"
       ]
@@ -3031,8 +3031,8 @@
       "id": "remote-preset-go-back-loses-unlimited",
       "invariant": "Go back restores an earlier unlimited limit as unlimited, not as a count",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt",
-      "old": "                field to (if (limit.limited) NetworkTarget.Count(limit.count) else NetworkTarget.Unlimited)\n",
-      "new": "                field to NetworkTarget.Count(limit.count.coerceAtLeast(1))\n",
+      "old": "                field to (if (it.limited) NetworkTarget.Count(it.count) else NetworkTarget.Unlimited)\n",
+      "new": "                field to NetworkTarget.Count(it.count.coerceAtLeast(1))\n",
       "tests": ["*ClientConnectionPresetTest"]
     },
     {

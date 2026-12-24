@@ -40,7 +40,9 @@ class DelugeReviewedQueueTest {
         var oldNativeRepliesAfterAcknowledgement = 0
         var staleReadbacks = 0
         var changeBystanderDuringMove = false
+        var running = false
         private var bystanderChanged = false
+        private var liveBytes = 0
         private var nextOrder: List<String>? = null
         val writes = mutableListOf<Pair<String, String>>()
         var logins = 0
@@ -127,8 +129,9 @@ class DelugeReviewedQueueTest {
                     }
                     val rows = order.mapIndexed { position, hash ->
                         val repeated = if (duplicateQueue) """"queue":0,""" else ""
-                        val completed = if (bystanderChanged && hash == first) 16_384 else 0
-                        """"$hash":{"state":"Paused","is_seed":false,"is_finished":false,$repeated"queue":$position,"download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":$completed}"""
+                        val live = running && hash != second
+                        val completed = if (live) ++liveBytes else if (bystanderChanged && hash == first) 16_384 else 0
+                        """"$hash":{"state":"${if (live) "Downloading" else "Paused"}","is_seed":false,"is_finished":false,$repeated"queue":$position,"download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":$completed}"""
                     }
                     nextOrder?.let {
                         staleReadbacks++
@@ -317,7 +320,7 @@ class DelugeReviewedQueueTest {
                 assertTrue(account.moveInStoppedQueue(third, review, QueueOrderMove.EARLIER) is ClientOperationOutcome.Verified)
             }
             assertEquals(listOf("core.queue_up" to third), wire.writes)
-            for (invalid in listOf(seed().put("state", "Seeding"), seed().put("is_finished", false),
+            for (invalid in listOf(seed().put("is_finished", false),
                 seed().put("is_seed", "true"), seed().put("total_done", 1), seed().put("queue", 3))) {
                 wire.seeds = mapOf(seedHash to invalid)
                 assertTrue(runCatching { account.queueRoster() }.exceptionOrNull() is IOException)
@@ -481,12 +484,29 @@ class DelugeReviewedQueueTest {
     }
 
     @Test fun ambiguousIdentitySharedWebUiAndDuplicatePositionFieldsRefuseBeforeWrite() = runBlocking {
-        for (wire in listOf(Wire().apply { hybrid = true }, Wire().apply { multipleHosts = true },
+        for (wire in listOf(Wire().apply { multipleHosts = true },
             Wire().apply { duplicateQueue = true })) {
             val result = runCatching { client(wire).queueRoster() }
             assertTrue(result.exceptionOrNull() is IOException)
             assertTrue(wire.writes.isEmpty())
         }
+    }
+
+    @Test fun onlyTheMovedJobNeedsAVersionOneTopicInALargeRunningQueue() = runBlocking {
+        val wire = Wire().apply { running = true; hybrid = true }
+        val extra = (0 until 60).map { "%040x".format(it + 1) }
+        wire.seeds = extra.associateWith { JSONObject("""{"state":"Seeding","is_seed":false,"is_finished":true,"queue":-1,
+            "download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":100}""") }
+        val client = client(wire)
+        val review = client.queueRoster()
+        assertEquals(60, review.excludedSeeds)
+        assertEquals(62, review.notStopped)
+        withContext(ClientOperationWriteBoundary {}) {
+            assertTrue(client.moveInStoppedQueue(second, review, QueueOrderMove.EARLIER) is ClientOperationOutcome.Refused)
+            assertTrue(wire.writes.isEmpty())
+            assertTrue(client.moveInStoppedQueue(third, review, QueueOrderMove.EARLIER) is ClientOperationOutcome.Verified)
+        }
+        assertEquals(listOf("core.queue_up" to third), wire.writes)
     }
 
     @Test fun lostAndRejectedRepliesNeverRepeatTheNativeMove() = runBlocking {
