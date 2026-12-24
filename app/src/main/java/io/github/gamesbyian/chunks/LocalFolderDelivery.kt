@@ -99,6 +99,7 @@ internal object LocalFolderDeliveries {
 
     /** Whether a delivery or standing rule still needs access to this Android folder. Until both were read, yes. */
     internal fun usesTree(tree: String): Boolean = !loaded || StandingFolderDeliveries.usesTree(tree) || RemoteFolderCopies.usesTree(tree) ||
+        RemoteStandingCopies.usesTree(tree) ||
         rules.values.any { SafRoute.of(it.route)?.tree == tree }
     @androidx.annotation.VisibleForTesting
     internal var keys: SealingKeys = AndroidKeystoreSealingKeys("chunks_folder_delivery_v1")
@@ -432,6 +433,7 @@ internal object LocalFolderDeliveryRunner {
         LocalFolderDeliveries.load(app)
         StandingFolderDeliveries.load(app)
         RemoteFolderCopies.load(app)
+        RemoteStandingCopies.load(app)
         val arming = StandingFolderDeliveries.due(inventory)
         if ((!arming && LocalFolderDeliveries.rules.values.none { it.unfinished }) || !active.compareAndSet(false, true)) return
         executor.execute {

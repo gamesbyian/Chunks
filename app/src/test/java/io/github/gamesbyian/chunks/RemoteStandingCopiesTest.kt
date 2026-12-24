@@ -1,0 +1,263 @@
+package io.github.gamesbyian.chunks
+
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.rpc.ClientFile
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.storage.LocalOpenSsh
+import io.github.gamesbyian.chunks.storage.SafRoute
+import io.github.gamesbyian.chunks.storage.SftpReadPlace
+import io.github.gamesbyian.chunks.storage.WritableTreeProvider
+import java.io.File
+import java.util.Random
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** One confirmed rule copies each newly finished server transfer once, through the ordinary checked copy. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class RemoteStandingCopiesTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val app get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val random = Random(9)
+    private var now = 1_000_000L
+    private lateinit var server: File
+
+    private class Keys : SealingKeys {
+        private val secret: SecretKey = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
+        override fun encryptionKey() = secret
+        override fun decryptionKey(): SecretKey? = secret
+        override fun erase() = Unit
+    }
+
+    private class Client : TorrentClient {
+        override val kind = TorrentClientKind.QBITTORRENT
+        val listed = linkedMapOf<String, ClientTorrent>()
+        val torrents = HashMap<String, ByteArray>()
+        var reads = 0
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = listed.values.toList().also { reads++ }
+        override suspend fun torrent(hash: String) = listed[hash]
+        override suspend fun files(hash: String): List<ClientFile> = error("not listed")
+        override suspend fun metainfo(hash: String) = torrents[hash]
+        override suspend fun add(request: io.github.gamesbyian.chunks.rpc.ClientAddRequest) = error("read only")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("read only")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("read only")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("read only")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("read only")
+        override suspend fun recheck(hash: String) = error("read only")
+    }
+    private val client = Client()
+
+    @Before fun begin() {
+        LocalFolderDeliveries.keys = Keys()
+        clean()
+        server = temp.newFolder("server")
+    }
+    @After fun clean() {
+        RemoteStandingCopies.load(app)
+        RemoteStandingCopies.rules.orEmpty().forEach { RemoteStandingCopies.remove(app, it.id) }
+        for (i in 1..100) if (RemoteFolderCopies.copies.isNotEmpty()) Thread.sleep(20)
+        LocalFolderDeliveries.restart(); StandingFolderDeliveries.restart(); RemoteFolderCopies.restart(); RemoteStandingCopies.restart()
+        LocalFolderDeliveries.load(app); StandingFolderDeliveries.load(app)
+        app.getSharedPreferences(RemotePathRuleStore.PREFS, 0).edit().clear().commit()
+    }
+
+    /** A finished two-file torrent whose files are on the server's disk. */
+    private fun offer(name: String, folder: String = "/data", seeded: Boolean = true): String {
+        val files = linkedMapOf("a.mkv" to 150_000, "b.nfo" to 700).mapValues { ByteArray(it.value).also(random::nextBytes) }
+        val made = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name, files.map { (path, b) ->
+            TorrentMetainfoBuilder.Entry(listOf(path), b.size.toLong()) { b.inputStream() } }, pieceLength = 16 * 1024))
+        files.forEach { (path, b) -> File(server, "$name/$path").apply { parentFile!!.mkdirs() }.writeBytes(b) }
+        client.torrents[made.infoHashV1] = made.torrent
+        client.listed[made.infoHashV1] = ClientTorrent(made.infoHashV1, name,
+            if (seeded) ClientRunState.SEEDING else ClientRunState.DOWNLOADING, made.totalBytes, if (seeded) made.totalBytes else 5, 0, 0, folder)
+        return made.infoHashV1
+    }
+
+    private var binding = "binding"
+    private var reachable = true
+    private fun pass() = runBlocking {
+        now += 60 * 60_000L
+        RemoteStandingCopies.tick(app, "studio", binding, { true }, clock = { now }, trees = { _, _ -> FileMappedTree(server.takeIf { reachable }) }, service = {}) { client }
+        for (i in 1..400) if (RemoteFolderCopies.active > 0) Thread.sleep(25)
+        assertEquals(0, RemoteFolderCopies.active)
+    }
+
+    private fun map(tree: String): RemotePathRule = RemotePathRule("/data", tree, RemotePathRule.Proof("a".repeat(40), 1, 1, 1))
+        .also { assertTrue(RemotePathRuleStore(app).add("studio", it)) }
+
+    @Test fun eachNewlyFinishedTransferIsCopiedOnceAndNothingElseIs() {
+        val card = temp.newFolder("card")
+        val route = SafRoute(WritableTreeProvider.install(card).toString(), "My card")
+        val mapping = map("content://server/tree")
+        assertTrue(keepDeliveryFolder(app, route))
+        val rule = RemoteStandingCopies.Rule("studio", binding, "/data", route.encode(), unmetered = false, charging = false)
+        assertTrue(RemoteStandingCopies.add(app, rule, mapping, ""))
+        assertFalse("one rule for each folder", RemoteStandingCopies.add(app, rule.copy(id = "other"), mapping, ""))
+        offer("Before")
+        pass()
+        offer("Loaded late")
+        pass()
+        val running = offer("New", seeded = false)
+        offer("Elsewhere", folder = "/other")
+        pass()
+        assertTrue(card.list()!!.isEmpty())
+
+        client.listed[running] = client.listed.getValue(running).let { it.copy(runState = ClientRunState.SEEDING, completedBytes = it.totalBytes!!) }
+        // Away from the server for a day: nothing is given up.
+        reachable = false
+        repeat(8) { pass() }
+        assertEquals(RemoteStandingCopies.UNREACHABLE, RemoteStandingCopies.rules!!.single().note)
+        reachable = true
+        pass()
+        assertEquals(listOf("New"), card.list()!!.toList())
+        assertEquals(null, RemoteStandingCopies.rules!!.single().note)
+        for (name in listOf("a.mkv", "b.nfo")) assertArrayEquals(File(server, "New/$name").readBytes(), File(card, "New/$name").readBytes())
+        val saved = RemoteStandingCopies.rules
+        assertEquals(saved, RemoteStandingCopies.decode(RemoteStandingCopies.encode(saved!!)))
+        val stored = File(app.noBackupFilesDir, "remote-standing-copies.json").readText()
+        assertFalse(stored, "New" in stored || running in stored)
+
+        // After a restart, with the client listing less for a while, nothing is copied again.
+        RemoteStandingCopies.restart(); RemoteFolderCopies.restart()
+        val all = LinkedHashMap(client.listed)
+        client.listed.clear()
+        pass()
+        client.listed.putAll(all)
+        File(card, "New").deleteRecursively()
+        pass()
+        assertTrue(card.list()!!.isEmpty())
+
+        // Two transfers with one name get two folders. A damaged file never gets its name here, and is given up in the end.
+        val first = offer("Twin")
+        pass()
+        offer("Twin").also { assertFalse(it == first) }
+        pass()
+        assertEquals(2, card.list()!!.size)
+        val damaged = offer("Damaged")
+        File(server, "Damaged/a.mkv").writeBytes(ByteArray(150_000))
+        repeat(8) { pass() }
+        assertFalse(File(card, "Damaged").walk().any { it.name == "a.mkv" })
+        val owner = RemoteFolderCopies.owner("studio", damaged)
+        assertTrue(owner in RemoteStandingCopies.rules!!.single().settled)
+        assertTrue(RemoteStandingCopies.rules!!.single().note!!.startsWith("One transfer could not be copied"))
+
+        // Another account under the same name is not read.
+        binding = "other"
+        val reads = client.reads
+        pass()
+        assertEquals(reads, client.reads)
+        assertEquals(RemoteStandingCopies.CLIENT_CHANGED, RemoteStandingCopies.rules!!.single().note)
+        assertTrue(RemoteStandingCopies.remove(app, rule.id))
+        for (i in 1..100) if (RemoteFolderCopies.copies.isNotEmpty()) Thread.sleep(20)
+        assertTrue(app.contentResolver.persistedUriPermissions.isEmpty())
+        assertTrue(File(card, "Twin/a.mkv").isFile)
+    }
+
+    @Test fun aCopyThePersonStoppedIsNotStartedAgainAndAnInterruptedOneIs() {
+        val card = temp.newFolder("card")
+        val route = SafRoute(WritableTreeProvider.install(card).toString(), "My card")
+        val mapping = map("content://server/tree")
+        assertTrue(keepDeliveryFolder(app, route))
+        val rule = RemoteStandingCopies.Rule("studio", binding, "/data", route.encode(), unmetered = false, charging = false,
+            files = LocalFolderDeliveries.Files.VIDEO)
+        assertTrue(RemoteStandingCopies.add(app, rule, mapping, ""))
+        pass(); pass()
+        val hash = offer("Show")
+        val owner = RemoteFolderCopies.owner("studio", hash)
+        // Android ended the app in the middle, many times. Each stop is not the transfer's fault.
+        fun interrupted() = runBlocking {
+            now += 60 * 60_000L
+            RemoteStandingCopies.tick(app, "studio", binding, { true }, clock = { now }, service = {}, trees = { _, _ ->
+                object : MappedTree by FileMappedTree(server) {
+                    override fun open(file: MappedTree.Node, offset: Long, length: Long): java.io.InputStream {
+                        if (RemoteFolderCopies.active > 0) RemoteFolderCopies.stop(app, owner)
+                        return FileMappedTree(server).open(file, offset, length)
+                    }
+                }
+            }) { client }
+            for (i in 1..400) if (RemoteFolderCopies.active > 0) Thread.sleep(25)
+        }
+        repeat(7) { interrupted() }
+        assertEquals(LocalFolderDeliveries.Phase.RETRY, RemoteFolderCopies.copies.getValue(owner).phase)
+        assertFalse(owner in RemoteStandingCopies.rules!!.single().settled)
+        pass()
+        assertEquals(LocalFolderDeliveries.Phase.DONE, RemoteFolderCopies.copies.getValue(owner).phase)
+        assertEquals("only the chosen kind", listOf("a.mkv"), File(card, "Show").list()!!.toList())
+
+        val second = offer("Second")
+        val ended = RemoteFolderCopies.owner("studio", second)
+        val before = card.list()!!.toSet()
+        interruptedThenLeft(ended)
+        pass()
+        assertEquals(LocalFolderDeliveries.Phase.RETRY, RemoteFolderCopies.copies.getValue(ended).phase)
+        assertEquals(before + "Second", card.list()!!.toSet())
+        assertFalse(File(card, "Second/a.mkv").exists())
+
+        // A folder that is no longer mapped stops the rule until the person continues it.
+        offer("Third")
+        assertTrue(RemotePathRuleStore(app).remove("studio", "/data"))
+        pass()
+        assertEquals(RemoteStandingCopies.NOT_MAPPED, RemoteStandingCopies.rules!!.single().note)
+        map("content://server/tree")
+        pass()
+        assertFalse(File(card, "Third").exists())
+        assertTrue(RemoteStandingCopies.resume(app, rule.id, null))
+        pass()
+        assertTrue(File(card, "Third/a.mkv").isFile)
+    }
+
+    private fun interruptedThenLeft(owner: String) = runBlocking {
+        now += 60 * 60_000L
+        RemoteStandingCopies.tick(app, "studio", binding, { true }, clock = { now }, service = {}, trees = { _, _ ->
+            object : MappedTree by FileMappedTree(server) {
+                override fun open(file: MappedTree.Node, offset: Long, length: Long): java.io.InputStream {
+                    if (RemoteFolderCopies.active > 0) { RemoteStandingCopies.leave(app, owner); RemoteFolderCopies.stop(app, owner) }
+                    return FileMappedTree(server).open(file, offset, length)
+                }
+            }
+        }) { client }
+        for (i in 1..400) if (RemoteFolderCopies.active > 0) Thread.sleep(25)
+    }
+
+    @Test fun aRefusedServerPasswordIsTriedOnceAndForgotten() {
+        LocalOpenSsh(temp.newFolder("ssh")).use { ssh ->
+            val address = SftpReadRoutes.encode(requireNotNull(SftpReadPlace.of("127.0.0.1:${ssh.port}", ssh.user, ssh.pin, server.path)))
+            val mapping = map(address)
+            val route = SafRoute(WritableTreeProvider.install(temp.newFolder("card")).toString(), "My card")
+            assertTrue(keepDeliveryFolder(app, route))
+            val rule = RemoteStandingCopies.Rule("studio", binding, "/data", route.encode(), unmetered = false, charging = false)
+            assertFalse("a server needs a password", RemoteStandingCopies.add(app, rule, mapping, ""))
+            assertTrue(RemoteStandingCopies.add(app, rule, mapping, "wrong"))
+            pass(); pass()
+            offer("Show")
+            pass()
+            assertEquals(RemoteStandingCopies.REFUSED, RemoteStandingCopies.rules!!.single().note)
+            assertFalse(SftpReadRoutes.signedIn(address))
+            assertEquals(null, LocalFolderDeliveries.standingPassword(app, rule.id))
+            assertTrue(RemoteFolderCopies.copies.isEmpty())
+            // The transfer still waits for the right one.
+            assertFalse(RemoteFolderCopies.owner("studio", client.listed.keys.single()) in RemoteStandingCopies.rules!!.single().settled)
+            assertTrue(RemoteStandingCopies.resume(app, rule.id, "again"))
+            assertEquals("again", LocalFolderDeliveries.standingPassword(app, rule.id))
+        }
+    }
+}

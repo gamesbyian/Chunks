@@ -100,3 +100,13 @@ After **Find on this device** in the Details of a transfer on a connected client
 - One copy runs at a time and others wait. It continues while the app is in the background. **Stop copying** keeps finished files.
 - After a stop or a restart, a copy continues only when the files have been found again. Finished files are not copied twice; an unfinished file starts again.
 - Removing the folder mapping stops a running copy within about a second. **End this copy** removes only the unfinished private file.
+
+### Copying every finished server transfer
+
+**Options → Automation → Copy every finished transfer from a server** keeps one rule for each client folder that is already set up under **Files on this device**. The person chooses the folder here, the kind of files and the phone conditions; "Only on an unmetered network" starts on.
+
+- The rule runs with the other saved-client checks while Chunks is open, for Transmission, qBittorrent, Deluge and rTorrent. It only reads the client. Two first checks record what is finished already, and those transfers are not copied.
+- Each later finished transfer in that folder is found and piece-checked as in Details, then becomes one ordinary copy as above, in its own new folder. Finished, stopped and ended copies are settled and never start again. A copy that Android interrupted continues.
+- An unreachable server or folder is tried again, at most every half hour, and is not counted against a transfer. A transfer that fails five times without progress is given up with a message.
+- A folder read over SFTP or WebDAV needs its password. It is sealed on this device like a standing delivery's, removed with the rule or with remembered sign-ins, and forgotten after the server refuses it once.
+- The rule is bound to the saved client's server and account. If either changes, it stops and must be set up again. Its record holds opaque references, not transfer names.

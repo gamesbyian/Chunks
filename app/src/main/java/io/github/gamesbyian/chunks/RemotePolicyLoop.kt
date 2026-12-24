@@ -217,15 +217,26 @@ internal suspend fun handOffCompletions(
 ) {
     try {
         val id = RemoteSeeding.environmentOf(remote)?.removePrefix("remote:") ?: return
-        if (CompletionHandoff.Store(context).rules().none { it.profileId == id }) return
+        RemoteStandingCopies.load(context)
+        val copies = RemoteStandingCopies.rules.orEmpty().any { it.profileId == id && !it.stopped }
+        if (!copies && CompletionHandoff.Store(context).rules().none { it.profileId == id }) return
         val profile = clients().singleOrNull { it.id == id && it.backend == RemoteBackendKind.RTORRENT } ?: return
         if (!RemoteBackgroundMonitor.eligible(profile)) return
         val gate = AutomationGate.forProfile(id)
         if (!gate.tryLock()) return
         try {
-            CompletionHandoff.runner(context).tick(id, CompletionHandoff.clientBinding(profile), ownerCurrent) {
-                RemoteBackgroundMonitor.reader(profile)
+            try {
+                CompletionHandoff.runner(context).tick(id, CompletionHandoff.clientBinding(profile), ownerCurrent) {
+                    RemoteBackgroundMonitor.reader(profile)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // As below. A receiver that fails does not hold back the copies.
             }
+            // O116: the original torrent comes only through the read-only ruTorrent source export.
+            if (copies) RemoteStandingCopies.tick(context, id, CompletionHandoff.clientBinding(profile), ownerCurrent,
+                metainfo = { remote.readOriginalMetainfo(it) }) { RemoteBackgroundMonitor.reader(profile) }
         } finally { gate.unlock() }
     } catch (cancel: CancellationException) {
         throw cancel

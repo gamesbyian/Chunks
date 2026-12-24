@@ -47,7 +47,7 @@ internal fun StandingFolderDeliverySection() {
     var adding by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app) }
+        withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app); RemoteStandingCopies.load(app) }
         ready = true
     }
     fun act(failure: String, action: () -> Boolean) {

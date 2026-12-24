@@ -247,12 +247,7 @@ internal fun RemoteFilesOnThisDevice(
     registered: io.github.gamesbyian.chunks.model.TorrentIdentity? = null,
     transfer: suspend (String) -> ClientTorrent? = { client.torrent(it) },
     storeFactory: (Context) -> RemotePathRuleStore = ::RemotePathRuleStore,
-    treeFactory: (Context, String) -> MappedTree = { c, uri ->
-        when {
-            SftpReadRoutes.isSftp(uri) -> SftpReadRoutes.tree(uri)
-            WebDavReadRoutes.isWebDav(uri) -> WebDavReadRoutes.tree(uri)
-            else -> SafMappedTree(c, Uri.parse(uri))
-        } },
+    treeFactory: (Context, String) -> MappedTree = ::mappedTree,
     clock: () -> Long = System::currentTimeMillis,
     /** The client's own file list: which files it finished, and their present names. */
     files: suspend (String) -> List<io.github.gamesbyian.chunks.rpc.ClientFile>? = { client.finishedFiles(it) },
@@ -383,7 +378,7 @@ internal fun RemoteFilesOnThisDevice(
                 latestCurrent && binding.first in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
             }) { file, live -> file.checkedBytes?.invoke(treeFactory(context, binding.first.treeUri), live) }
             if (binding != null && privacyScope != null) RemoteFolderCopyPanel(RemoteFolderCopies.owner(clientId, hash), hash,
-                found.first().path.substringBefore('/').ifEmpty { hash }, remember(found) { copyItems(found, context.applicationContext, binding.first, treeFactory) }) {
+                found.first().path.substringBefore('/').ifEmpty { hash }, remember(found) { mappedCopyItems(found, context.applicationContext, binding.first, treeFactory) }) {
                 binding.first in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
             }
             val openScope = rememberCoroutineScope()
@@ -526,8 +521,14 @@ internal fun RemoteFilesOnThisDevice(
     }
 }
 
+internal fun mappedTree(context: Context, uri: String): MappedTree = when {
+    SftpReadRoutes.isSftp(uri) -> SftpReadRoutes.tree(uri)
+    WebDavReadRoutes.isWebDav(uri) -> WebDavReadRoutes.tree(uri)
+    else -> SafMappedTree(context, Uri.parse(uri))
+}
+
 /** The found files whose bytes can be checked while they are read, without the transfer's own top folder. */
-private fun copyItems(found: List<MappingCheck.Found>, app: Context, rule: RemotePathRule,
+internal fun mappedCopyItems(found: List<MappingCheck.Found>, app: Context, rule: RemotePathRule,
                       trees: (Context, String) -> MappedTree): List<RemoteFolderCopies.Item> {
     val top = found.first().path.substringBefore('/') + "/"
     val nested = found.all { it.path.startsWith(top) }

@@ -49,7 +49,7 @@ internal fun LocalFolderDeliveryPanel(transfer: LocalTransferStatus) {
     val owner = transfer.seedingIdentity() ?: return
     val app = LocalContext.current.applicationContext
     // Both say whether a chosen folder is still needed when a delivery ends.
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app); RemoteStandingCopies.load(app) } }
     key(owner, transfer.addedAtEpochMillis) {
         val rule = LocalFolderDeliveries.rules[owner]
         Column(Modifier.fillMaxWidth().testTag(FOLDER_DELIVERY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {

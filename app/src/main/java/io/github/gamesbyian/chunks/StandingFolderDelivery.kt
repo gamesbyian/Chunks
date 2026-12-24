@@ -225,15 +225,17 @@ internal object StandingFolderDeliveries {
     }
 
     /** The download's own name where a server can hold it, kept apart from another delivery to the same place. */
-    internal fun folderName(row: LocalTransferStatus, taken: List<String>): String {
+    internal fun folderName(row: LocalTransferStatus, taken: List<String>) = folderName(row.name, row.infoHash, taken)
+
+    internal fun folderName(title: String, hash: String, taken: List<String>): String {
         fun fitted(text: String, bytes: Int): String {
             var end = text.length
             while (text.substring(0, end).toByteArray(Charsets.UTF_8).size > bytes) end = text.offsetByCodePoints(end, -1)
             return text.substring(0, end).trim()
         }
-        val clean = fitted(row.name.filter { it != '/' && it != '\\' && it.code >= 32 && it.code != 127 }.trim(), 200)
-        val name = clean.takeIf { RemotePaths.safeSegment(it) } ?: row.infoHash
-        return if (name.lowercase() !in taken) name else "$name (${row.infoHash.take(8)})"
+        val clean = fitted(title.filter { it != '/' && it != '\\' && it.code >= 32 && it.code != 127 }.trim(), 200)
+        val name = clean.takeIf { RemotePaths.safeSegment(it) } ?: hash
+        return if (name.lowercase() !in taken) name else "$name (${hash.take(8)})"
     }
 
     internal fun encode(rules: List<Standing>): JSONObject = JSONObject().put("v", 1).put("rules", JSONArray(rules.map {

@@ -103,6 +103,7 @@ internal object RemoteFolderCopies {
 
     /** Begins a copy, or continues the saved one. [allowed] is the mapped folder's own authority. */
     @Synchronized fun start(context: Context, owner: String, hash: String, route: SafRoute, folder: String, items: List<Item>,
+                            /** The [RemoteStandingCopies] rule that began it, if any. */ standing: String? = null,
                             allowed: () -> Boolean): Boolean {
         val app = context.applicationContext
         load(app)
@@ -110,7 +111,8 @@ internal object RemoteFolderCopies {
             items.any { item -> item.path.split('/').any { !RemotePaths.safeSegment(it) } }) return false
         val before = copies[owner]?.takeIf { it.route == route.encode() && it.folder == folder }
         val rule = LocalFolderDeliveries.Rule(owner, hash, null, route.encode(), folder, unmetered = false, charging = false,
-            phase = LocalFolderDeliveries.Phase.SENDING, state = before?.state ?: SftpFolderDelivery.State())
+            phase = LocalFolderDeliveries.Phase.SENDING, state = before?.state ?: SftpFolderDelivery.State(),
+            standing = standing ?: before?.standing)
         running[owner] = rule.id
         if (!save(app, rule)) { running.remove(owner); return false }
         executor.execute { run(app, rule, items, allowed) }
@@ -195,7 +197,7 @@ internal object RemoteFolderCopies {
         }
     }
 
-    private const val INTERRUPTED = "Stopped before it finished."
+    internal const val INTERRUPTED = "Stopped before it finished."
 
     private class Bytes(private val source: MediaByteSource) : InputStream() {
         private var position = 0L
@@ -220,7 +222,7 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) {
-        LocalFolderDeliveries.load(app); StandingFolderDeliveries.load(app); RemoteFolderCopies.load(app) } }
+        LocalFolderDeliveries.load(app); StandingFolderDeliveries.load(app); RemoteFolderCopies.load(app); RemoteStandingCopies.load(app) } }
     val saved = RemoteFolderCopies.copies[owner]
     var open by remember(owner) { mutableStateOf(false) }
     var chosen by remember(owner) { mutableStateOf<SafRoute?>(null) }
@@ -229,7 +231,7 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     fun begin(route: SafRoute, into: String) { scope.launch {
         val started = withContext(Dispatchers.IO) {
-            keepDeliveryFolder(app, route) && RemoteFolderCopies.start(app, owner, hash, route, into, items, allowed).also {
+            keepDeliveryFolder(app, route) && RemoteFolderCopies.start(app, owner, hash, route, into, items, allowed = allowed).also {
                 if (!it) LocalFolderDeliveries.releaseTree(app, route.encode())
             }
         }
@@ -266,13 +268,13 @@ private fun RemoteFolderCopyStatus(copy: LocalFolderDeliveries.Rule, found: Bool
     Text(if (copying) "Copying" + (RemoteFolderCopies.copied[copy.owner]?.let { " · ${Units.bytes(it)} so far" } ?: "") else copy.note.orEmpty(),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         color = if (copy.phase == LocalFolderDeliveries.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-    if (copying) OutlinedButton({ scope.launch(Dispatchers.IO) { RemoteFolderCopies.stop(app, copy.owner) } }, button.testTag("$REMOTE_COPY_TAG.stop")) { Text("Stop copying") }
+    if (copying) OutlinedButton({ scope.launch(Dispatchers.IO) { RemoteStandingCopies.leave(app, copy.owner); RemoteFolderCopies.stop(app, copy.owner) } }, button.testTag("$REMOTE_COPY_TAG.stop")) { Text("Stop copying") }
     else {
         if (copy.phase != LocalFolderDeliveries.Phase.DONE) {
             if (found) OutlinedButton(again, button.testTag("$REMOTE_COPY_TAG.again")) { Text("Continue copying") }
             else Text("Find the files again to continue.", style = MaterialTheme.typography.bodySmall)
         }
-        OutlinedButton({ scope.launch(Dispatchers.IO) { RemoteFolderCopies.forget(app, copy.owner) } }, button.testTag("$REMOTE_COPY_TAG.forget")) {
+        OutlinedButton({ scope.launch(Dispatchers.IO) { RemoteStandingCopies.leave(app, copy.owner); RemoteFolderCopies.forget(app, copy.owner) } }, button.testTag("$REMOTE_COPY_TAG.forget")) {
             Text(if (copy.phase == LocalFolderDeliveries.Phase.DONE) "Clear this result" else "End this copy")
         }
     }
