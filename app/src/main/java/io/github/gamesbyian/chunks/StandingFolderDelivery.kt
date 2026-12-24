@@ -1,0 +1,199 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.AtomicFile
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.seedingIdentity
+import io.github.gamesbyian.chunks.storage.sha256
+import java.io.File
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * "Deliver every finished download" (O094/O113). One confirmed rule covers the downloads in a folder, in a collection
+ * or everywhere on this device that are still running, and those added later. For each one it only sets up an ordinary
+ * [LocalFolderDeliveries] rule, once, which does all the sending, reading back, waiting and asking.
+ */
+internal object StandingFolderDeliveries {
+    data class Standing(
+        val route: String, /** Null covers every download. */ val scope: LocalArchiveRule?,
+        val unmetered: Boolean, val charging: Boolean,
+        val since: Long = System.currentTimeMillis() / 1000 * 1000,
+        /** Opaque references of transfers already set up, so ending one delivery is final. */
+        val seen: Set<String> = emptySet(),
+        val problem: String? = null,
+        val id: String = UUID.randomUUID().toString()
+    )
+
+    const val MAX_RULES = 8
+    const val PASSWORD_NEEDED = "Enter the password to deliver more downloads."
+    const val REFUSED = "The server refused the sign-in. Enter the password again."
+    private const val MAX_SEEN = 20_000
+    private const val CHECK_MS = 3_000L
+
+    /** Null when the saved rules cannot be read. Then nothing new is set up. */
+    var rules by mutableStateOf<List<Standing>?>(emptyList())
+        private set
+    private var loaded = false
+    private var nextCheck = 0L
+
+    private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "standing-folder-deliveries.json"))
+
+    @Synchronized fun load(context: Context) {
+        if (loaded) return
+        loaded = true
+        val stored = file(context)
+        rules = if (!stored.baseFile.exists() && !File(stored.baseFile.path + ".bak").exists()) emptyList()
+            else runCatching { decode(JSONObject(String(stored.readFully(), Charsets.UTF_8))) }.getOrNull()
+    }
+
+    @androidx.annotation.VisibleForTesting
+    @Synchronized internal fun restart() { loaded = false; rules = emptyList(); nextCheck = 0L }
+
+    private fun save(context: Context, next: List<Standing>): Boolean {
+        val target = file(context)
+        val output = try { target.startWrite() } catch (_: java.io.IOException) { return false }
+        try {
+            output.write(encode(next).toString().toByteArray(Charsets.UTF_8))
+            target.finishWrite(output)
+        } catch (_: java.io.IOException) {
+            target.failWrite(output)
+            return false
+        }
+        rules = next
+        return true
+    }
+
+    private fun change(context: Context, id: String, edit: (Standing) -> Standing): Boolean {
+        val now = rules ?: return false
+        if (now.none { it.id == id }) return false
+        val next = now.map { if (it.id == id) edit(it) else it }
+        return next == now || save(context, next)
+    }
+
+    /** The password is always kept, encrypted, because a later download needs it without the person. */
+    @Synchronized fun add(context: Context, rule: Standing, password: String): Boolean {
+        load(context)
+        val now = rules ?: return false
+        if (now.size >= MAX_RULES || now.any { it.route == rule.route && it.scope == rule.scope } ||
+            SftpReadRoutes.place(rule.route) == null && LocalFolderDeliveries.DavRoute.of(rule.route)?.place(password) == null ||
+            !LocalFolderDeliveries.keepStanding(context, rule.id, password)) return false
+        nextCheck = 0L
+        return save(context, now + rule).also { if (!it) LocalFolderDeliveries.endStanding(context, rule.id) }
+    }
+
+    @Synchronized fun signIn(context: Context, id: String, password: String): Boolean {
+        LocalFolderDeliveries.load(context)
+        if (rules?.none { it.id == id } != false || !LocalFolderDeliveries.keepStanding(context, id, password)) return false
+        nextCheck = 0L
+        return change(context, id) { it.copy(problem = null) }
+    }
+
+    @Synchronized fun remove(context: Context, id: String): Boolean {
+        LocalFolderDeliveries.load(context)
+        val now = rules ?: return false
+        if (!save(context, now.filter { it.id != id })) return false
+        LocalFolderDeliveries.endStanding(context, id)
+        return true
+    }
+
+    /** Clears rules that can no longer be read. Deliveries they set up keep their own records. */
+    @Synchronized fun reset(context: Context): Boolean = rules == null && save(context, emptyList())
+
+    @Synchronized fun refused(context: Context, id: String) {
+        LocalFolderDeliveries.forgetStanding(context, id)
+        change(context, id) { it.copy(problem = REFUSED) }
+    }
+
+    private fun reference(row: LocalTransferStatus, owner: String) =
+        sha256("standing-delivery-v1:$owner:${row.addedAtEpochMillis ?: 0}".toByteArray())
+
+    /** Still downloading, or a short download that finished between two checks. Data that was only checked is neither. */
+    private fun fresh(row: LocalTransferStatus, since: Long) = LocalCompletionWatches.canWatch(row) ||
+        LocalCompletionWatches.completed(row) && row.payloadDownloadedBytes > 0 && (row.addedAtEpochMillis ?: 0) >= since
+
+    /** Cheap enough for every engine poll. */
+    @Synchronized fun due(rows: List<LocalTransferStatus>): Boolean {
+        val active = rules.orEmpty().filter { it.problem == null }
+        return active.isNotEmpty() && SystemClock.elapsedRealtime() >= nextCheck &&
+            rows.any { row -> active.any { fresh(row, it.since) } }
+    }
+
+    @Synchronized fun arm(context: Context, rows: List<LocalTransferStatus>, current: () -> Boolean) {
+        nextCheck = SystemClock.elapsedRealtime() + CHECK_MS
+        // The most specific rule sets the delivery up. A transfer has one delivery.
+        val order = rules.orEmpty().sortedBy { when (it.scope) { is LocalArchiveRule.Collection -> 0; is LocalArchiveRule.Place -> 1; null -> 2 } }
+        for (row in rows) {
+            val owner = row.seedingIdentity() ?: continue
+            val job = reference(row, owner)
+            if (order.any { job in it.seen }) continue
+            val match = order.firstOrNull { fresh(row, it.since) &&
+                it.scope?.covers(context, row.savePath, row.localRecordIdentity()) != false } ?: continue
+            if (match.problem != null) continue
+            if (!current()) return
+            if (LocalFolderDeliveries.rules[owner]?.owns(row) != true) {
+                val password = LocalFolderDeliveries.standingPassword(context, match.id)
+                if (password == null) {
+                    change(context, match.id) { it.copy(problem = PASSWORD_NEEDED) }
+                    return
+                }
+                val taken = LocalFolderDeliveries.rules.values.filter { it.route == match.route && it.owner != owner }.map { it.folder.lowercase() }
+                val rule = LocalFolderDeliveries.Rule(owner, row.infoHash, row.addedAtEpochMillis, match.route,
+                    folderName(row, taken), match.unmetered, match.charging, standing = match.id)
+                // The delivery is saved first. Interrupted here, the next check finds it and only marks it.
+                if (!LocalFolderDeliveries.arm(context, rule, password)) continue
+            }
+            change(context, match.id) { it.copy(seen = (it.seen + job).let { all -> if (all.size > MAX_SEEN) all.drop(1).toSet() else all }) }
+        }
+    }
+
+    /** Forgets transfers that are gone, only from a complete reading. */
+    @Synchronized fun prune(context: Context, rows: List<LocalTransferStatus>, listed: List<String>) {
+        val hashes = listed.toHashSet()
+        LocalFolderDeliveries.rules.values.filter { it.standing != null && it.phase == LocalFolderDeliveries.Phase.DONE && it.hash !in hashes }
+            .forEach { LocalFolderDeliveries.forget(context, it.owner) }
+        if (rows.size != listed.size || rows.any { it.infoHash !in hashes || it.seedingIdentity() == null }) return
+        if (rules.orEmpty().all { it.seen.isEmpty() }) return
+        val present = rows.mapTo(HashSet()) { reference(it, it.seedingIdentity()!!) }
+        val next = rules.orEmpty().map { it.copy(seen = it.seen.filterTo(LinkedHashSet()) { job -> job in present }) }
+        if (next != rules) save(context, next)
+    }
+
+    /** The download's own name where a server can hold it, kept apart from another delivery to the same place. */
+    internal fun folderName(row: LocalTransferStatus, taken: List<String>): String {
+        fun fitted(text: String, bytes: Int): String {
+            var end = text.length
+            while (text.substring(0, end).toByteArray(Charsets.UTF_8).size > bytes) end = text.offsetByCodePoints(end, -1)
+            return text.substring(0, end).trim()
+        }
+        val clean = fitted(row.name.filter { it != '/' && it != '\\' && it.code >= 32 && it.code != 127 }.trim(), 200)
+        val name = clean.takeIf { RemotePaths.safeSegment(it) } ?: row.infoHash
+        return if (name.lowercase() !in taken) name else "$name (${row.infoHash.take(8)})"
+    }
+
+    internal fun encode(rules: List<Standing>): JSONObject = JSONObject().put("v", 1).put("rules", JSONArray(rules.map {
+        JSONObject().put("id", it.id).put("route", it.route).put("scope", it.scope?.encoded ?: JSONObject.NULL)
+            .put("unmetered", it.unmetered).put("charging", it.charging).put("since", it.since)
+            .put("problem", it.problem ?: JSONObject.NULL).put("seen", JSONArray(it.seen))
+    }))
+
+    internal fun decode(json: JSONObject): List<Standing> {
+        require(json.getInt("v") == 1)
+        val stored = json.getJSONArray("rules")
+        require(stored.length() <= MAX_RULES)
+        return (0 until stored.length()).map { index ->
+            val one = stored.getJSONObject(index)
+            val seen = one.getJSONArray("seen")
+            Standing(one.getString("route"),
+                if (one.isNull("scope")) null else requireNotNull(LocalArchiveRule.decode(one.getString("scope"))),
+                one.getBoolean("unmetered"), one.getBoolean("charging"), one.getLong("since"),
+                (0 until seen.length()).mapTo(LinkedHashSet()) { seen.getString(it) },
+                if (one.isNull("problem")) null else one.getString("problem"), one.getString("id"))
+        }
+    }
+}

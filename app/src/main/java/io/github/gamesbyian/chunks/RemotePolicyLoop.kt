@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
+import io.github.gamesbyian.chunks.media.CompletionHandoff
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.ClientOperations
@@ -10,10 +12,13 @@ import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -59,6 +64,9 @@ internal suspend fun runRemotePolicyLoop(
     val privacyStore = TransferPrivacyPolicyStore(context)
     val store = FinishInOrderStore(context, expectedScope)
     val parentJob = currentCoroutineContext()[Job]
+    // O093/O113: completion handoff runs beside the loop, so a slow receiver cannot delay seeding rules or ordering.
+    val handoffs = CoroutineScope(currentCoroutineContext() + SupervisorJob(parentJob) + Dispatchers.IO)
+    var handoff: Job? = null
     while (true) {
         delay(tickMillis)
         if (!host.mayRun()) continue
@@ -76,6 +84,9 @@ internal suspend fun runRemotePolicyLoop(
                 host.currentServer === connectedRemote && host.currentAliasScope == expectedScope
         }
         if (!ownerCurrent() || host.isLoading || host.isStale) continue
+        if (handoff?.isActive != true) handoff = handoffs.launch(RemoteWriteOwnerFence(ownerCurrent)) {
+            handOffCompletions(context, connectedRemote, ownerCurrent)
+        }
         val seedingEnabled = withContext(Dispatchers.IO) { RemoteSeeding.enabledFor(context, connectedRemote) }
         if (seedingEnabled && ownerCurrent() && !host.isLoading && !host.isStale && host.mutationGate.tryStart()) {
             var tick: RemoteSeeding.Tick? = null
@@ -166,5 +177,29 @@ internal suspend fun runRemotePolicyLoop(
                 }
             }
         }
+    }
+}
+
+/** The standing handoffs of the saved client that is this exact server and account. Its session here only reads. */
+internal suspend fun handOffCompletions(
+    context: Context, remote: RTorrentRemote, ownerCurrent: () -> Boolean,
+    clients: () -> List<RememberedRemoteProtocolProfiles.Profile> = { RemoteBackgroundMonitor.savedClients(context) }
+) {
+    try {
+        val id = RemoteSeeding.environmentOf(remote)?.removePrefix("remote:") ?: return
+        if (CompletionHandoff.Store(context).rules().none { it.profileId == id }) return
+        val profile = clients().singleOrNull { it.id == id && it.backend == RemoteBackendKind.RTORRENT } ?: return
+        if (!RemoteBackgroundMonitor.eligible(profile)) return
+        val gate = AutomationGate.forProfile(id)
+        if (!gate.tryLock()) return
+        try {
+            CompletionHandoff.runner(context).tick(id, CompletionHandoff.clientBinding(profile), ownerCurrent) {
+                RemoteBackgroundMonitor.reader(profile)
+            }
+        } finally { gate.unlock() }
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        // Unreachable client or receiver: the rule's own record decides the next try.
     }
 }

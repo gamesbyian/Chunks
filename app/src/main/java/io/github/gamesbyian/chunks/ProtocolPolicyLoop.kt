@@ -63,7 +63,10 @@ internal suspend fun runProtocolPolicyLoop(
         for (profile in profiles) {
             val factory = profile.operations
             val aria = profile.ariaCapAuthority
-            if (factory == null && aria == null) continue
+            // BiglyBT has no policies here yet, only its completion handoffs.
+            val bigly = expectedSaved[profile.id]?.takeIf {
+                it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT && RemoteBackgroundMonitor.eligible(it) }
+            if (factory == null && aria == null && bigly == null) continue
             val privacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: continue
             val lifecycle = TransferPrivacyRuntime.lifecycleRevision
             val privacy = TransferPrivacyPolicyStore.revision
@@ -83,15 +86,16 @@ internal suspend fun runProtocolPolicyLoop(
                             host.transientProfile() === expectedTransient
                     }
             }
-            // O093/O114: completion handoff for a saved aria2 client, from its identity-checked read-only inventory.
-            if (aria != null && expected != null && intakeJobs[profile.id]?.isActive != true) {
+            // O093/O114: completion handoff for a saved aria2 or BiglyBT client, which is only read.
+            if ((aria != null || factory == null && bigly != null) && expected != null && intakeJobs[profile.id]?.isActive != true) {
                 intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
                     val gate = AutomationGate.forProfile(profile.id)
                     if (!gate.tryLock()) return@launch
                     try {
                         io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
                             io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
-                            io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) {
+                            if (bigly != null) RemoteBackgroundMonitor.reader(bigly)
+                            else io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) {
                                 CombinedReadOnlyProtocolAdmission.accept(profile, profile.inspect(), System.currentTimeMillis()).transfers
                             }
                         }

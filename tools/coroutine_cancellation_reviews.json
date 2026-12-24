@@ -610,7 +610,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MediaCompletionHandoffSection.kt",
   "kind": "broad-catch",
-  "fingerprint": "600ff5322981f73027ea012e",
+  "fingerprint": "5b5e4bf04b9f01397cd829a3",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Wraps a synchronous roster read inside withContext(Dispatchers.IO) with no suspension point. An unreadable roster shows no client choices."
@@ -750,5 +750,13 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "TimedSwitchTarget.saved is a blocking read of the saved client list and cannot suspend. A failure only hides the offer to save the permission."
+  },
+  {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/StandingFolderDeliverySection.kt",
+  "kind": "runCatching",
+  "fingerprint": "6e0a740a1497f6425135b699",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Body is LocalArchiveRuleChoices.scopes, a plain fun that reads saved collections and folders; no suspension point inside runCatching."
  }
 ]

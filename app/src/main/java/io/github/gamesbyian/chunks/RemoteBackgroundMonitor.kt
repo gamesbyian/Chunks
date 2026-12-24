@@ -194,12 +194,13 @@ internal object RemoteBackgroundMonitor {
             null
         }
 
-    /** Feed intake needs a typed command client. Completion handoffs also work for aria2, which is only read. */
+    /** Feed intake needs a typed command client. Completion handoffs also work for aria2, rTorrent and BiglyBT, which are only read. */
     fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(
         RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE)
 
-    /** Completion handoffs exist for these. rTorrent and BiglyBT are only monitored. */
-    fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2
+    /** Completion handoffs exist for every client. */
+    fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2 ||
+        p.backend == RemoteBackendKind.RTORRENT || p.backend == RemoteBackendKind.BIGLYBT
 
     /** Clients that report byte counters of their own. aria2 reports only current speeds and each listed job's progress. */
     fun tracksTraffic(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) ||
@@ -217,10 +218,13 @@ internal object RemoteBackgroundMonitor {
     fun reader(p: RememberedRemoteProtocolProfiles.Profile): TorrentClient = when (p.backend) {
         RemoteBackendKind.RTORRENT -> {
             val remote = io.github.gamesbyian.chunks.rpc.RTorrentRemote(p.credentials)
+            val adapter = io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote)
             fun signedIn() = remote.readAuthenticationEvidence() ==
                 io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED
             io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.RTORRENT,
-                traffic = { remote.throttleCounters().takeIf { signedIn() } }) {
+                traffic = { remote.throttleCounters().takeIf { signedIn() } },
+                exact = { hash -> adapter.torrent(hash).also { if (!signedIn()) throw java.io.IOException("The client did not ask for this login") } },
+                exactFiles = { hash -> adapter.files(hash).also { if (!signedIn()) throw java.io.IOException("The client did not ask for this login") } }) {
                 val listed = remote.listCompleteSessionTransfers(withMetadata = true)
                 // An open server cannot show that this saved account is the one that answered.
                 if (!signedIn()) throw java.io.IOException("The client did not ask for this login")

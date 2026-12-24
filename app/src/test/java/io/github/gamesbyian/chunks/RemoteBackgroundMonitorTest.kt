@@ -473,14 +473,17 @@ class RemoteBackgroundMonitorTest {
             val binding = CompletionHandoff.clientBinding(rt)
             assertTrue(store.set(rt.id, binding) && store.setTraffic(rt.id, true) && store.setAutomation(rt.id, true))
             var clock = 1_000_000_000L
+            val automated = mutableListOf<String>()
+            assertTrue("handoffs, but no feed intake", RemoteBackgroundMonitor.handsOff(rt) && !RemoteBackgroundMonitor.automatable(rt))
             suspend fun check() = RemoteBackgroundMonitor.runOnce(context, profiles = { listOf(rt) }, now = { clock },
-                shown = { false }, notify = { notices += it }, automate = { _, _, _ -> fail("rTorrent has no background automation") })
+                shown = { false }, notify = { notices += it }, automate = { p, _, _ -> automated += p.id })
             check()
             assertEquals("2 transfers, 1 complete. rTorrent does not list errors", entry().summary)
             assertTrue(notices.isEmpty())
             done = 10; clock += 1_800_000; counters = 5_000L to 700L
             check()
             assertEquals(1, notices.single().completed)
+            assertEquals(listOf(rt.id, rt.id), automated)
             val report = RemoteTrafficHistory.report(RemoteTrafficHistory.Store(context).samples(rt.id, binding), clock, 86_400_000)
             assertEquals(4_000L to 600L, report.downloaded to report.uploaded)
             assertEquals(setOf("view.size_not_visible", "d.multicall2", "system.multicall"), seen.toSet())

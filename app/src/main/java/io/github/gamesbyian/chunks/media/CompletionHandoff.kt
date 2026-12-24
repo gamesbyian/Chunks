@@ -6,6 +6,9 @@ import io.github.gamesbyian.chunks.retainDispatches
 import android.content.Context
 import android.util.Base64
 import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
+import io.github.gamesbyian.chunks.DeviceTransferConditions
+import io.github.gamesbyian.chunks.LocalCompletionWatches
+import io.github.gamesbyian.chunks.PortableCompletionTemplate
 import io.github.gamesbyian.chunks.SealedBlob
 import io.github.gamesbyian.chunks.SealingKeys
 import io.github.gamesbyian.chunks.discovery.ProwlarrClient
@@ -65,8 +68,11 @@ internal object CompletionHandoff {
         val pins: List<String> = emptyList(),
         /** Plex only: the library section whose folders contain [managerRoot], found at setup. */
         val plexSection: Int? = null,
-        val omitTime: Boolean = false
+        val omitTime: Boolean = false,
+        /** Checked once when a completion is seen, as for notices. An unmet or unknown condition uses the event up. */
+        val conditions: LocalCompletionWatches.Rule? = null
     ) {
+        init { require(conditions == null || supported(conditions)) }
         val webhook get() = kind == null && plexSection == null
         /** Webhook only, for every download on this device. It has no client folder. */
         val device get() = profileId == DEVICE
@@ -83,6 +89,7 @@ internal object CompletionHandoff {
         UNACKNOWLEDGED("unacknowledged", "Receiver did not acknowledge. Not sent again"),
         EARLIER("earlier", "Already requested earlier for this folder"),
         UNMAPPED("unmapped", "Not sent: outside the mapped folder"),
+        CONDITIONS("conditions", "Not sent: the conditions were not met"),
         UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the manager", open = true),
         PLEX_ACCEPTED("plex_accepted", "Plex accepted the scan request. Plex does not report its result")
     }
@@ -92,6 +99,10 @@ internal object CompletionHandoff {
                       val webhookAt: Long? = null, val omitTime: Boolean = false, val device: Boolean = false) {
         fun reservedBody() = webhookAt?.let { webhookBody(ruleId, hash, it, omitTime, device) }
     }
+
+    /** Only the conditions of a saved completion template. Its other choices belong to notices. */
+    fun supported(rule: LocalCompletionWatches.Rule) = !rule.onError && !rule.offerHandoff &&
+        rule.name == LocalCompletionWatches.Rule.SUGGESTED_NAME && rule != LocalCompletionWatches.Rule.DEFAULT
 
     fun clientBinding(p: io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles.Profile) = sha256("handoff-client-v1" +
         "\u0000${p.backend.name}\u0000${p.credentials.endpoint}\u0000${p.credentials.username}\u0000${p.delugeDaemonHostId}")
@@ -147,6 +158,24 @@ internal object CompletionHandoff {
         val managerRoot = MediaManagerImport.normalPath(rule.managerRoot) ?: return null
         val separator = if (managerRoot.startsWith('/')) "/" else "\\"
         return MediaManagerImport.normalPath(managerRoot + separator + parts.joinToString(separator))
+    }
+
+    /**
+     * rTorrent lists a multi-file job with its own folder, not the folder that holds it. Read the job again to learn
+     * which one it is. A job whose folder was renamed has no known payload name, so it maps nowhere. Null when the job
+     * is no longer complete.
+     */
+    private suspend fun placed(rule: Rule, listed: ClientTorrent, client: TorrentClient): ClientTorrent? {
+        if (client.kind != io.github.gamesbyian.chunks.rpc.TorrentClientKind.RTORRENT) return listed
+        val folder = listed.downloadDirectory?.trimEnd('/') ?: return listed
+        val root = rule.clientRoot.trimEnd('/', '\\')
+        val nowhere = listed.copy(downloadDirectory = "")
+        if (folder != root && !folder.startsWith("$root/")) return nowhere
+        val exact = client.torrent(listed.hash)?.takeIf { complete(it, client.kind) } ?: return null
+        val now = exact.downloadDirectory ?: return nowhere
+        // A different folder than listed is the parent, or a move that the next check sees whole.
+        if (now.trimEnd('/') != folder) return exact.takeIf { "${now.trimEnd('/')}/${exact.name}" == folder }
+        return if (client.files(listed.hash).singleOrNull()?.path == exact.name) exact else nowhere
     }
 
     /** The job's own payload below [Rule.clientRoot], as path segments, or null when it is not strictly inside. */
@@ -322,6 +351,7 @@ internal object CompletionHandoff {
                         r.lastIssue?.let { put("issue", it) }
                         if (r.webhook) put("label", r.label).put("pins", JSONArray(r.pins)).put("omitTime", r.omitTime)
                         r.plexSection?.let { put("section", it) }
+                        r.conditions?.let { put("conditions", PortableCompletionTemplate.encode(it)) }
                     })
             }
         }.toString()
@@ -333,7 +363,8 @@ internal object CompletionHandoff {
             o.getLong("due"), o.getInt("failures"), if (o.has("issue")) o.getString("issue") else null,
             o.optString("label"), o.optJSONArray("pins")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
             if (o.getString("kind") == PLEX) o.getInt("section") else null,
-            if (o.has("omitTime")) o.get("omitTime") as Boolean else false)
+            if (o.has("omitTime")) o.get("omitTime") as Boolean else false,
+            if (o.has("conditions")) requireNotNull(PortableCompletionTemplate.decode(o.getString("conditions"))) else null)
 
         private fun encodeJournal(records: List<Record>) = JSONArray().apply {
             records.forEach { r ->
@@ -387,8 +418,11 @@ internal object CompletionHandoff {
         private val importer: (MediaManagerKind) -> MediaManagerImport,
         private val clock: () -> Long = System::currentTimeMillis,
         private val webhook: io.github.gamesbyian.chunks.CompletionWebhook = io.github.gamesbyian.chunks.CompletionWebhook(),
-        private val plex: PlexLibraryScan = PlexLibraryScan()
+        private val plex: PlexLibraryScan = PlexLibraryScan(),
+        private val device: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) }
     ) {
+        private fun unmet(rule: Rule, bytes: Long?) = rule.conditions?.permits(bytes, device) == false
+
         /**
          * One pass over [profileId]'s rules for the saved client whose [clientBinding] is [binding]. Returns the
          * number of scan requests attempted.
@@ -424,9 +458,17 @@ internal object CompletionHandoff {
                 val knownSet = known.toHashSet()
                 val handled = mutableSetOf<String>()
                 var issue: String? = null
-                for (t in completeNow) {
+                for (row in completeNow) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
-                    if (t.hash in knownSet || store.sent(rule.id, t.hash)) continue
+                    if (row.hash in knownSet || store.sent(rule.id, row.hash)) continue
+                    val t = try {
+                        placed(rule, row, torrentClient) ?: continue
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // The client stopped answering: nothing was recorded, so a later check reads it again.
+                        break
+                    }
                     // The client did not report a folder: nothing is known yet, so nothing is recorded.
                     if (t.downloadDirectory == null) continue
                     val at = clock()
@@ -435,6 +477,11 @@ internal object CompletionHandoff {
                     val path = if (rule.webhook) relativeParts(rule, t)?.let { "" } else mapPath(rule, t)
                     if (path == null) {
                         if (store.begin(initial.copy(state = State.UNMAPPED))) handled += t.hash
+                        else issue = OPEN_LIMIT
+                        continue
+                    }
+                    if (unmet(rule, t.totalBytes)) {
+                        if (store.begin(initial.copy(state = State.CONDITIONS))) handled += t.hash
                         else issue = OPEN_LIMIT
                         continue
                     }
@@ -474,7 +521,7 @@ internal object CompletionHandoff {
         }
 
         /** One of this device's transfers. [running] is positive evidence that it is downloading, not just unfinished. */
-        class DeviceTransfer(val hash: String, val finished: Boolean, val running: Boolean)
+        class DeviceTransfer(val hash: String, val finished: Boolean, val running: Boolean, val selectedBytes: Long? = null)
 
         /**
          * One pass over the rules for this device. [verified] freshly proves one transfer's selected files. A transfer
@@ -502,11 +549,15 @@ internal object CompletionHandoff {
                 for (row in finished) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
                     if (row.hash in known || store.sent(rule.id, row.hash) || !verified(row)) continue
-                    val secret = store.apiKey(rule.id)
-                    if (secret == null) { issue = "The saved signing secret cannot be opened. Remove and add this webhook again."; break }
                     val at = clock()
                     val record = Record(recordKey(rule.id, row.hash), rule.id, row.hash, State.SENDING, at,
                         webhookAt = at, omitTime = rule.omitTime, device = true)
+                    if (unmet(rule, row.selectedBytes)) {
+                        if (store.begin(record.copy(state = State.CONDITIONS))) known += row.hash else issue = OPEN_LIMIT
+                        continue
+                    }
+                    val secret = store.apiKey(rule.id)
+                    if (secret == null) { issue = "The saved signing secret cannot be opened. Remove and add this webhook again."; break }
                     if (!inFlight.add(record.key)) continue
                     try {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
@@ -697,7 +748,7 @@ internal object CompletionHandoff {
 
     fun runner(context: Context) = Runner(Store(context), { kind ->
         MediaManagerImport(kind, receipts = MediaManagerImport.Receipts.forApp(context))
-    })
+    }, device = { DeviceTransferConditions.read(context) })
 
     /** A rule's manager address must normalize like the import request's own. */
     fun validAddress(address: String) = ProwlarrClient.normalBase(address) != null
