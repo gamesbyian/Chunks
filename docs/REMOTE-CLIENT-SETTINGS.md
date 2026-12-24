@@ -195,7 +195,7 @@ Reviewed queue moves accept qBittorrent 4.6.3, 5.1.0, 5.1.4 and 5.3.1, and Delug
 
 qBittorrent seeds with verified completion and priority zero stay in the reviewed snapshot. They have no download position. A changed seed registration prevents confirmation.
 
-### Admission without registration removal on qBittorrent 5.1.0 and Transmission 4.1.5 (004527f8d1)
+### Admission without registration removal on qBittorrent 5.1.0, 5.1.4 and Transmission 4.1.5 (004527f8d1)
 
 Details Start uses the existing full-queue review for downloads and seeds. The dialog permits stopping selected active jobs to free capacity. Transmission also supports waiting and a native override. On qBittorrent these choices require a download target without active seeds. Removal is unavailable. Every step rechecks the exact reported version. On both disposable daemons three synthetic private registrations retained their hashes, positions, directories and registration times through waiting, stopping, overriding, releasing the active slot, starting the target and returning to all stopped. Separate seed and mixed runs verified stopping one active seed and admitting another with unchanged synthetic files and an uninterrupted active download in the mixed runs. qBittorrent required a recheck to recognize prepopulated data. Installed application and removal remain unqualified on these builds.
 
