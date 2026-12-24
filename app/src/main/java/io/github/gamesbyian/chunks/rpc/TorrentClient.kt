@@ -234,6 +234,26 @@ internal interface TorrentClient {
     suspend fun addPeer(hash: String, address: String, port: Int): Unit =
         throw ClientRefusedException("This client does not take peers")
 
+    /** O103: this client renames a transfer's files and folders on its own disk. See [ClientOperations.rename]. */
+    val renamesFiles: Boolean get() = false
+
+    /** Why this exact client cannot rename safely, or null when it can. Read-only. */
+    suspend fun renameProblem(): String? = "This client does not rename files"
+
+    /**
+     * Whether the client's own server shows [existing] and does not show [absent]. Both are absolute paths.
+     * Throws when the server cannot tell, which is never the same as a free name. Read-only.
+     */
+    suspend fun showsOnlyFirst(existing: String, absent: String): Boolean =
+        throw ClientRefusedException("This client cannot check a path")
+
+    /**
+     * ONE rename. Called only by [ClientOperations.rename], after it proved that the new name is free:
+     * qBittorrent and Deluge replace an unrelated file that has the new name, and report success.
+     */
+    suspend fun rename(hash: String, change: ClientRename): Unit =
+        throw ClientRefusedException("This client does not rename files")
+
     /** Whether the torrent itself is private; null when the client does not say or has no metadata yet. */
     suspend fun privateTorrent(hash: String): Boolean? = seedingFacts(hash)?.takeIf { it.metadataPending != true }?.isPrivate
 
@@ -556,7 +576,10 @@ internal data class ReviewedFilePriority(
 }
 
 /** Definite refusal: nothing was (or could have been) changed. */
-internal class ClientRefusedException(message: String) : IOException(message)
+internal open class ClientRefusedException(message: String) : IOException(message)
+
+/** The client answered that the path or item asked about is not there. */
+internal class ClientNotFoundException(message: String) : ClientRefusedException(message)
 
 /** A write may have been delivered; reconcile read-only, never replay. */
 internal class ClientWriteUncertainException(message: String) : IOException(message)
@@ -596,6 +619,9 @@ internal object ClientHashes {
         }
         return path
     }
+
+    fun usableDirectory(path: String): Boolean =
+        try { requireDirectory(path); true } catch (_: IllegalArgumentException) { false }
 
     /** Equivalent directory spellings: trailing separators are not identity. */
     fun sameDirectory(a: String?, b: String?): Boolean =

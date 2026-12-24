@@ -297,7 +297,7 @@ class LocalTorrentEngineTest {
         val instance = engine()
         val added = added(instance.addStopped(source.torrent, source.root.parentFile))
         val review = requireNotNull(instance.status(added.infoHash))
-        assertEquals(LocalDeleteDataPreview.Reviewed(2), instance.previewDeleteWithData(review))
+        assertEquals(2, (instance.previewDeleteWithData(review) as LocalDeleteDataPreview.Reviewed).fileCount)
         val payload = File(source.root, "episode.bin")
         val outside = File(temp.newFolder("another-library"), "shared-episode.bin")
         Files.createLink(outside.toPath(), payload.toPath())

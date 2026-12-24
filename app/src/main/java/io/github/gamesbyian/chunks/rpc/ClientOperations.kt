@@ -440,6 +440,74 @@ internal class ClientOperations(
         return ClientOperationOutcome.Pending(exact, null, "File priorities not yet observed")
     }
 
+    /**
+     * O103/O140: renames files or folders of one transfer on the client's own disk, one request after another.
+     * [reviewed] is the file list the names were chosen from. Before each request the server must show the old name
+     * and must not show the new one, because clients replace an unrelated file silently. Afterwards both the client's
+     * file list and the server's folder must show the change. The first one that is not confirmed ends the sequence.
+     */
+    suspend fun rename(hash: String, reviewed: List<ClientFile>, changes: List<ClientRename>): ClientOperationOutcome {
+        val exact = ClientHashes.requireHash(hash)
+        fun refused(reason: String) = ClientOperationOutcome.Refused(exact, reason)
+        ClientRename.problem(reviewed, changes)?.let { return refused(it) }
+        if (!client.renamesFiles) return refused("This client does not rename files")
+        val checked = try { client.renameProblem() } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { "Client session unavailable" }
+        if (checked != null) return refused(checked)
+        val torrent = when (val read = exactRead(exact)) {
+            is Read.Present -> read.torrent
+            Read.Absent -> return refused("Transfer is not in this client")
+            is Read.Failed -> return refused("Could not verify the transfer first")
+        }
+        val folder = torrent.downloadDirectory?.trimEnd('/')
+        if (folder == null || !ClientHashes.usableDirectory("$folder/x"))
+            return refused("The client did not report this transfer's folder")
+        ClientPayloadOverlap.renameRefusal(client, torrent, ClientRename.touched(folder, changes))?.let { return refused(it) }
+        var expected = reviewed
+        changes.forEachIndexed { step, change ->
+            fun stopped(reason: String) = if (step == 0) refused(reason) else ClientOperationOutcome.Pending(exact, null,
+                "$step of ${changes.size} new names are confirmed. The rest were not sent: $reason")
+            val now = exactRead(exact)
+            if (now !is Read.Present || !ClientHashes.sameDirectory(now.torrent.downloadDirectory, folder))
+                return stopped("The transfer changed")
+            val before = try { client.files(exact) } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { return stopped("Could not read the file list first") }
+            if (!ClientFileLayout.sameRoster(expected, before)) return stopped("File list changed; refresh first")
+            ClientRename.unfinished(before, change)?.let { return stopped(it) }
+            val free = try { client.showsOnlyFirst(folder + "/" + change.from, folder + "/" + change.to) }
+                catch (e: CancellationException) { throw e }
+                catch (e: ClientRefusedException) { return stopped(e.message ?: "The new name could not be checked") }
+                catch (_: Exception) { return stopped("The new name could not be checked") }
+            if (!free) return stopped("The server does not show the old name, or already has something with the new name")
+            // One receipt covers the sequence, so only its first request crosses the write boundary.
+            when (val failed = write(exact, dispatchInAdapter = step > 0) { client.rename(exact, change) }) {
+                null -> Unit
+                is ClientOperationOutcome.Refused -> return stopped(failed.reason)
+                else -> return failed
+            }
+            expected = change.applied(before)
+            if (!renamed(exact, folder, before, expected)) return ClientOperationOutcome.Pending(exact, null,
+                if (step == 0) "The new name was not observed on the server"
+                else "$step of ${changes.size} new names are confirmed, and the next one was not observed on the server")
+        }
+        return ClientOperationOutcome.Verified(exact, null)
+    }
+
+    /** A client can list a new name that its disk does not have, so one moved file is looked up there too. */
+    private suspend fun renamed(hash: String, folder: String, before: List<ClientFile>, after: List<ClientFile>): Boolean {
+        val old = before.associateBy { it.index }
+        val moved = after.first { it.path != old.getValue(it.index).path && it.sizeBytes > 0 }
+        repeat(readbackAttempts) { attempt ->
+            if (attempt > 0) delay(readbackDelayMillis)
+            val shown = try {
+                ClientFileLayout.sameRoster(after, client.files(hash)) &&
+                    client.showsOnlyFirst(folder + "/" + moved.path, folder + "/" + old.getValue(moved.index).path)
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+            if (shown) return true
+        }
+        return false
+    }
+
     private suspend fun mutateExisting(
         hash: String,
         capability: ClientCapability,

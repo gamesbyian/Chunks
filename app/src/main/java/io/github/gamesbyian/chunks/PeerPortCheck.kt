@@ -84,7 +84,8 @@ internal object PeerPortCheck {
         val listener = source()?.takeIf { it.listenPort in 1L..65_535L }
             ?: return "$label did not report one exact incoming port, so there is nothing to test."
         return when (val at = ServerToLocalCopy.peerAddress(listener, resolve, null)) {
-            is ServerToLocalCopy.PeerAddress.Refused -> "Chunks could not find an address for $label."
+            is ServerToLocalCopy.PeerAddress.Refused ->
+                if (at.addressProblem) "Chunks could not find an address for $label." else at.reason
             is ServerToLocalCopy.PeerAddress.At -> {
                 val address = resolve(at.literal).first()
                 val port = listener.listenPort.toInt()

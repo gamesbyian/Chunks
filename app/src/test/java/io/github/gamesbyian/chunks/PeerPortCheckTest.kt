@@ -8,6 +8,10 @@ import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.storage.LocalOpenSsh
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import java.net.InetAddress
+import io.github.gamesbyian.chunks.model.ServerToLocalCopy
+import io.github.gamesbyian.chunks.rpc.ClientRouteLookup
+import io.github.gamesbyian.chunks.rpc.ClientRouteSource
+import io.github.gamesbyian.chunks.rpc.ClientTrusts
 import java.net.ServerSocket
 import kotlinx.coroutines.runBlocking
 import net.schmizz.sshj.SSHClient
@@ -56,6 +60,22 @@ class PeerPortCheckTest {
         assertTrue(PeerPortCheck.local(facts.copy(listenPort = null), "me@box") { never() }.single().contains("not listening"))
         val carrier = PeerPortCheck.local(facts.copy(externalAddresses = listOf("100.70.1.2")), "me@box") { never() }.single()
         assertTrue(carrier, carrier.contains("not a public address"))
+    }
+
+    @Test fun aServerReachedThroughAProxyIsNeitherLookedUpNorContacted() = runBlocking {
+        val before = ClientTrusts.routes
+        ClientTrusts.routes = object : ClientRouteSource {
+            override fun lookup(origin: String) = ClientRouteLookup.None
+            override fun covers(host: String) = host == "box.test"
+        }
+        try {
+            fun never(host: String): List<InetAddress> = error("looked up $host")
+            val source = RemotePeerSource.listener("box.test", 6881, "Box")
+            val said = PeerPortCheck.client("Box", { source }, { "9:00" }, ::never)
+            assertTrue(said, said.contains("only through a proxy"))
+            val typed = ServerToLocalCopy.peerAddress(source, ::never, "203.0.113.9")
+            assertTrue(typed is ServerToLocalCopy.PeerAddress.Refused && !typed.addressProblem)
+        } finally { ClientTrusts.routes = before }
     }
 
     @Test fun aClientsReportedPortIsTriedOnceAtItsOwnHost() = runBlocking {

@@ -32,18 +32,30 @@ internal object ClientPayloadOverlap {
     )
 
     /** Null only after two matching, disjoint observations of the reported mappings. */
-    suspend fun refusal(client: TorrentClient, target: ClientTorrent): String? {
+    suspend fun refusal(client: TorrentClient, target: ClientTorrent): String? = check(client, target, null)
+
+    /**
+     * The same check before a rename. [touches] says whether an absolute, lower-case path is one that the rename
+     * takes away, creates or moves along with its folder.
+     */
+    suspend fun renameRefusal(client: TorrentClient, target: ClientTorrent, touches: (String) -> Boolean): String? =
+        when (val reason = check(client, target, touches)) {
+            SHARED -> "Another transfer in this client uses one of these names. Nothing was renamed"
+            else -> reason?.replace("Nothing was deleted", "Nothing was renamed")
+        }
+
+    private suspend fun check(client: TorrentClient, target: ClientTorrent, touches: ((String) -> Boolean)?): String? {
         try {
             val exact = ClientHashes.requireHash(target.hash)
             val reviewed = safeDirectory(target.downloadDirectory) ?: return UNREADABLE
             val initial = inventory(client) ?: return UNREADABLE
             if (initial[exact] != reviewed) return CHANGED
-            val first = scan(client, exact, reviewed, initial)
+            val first = scan(client, exact, reviewed, initial, touches)
             first.refusal?.let { return it }
 
             val confirming = inventory(client) ?: return UNREADABLE
             if (confirming != initial) return CHANGED
-            val second = scan(client, exact, reviewed, confirming)
+            val second = scan(client, exact, reviewed, confirming, touches)
             second.refusal?.let { return it }
             if (first.targetFiles != second.targetFiles || first.layouts != second.layouts) return CHANGED
 
@@ -71,7 +83,7 @@ internal object ClientPayloadOverlap {
 
     private suspend fun scan(
         client: TorrentClient, targetHash: String, targetDirectory: String,
-        directories: Map<String, String>
+        directories: Map<String, String>, touches: ((String) -> Boolean)?
     ): Scan {
         val targetFiles = client.files(targetHash)
         if (layoutSignature(targetFiles) == null) return Scan(refusal = UNREADABLE)
@@ -88,7 +100,7 @@ internal object ClientPayloadOverlap {
             if (hash.startsWith("bep52:")) return Scan(refusal = UNREADABLE)
             val otherFiles = client.files(hash)
             val layout = layoutSignature(otherFiles) ?: return Scan(refusal = UNREADABLE)
-            if (otherFiles.any { full(directory, it.path) in selected }) return Scan(refusal = SHARED)
+            if (otherFiles.any { row -> full(directory, row.path).let { touches?.invoke(it) ?: (it in selected) } }) return Scan(refusal = SHARED)
             layouts[hash] = layout
         }
         return Scan(targetFiles, layouts)
@@ -108,7 +120,7 @@ internal object ClientPayloadOverlap {
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
 
-    private fun full(directory: String, path: String) =
+    fun full(directory: String, path: String) =
         (directory.trimEnd('/') + "/" + path).lowercase(Locale.ROOT)
 
     // Use the same conservative case-folding for directory ancestry and file

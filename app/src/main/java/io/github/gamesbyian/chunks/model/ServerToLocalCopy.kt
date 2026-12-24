@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.rpc.ClientTrusts
 import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.net.Inet4Address
@@ -88,6 +89,10 @@ internal object ServerToLocalCopy {
 
     /** The one exact address this client's peers reach it at. */
     fun peerAddress(source: RemotePeerSource, resolve: (String) -> List<InetAddress>, addressOverride: String?): PeerAddress {
+        // A torrent connection does not go through a client's proxy, and even the lookup would name the server.
+        if (ClientTrusts.routes.covers(source.rpcHost)) return PeerAddress.Refused(
+            "Chunks reaches this server only through a proxy, and this would connect to it directly. " +
+                "Remove the proxy from the client's connection to use it.")
         // Announced, then bound, then the web host: a seedbox's rTorrent often
         // listens on a different address from the one serving ruTorrent.
         val entered = addressOverride?.let { validOverride(it) ?: return PeerAddress.Refused(

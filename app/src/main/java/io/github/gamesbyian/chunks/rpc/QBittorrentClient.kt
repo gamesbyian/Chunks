@@ -659,6 +659,45 @@ internal class QBittorrentClient(
         return qBittorrentPeerDirections(body)
     }
 
+    override val renamesFiles: Boolean get() = true
+
+    override suspend fun renameProblem(): String? {
+        if (webApi == null) session()
+        // It replaces an existing file without a word, so a version that cannot list a folder is not asked.
+        return if (compare(webApi.orEmpty(), listOf(2, 11, 2)) >= 0) null
+            else "Renaming needs qBittorrent 5. Older versions replace a file that has the new name and cannot show Chunks that there is one"
+    }
+
+    /** Lower-case names of the files and folders directly in [folder], or null when there is no such folder. */
+    private suspend fun namesIn(folder: String): Set<String>? {
+        val reply = try {
+            request("GET", "app/getDirectoryContent?mode=all&dirPath=" +
+                URLEncoder.encode(ClientHashes.requireDirectory(folder), "UTF-8").replace("+", "%20"),
+                maxResponseBytes = DIRECTORY_MAX_BYTES)
+        } catch (_: ClientNotFoundException) { return null }
+        val rows = ExactRpcJson.arrayBody(reply)
+        return (0 until rows.length()).map {
+            (rows.opt(it) as? String ?: throw IOException("qBittorrent did not report this folder"))
+                .trimEnd('/').substringAfterLast('/').lowercase(java.util.Locale.ROOT)
+        }.toSet()
+    }
+
+    override suspend fun showsOnlyFirst(existing: String, absent: String): Boolean {
+        fun folder(path: String) = path.substringBeforeLast('/').ifEmpty { "/" }
+        fun name(path: String) = path.substringAfterLast('/').lowercase(java.util.Locale.ROOT)
+        // The listing leaves hidden files out, so it can never show that such a name is free.
+        if (name(absent).startsWith('.')) throw ClientRefusedException("qBittorrent cannot check a name that starts with a dot")
+        val first = namesIn(folder(existing)) ?: return false
+        if (name(existing) !in first) return false
+        val second = if (folder(absent) == folder(existing)) first else namesIn(folder(absent))
+        return second == null || name(absent) !in second
+    }
+
+    override suspend fun rename(hash: String, change: ClientRename) {
+        form(if (change.index == null) "torrents/renameFolder" else "torrents/renameFile",
+            "hash" to ClientHashes.requireHash(hash), "oldPath" to change.from, "newPath" to change.to)
+    }
+
     override val supportsPeerBans: Boolean get() = true
     override val supportsPeerAdd: Boolean get() = true
 
@@ -2271,7 +2310,7 @@ internal class QBittorrentClient(
                     if (!reauthenticate || relogged) throw ClientRefusedException("qBittorrent session was refused")
                     relogged = true
                 }
-                404 -> throw ClientRefusedException("qBittorrent does not know this transfer or method")
+                404 -> throw ClientNotFoundException("qBittorrent does not know this transfer or method")
                 409 -> {
                     if (classifyFileIndexEnd) throw FileIndexOutsideRoster()
                     throw ClientRefusedException("qBittorrent rejected the request (HTTP 409)")

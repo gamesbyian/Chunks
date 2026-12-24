@@ -61,6 +61,11 @@ internal class ClientProxyStore internal constructor(context: Context) : ClientR
     @Synchronized
     fun origins(): List<String> = prefs.all.keys.sorted()
 
+    override fun covers(host: String): Boolean {
+        val wanted = ClientAccount.of(if (':' in host && !host.startsWith("[")) "[$host]" else host, "")?.origin?.substringBeforeLast(':') ?: return false
+        return origins().any { it.substringBeforeLast(':') == wanted }
+    }
+
     companion object {
         @Volatile private var instance: ClientProxyStore? = null
         fun shared(context: Context): ClientProxyStore =
