@@ -2,7 +2,19 @@
 
 Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
 
-## Current restart — December 23, after #3922
+## Current restart — December 24, after #3943
+
+**Current functional score: 85.4%** (182.802976190 of 214 equally weighted functional gates; 96 full, 118 partial, 0 zero; 10 separate assurance obligations). [December 24 reconciliation](https://github.com/gamesbyian/Chunks/commit/81f48ede442776f01b6bbea59454e5a170e0c6e6) updates 74 affected rows, 11 numerically, +1.23 percentage points since December 23. All 224 release obligations remain. Dated handoffs below are historical, superseded wherever this section/current source differs.
+
+**Only open PR at this checkpoint:** [#3940](https://github.com/gamesbyian/Chunks/pull/3940): remote free-space diagnosis, rTorrent priority, list dates, phone speed rules, batch requests and notification channels; recover/integrate before overlapping work. Its closeout reports 16 stale rTorrent test fixtures on main after #3939's trackerless DHT preflight; fixes are branch-only and no score credit is given. Inspect live checks and conflicts.
+
+**Integrated:** #3924 (supersedes #3923), #3925–#3926, #3928–#3932, #3934–#3939 (including unique #3927 and #3933), #3941–#3943. Large SFTP kept from #3928; the overlapping #3927 version was dropped in #3938. Current main has nested ZIP/RAR/7z, reordered cross-seeds, remote-to-remote fill, qBittorrent full-topic remote Create, remote rename and verified replacement, standing delivery/retrieval with Plex names, snapshot restore, feed intake and handoffs on all seven supported clients, hybrid late routing with separately authorized job retirement, expanded client settings and timed limits. Do not repeat already qualified paths.
+
+**Next slices:** core agent owns #3940, remaining exact identity/receipt, Add/Smart Seeding, full-topic routing, supported client capability and portable typed settings gaps. Specialist agent owns remaining cross-seed/swarm layout and client pairs, multipart archive breadth, delivery/provider and media/scanner outcome, Create/publication/sharing and durable completion outcomes. Follow the canonical revised row residuals, latest PR evidence and actual approved scope. No new reliability campaign or broad requalification; physical/release assurance remains separate.
+
+Development model: OpenAI GPT-6.2 (exact snapshot unavailable)
+
+## Historical restart — December 23, after #3922
 
 **Current functional score: 84.2%** (214 scored gates, all 224 release obligations retained), reconciled in [5cdc72f](https://github.com/gamesbyian/Chunks/commit/5cdc72ffbbdddc511176ae318f4e6953a9a79279). The dated handoffs below preserve prior evidence and are superseded wherever this section or current source differs.
 
