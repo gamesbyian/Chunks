@@ -20,6 +20,7 @@ class="$pkg.InstalledBiglyBtQueueTest"
 method=reviewsAndMovesOnlyTheExactStoppedJob
 case_name="$class#$method"
 echo "CHUNKS_RUNTIME_CASE: $case_name"
+timeout 20s adb logcat -b events -c || true
 status=0
 timeout --signal=TERM --kill-after=15s 6m adb shell am instrument --user 0 -w -r \
     -e chunksBiglyBtQueue authorized -e chunksBiglyBtTokenB64 "$password_b64" \
@@ -29,4 +30,11 @@ receipt=0
 python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
     --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
 printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" > "$out/cases.txt"
+if (( status != 0 || receipt != 0 )); then
+    # Chunks drops an open review when its screen stops. Say whether that happened, by event and component only.
+    timeout 20s adb logcat -b events -d -v time 2>/dev/null |
+        grep -oE '^[0-9-]+ [0-9:.]+|(am_anr|am_crash|wm_on_(create|start|resume|paused|stop|restart|destroy|top_resumed_lost)[a-z_]*|input_focus)|(io\.github\.gamesbyian\.chunks|com\.(google\.)?android)[A-Za-z0-9_./]*' |
+        paste -sd' ' | sed -E 's/ ([0-9]{2}-[0-9]{2} )/\n\1/g' |
+        grep -E 'am_|wm_on_|input_focus' | tail -n 60 | sed 's/^/CHUNKS_SCREEN_EVENT: /' || true
+fi
 (( status == 0 && receipt == 0 ))
