@@ -26,24 +26,34 @@ internal object AddClientLabel {
     /** qBittorrent's own apps and most media managers go by its category, so that is what one label means there. */
     fun word(client: TorrentClient) = if (client.kind == TorrentClientKind.QBITTORRENT) "category" else "label"
 
-    /** Never affects the Add itself. The answer says what the client shows afterwards, or why nothing was set. */
+    /** What to show: what the client has afterwards, or why nothing was set. */
     suspend fun apply(client: TorrentClient, environment: String?, hash: String, label: String, clientLabel: String,
-                      current: () -> Boolean, waitMs: Long = 500): String {
+                      current: () -> Boolean, waitMs: Long = 500): String =
+        set(client, environment, hash, label, clientLabel, current, waitMs).text
+
+    /** [set] only when a read of the client shows the label. */
+    class Outcome(val set: Boolean, val text: String)
+
+    private fun not(text: String) = Outcome(false, text)
+
+    /** Never affects the Add itself. */
+    suspend fun set(client: TorrentClient, environment: String?, hash: String, label: String, clientLabel: String,
+                    current: () -> Boolean, waitMs: Long = 500): Outcome {
         val word = word(client)
         val field = try {
             withContext(Dispatchers.IO) { client.labels(hash) }?.let { fields -> fields.singleOrNull() ?: fields.firstOrNull { it.single } }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            return "The $word was not set: $clientLabel could not be read again. Set it in Details."
+            return not("The $word was not set: $clientLabel could not be read again. Set it in Details.")
         }
-        if (field == null) return "The $word was not set: $clientLabel does not report labels now."
-        val done = "$clientLabel shows the $word “$label”."
+        if (field == null) return not("The $word was not set: $clientLabel does not report labels now.")
+        val done = Outcome(true, "$clientLabel shows the $word “$label”.")
         if (label in field.values) return done
-        if (!current()) return "The $word was not set, because the connection changed. Set it in Details."
+        if (!current()) return not("The $word was not set, because the connection changed. Set it in Details.")
         val result = withContext(Dispatchers.IO) { RemoteLabels.change(client, environment, hash, field, label, true, waitMs) }
         return if (result == RemotePeerBans.Result.Verified) done
-            else "The $word is not confirmed. " + RemotePeerBans.describe(result, clientLabel, "")
+            else not("The $word is not confirmed. " + RemotePeerBans.describe(result, clientLabel, ""))
     }
 }
 

@@ -63,6 +63,14 @@ class FeedAutoIntakeTest {
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
         override suspend fun recheck(hash: String) = error("unused")
+        val categories = mutableMapOf<String, String>()
+        var labelsFail = false
+        override val reportsLabels get() = true
+        override suspend fun labels(hash: String) = if (labelsFail) throw IOException("down") else listOf(
+            io.github.gamesbyian.chunks.rpc.ClientLabelField("category", true, listOfNotNull(categories[hash]), emptyList(), createdFirst = true))
+        override suspend fun changeLabel(hash: String, fresh: io.github.gamesbyian.chunks.rpc.ClientLabelField, label: String, on: Boolean) {
+            categories[hash] = label
+        }
     }
 
     private fun hash(n: Int) = "%040x".format(n)
@@ -98,6 +106,35 @@ class FeedAutoIntakeTest {
     }
 
     private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
+
+    @Test fun aRulesLabelGoesOnlyOnItsConfirmedAddsAndAFailureNeverRepeatsTheAdd() {
+        val rule = store.rules().getValue(feed.id).copy(label = "tv")
+        assertTrue(store.setRule(rule, feed.id))
+        store = FeedAutoIntake.Store(context)
+        assertEquals("tv", store.rules().getValue(feed.id).label)
+        val client = Client()
+        entries = listOf(entry(1))
+        tick(client)
+        later()
+        entries = entries + entry(2)
+        tick(client)
+        assertEquals(mapOf(hash(2) to "tv"), client.categories)
+        assertEquals(true, store.journal().single().labelled)
+        later()
+        // Already in the client: it is not this rule's transfer, so its label is left alone.
+        client.listed[hash(3)] = client.listed.getValue(hash(2)).copy(hash = hash(3))
+        client.labelsFail = true
+        entries = entries + entry(3) + entry(4)
+        tick(client)
+        later()
+        tick(client)
+        val seen = store.journal().associate { it.hash to (it.state to it.labelled) }
+        assertEquals(FeedAutoIntake.State.PRESENT to null, seen[hash(3)])
+        assertEquals(FeedAutoIntake.State.ADDED to false, seen[hash(4)])
+        assertEquals(listOf(hash(2), hash(4)), client.adds.map { it.source.infoHash })
+        assertThrows(IllegalArgumentException::class.java) { rule.copy(label = " tv") }
+        assertThrows(IllegalArgumentException::class.java) { rule.copy(localDownloads = true, profileId = "local") }
+    }
 
     @Test fun deviceRequirementsSurviveAndStopAQueuedAddWhenThePhoneIsUnplugged() {
         val rule = store.rules().getValue(feed.id).copy(conditions = LocalTransferConditions(true, true, true, 50))

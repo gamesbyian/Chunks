@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.AddClientLabel
 import io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import java.text.DateFormat
@@ -145,6 +146,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                         .filter(rule::includes).joinToString { it.name.take(3) })
                     rule.window?.let { Text("Intake window · $it UTC") }
                     rule.maxPayloadMiB?.let { Text("Only .torrent links · verified size up to $it MiB each") }
+                    rule.label?.let { Text("Sets the label “$it” on the client") }
                     Text("Up to ${rule.perCheck} Add attempts per check")
                     Text(intervalLabel(rule.intervalHours) + (due?.let { " · Next check no earlier than $it" } ?: ""))
                 }
@@ -271,6 +273,8 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     val upper = if (client == "local") 64 else 1048576
     val cap = maximum.toIntOrNull()?.takeIf { it in 1..upper }
     val validCap = maximum.isEmpty() || (links && cap != null)
+    var label by remember(feed) { mutableStateOf(existing?.label.orEmpty()) }
+    val labelProblem = if (client == "local") null else AddClientLabel.problem(label)
     var fileStart by remember(feed) {
         mutableStateOf(existing?.localFileStart == true && client == "local" && start && links)
     }
@@ -336,6 +340,12 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                         "Clear the limit to allow magnets again.")
                     if (!links) Text("Allow same-site links or clear the limit before saving.")
                 }
+                if (client != null && client != "local") {
+                    OutlinedTextField(label, { label = it }, singleLine = true, isError = labelProblem != null,
+                        label = { Text("Label on the client (optional)") })
+                    Text(labelProblem ?: "Set once each new transfer is confirmed. On qBittorrent this is its category. " +
+                        "Deluge needs its Label plugin.", style = MaterialTheme.typography.bodySmall)
+                }
                 IntakeConditions(conditions) { conditions = it }
                 Text("Maximum new Add attempts from this feed per check")
                 for (count in 1..FeedAutoIntake.MAX_PER_CHECK) {
@@ -364,10 +374,10 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
         confirmButton = {
             val chosenFilter = filter
             val chosenClient = client
-            TextButton(enabled = validCap && days != 0 && validHours && chosenFilter != null && chosenClient != null, onClick = {
-                if (!validCap || days == 0 || !validHours || chosenFilter == null || chosenClient == null) return@TextButton
+            TextButton(enabled = labelProblem == null && validCap && days != 0 && validHours && chosenFilter != null && chosenClient != null, onClick = {
+                if (labelProblem != null || !validCap || days == 0 || !validHours || chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
-                    chosenClient, start, revision = java.util.UUID.randomUUID().toString(), links = links && chosenClient != "local", localDownloads = chosenClient == "local",
+                    chosenClient, start, revision = java.util.UUID.randomUUID().toString(), label = AddClientLabel.chosen(label).takeIf { chosenClient != "local" }, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
                     localFolders = chosenClient == "local" && links && folders,
                     localClosed = closed && background && chosenClient == "local",
@@ -440,7 +450,11 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
         val feed = feedName(record.feedId) ?: "Removed feed"
         val client = clientName(record.profileId) ?: "Client unavailable"
         Text("${record.state.description} · $feed · $client · ${record.hash} · " +
-            format.format(Date(record.atMillis)) + if (record.started) " · Start requested" else " · Requested stopped",
+            format.format(Date(record.atMillis)) + (if (record.started) " · Start requested" else " · Requested stopped") + when (record.labelled) {
+                true -> " · Label set"
+                false -> " · Label not confirmed"
+                null -> ""
+            },
             style = MaterialTheme.typography.bodySmall)
         if (ticket != null && gate.stillAllowed(ticket)) key(record) {
             val context = LocalContext.current.applicationContext
