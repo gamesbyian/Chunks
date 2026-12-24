@@ -353,7 +353,7 @@ internal fun ProtocolAddScreen(
     val defaultFolder = session?.defaultDownloadDirectory?.let { directory ->
         runCatching { ClientHashes.requireDirectory(directory) }.getOrNull()
     }
-    val canFetchMetadata = topics != null && fullDocument == null && session?.version in io.github.gamesbyian.chunks.rpc.QBittorrentClient.fullIdentityVersions
+    val canFetchMetadata = topics != null && fullDocument == null && session?.version in QBittorrentClient.fullIdentityVersions
     val lookupCredentials = RemoteCredentialLock.capture()
     val lookupPolicy = TransferPrivacyPolicyStore.revision
     val lookupLifecycle = TransferPrivacyRuntime.lifecycleRevision
@@ -378,7 +378,7 @@ internal fun ProtocolAddScreen(
     val sourceRefusal = when {
         topics != null -> when {
             fullDocument?.proposedFiles != null -> "Choose the document again without pending file choices."
-            session?.version !in io.github.gamesbyian.chunks.rpc.QBittorrentClient.fullIdentityVersions -> "Use qBittorrent 5.1.0, 5.1.4 or 5.3.1 for this source."
+            session?.version !in QBittorrentClient.fullIdentityVersions -> "Use qBittorrent ${QBittorrentClient.FULL_IDENTITY_VERSIONS_TEXT} for this source."
             fullDocument != null && startState.value -> "Turn off Start to add this document stopped."
             startState.value -> "Turn off Start to register this magnet stopped."
             fullDocument == null && !aliasState?.value.isNullOrBlank() -> "Clear the Chunks display name before registering a v2 magnet."

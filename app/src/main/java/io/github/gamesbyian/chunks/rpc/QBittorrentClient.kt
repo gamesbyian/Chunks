@@ -1422,7 +1422,7 @@ internal class QBittorrentClient(
 
     private suspend fun requireFullJobVersion() {
         if (request("GET", "app/version", maxResponseBytes = 64).trim() !in fullIdentityVersions)
-            throw IOException("Full-identity jobs need qBittorrent 5.1.0, 5.1.4 or 5.3.1")
+            throw IOException("Full-identity jobs need qBittorrent $FULL_IDENTITY_VERSIONS_TEXT")
     }
 
     override suspend fun fullDefinition(job: FullJob): ByteArray? {
@@ -1801,8 +1801,8 @@ internal class QBittorrentClient(
         val prefs = ExactRpcJson.objectBody(request("GET", "app/preferences",
             maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
         val backupsOff = when (version) {
-            "v5.1.0", "v5.1.4" -> prefs.opt("export_dir_fin") == ""
-            "v5.3.1" -> prefs.opt("torrent_files_finished_backup_dir_enabled") == false &&
+            in fullIdentityVersions - PIECE_MAP_VERSION -> prefs.opt("export_dir_fin") == ""
+            PIECE_MAP_VERSION -> prefs.opt("torrent_files_finished_backup_dir_enabled") == false &&
                 prefs.opt("torrent_files_backup_enabled") == false
             else -> false
         }
@@ -1913,7 +1913,7 @@ internal class QBittorrentClient(
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary]
         val key = expected.receiptHash
-        fun refused() = ClientOperationOutcome.Refused(key, "Check the registration and queue on qBittorrent 5.1.0, 5.1.4 or 5.3.1")
+        fun refused() = ClientOperationOutcome.Refused(key, "Check the registration and queue on qBittorrent $FULL_IDENTITY_VERSIONS_TEXT")
         if (document != null && (metadataOnly || document.registration != expected)) return refused()
         if (metadataOnly && start || boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
         var dispatched = false
@@ -2114,6 +2114,22 @@ internal class QBittorrentClient(
                 ?.takeIf { QBittorrentReportedIdentity.read(it, expected.locator) == expected }
         }
     }
+
+    /** Whether this exact registration is private; null when unreported, still without metadata, or no longer the same job. */
+    suspend fun reportedPrivacy(expected: QBittorrentReportedIdentity): Boolean? {
+        val before = reportedRow(expected) ?: return null
+        val generation = loginGeneration
+        return reportedPrivate(expected.locator, before)?.takeIf { reportedRow(expected) != null && generation === loginGeneration }
+    }
+
+    /** The one row still registered as [expected] and past its metadata. */
+    private suspend fun reportedRow(expected: QBittorrentReportedIdentity): JSONObject? {
+        val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=${expected.locator}"))
+        return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, expected.locator) { it.optString("hash") }
+            ?.takeIf { QBittorrentReportedIdentity.read(it, expected.locator) == expected && metadataPending(it) != true }
+    }
+
+    suspend fun registered(expected: QBittorrentReportedIdentity): Boolean = reportedRow(expected) != null
 
     /** This registration's own upload limit; null when it is no longer the same job. */
     suspend fun reportedUploadCap(expected: QBittorrentReportedIdentity): Long? {
@@ -2441,17 +2457,22 @@ internal class QBittorrentClient(
 
     internal companion object {
         const val LEGACY_TRANSFER_VERSION = "v4.6.3"
-        /** Versions whose v2 and hybrid jobs are controlled by their complete identity. */
-        val fullIdentityVersions = setOf("v5.1.0", "v5.1.4", "v5.3.1")
-        val v1TransferSettingsVersions = fullIdentityVersions + LEGACY_TRANSFER_VERSION
         const val PIECE_MAP_VERSION = "v5.3.1"
+        /**
+         * Versions whose v2 and hybrid registrations were reviewed. From 5.1.0 to 5.1.4 the server's changes are bug
+         * fixes outside these calls, by its own change list. 5.1.2 and 5.1.4 were compared in source, and 5.1.4 runs.
+         */
+        val fullIdentityVersions = setOf("v5.1.0", "v5.1.2", "v5.1.4", PIECE_MAP_VERSION)
+        const val FULL_IDENTITY_VERSIONS_TEXT = "5.1.0, 5.1.2, 5.1.4 or 5.3.1"
+        val v1TransferSettingsVersions = fullIdentityVersions + LEGACY_TRANSFER_VERSION
         val pieceMapVersions = fullIdentityVersions
         val reportVersions = pieceMapVersions + LEGACY_TRANSFER_VERSION
         const val MAX_PIECE_RESPONSE = 150_000
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
-        val nonRemovalAdmissionVersions = setOf("v5.1.0", "v5.1.4")
-        val admissionVersions = nonRemovalAdmissionVersions + REVIEWED_QUEUE_VERSION + LEGACY_TRANSFER_VERSION
-        val queueOrderVersions = fullIdentityVersions + LEGACY_TRANSFER_VERSION
+        /** Full-queue Start can stop jobs here to make room, but never remove one. */
+        val stopOnlyAdmissionVersions = setOf("v5.1.0", "v5.1.2", "v5.1.4")
+        val admissionVersions = stopOnlyAdmissionVersions + REVIEWED_QUEUE_VERSION + LEGACY_TRANSFER_VERSION
+        val queueOrderVersions = setOf(REVIEWED_QUEUE_VERSION, "v5.1.4", "v5.1.0", LEGACY_TRANSFER_VERSION)
         // The 5.3.1 daemon publishes the libtorrent queue through its 1500 ms default
         // refresh. Observe through that window after one ACK, without sending a second write.
         private val QUEUE_READBACK_DELAYS_MS = listOf(0L, 250L, 500L, 1000L, 1000L)

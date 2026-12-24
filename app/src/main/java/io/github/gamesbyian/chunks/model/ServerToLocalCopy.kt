@@ -58,10 +58,13 @@ internal object ServerToLocalCopy {
         source: RemotePeerSource,
         resolve: (String) -> List<InetAddress>,
         /** User-entered server address, used instead of the reported ones. */
-        addressOverride: String?
+        addressOverride: String?,
+        /** Every hash of a job its client lists by a shortened v2 hash. That short hash alone names no torrent. */
+        registered: TorrentIdentity? = null
     ): Plan {
-        val identity = TorrentIdentityHandoff.prepare(transfer.hash, transfer.name)
-            ?: return Refused("Only transfers with a v1 info hash can be copied to the local device.")
+        val identity = if (registered != null) TorrentIdentityHandoff.prepare(registered, transfer.name)
+            else TorrentIdentityHandoff.prepare(transfer.hash, transfer.name)
+                ?: return Refused("Only transfers with a v1 info hash can be copied to the local device.")
         if (transfer.sizeBytes <= 0 || transfer.completedBytes != transfer.sizeBytes)
             return Refused("The remote client has ${(transfer.fractionComplete * 100).toInt()}% of this transfer. " +
                 "It can only send what it holds, so finish the download on the remote client first.")

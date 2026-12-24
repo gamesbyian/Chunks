@@ -1,0 +1,82 @@
+package io.github.gamesbyian.chunks.rpc
+
+import java.io.IOException
+
+/**
+ * One v2 or hybrid qBittorrent job, seen by the panels and checked workflows that take a client and a 40-digit hash.
+ * qBittorrent addresses such a job by a shortened v2 hash, which could later name another job, so every read of it is
+ * kept only while the exact [registration] is present before and after, and every change is sent only while it is.
+ * Commands with their own verified route for these jobs (Start, Stop, Remove, folders, priorities) are refused here.
+ */
+internal class QBittorrentRegisteredView(
+    private val client: QBittorrentClient, val registration: QBittorrentReportedIdentity
+) : TorrentClient {
+    private val locator = registration.locator
+    override val actionEnvironment get() = client.actionEnvironment
+    private class Changed : IOException("qBittorrent no longer lists this exact transfer")
+
+    private fun own(hash: String) { if (!hash.equals(locator, ignoreCase = true)) throw Changed() }
+
+    private suspend fun <T> read(hash: String, block: suspend () -> T): T {
+        own(hash)
+        if (!client.registered(registration)) throw Changed()
+        return block().also { if (!client.registered(registration)) throw Changed() }
+    }
+
+    private suspend fun write(hash: String, block: suspend () -> Unit) {
+        own(hash)
+        if (!client.registered(registration)) throw ClientRefusedException("The transfer changed. Nothing was sent")
+        block()
+    }
+
+    override val kind get() = client.kind
+    override suspend fun session() = client.session()
+    override suspend fun torrents() = client.torrents()
+    override suspend fun torrent(hash: String) =
+        if (hash.equals(locator, ignoreCase = true)) client.reportedTransfer(registration) else client.torrent(hash)
+    /** Other jobs' files are read only to find a shared name before a rename. */
+    override suspend fun files(hash: String) =
+        if (hash.equals(locator, ignoreCase = true)) read(hash) { client.files(hash) } else client.files(hash)
+
+    override suspend fun privateTorrent(hash: String): Boolean? { own(hash); return client.reportedPrivacy(registration) }
+
+    override val reportsPeerDirections get() = client.reportsPeerDirections
+    override suspend fun peerDirections(hash: String) = read(hash) { client.peerDirections(hash) }
+    override val supportsPeerAdd get() = client.supportsPeerAdd
+    override suspend fun addPeer(hash: String, address: String, port: Int) = write(hash) { client.addPeer(hash, address, port) }
+    override suspend fun connectedPeers(hash: String) = read(hash) { client.connectedPeers(hash) }
+    override val supportsPeerBans get() = client.supportsPeerBans
+    override suspend fun bannedPeerAddresses() = client.bannedPeerAddresses()
+    override suspend fun banPeerAddress(address: String) = client.banPeerAddress(address)
+    override suspend fun unbanPeerAddress(address: String) = client.unbanPeerAddress(address)
+
+    override val reportsTrackerStatus get() = client.reportsTrackerStatus
+    override suspend fun trackerStatus(hash: String) = read(hash) { client.trackerStatus(hash) }
+    override val sourceKinds get() = client.sourceKinds
+    override suspend fun sources(hash: String, kind: ClientSourceKind) = read(hash) { client.sources(hash, kind) }
+    override suspend fun changeSource(
+        hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?
+    ) = write(hash) { client.changeSource(hash, kind, fresh, add, remove) }
+
+    override val renamesFiles get() = client.renamesFiles
+    override suspend fun renameProblem() = client.renameProblem()
+    override suspend fun showsOnlyFirst(existing: String, absent: String) = client.showsOnlyFirst(existing, absent)
+    override suspend fun rename(hash: String, change: ClientRename) = write(hash) { client.rename(hash, change) }
+
+    private fun elsewhere(): Nothing = throw ClientRefusedException("This transfer has its own verified control for that")
+    override suspend fun add(request: ClientAddRequest) = elsewhere()
+    override suspend fun setStarted(hash: String, started: Boolean) = elsewhere()
+    override suspend fun remove(hash: String, deleteData: Boolean) = elsewhere()
+    override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = elsewhere()
+    override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = elsewhere()
+    override suspend fun recheck(hash: String) = elsewhere()
+
+    /** The shared rename workflow, answered under this job's complete identity. */
+    suspend fun renameFiles(reviewed: List<ClientFile>, changes: List<ClientRename>): ClientOperationOutcome =
+        when (val result = ClientOperations(this).rename(locator, reviewed, changes)) {
+            is ClientOperationOutcome.Verified -> result.copy(hash = registration.receiptHash)
+            is ClientOperationOutcome.Pending -> result.copy(hash = registration.receiptHash)
+            is ClientOperationOutcome.Uncertain -> result.copy(hash = registration.receiptHash)
+            is ClientOperationOutcome.Refused -> result.copy(hash = registration.receiptHash)
+        }
+}

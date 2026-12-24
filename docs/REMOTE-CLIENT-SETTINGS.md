@@ -193,13 +193,13 @@ rTorrent has no queue order to change. It keeps a `d.priority` for each job, but
 
 ### qBittorrent queue order
 
-Reviewed queue moves accept qBittorrent 4.6.3, 5.1.0, 5.1.4 and 5.3.1, and Deluge 2.1.2.dev0, 2.2.0 and 2.2.1.dev0+20250824. On qBittorrent, v2 and hybrid jobs keep their place in the review under both full hashes, and each can be moved from its own Details or in a batch. Two jobs that share any hash refuse the whole review. Changing version invalidates an open review. On 5.1.0, full-queue Start supports reviewed Stops without removal.
+Reviewed queue moves accept qBittorrent 4.6.3, 5.1.0, 5.1.4 and 5.3.1, and Deluge 2.1.1, 2.1.2.dev0, 2.2.0 and 2.2.1.dev0+20250824. On qBittorrent, v2 and hybrid jobs keep their place in the review under both full hashes, and each can be moved from its own Details or in a batch. Two jobs that share any hash refuse the whole review. Changing version invalidates an open review. On 5.1.0, full-queue Start supports reviewed Stops without removal.
 
 qBittorrent seeds with verified completion and priority zero stay in the reviewed snapshot. They have no download position. A changed seed registration prevents confirmation.
 
-### Admission without registration removal on qBittorrent 5.1.0, 5.1.4 and Transmission 4.1.5 (004527f8d1)
+### Admission without registration removal on qBittorrent 5.1.0, 5.1.2 and 5.1.4 and Transmission 4.1.5 (004527f8d1)
 
-Details Start uses the existing full-queue review for downloads and seeds. The dialog permits stopping selected active jobs to free capacity. Transmission also supports waiting and a native override. On qBittorrent these choices require a download target without active seeds. Removal is unavailable. Every step rechecks the exact reported version. On both disposable daemons three synthetic private registrations retained their hashes, positions, directories and registration times through waiting, stopping, overriding, releasing the active slot, starting the target and returning to all stopped. Separate seed and mixed runs verified stopping one active seed and admitting another with unchanged synthetic files and an uninterrupted active download in the mixed runs. qBittorrent required a recheck to recognize prepopulated data. Installed application and removal remain unqualified on these builds.
+Details Start uses the existing full-queue review for downloads and seeds. The dialog permits stopping selected active jobs to free capacity. Transmission also supports waiting and a native override. On qBittorrent these choices require a download target without active seeds. Removal is unavailable. Every step rechecks the exact reported version. On both disposable daemons three synthetic private registrations retained their hashes, positions, directories and registration times through waiting, stopping, overriding, releasing the active slot, starting the target and returning to all stopped. Separate seed and mixed runs verified stopping one active seed and admitting another with unchanged synthetic files and an uninterrupted active download in the mixed runs. qBittorrent required a recheck to recognize prepopulated data. Installed application and removal remain unqualified on these builds. qBittorrent 5.1.2 and 5.1.4 take the same review, with the same stop-only limit; `QBittorrentFullQueueInteropTest` runs waiting, override and making room on the hosted 5.1.4 daemon.
 
 ### qBittorrent 5.3.1 Details admission boundary (#2264)
 
@@ -439,6 +439,10 @@ A seed outside the download order must report position `-1` and
 up to 512 jobs. Only the job being moved needs a v1-only magnet topic; the
 others are compared by registration. A changed seed invalidates the review. Only downloads with consecutive positions can move.
 
+### Deluge versions reviewed for stopped limits, queue moves, piece states and full-queue Start
+
+2.1.1, 2.1.2.dev0, 2.2.0 and 2.2.1.dev0+20250824 share one list (`delugeReviewedVersions`). Between 2.1.1 and 2.1.2.dev0 the server's torrent options and status code are unchanged. `DelugeVersionedJourneysInteropTest` runs all four features on a real daemon: six stopped limits and piece-order switches written, read back and put back; the piece states read; one queue step there and back; and a full queue where one download is stopped and the waiting one takes its place. Taking a job off the client to free its place stays limited to 2.2.0.
+
 ### Deluge 2.2.0 full-queue Start (#2264)
 
 Details reads the selected daemon’s download, seed and total limits. With
@@ -490,3 +494,9 @@ Only existing numeric settings reports participate. Profiles, credentials,
 folders and individual torrent overrides stay out. Clear loaded sections
 to remove the grouped comparison. Already opened individual comparisons
 remain until you close them.
+
+### Trackers, web seeds, peers and names of v2 and hybrid qBittorrent jobs
+
+qBittorrent addresses a v2 or hybrid job by a shortened v2 hash. Details gives these jobs the same peer directions, connected peers, address bans, tracker status, tracker and web seed lists and file renaming that v1 jobs have. Every read is kept only while the exact registration (both hashes, added time and folder) is listed before and after it. Every change checks that registration first. A tracker, web seed or peer change is refused when the job is private or its privacy is unknown.
+
+The versions keep their own limits: renaming needs qBittorrent 5, and web seed edits need Web API 2.11.3. Rename receipts are kept under the complete identity. Start, Stop, Remove, folders, limits and priorities stay with their own verified controls.

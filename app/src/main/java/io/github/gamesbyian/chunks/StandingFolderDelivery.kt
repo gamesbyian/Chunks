@@ -28,7 +28,8 @@ internal object StandingFolderDeliveries {
         /** Opaque references of transfers already set up, so ending one delivery is final. */
         val seen: Set<String> = emptySet(),
         val problem: String? = null,
-        val id: String = UUID.randomUUID().toString()
+        val id: String = UUID.randomUUID().toString(),
+        val files: LocalFolderDeliveries.Files = LocalFolderDeliveries.Files.ALL
     )
 
     const val MAX_RULES = 8
@@ -148,7 +149,7 @@ internal object StandingFolderDeliveries {
                 }
                 val taken = LocalFolderDeliveries.rules.values.filter { it.route == match.route && it.owner != owner }.map { it.folder.lowercase() }
                 val rule = LocalFolderDeliveries.Rule(owner, row.infoHash, row.addedAtEpochMillis, match.route,
-                    folderName(row, taken), match.unmetered, match.charging, standing = match.id)
+                    folderName(row, taken), match.unmetered, match.charging, standing = match.id, files = match.files)
                 // The delivery is saved first. Interrupted here, the next check finds it and only marks it.
                 if (!LocalFolderDeliveries.arm(context, rule, password)) continue
             }
@@ -182,7 +183,7 @@ internal object StandingFolderDeliveries {
 
     internal fun encode(rules: List<Standing>): JSONObject = JSONObject().put("v", 1).put("rules", JSONArray(rules.map {
         JSONObject().put("id", it.id).put("route", it.route).put("scope", it.scope?.encoded ?: JSONObject.NULL)
-            .put("unmetered", it.unmetered).put("charging", it.charging).put("since", it.since)
+            .put("unmetered", it.unmetered).put("charging", it.charging).put("since", it.since).put("files", it.files.name)
             .put("problem", it.problem ?: JSONObject.NULL).put("seen", JSONArray(it.seen))
     }))
 
@@ -197,7 +198,8 @@ internal object StandingFolderDeliveries {
                 if (one.isNull("scope")) null else requireNotNull(LocalArchiveRule.decode(one.getString("scope"))),
                 one.getBoolean("unmetered"), one.getBoolean("charging"), one.getLong("since"),
                 (0 until seen.length()).mapTo(LinkedHashSet()) { seen.getString(it) },
-                if (one.isNull("problem")) null else one.getString("problem"), one.getString("id"))
+                if (one.isNull("problem")) null else one.getString("problem"), one.getString("id"),
+                LocalFolderDeliveries.Files.valueOf(one.optString("files", LocalFolderDeliveries.Files.ALL.name)))
         }
     }
 }

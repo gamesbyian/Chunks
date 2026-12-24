@@ -15,7 +15,19 @@ class ClientSource(val address: String, val tier: Int? = null, internal val nati
 }
 
 /** One complete read, with the changes this exact client version accepts. */
-class ClientSources(val entries: List<ClientSource>, val adds: Boolean, val removes: Boolean) {
+class ClientSources(
+    val entries: List<ClientSource>, val adds: Boolean, val removes: Boolean,
+    /** Whether this client takes a new tier order for the same trackers. */
+    val orders: Boolean = false
+) {
+    /** The same addresses with the tier of [tier] trackers exchanged with the one before it, or null when there is none. */
+    fun promoted(tier: Int): List<List<ClientSource>>? {
+        if (entries.any { it.tier == null }) return null
+        val tiers = entries.groupBy { requireNotNull(it.tier) }.toSortedMap()
+        val at = tiers.keys.indexOf(tier)
+        if (at < 1) return null
+        return tiers.values.toMutableList().also { it.add(at - 1, it.removeAt(at)) }
+    }
     /** Equal when both reads list the same addresses in the same tiers. */
     fun same(other: ClientSources) = keys() == other.keys()
     internal fun keys() = entries.map { ClientSourceText.canonical(it.address) to it.tier }.sortedBy { it.toString() }
@@ -48,10 +60,10 @@ internal object ClientSourceText {
         return out.toByteArray().toString(Charsets.UTF_8)
     }
 
-    fun list(rows: List<ClientSource>, adds: Boolean, removes: Boolean): ClientSources {
+    fun list(rows: List<ClientSource>, adds: Boolean, removes: Boolean, orders: Boolean = false): ClientSources {
         if (rows.size > MAX) throw IOException("Too many sources")
         if (rows.any { it.address.isBlank() || it.address.length > 8_192 }) throw IOException("Invalid source address")
-        return ClientSources(rows, adds, removes)
+        return ClientSources(rows, adds, removes, orders)
     }
 
     fun <T> rows(array: JSONArray, map: (Any) -> T?): List<T> =

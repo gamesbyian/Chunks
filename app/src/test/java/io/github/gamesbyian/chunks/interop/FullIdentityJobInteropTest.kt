@@ -389,7 +389,9 @@ class FullIdentityJobInteropTest {
     @Test fun smartSeedingStopsOnlyFullIdentityJobsAddedAfterItFirstSawTheAccount() = runBlocking {
         val first = env("QB5_URL")
         val container = env("QB5_CONTAINER")
-        assumeTrue("A disposable qBittorrent 5.x container is not configured", first.isNotEmpty() && container.isNotEmpty())
+        val shared = env("QB5_PAYLOAD_DIR")
+        assumeTrue("A disposable qBittorrent 5.x with reachable files is not configured",
+            first.isNotEmpty() && (container.isNotEmpty() || shared.isNotEmpty()))
         val a = QBittorrentClient(RemoteCredentials(first, env("QB5_USER"), env("QB5_PASS")))
         val context = ApplicationProvider.getApplicationContext<Context>()
         ProtocolOperationReceipts.install(context)
@@ -402,7 +404,8 @@ class FullIdentityJobInteropTest {
             val payload = temp.newFolder()
             val bytes = definition(v2Only, payload)
             val name = requireNotNull(payload.list()).single()
-            check(ProcessBuilder("docker", "cp", java.io.File(payload, name).path, "$container:/tmp/dl/$name")
+            if (shared.isNotEmpty()) java.io.File(payload, name).copyRecursively(java.io.File(shared, name))
+            else check(ProcessBuilder("docker", "cp", java.io.File(payload, name).path, "$container:/tmp/dl/$name")
                 .inheritIO().start().waitFor() == 0)
             val id = TorrentMetainfoReader.inspectV2(bytes).identity
             withContext(RemoteWriteOwnerFence { true }) {
@@ -428,6 +431,17 @@ class FullIdentityJobInteropTest {
         assertEquals("present before Smart Seeding saw it", ClientRunState.SEEDING, a.reportedMagnet(earlier)?.runState)
         withContext(RemoteWriteOwnerFence { true }) {
             (later + earlier).forEach { assertTrue(a.removeFullJob(requireNotNull(a.fullJob(it))) {} is ClientOperationOutcome.Verified) }
+        }
+    }
+
+    /** One line per daemon version, so hosted CI can require that this suite really ran. */
+    @Test fun theDaemonsUnderTestAreReviewedVersions() = runBlocking {
+        val urls = listOf(env("QB5_URL"), env("QB5B_URL"))
+        assumeTrue("Two real qBittorrent 5.x daemons are not configured", urls.all { it.isNotEmpty() })
+        for (url in urls) {
+            val version = QBittorrentClient(RemoteCredentials(url, env("QB5_USER"), env("QB5_PASS"))).session().version
+            assertTrue(version, version in QBittorrentClient.fullIdentityVersions)
+            println("CHUNKS_FULL_IDENTITY: QBITTORRENT version=$version")
         }
     }
 

@@ -51,7 +51,7 @@ internal fun QBittorrentRegistrationPanel(
         Text("v2 info hash ${registration.identity.v2}")
         Text("API locator ${registration.locator}")
         QBittorrentRunControl(profile, registration, active.takeUnless { metadataPending }, refresh, ownerCurrent,
-            documentPicker = documentPicker, stopLookup = metadataPending && lookupActive)
+            documentPicker = documentPicker, stopLookup = metadataPending && lookupActive, copyOwner = copyOwner)
         ReportedAnnounceControls(profile, registration, active == true, ownerCurrent)
         if (metadataPending) {
             Text("Waiting for metadata. qBittorrent reports the magnet topics only. Fetch metadata and review files in qBittorrent, then refresh.")
@@ -60,6 +60,7 @@ internal fun QBittorrentRegistrationPanel(
             }
         } else {
             ReportedDefinitionControls(profile, registration, ownerCurrent)
+            ReportedToLocalCopyControl(profile, registration, ownerCurrent)
             LocalToClientFillControl(profile, registration, ownerCurrent)
             if (folderPicker != null) ReportedFilesOnThisDevice(profile, registration, copyOwner, folderPicker, ownerCurrent)
         }
@@ -101,7 +102,7 @@ private fun ReportedDefinitionControls(
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
     ownerCurrent: () -> Boolean
 ) {
-    Text("For paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0, 5.1.4 and 5.3.1, review piece states to check the exported definition. " +
+    Text("For paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0, 5.1.2, 5.1.4 and 5.3.1, review piece states to check the exported definition. " +
         "The private definition is read for this check and is not saved.")
     Text("Reviewing sharing reads the private definition twice, whether or not the transfer is running. " +
         "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")

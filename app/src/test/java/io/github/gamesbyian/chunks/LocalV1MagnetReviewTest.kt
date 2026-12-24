@@ -93,6 +93,6 @@ class LocalV1MagnetReviewTest {
         val plain = "magnet:?xt=urn:btih:" + "a".repeat(40)
         assertNull(LocalPeerDefinition.parse(plain))
         assertNull(LocalPeerDefinition.forLocalReview(plain))
-        assertNull("peer hints are never dropped", LocalPeerDefinition.forLocalDraft("$plain&x.pe=192.0.2.1:6881"))
+        assertEquals("peer hints are never dropped", 1, LocalPeerDefinition.forLocalDraft("$plain&x.pe=192.0.2.1:6881")?.namedPeers?.size)
     }
 }

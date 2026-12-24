@@ -227,6 +227,12 @@ internal object ClientTrusts {
         return Seen(subject(shown), shown.notAfter.time, trust.matched(shown))
     }
 
+    /** TLS only, under exactly the saved proxy and certificate rules a request to [account] has now. */
+    fun greet(account: ClientAccount): Seen {
+        val shown = shown(open(URI("${account.origin}/").toURL(), account.name) as HttpsURLConnection, null)
+        return Seen(subject(shown), shown.notAfter.time, null)
+    }
+
     /** The same through [route] under this account's certificate rules: proves the proxy reaches the real server. */
     fun check(account: ClientAccount, route: ClientRoute): String =
         subject(shown(secure(connection(URI("${account.origin}/").toURL()) { route }, account.name) as HttpsURLConnection, null))

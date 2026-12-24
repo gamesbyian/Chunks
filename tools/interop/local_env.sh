@@ -28,6 +28,12 @@ if [ -f "$_root/rt/rtorrent.rc" ]; then
   export CHUNKS_INTEROP_RTORRENT_PEER_PORT=51515
 fi
 export CHUNKS_INTEROP_TRACKER=http://127.0.0.1:16969/announce
+if [ -f "$_root/qb5.ready" ]; then
+  # start_full_identity_qbittorrent.sh
+  export CHUNKS_INTEROP_QB5_URL=http://127.0.0.1:18081/ CHUNKS_INTEROP_QB5B_URL=http://127.0.0.1:18082/
+  export CHUNKS_INTEROP_QB5_USER=chunks CHUNKS_INTEROP_QB5_PASS=chunkspass
+  export CHUNKS_INTEROP_QB5_PAYLOAD_DIR="$_root/dl/qb5a"
+fi
 if [ -d "$_root/prowlarr" ]; then
   export CHUNKS_INTEROP_PROWLARR_URL=http://127.0.0.1:19696
   export CHUNKS_INTEROP_PROWLARR_KEY=0123456789abcdef0123456789abcdef

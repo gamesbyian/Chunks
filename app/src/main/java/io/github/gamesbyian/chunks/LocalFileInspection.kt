@@ -39,7 +39,10 @@ internal object LocalFileInspection {
             val sha256: String,
             val textPreview: String?,
             val previewTruncated: Boolean,
-            val legacy: Map<LocalChecksumComparison.Algorithm, String> = emptyMap()
+            val legacy: Map<LocalChecksumComparison.Algorithm, String> = emptyMap(),
+            /** The whole file is a picture small enough to show, read in the same check. */
+            val isPicture: Boolean = false,
+            val picture: android.graphics.Bitmap? = null
         ) : Outcome
         data class Refused(val reason: String) : Outcome
     }
@@ -98,7 +101,8 @@ internal object LocalFileInspection {
             if (!present(selectedRoot, file)) return refused("The exact regular file could not be found at its expected size.")
             val root = selectedRoot.canonicalFile
             val preview = wantsPreview(file.path)
-            val observed = readFile(root, file, captureLimit = if (content != null) LocalChecksumManifest.MAX_BYTES else if (preview) MAX_PREVIEW_BYTES else 0,
+            val picture = content == null && PicturePreview.eligible(file.path, file.sizeBytes)
+            val observed = readFile(root, file, captureLimit = if (content != null) LocalChecksumManifest.MAX_BYTES else if (picture) PicturePreview.MAX_BYTES else if (preview) MAX_PREVIEW_BYTES else 0,
                 cancelled = cancelled, includeLegacy = includeLegacy, onProgress = onProgress
             )
             if (cancelled() || !stillReviewed() || !present(selectedRoot, file) || selectedRoot.canonicalFile != root)
@@ -106,7 +110,8 @@ internal object LocalFileInspection {
             content?.invoke(observed.captured)
             Outcome.Observed(file, observed.sha256,
                 if (preview && content == null) inertText(observed.captured) else null,
-                preview && file.sizeBytes > observed.captured.size.toLong(), observed.legacy)
+                preview && file.sizeBytes > observed.captured.size.toLong(), observed.legacy,
+                picture, if (picture) PicturePreview.decode(observed.captured) else null)
         } catch (_: Exception) {
             refused("The file could not be read twice with matching bytes. No checksum was accepted.")
         }

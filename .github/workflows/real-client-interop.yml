@@ -100,7 +100,8 @@ jobs:
       matrix:
         scope: ${{ fromJSON(needs.select-interop.outputs.scopes) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Usually 22 minutes. Package mirrors have added eight.
+    timeout-minutes: 45
     env:
       CHUNKS_INTEROP_SCOPE: ${{ matrix.scope }}
     steps:
@@ -126,6 +127,7 @@ jobs:
           # The created-seed upload uses its own loopback sshd (never the system service).
           [ -x /usr/sbin/sshd ] || sudo apt-get install -y --no-install-recommends openssh-server
           bash tools/interop/start_corrected_deluge_clients.sh
+          tools/interop/start_full_identity_qbittorrent.sh "$RUNNER_TEMP/interop"
       - name: Start disposable Prowlarr with a Torznab fixture
         if: env.CHUNKS_INTEROP_SCOPE != 'clients'
         run: tools/interop/start_prowlarr.sh "$RUNNER_TEMP/interop"
@@ -164,6 +166,9 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetInventoryInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeWeekScheduleInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.DelugeVersionedJourneysInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredViewInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.QBittorrentFullQueueInteropTest \
             --tests io.github.gamesbyian.chunks.DelugeSameEndpointReceiptIsolationInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeConcurrentSessionInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeRoutingInteropTest \
@@ -188,6 +193,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.RemoteAnnounceInteropTest \
             --tests io.github.gamesbyian.chunks.LocalToClientFillInteropTest \
             --tests io.github.gamesbyian.chunks.LocalToClientFillFullIdentityInteropTest \
+            --tests io.github.gamesbyian.chunks.interop.FullIdentityJobInteropTest \
             --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedTest \
             --tests io.github.gamesbyian.chunks.TimedPeerBansTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
@@ -289,6 +295,17 @@ jobs:
                   # O181: a real qBittorrent v2-only and hybrid job complete from this device's pieces.
                   ("TEST-io.github.gamesbyian.chunks.LocalToClientFillFullIdentityInteropTest.xml", 1,
                    "CHUNKS_LOCAL_TO_CLIENT_FILL:"),
+                  # O177: v2 and hybrid jobs copy, move, start, stop, seed and leave two real qBittorrent 5.1 daemons.
+                  ("TEST-io.github.gamesbyian.chunks.interop.FullIdentityJobInteropTest.xml", 8, "CHUNKS_FULL_IDENTITY:"),
+                  # Trackers, web seeds, peers and file names of real v2-only and hybrid qBittorrent jobs.
+                  ("TEST-io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredViewInteropTest.xml", 1,
+                   "CHUNKS_REGISTERED_VIEW: identity=hybrid trackers=true web_seeds=true renamed=true"),
+                  # A download waits, is forced and takes a place in a real full qBittorrent queue.
+                  ("TEST-io.github.gamesbyian.chunks.rpc.QBittorrentFullQueueInteropTest.xml", 1,
+                   "CHUNKS_QBITTORRENT_FULL_QUEUE:"),
+                  # The Deluge features that open only on reviewed versions work on this one.
+                  ("TEST-io.github.gamesbyian.chunks.rpc.DelugeVersionedJourneysInteropTest.xml", 1,
+                   "CHUNKS_DELUGE_VERSIONED:"),
                   # O160: each daemon verifies and seeds a created torrent uploaded over real SFTP, then answers as a whole seed.
                   ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 6, "CHUNKS_CREATE_SEED:"),
                   # O075: a timed qBittorrent ban ends on its own and leaves the other bans.
@@ -377,13 +394,13 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Failing test lines
-        if: failure()
+        if: failure() || cancelled()
         run: python3 tools/interop/failing_test_lines.py app/build/test-results/testDebugUnitTest || true
       - name: Daemon logs on failure
-        if: failure()
+        if: failure() || cancelled()
         run: tail -n 40 "$RUNNER_TEMP"/interop/*.log || true
       - name: Retain raw disposable interop failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: chunks-disposable-interop-failure-${{ github.run_attempt }}

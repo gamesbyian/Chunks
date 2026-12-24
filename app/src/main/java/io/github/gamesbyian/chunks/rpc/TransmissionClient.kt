@@ -562,8 +562,10 @@ internal class TransmissionClient(
     /** Transmission reports web seeds but has no way to change them. */
     override suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources? {
         val field = if (kind == ClientSourceKind.TRACKER) "trackers" else "webseeds"
-        val rows = readFileRow(ClientHashes.requireHash(hash), listOf("hashString", field), searchBounded = false)
-            .optJSONArray(field) ?: return null
+        // `trackerList` exists since Transmission 4.0, and only it can give the tiers another order.
+        val reply = readFileRow(ClientHashes.requireHash(hash),
+            listOfNotNull("hashString", field, "trackerList".takeIf { kind == ClientSourceKind.TRACKER }), searchBounded = false)
+        val rows = reply.optJSONArray(field) ?: return null
         fun invalid(): Nothing = throw IOException("Invalid Transmission source row")
         return if (kind == ClientSourceKind.WEB_SEED)
             ClientSourceText.list(ClientSourceText.rows(rows) { ClientSource(it as? String ?: invalid()) }, adds = false, removes = false)
@@ -571,7 +573,14 @@ internal class TransmissionClient(
             val value = row as? JSONObject ?: invalid()
             ClientSource(value.opt("announce") as? String ?: invalid(), (value.opt("tier") as? Number)?.toInt() ?: invalid(),
                 (value.opt("id") as? Number)?.toLong() ?: invalid())
-        }, adds = true, removes = true)
+        }, adds = true, removes = true, orders = reply.opt("trackerList") is String)
+    }
+
+    /** One address per line, with an empty line between tiers. */
+    override suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>) {
+        if (tiers.flatten().any { source -> source.address.any { it <= ' ' } }) throw ClientRefusedException("An address cannot be sent in a list")
+        call("torrent-set", ids(ClientHashes.requireHash(hash))
+            .put("trackerList", tiers.joinToString("\n\n") { tier -> tier.joinToString("\n") { it.address } }), mutating = true)
     }
 
     /** `trackerAdd` and `trackerRemove` name one entry each, so the rest of the list is never rewritten. */

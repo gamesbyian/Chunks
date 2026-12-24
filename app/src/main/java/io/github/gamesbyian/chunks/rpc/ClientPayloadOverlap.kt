@@ -49,13 +49,15 @@ internal object ClientPayloadOverlap {
             val exact = ClientHashes.requireHash(target.hash)
             val reviewed = safeDirectory(target.downloadDirectory) ?: return UNREADABLE
             val initial = inventory(client) ?: return UNREADABLE
-            if (initial[exact] != reviewed) return CHANGED
-            val first = scan(client, exact, reviewed, initial, touches)
+            // A v2 or hybrid job is listed under its complete registration, never its shortened address.
+            val own = key(target)
+            if (initial[own] != reviewed) return CHANGED
+            val first = scan(client, exact, own, reviewed, initial, touches)
             first.refusal?.let { return it }
 
             val confirming = inventory(client) ?: return UNREADABLE
             if (confirming != initial) return CHANGED
-            val second = scan(client, exact, reviewed, confirming, touches)
+            val second = scan(client, exact, own, reviewed, confirming, touches)
             second.refusal?.let { return it }
             if (first.targetFiles != second.targetFiles || first.layouts != second.layouts) return CHANGED
 
@@ -73,23 +75,25 @@ internal object ClientPayloadOverlap {
     private suspend fun inventory(client: TorrentClient): Map<String, String>? {
         val directories = mutableMapOf<String, String>()
         for (row in client.torrents()) {
-            val hash = row.reportedBep52?.let { "bep52:${it.identity.encode()}:${it.addedSeconds}" }
-                ?: ClientHashes.requireHash(row.hash)
+            val hash = key(row)
             val directory = safeDirectory(row.downloadDirectory) ?: return null
             if (directories.put(hash, directory) != null) return null
         }
         return directories
     }
 
+    private fun key(row: ClientTorrent): String =
+        row.reportedBep52?.let { "bep52:${it.identity.encode()}:${it.addedSeconds}" } ?: ClientHashes.requireHash(row.hash)
+
     private suspend fun scan(
-        client: TorrentClient, targetHash: String, targetDirectory: String,
+        client: TorrentClient, targetHash: String, targetKey: String, targetDirectory: String,
         directories: Map<String, String>, touches: ((String) -> Boolean)?
     ): Scan {
         val targetFiles = client.files(targetHash)
         if (layoutSignature(targetFiles) == null) return Scan(refusal = UNREADABLE)
         val selected = targetFiles.map { full(targetDirectory, it.path) }.toSet()
         val siblings = directories.filter { (hash, directory) ->
-            hash != targetHash &&
+            hash != targetKey &&
                 (nested(targetDirectory, directory) || nested(directory, targetDirectory))
         }
         if (siblings.size > MAX_SIBLINGS) return Scan(refusal = TOO_MANY)

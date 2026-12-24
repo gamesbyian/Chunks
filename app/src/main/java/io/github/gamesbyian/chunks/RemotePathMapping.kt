@@ -117,6 +117,8 @@ internal sealed interface MappingCheck {
             path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in
                 setOf("txt", "nfo", "md", "srt", "vtt", "ass", "cue", "sfv", "sha1", "sha256", "md5")
 
+        fun pictureEligible() = payloadSha256 != null && !node.folder && PicturePreview.eligible(path, node.size ?: 0L)
+
         fun mediaEligible() = payloadSha256 != null && !node.folder && (node.size ?: 0L) in 1L..RemotePathMapper.MAX_SAMPLE_BYTES &&
             path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in LocalCompletedMediaFiles.INSPECTABLE
     }
@@ -596,7 +598,7 @@ internal object RemotePathMapper {
                               current: () -> Boolean): io.github.gamesbyian.chunks.media.inspection.MediaByteSource? {
         val expected = file.payloadSha256 ?: return null
         val size = file.node.size ?: return null
-        if ((!file.mediaEligible() && !file.textEligible()) || !current()) return null
+        if ((!file.mediaEligible() && !file.textEligible() && !file.pictureEligible()) || !current()) return null
         if (!sameNode(rule, directory, tree, file, current)) return null
         val operation = currentCoroutineContext()
         return try {

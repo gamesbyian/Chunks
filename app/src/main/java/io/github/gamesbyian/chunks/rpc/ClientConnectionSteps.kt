@@ -1,0 +1,133 @@
+package io.github.gamesbyian.chunks.rpc
+
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+
+/**
+ * O082/F08.12: the way to one client's address, one step at a time: its name, its port, its certificate and what its
+ * web server answers. It takes the same saved proxy and certificate rules as every real request and never sends a
+ * login, so it says where a connection stops without risking anything. Later steps are not tried after a failure.
+ */
+internal object ClientConnectionSteps {
+    enum class Step(val label: String) { NAME("Find the address"), PORT("Reach the port"), SECURE("Secure connection"), ANSWER("Web server answer") }
+    enum class Outcome { PASSED, FAILED, NOT_NEEDED, NOT_TRIED }
+    data class Result(val step: Step, val outcome: Outcome, val detail: String, val millis: Long = 0)
+
+    private const val MAX_ADDRESSES = 6
+    private const val TIMEOUT_MS = 5_000
+
+    /** The address as every client uses it, or null: one https server, or plain http on this device. */
+    fun target(typed: String): URI? {
+        val text = typed.trim().let { if ("://" in it) it else "https://$it" }
+        val uri = try { URI(text) } catch (_: Exception) { return null }
+        val host = uri.host?.takeIf { it.isNotEmpty() } ?: return null
+        if (uri.rawUserInfo != null || uri.port != -1 && uri.port !in 1..65535) return null
+        val secure = uri.scheme.equals("https", true)
+        if (!secure && !(uri.scheme.equals("http", true) && host.lowercase() in listOf("127.0.0.1", "localhost", "[::1]"))) return null
+        val port = if (uri.port == -1) (if (secure) 443 else 80) else uri.port
+        return URI((if (secure) "https" else "http") + "://${host.lowercase()}:$port${uri.rawPath.orEmpty().ifEmpty { "/" }}")
+    }
+
+    /** Blocking. [report] gets each step as it ends; [live] is asked before every contact. */
+    fun run(target: URI, name: String, lookup: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
+            live: () -> Boolean = { true }, report: (Result) -> Unit) {
+        val secure = target.scheme == "https"
+        val account = if (secure) ClientAccount.of(target.toString(), name) else null
+        val route = when (val saved = account?.let { ClientTrusts.routes.lookup(it.origin) }) {
+            null, ClientRouteLookup.None -> null
+            is ClientRouteLookup.Saved -> saved.route
+            ClientRouteLookup.Unreadable -> {
+                report(Result(Step.NAME, Outcome.FAILED, "The saved proxy for this server cannot be read, so Chunks does not connect. " +
+                    "Remove it or save a new one under Proxy for this server."))
+                return skip(Step.NAME, report)
+            }
+        }
+        val whom = if (route == null) "server" else "proxy"
+        val host = route?.host ?: target.host
+        val port = route?.port ?: target.port
+        var addresses = emptyList<InetAddress>()
+        fun step(step: Step, work: () -> Pair<Boolean, String>): Boolean {
+            if (!live()) return false
+            val began = System.nanoTime()
+            val (passed, detail) = try { work() } catch (failure: IOException) { false to explain(step, failure, route) }
+                catch (_: SecurityException) { false to "This device did not allow the connection." }
+            if (!live()) return false
+            report(Result(step, if (passed) Outcome.PASSED else Outcome.FAILED, detail, (System.nanoTime() - began) / 1_000_000))
+            if (!passed) skip(step, report)
+            return passed
+        }
+        if (!step(Step.NAME) {
+                addresses = lookup(host).distinct()
+                if (addresses.isEmpty()) false to "No address was found for the $whom."
+                else true to if (host.startsWith("[") || host.all { it.isDigit() || it == '.' }) "The $whom is given as a number, so no lookup is needed."
+                    else "The $whom has ${families(addresses)}."
+            }) return
+        if (!step(Step.PORT) {
+                val tried = addresses.take(MAX_ADDRESSES)
+                var failure: IOException? = null
+                val answered = tried.filter { address ->
+                    live() && try {
+                        Socket().use { it.connect(InetSocketAddress(address, port), TIMEOUT_MS) }
+                        true
+                    } catch (refused: IOException) { failure = refused; false }
+                }
+                if (answered.isEmpty()) throw failure ?: IOException("No address")
+                true to "The $whom accepts connections on port $port." + if (answered.size == tried.size) "" else
+                    " Only ${answered.size} of ${tried.size} addresses answered (${families(answered)}). " +
+                        "A connection that tries another one first can be slow or fail."
+            }) return
+        if (account == null) report(Result(Step.SECURE, Outcome.NOT_NEEDED, "This is a plain connection inside this device."))
+        else if (!step(Step.SECURE) {
+                val seen = ClientTrusts.greet(account)
+                true to "The certificate is accepted. It is for ${seen.subject} and valid until " +
+                    java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(seen.until)) + "."
+            }) return
+        step(Step.ANSWER) { answered(status(target, name)) }
+    }
+
+    private fun skip(after: Step, report: (Result) -> Unit) =
+        Step.entries.filter { it > after }.forEach { report(Result(it, Outcome.NOT_TRIED, "Not tried, because an earlier step failed.")) }
+
+    private fun families(addresses: List<InetAddress>): String {
+        val six = addresses.count { it is Inet6Address }
+        val four = addresses.size - six
+        return listOfNotNull("$four IPv4".takeIf { four > 0 }, "$six IPv6".takeIf { six > 0 }).joinToString(" and ") +
+            if (addresses.size == 1) " address" else " addresses"
+    }
+
+    /** One request without a login. A redirect is reported, never followed. */
+    private fun status(target: URI, name: String): Int {
+        val connection = ClientTrusts.open(target.toURL(), name)
+        return try {
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = 2 * TIMEOUT_MS
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.responseCode
+        } finally { connection.disconnect() }
+    }
+
+    private fun answered(status: Int): Pair<Boolean, String> = when (status) {
+        -1 -> false to "Something answered, but it is not a web server. Check the port."
+        HttpURLConnection.HTTP_UNAUTHORIZED -> true to "It asks for a login. Nothing on the way there is wrong, so check the username and password next."
+        HttpURLConnection.HTTP_FORBIDDEN -> true to "It answers, but refuses requests without a login or from this address (403). " +
+            "If the login is right, check the client's allowed addresses or host names."
+        HttpURLConnection.HTTP_NOT_FOUND -> false to "It answers, but has nothing at this path (404). Check the path after the host name."
+        in 300..399 -> false to "It sends visitors to another address ($status). Chunks does not follow that. Enter the final address, " +
+            "often the same one with or without a slash at the end."
+        502, 503, 504 -> false to "A web server answers, but the client behind it does not ($status). Check that the client is running."
+        in 500..599 -> false to "It reports an error of its own ($status). Check its log."
+        else -> true to "It answers ($status)."
+    }
+
+    private fun explain(step: Step, failure: IOException, route: ClientRoute?): String {
+        val stage = TransportFailure.stageOf(failure)
+        val through = if (route != null && step > Step.PORT) " The proxy may also have refused this server or its sign-in." else ""
+        return stage.explanation + through
+    }
+}

@@ -26,6 +26,8 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.ClientPeerCopy
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import java.net.InetAddress
@@ -83,6 +85,23 @@ internal fun ClientToLocalCopyControl(
     PeerCopyPanel(listOf(generation, hash), !current, { if (isOwnerCurrent()) onReviewLocalAdd(it) }) { entered ->
         withContext(Dispatchers.IO) {
             ClientPeerCopy.plan(createClient(), hash, clientLabel, host, entered) { InetAddress.getAllByName(it).toList() }
+        }
+    }
+}
+
+/** The same copy for a finished qBittorrent v2 or hybrid job, bound to its exact registration. */
+@Composable
+internal fun ReportedToLocalCopyControl(
+    profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, isOwnerCurrent: () -> Boolean
+) {
+    val open = LocalCopyToDevice.current ?: return
+    val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return
+    val host = profile.host ?: return
+    val create = profile.operations ?: return
+    PeerCopyPanel(listOf(profile.identityWitness, registration), !isOwnerCurrent(), { if (isOwnerCurrent()) open(it, scope) }) { entered ->
+        withContext(Dispatchers.IO) {
+            ClientPeerCopy.reportedPlan(create().client as QBittorrentClient, registration, profile.label, host, entered) {
+                InetAddress.getAllByName(it).toList() }
         }
     }
 }

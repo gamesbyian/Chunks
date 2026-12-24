@@ -118,7 +118,7 @@ same receipt and readback as a job Copy. Saved file choices are applied while it
 is stopped, if the client can store every one of them. A saved display name is
 restored only where none exists. The first result that cannot be confirmed ends
 the run, nothing is repeated, and Details offers the read-only check. No payload
-is copied and nothing starts. qBittorrent 5.1.0, 5.1.4 and 5.3.1 also take
+is copied and nothing starts. qBittorrent 5.1.0, 5.1.2, 5.1.4 and 5.3.1 also take
 v2 and hybrid definitions, under their complete identity. Their saved Skip and
 High choices are set one file at a time, up to 64, and a choice that cannot be
 confirmed is named in the result. aria2

@@ -1,0 +1,216 @@
+package io.github.gamesbyian.chunks
+
+import android.system.Os
+import android.system.OsConstants
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+
+/**
+ * O104: which transfers on this device hold space that removing them would free, and what that does to sharing.
+ * Reads file sizes only. Removal stays with the reviewed Remove action, which checks everything again.
+ */
+internal object LocalSpaceFinder {
+    private const val MAX_FILES = 50_000
+    const val LISTED = 50
+
+    /** One file's own record on disk. */
+    data class Seen(val device: Long, val inode: Long, val bytes: Long, val links: Long)
+
+    data class Job(val status: LocalTransferStatus, val files: List<File>)
+
+    /** [frees] counts only blocks no other name or listed transfer holds. Null when a file could not be measured. */
+    data class Found(val status: LocalTransferStatus, val frees: Long?, val stays: Long, val alsoUsedBy: String?) {
+        val sharing get() = !status.stopped
+    }
+
+    fun find(jobs: List<Job>, active: () -> Boolean = { true }, look: (File) -> Seen? = ::seen): List<Found>? {
+        class Held(val seen: Seen) { val names = HashMap<Int, Int>() }
+        val held = HashMap<Pair<Long, Long>, Held>()
+        val unmeasured = HashSet<Int>()
+        var budget = MAX_FILES
+        jobs.forEachIndexed { index, job ->
+            for (file in job.files) {
+                if (!active()) return null
+                if (--budget < 0) { unmeasured += index; break }
+                try {
+                    if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
+                    val seen = look(file)
+                    if (seen == null) unmeasured += index
+                    else held.getOrPut(seen.device to seen.inode) { Held(seen) }.names.merge(index, 1, Int::plus)
+                } catch (_: java.nio.file.InvalidPathException) { unmeasured += index }
+            }
+        }
+        val frees = LongArray(jobs.size)
+        val stays = LongArray(jobs.size)
+        val others = arrayOfNulls<Int>(jobs.size)
+        for (file in held.values) for ((job, names) in file.names) {
+            if (file.names.size == 1 && file.seen.links <= names) frees[job] += file.seen.bytes
+            else {
+                stays[job] += file.seen.bytes
+                others[job] = others[job] ?: file.names.keys.firstOrNull { it != job }
+            }
+        }
+        return jobs.mapIndexed { index, job ->
+            Found(job.status, frees[index].takeIf { index !in unmeasured }, stays[index],
+                others[index]?.let { jobs[it].status.name })
+        }.sortedWith(compareByDescending<Found> { it.frees ?: -1L }.thenBy { it.status.name }.thenBy { it.status.infoHash })
+    }
+
+    private fun seen(file: File): Seen? = try {
+        val stat = Os.lstat(file.path)
+        if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_ino <= 0 || stat.st_blocks < 0 || stat.st_nlink < 1) null
+        else Seen(stat.st_dev, stat.st_ino, stat.st_blocks * 512, stat.st_nlink)
+    } catch (_: android.system.ErrnoException) { null }
+
+    /** Null when the Local engine or its complete list is unavailable. */
+    fun read(active: () -> Boolean): List<Found>? {
+        val engine = LocalEngineHolder.current() ?: return null
+        if (DownloadsPublicationHistory.localSavePaths() == null) return null
+        val jobs = engine.list().filter { it.metadataKnown && it.savePath.startsWith("/") }.map { status ->
+            if (!active()) return null
+            val files = engine.files(status.infoHash, MAX_FILES) ?: return null
+            Job(status, files.map { File(status.savePath, it.path) })
+        }
+        return find(jobs, active)?.takeIf { engine === LocalEngineHolder.current() }
+    }
+
+    fun space(found: Found): String = when {
+        found.frees == null -> "The space this frees could not be measured."
+        found.frees == 0L && found.stays == 0L -> "Holds no storage yet."
+        else -> "Frees about ${Units.bytes(found.frees)}."
+    } + when {
+        found.stays == 0L -> ""
+        found.alsoUsedBy != null -> " ${Units.bytes(found.stays)} stays in use, because “${found.alsoUsedBy}” uses the same files."
+        else -> " ${Units.bytes(found.stays)} stays in use, because the same files also have another name."
+    }
+
+    fun sharing(status: LocalTransferStatus): String {
+        val complete = status.progressPpm == 1_000_000
+        if (!complete) return (if (status.stopped) "Stopped" else "Active") +
+            " at ${status.progressPpm / 10_000}%. Removing its data discards what was received."
+        if (status.stopped) return "Complete and stopped. It is not shared now. Without its data it cannot be shared again."
+        val ratio = if (status.wantedBytes > 0)
+            " · uploaded ${String.format(java.util.Locale.US, "%.2f", status.payloadUploadedBytes.toDouble() / status.wantedBytes)} times its size" else ""
+        val seeds = listOfNotNull(status.swarm?.trackerReportedSeeds, status.swarm?.connectedSeeds).maxOrNull()
+        return "Shared now$ratio. Removing it ends sharing from this device." + when {
+            seeds == null -> ""
+            seeds == 0 -> " No other complete copy was seen."
+            else -> " $seeds other complete ${if (seeds == 1) "copy was" else "copies were"} seen."
+        }
+    }
+}
+
+@Composable
+internal fun LocalSpaceFinderPanel(
+    read: (() -> Boolean) -> List<LocalSpaceFinder.Found>? = LocalSpaceFinder::read,
+    review: @Composable (LocalTransferStatus) -> Unit = { LocalSpaceRemoval(it) }
+) {
+    var run by remember { mutableIntStateOf(0) }
+    var reading by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<List<LocalSpaceFinder.Found>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { if (reading) reading = false else { run++; reading = true } },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("space-finder.find")) {
+        Text(if (reading) "Stop" else if (found == null) "Find transfers to free space" else "Check transfers again")
+    }
+    if (reading) LaunchedEffect(run) {
+        val rows = withContext(Dispatchers.IO) {
+            val task = currentCoroutineContext()
+            try { read { task.isActive } }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+        found = rows
+        failed = rows == null
+        reading = false
+    }
+    if (failed) Text("Couldn't read every transfer on this device. Start the Local engine and try again.",
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    found?.let { SpaceFinderResults(it, review) }
+}
+
+@Composable
+private fun SpaceFinderResults(found: List<LocalSpaceFinder.Found>, review: @Composable (LocalTransferStatus) -> Unit) {
+    var includeSharing by remember(found) { mutableStateOf(false) }
+    var open by remember(found) { mutableStateOf<String?>(null) }
+    val matching = found.filter { includeSharing || !it.sharing }
+    val shown = matching.take(LocalSpaceFinder.LISTED)
+    Text("Largest first, by the storage each transfer's own files hold now. Nothing is removed until you confirm it.",
+        style = MaterialTheme.typography.bodySmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(includeSharing, { includeSharing = it }, Modifier.testTag("space-finder.include-sharing"))
+        Text("Include active transfers (${found.count { it.sharing }})")
+    }
+    if (shown.isEmpty()) Text(if (found.isEmpty()) "No transfers on this device." else "No stopped transfers.")
+    for (row in shown) key(row.status.infoHash, row.status.nativeReviewToken) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(row.status.name, fontWeight = FontWeight.SemiBold)
+            Text(LocalSpaceFinder.space(row), style = MaterialTheme.typography.bodySmall)
+            Text(LocalSpaceFinder.sharing(row.status), style = MaterialTheme.typography.bodySmall)
+            Text(row.status.savePath, style = MaterialTheme.typography.bodySmall)
+            val opened = open == row.status.infoHash
+            OutlinedButton(onClick = { open = if (opened) null else row.status.infoHash },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("space-finder.review")) {
+                Text(if (opened) "Hide removal" else "Review removal")
+            }
+            if (opened) review(row.status)
+        }
+    }
+    if (matching.size > shown.size) Text("${matching.size - shown.size} smaller transfers are not listed.")
+}
+
+/** The same Remove review as in Details, bound to the registration that was measured. */
+@Composable
+private fun LocalSpaceRemoval(status: LocalTransferStatus) {
+    val observed = remember(status) { UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, status) }
+    val hash = observed.key.infoHash
+    val outcomeKey = observed.key.storedIdentity()
+    val lockHeld by LocalMutationFence.revision.blockingState
+    val locked = lockHeld || LocalDetailsRuns.running[outcomeKey] == true
+    val engine = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }
+    LocalDetailsRemove(hash, locked, engine, { block ->
+        LocalDetailsRuns.run(hash, outcomeKey) {
+            val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
+            block(port)
+        }
+    }, observed)
+    LocalDetailsRuns.outcomes[outcomeKey]?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}

@@ -51,7 +51,12 @@ class RemoteSourcesTest {
         override val sourceKinds get() = setOf(ClientSourceKind.TRACKER)
         override suspend fun privateTorrent(hash: String) = private
         override suspend fun sources(hash: String, kind: ClientSourceKind) =
-            ClientSources(listed.mapIndexed { index, it -> ClientSource(it, index) }, adds = true, removes = true)
+            ClientSources(listed.mapIndexed { index, it -> ClientSource(it, index * 2) }, adds = true, removes = true, orders = true)
+        override suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>) {
+            writes++
+            if (apply) { listed.clear(); listed += tiers.flatten().map { it.address }; extra?.let(listed::add) }
+            failure?.let { throw it }
+        }
         override suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?) {
             writes++
             if (apply) { add?.let(listed::add); remove?.let { listed.remove(it.address) }; extra?.let(listed::add) }
@@ -63,7 +68,7 @@ class RemoteSourcesTest {
     private val two = "udp://two.example:80/announce"
 
     private fun change(client: Client, add: String? = null, remove: String? = null, shown: List<String> = client.listed.toList()) = runBlocking {
-        val list = ClientSources(shown.mapIndexed { index, it -> ClientSource(it, index) }, adds = true, removes = true)
+        val list = ClientSources(shown.mapIndexed { index, it -> ClientSource(it, index * 2) }, adds = true, removes = true)
         RemoteSources.change(client, null, hash, ClientSourceKind.TRACKER, list, add, remove?.let { r -> list.entries.first { it.address == r } }, waitMs = 1)
     }
 
@@ -76,6 +81,24 @@ class RemoteSourcesTest {
         assertTrue(change(Client(one).apply { apply = false }, add = two) is Result.NotConfirmed)
         assertTrue(change(Client(one).apply { extra = "udp://other.example/announce" }, add = two) is Result.NotConfirmed)
         assertTrue(change(Client(one).apply { apply = false; failure = ClientRefusedException("no") }, add = two) is Result.Refused)
+    }
+
+    @Test fun aTierMovesOnePlaceEarlierAndKeepsEveryTracker(): Unit = runBlocking {
+        val three = "udp://three.example/announce"
+        suspend fun move(client: Client, tier: Int) =
+            RemoteSources.promote(client, null, hash, requireNotNull(client.sources(hash, ClientSourceKind.TRACKER)), tier, waitMs = 1)
+        val client = Client(one, two, three)
+        assertEquals(Result.Verified, move(client, 4))
+        assertEquals(listOf(one, three, two), client.listed)
+        assertTrue("already first", move(client, 0) is Result.Refused)
+        assertTrue("no such tier", move(client, 3) is Result.Refused)
+        for (state in listOf(true, null)) { client.private = state; assertTrue(move(client, 2) is Result.Refused) }
+        assertEquals(1, client.writes)
+        assertTrue(move(Client(one, two).apply { extra = three }, 2) is Result.NotConfirmed)
+        assertTrue(move(Client(one, two).apply { apply = false }, 2) is Result.NotConfirmed)
+        assertEquals(Result.Uncertain, move(Client(one, two).apply { apply = false; failure = ClientWriteUncertainException("lost") }, 2))
+        val shared = ClientSources(listOf(ClientSource(one, 0), ClientSource(two, 3), ClientSource(three, 3)), true, true)
+        assertEquals("a tier moves whole", listOf(listOf(two, three), listOf(one)), shared.promoted(3)?.map { t -> t.map { it.address } })
     }
 
     @Test fun nothingIsSentForAPrivateChangedDuplicateOrInvalidRequest() {
@@ -169,5 +192,12 @@ class RemoteSourcesTest {
         waitText("Studio now lists three.example (HTTP) for this transfer.")
         assertEquals(listOf(one, "http://three.example/key/announce"), client.listed)
         assertEquals(2, client.writes)
+        rule.onNodeWithTag("$tag.order").performClick()
+        rule.onNodeWithText("Move tier 2 earlier").performClick()
+        rule.onNodeWithText("1. three.example (HTTP)").assertExists()
+        assertEquals(2, client.writes)
+        rule.onNodeWithTag("$tag.order.confirm").performClick()
+        waitText("Studio now lists that tier one place earlier.")
+        assertEquals(listOf("http://three.example/key/announce", one), client.listed)
     }
 }

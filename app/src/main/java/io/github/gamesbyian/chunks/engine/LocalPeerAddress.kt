@@ -47,4 +47,11 @@ object LocalPeerAddress {
         }
         return canonical(host)?.let { it to port?.takeIf { p -> p in 1..65535 } }
     }
+
+    /** One IP literal and port, exactly as a magnet's `x.pe` gives it. A host name is never looked up. */
+    fun endpoint(value: String): java.net.InetSocketAddress? {
+        if ("://" in value) return null
+        val (host, port) = split(value) ?: return null
+        return java.net.InetSocketAddress(InetAddress.getByName(host), port ?: return null)
+    }
 }

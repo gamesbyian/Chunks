@@ -2,10 +2,10 @@ package io.github.gamesbyian.chunks.rpc
 
 import org.json.JSONObject
 
-/** Deluge 2.1.2.dev0 and 2.2.0 distinguish peer availability from checked pieces. A seed can omit its piece report. */
+/** The reviewed Deluge versions distinguish peer availability from checked pieces. A seed can omit its piece report. */
 internal object DelugePieceStates {
     const val VERSION = "2.2.0"
-    val versions = setOf(VERSION, "2.1.2.dev0")
+    val versions = delugeReviewedVersions
     val fields = listOf("hash", "state", "num_pieces", "piece_length", "total_size", "time_added", "download_location")
 
     data class Torrent(

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.rpc.ClientAccount
+import io.github.gamesbyian.chunks.rpc.ClientConnectionSteps
 import io.github.gamesbyian.chunks.rpc.ClientRoute
 import io.github.gamesbyian.chunks.rpc.ClientRouteLookup
 import io.github.gamesbyian.chunks.rpc.ClientRouteSource
@@ -55,7 +56,7 @@ class ClientProxyTest {
     private val asked = Collections.synchronizedList(mutableListOf<String>())
 
     /** Answers every request with 404 and keeps its first line. */
-    private fun <T> serving(use: (Int) -> T): T {
+    private fun <T> serving(status: String = "404 Not Found", use: (Int) -> T): T {
         val tls = SSLContext.getInstance("TLS").apply { init(KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
             .apply { init(keys, "changeit".toCharArray()) }.keyManagers, null, null) }
         val server = tls.serverSocketFactory.createServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -64,7 +65,7 @@ class ClientProxyTest {
                 val head = StringBuilder()
                 while (!head.endsWith("\r\n\r\n")) { val next = it.getInputStream().read(); if (next < 0) return@use; head.append(next.toChar()) }
                 asked += head.toString()
-                it.getOutputStream().apply { write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); flush() }
+                it.getOutputStream().apply { write("HTTP/1.1 $status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); flush() }
             } catch (_: IOException) { } } } } }
         return try { use(server.localPort) } finally { server.close() }
     }
@@ -150,6 +151,83 @@ class ClientProxyTest {
             ClientTrusts.source = source
             ProxySignIns.source = signIns
         }
+    }
+
+    /** O082: each step on the way to a client is told apart, through the same proxy and certificate rules, without a login. */
+    @Test fun theStepThatStopsAConnectionIsNamed() {
+        val source = ClientTrusts.source; val routes = ClientTrusts.routes
+        fun steps(address: String, live: () -> Boolean = { true }) = mutableListOf<ClientConnectionSteps.Result>().also { found ->
+            ClientConnectionSteps.run(requireNotNull(ClientConnectionSteps.target(address)), "user", live = live) { found += it } }
+        fun List<ClientConnectionSteps.Result>.outcomes() = joinToString("") { it.outcome.name.first().toString() + it.outcome.name.last() }
+        try {
+            ClientTrusts.source = ClientTrustSource { ClientTrustLookup.Saved(trust) }
+            serving("401 Unauthorized") { port ->
+                val passed = steps("127.0.0.1:$port/transmission/rpc")
+                assertEquals("$passed", "PDPDPDPD", passed.outcomes())
+                assertTrue(passed[2].detail.contains("CN=proxied-server"))
+                assertTrue(passed[3].detail.contains("asks for a login"))
+                assertTrue("the exact path", asked.single().startsWith("GET /transmission/rpc HTTP"))
+                assertTrue("no login", asked.none { "authorization" in it.lowercase() || "user" in it.lowercase().substringBefore("user-agent") })
+
+                // The certificate the device does not know stops there, and nothing is asked of the server.
+                asked.clear()
+                ClientTrusts.source = ClientTrustSource { ClientTrustLookup.None }
+                val untrusted = steps("127.0.0.1:$port")
+                assertEquals("PDPDFDND", untrusted.outcomes())
+                assertTrue(untrusted[2].detail.contains("not trusted"))
+                ClientTrusts.source = ClientTrustSource { ClientTrustLookup.Saved(ClientTrust.pinned(listOf("a".repeat(64)))) }
+                assertTrue(steps("127.0.0.1:$port")[2].detail.contains("not the one you saved"))
+                assertTrue(asked.isEmpty())
+
+                // With a saved proxy only the proxy is contacted, and an unreadable one stops everything.
+                ClientTrusts.source = ClientTrustSource { ClientTrustLookup.Saved(trust) }
+                TunnelProxy(false).use { proxy ->
+                    ClientTrusts.routes = ClientRouteSource { ClientRouteLookup.Saved(requireNotNull(ClientRoute.parse("http://127.0.0.1:${proxy.port}"))) }
+                    val through = steps("127.0.0.1:$port")
+                    assertEquals("PDPDPDPD", through.outcomes())
+                    assertTrue(through[1].detail.contains("The proxy accepts connections on port ${proxy.port}"))
+                    assertEquals(setOf(port), proxy.targets.toSet())
+                }
+                ClientTrusts.routes = ClientRouteSource { ClientRouteLookup.Unreadable }
+                assertEquals("FDNDNDND", steps("127.0.0.1:$port").outcomes())
+                ClientTrusts.routes = routes
+                assertTrue("stopped", steps("127.0.0.1:$port") { false }.isEmpty())
+            }
+            for ((status, words) in listOf("404 Not Found" to "nothing at this path", "301 Moved" to "another address", "502 Bad Gateway" to "client behind it"))
+                serving(status) { port -> steps("127.0.0.1:$port").last().let {
+                    assertEquals(ClientConnectionSteps.Outcome.FAILED, it.outcome); assertTrue(it.detail, words in it.detail) } }
+            val closed = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+            val refused = steps("127.0.0.1:$closed")
+            assertEquals("PDFDNDND", refused.outcomes())
+            assertTrue(refused[1].detail.contains("did not accept the connection on that port"))
+            val lost = mutableListOf<ClientConnectionSteps.Result>()
+            ClientConnectionSteps.run(requireNotNull(ClientConnectionSteps.target("box.test")), "", { throw java.net.UnknownHostException() }) { lost += it }
+            assertEquals("FDNDNDND", lost.outcomes())
+        } finally {
+            ClientTrusts.source = source
+            ClientTrusts.routes = routes
+        }
+        for (bad in listOf("", "http://box.test", "https://me:pw@box.test", "ftp://box.test", "https://box.test:0", "https://box.test:99999"))
+            assertNull(bad, ClientConnectionSteps.target(bad))
+        assertEquals("https://box.test:443/x", ClientConnectionSteps.target("Box.test/x?key=1").toString())
+        assertEquals("http://127.0.0.1:9091/", ClientConnectionSteps.target("http://127.0.0.1:9091").toString())
+    }
+
+    @Test fun theFormListsEachStepAndCanStop() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        rule.setContent { ConnectionStepsSection("box.test", "", true) { _, _, live, report ->
+            report(ClientConnectionSteps.Result(ClientConnectionSteps.Step.NAME, ClientConnectionSteps.Outcome.PASSED, "Found it.", 12))
+            gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            if (live()) report(ClientConnectionSteps.Result(ClientConnectionSteps.Step.PORT, ClientConnectionSteps.Outcome.FAILED, "No."))
+        } }
+        fun shown(text: String) = rule.waitUntil(10_000) { rule.onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("$CONNECTION_STEPS_TAG.start").performClick()
+        shown("Find the address: OK · 12 ms")
+        rule.onNodeWithTag("$CONNECTION_STEPS_TAG.stop").performClick()
+        gate.countDown()
+        shown("No login was sent. Connect checks the login.")
+        rule.onNodeWithTag("$CONNECTION_STEPS_TAG.start").performClick()
+        shown("Reach the port: Failed")
     }
 
     @Test fun onlyPlainProxyAddressesAreAccepted() {

@@ -16,6 +16,7 @@
     "media/MediaHttp.kt": "MEDIA",
     "media/artwork/UserImageUrlPolicy.kt": "MEDIA",
     "model/LocalReachability.kt": "REMOTE_CLIENTS",
+    "rpc/ClientConnectionSteps.kt": "REMOTE_CLIENTS",
     "rpc/ClientTrust.kt": "REMOTE_CLIENTS"
   }
 }

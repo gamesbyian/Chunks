@@ -350,6 +350,7 @@ internal fun RemoteFilesOnThisDevice(
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$REMOTE_PATHS_TAG.status"),
                 style = MaterialTheme.typography.bodySmall)
         }
+        if (busy || found.isEmpty()) RemoteFolderCopyPanel(RemoteFolderCopies.owner(clientId, hash), hash, "", emptyList()) { false }
         if (current && !busy && found.isNotEmpty()) key(clientId, hash, found) {
             val binding = checkedRoot
             val selected = reviewing
@@ -381,6 +382,10 @@ internal fun RemoteFilesOnThisDevice(
             if (binding != null && privacyScope != null) MappedSidecarChecks(found, {
                 latestCurrent && binding.first in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
             }) { file, live -> file.checkedBytes?.invoke(treeFactory(context, binding.first.treeUri), live) }
+            if (binding != null && privacyScope != null) RemoteFolderCopyPanel(RemoteFolderCopies.owner(clientId, hash), hash,
+                found.first().path.substringBefore('/').ifEmpty { hash }, remember(found) { copyItems(found, context.applicationContext, binding.first, treeFactory) }) {
+                binding.first in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+            }
             val openScope = rememberCoroutineScope()
             var opening by remember { mutableStateOf(false) }
             MappedFileResults(found, copyOwner, if (canReview && !opening) ({ file -> reviewing = file }) else null,
@@ -521,6 +526,19 @@ internal fun RemoteFilesOnThisDevice(
     }
 }
 
+/** The found files whose bytes can be checked while they are read, without the transfer's own top folder. */
+private fun copyItems(found: List<MappingCheck.Found>, app: Context, rule: RemotePathRule,
+                      trees: (Context, String) -> MappedTree): List<RemoteFolderCopies.Item> {
+    val top = found.first().path.substringBefore('/') + "/"
+    val nested = found.all { it.path.startsWith(top) }
+    return found.mapNotNull { file ->
+        val size = file.node.size ?: return@mapNotNull null
+        val bytes = file.checkedBytes ?: return@mapNotNull null
+        RemoteFolderCopies.Item(if (nested) file.path.removePrefix(top) else file.path, size, file.unproven) { live ->
+            bytes(trees(app, rule.treeUri), live) }
+    }
+}
+
 private const val MAX_LISTED = 20
 
 @Composable
@@ -580,9 +598,13 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
             file.payloadSha256?.let { digest ->
                 Text("SHA-256 of ${file.node.size} checked bytes · $digest", style = MaterialTheme.typography.bodySmall)
                 CopyDetailValue(copyOwner, "Copy SHA-256 for ${file.path}", digest)
-                if (inspect != null && (file.mediaEligible() || file.textEligible())) {
+                if (inspect != null && (file.mediaEligible() || file.textEligible() || file.pictureEligible())) {
                     OutlinedButton(modifier = button, onClick = { inspect(file) }) {
-                        Text(if (file.textEligible()) "Review text · ${file.path}" else "Review media · ${file.path}")
+                        Text(when {
+                            file.textEligible() -> "Review text · ${file.path}"
+                            file.pictureEligible() -> "Show picture · ${file.path}"
+                            else -> "Review media · ${file.path}"
+                        })
                     }
                 }
             }

@@ -283,6 +283,53 @@ class LocalFolderDeliveryTest {
         assertDelivered(File(disk, "Show"))
     }
 
+    @Test fun onlyTheChosenKindOfFileIsDelivered() {
+        val disk = temp.newFolder("card")
+        val route = io.github.gamesbyian.chunks.storage.SafRoute(
+            io.github.gamesbyian.chunks.storage.WritableTreeProvider.install(disk).toString(), "My card")
+        val save = temp.newFolder("kinds")
+        val contents = mapOf("one.MKV" to 300_000, "readme.txt" to 900, "Subs/en.srt" to 9_000, "cover.jpg" to 5_000)
+        contents.entries.forEachIndexed { seed, (path, size) ->
+            File(save, "Show/$path").apply { parentFile!!.mkdirs() }.writeBytes(bytes(seed, size)) }
+        val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show", contents.entries.mapIndexed { seed, (path, size) ->
+            TorrentMetainfoBuilder.Entry(path.split('/'), size.toLong()) { bytes(seed, size).inputStream() } }, pieceLength = 16384)).torrent
+        val row = (engine!!.addStoppedChecked(torrent, save) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
+        fun rule(files: LocalFolderDeliveries.Files, folder: String, standing: String? = null) = LocalFolderDeliveries.Rule(
+            requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis, route.encode(), folder,
+            unmetered = false, charging = false, files = files, standing = standing)
+        assertTrue(keepDeliveryFolder(app, route))
+        val video = rule(LocalFolderDeliveries.Files.VIDEO, "Video")
+        assertTrue(LocalFolderDeliveries.confirm(app, video, "", keepPassword = false))
+        // The choice survives a restart. A delivery saved before it existed sends everything.
+        LocalFolderDeliveries.restart()
+        StandingFolderDeliveries.load(app)
+        LocalFolderDeliveries.load(app)
+        assertEquals(LocalFolderDeliveries.Files.VIDEO, LocalFolderDeliveries.rules.getValue(video.owner).files)
+        assertEquals(LocalFolderDeliveries.Files.ALL, LocalFolderDeliveries.decode(LocalFolderDeliveries.encode(video).apply { remove("files") }).files)
+        val standing = StandingFolderDeliveries.Standing(route.encode(), null, false, false, files = LocalFolderDeliveries.Files.MUSIC)
+        assertEquals(listOf(standing), StandingFolderDeliveries.decode(StandingFolderDeliveries.encode(listOf(standing))))
+        observeUntil(video.owner, LocalFolderDeliveries.Phase.DONE)
+        assertEquals(setOf("one.MKV", "Subs", "en.srt"), File(disk, "Video").walk().drop(1).map { it.name }.toSet())
+
+        // With none of the chosen files, one's own delivery says so and a standing rule leaves the download alone.
+        LocalFolderDeliveries.forget(app, video.owner)
+        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(LocalFolderDeliveries.confirm(app, rule(LocalFolderDeliveries.Files.MUSIC, "Music"), "", keepPassword = false))
+        observeUntil(video.owner, LocalFolderDeliveries.Phase.REVIEW)
+        assertTrue(LocalFolderDeliveries.rules.getValue(video.owner).note!!.contains("none of the chosen files"))
+        LocalFolderDeliveries.forget(app, video.owner)
+        assertTrue(LocalFolderDeliveries.arm(app, rule(LocalFolderDeliveries.Files.MUSIC, "Music", "gone"), ""))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (LocalFolderDeliveries.rules[video.owner] != null) {
+            check(System.nanoTime() < deadline)
+            LocalFolderDeliveryRunner.observe(app, engine!!, engine!!.list()) { true }
+            Thread.sleep(50)
+        }
+        assertEquals(listOf("Video"), disk.list()!!.toList())
+        assertTrue("music" , LocalFolderDeliveries.Files.MUSIC.takes("A/b.FLAC") && !LocalFolderDeliveries.Files.MUSIC.takes("a.flac/b"))
+    }
+
     @Test fun aRestartWithoutASavedPasswordAsksAgainAndATakenFolderNeedsReview() {
         val disk = temp.newFolder("disk")
         val row = v1(payload("one"))

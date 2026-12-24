@@ -28,6 +28,7 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
     val scope = rememberCoroutineScope()
     var source by remember(file, owner.generation) { mutableStateOf<MediaByteSource?>(null) }
     var preview by remember(file, owner.generation) { mutableStateOf<String?>(null) }
+    var picture by remember(file, owner.generation) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var seeking by remember { mutableStateOf(false) }
     val admitted = remember(file, owner.generation) { java.util.concurrent.atomic.AtomicBoolean(true) }
     DisposableEffect(admitted) { onDispose { admitted.set(false) } }
@@ -40,7 +41,7 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    AlertDialog(onDismissRequest = close, title = { Text(if (file.textEligible()) "Mapped text" else "Mapped media") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text(if (file.textEligible()) "Mapped text" else if (file.pictureEligible()) "Mapped picture" else "Mapped media") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(file.path)
             val checked = source
@@ -80,14 +81,18 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
                         if (!reading && allowed()) {
                             reading = true
                             scope.launch {
+                                var drawn: android.graphics.Bitmap? = null
                                 val (result, text) = withContext(Dispatchers.IO) {
                                     val snapshot = load(false, ::allowed)
                                     val plain = snapshot?.takeIf { file.textEligible() && it.size == file.node.size }
                                         ?.let { LocalFileInspection.inertText(it.read(0, it.size.toInt())) }
+                                    if (file.pictureEligible() && snapshot != null && snapshot.size == file.node.size)
+                                        drawn = PicturePreview.decode(snapshot.read(0, snapshot.size.toInt()))
                                     snapshot to plain
                                 }
                                 if (allowed()) {
                                     preview = text
+                                    picture = drawn
                                     source = result
                                     failed = result == null
                                 }
@@ -102,6 +107,10 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
                     val access = DetailCopyOwner(owner.generation to file, current = ::allowed)
                     SelectableDetailText(access, text) { Text(text) }
                     CopyDetailValue(access, "Copy text preview", text)
+                }
+                file.pictureEligible() -> {
+                    Text("Matches the checked payload. Drawn on this device from that copy.")
+                    PicturePreviewImage(picture, file.path)
                 }
                 else -> {
                     Text(if (byPiece) "Checking requested pieces only. A changed piece or an unavailable seek may prevent inspection."

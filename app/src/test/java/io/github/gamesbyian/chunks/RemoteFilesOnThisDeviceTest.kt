@@ -104,6 +104,51 @@ class RemoteFilesOnThisDeviceTest {
         }
     }
 
+    @Test fun foundFilesAreCopiedToAChosenFolderHere() {
+        LocalFolderDeliveries.restart(); StandingFolderDeliveries.restart(); RemoteFolderCopies.restart()
+        val bytes = ByteArray(1_500_000).also(Random(8)::nextBytes)
+        val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show",
+            listOf(TorrentMetainfoBuilder.Entry(listOf("film.mkv"), bytes.size.toLong()) { bytes.inputStream() }), pieceLength = 16 * 1024))
+        val client = Client(ClientTorrent(fx.infoHashV1, "Show", ClientRunState.SEEDING, fx.totalBytes, fx.totalBytes,
+            0, 0, "/downloads/tv"), fx.torrent)
+        val share = temp.newFolder("server")
+        val source = "Show/film.mkv"
+        File(share, "tv/$source").apply { parentFile!!.mkdirs() }.writeBytes(bytes)
+        val card = temp.newFolder("card")
+        val chosen = io.github.gamesbyian.chunks.storage.WritableTreeProvider.install(card)
+        assertTrue(RemotePathRuleStore(context).add("studio", RemotePathRule("/downloads", picked.toString(),
+            RemotePathRule.Proof(fx.infoHashV1, 1, 2, 1000L))))
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                ChunksTheme {
+                    RemoteFilesOnThisDevice(fx.infoHashV1, "Studio", "studio", true, client,
+                        treeFactory = { _, _ -> FileMappedTree(share) }, copyOwner = DetailCopyOwner("studio", "studio") { true })
+                }
+            }
+        }
+        fun click(tag: String) {
+            rule.waitUntil(15_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag(tag).performClick()
+        }
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("Find on this device").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Find on this device").performClick()
+        click("$REMOTE_COPY_TAG.open")
+        rule.onNodeWithTag("$REMOTE_COPY_TAG.confirm").assertIsNotEnabled()
+        click("$REMOTE_COPY_TAG.choose")
+        registry.activityResultRegistry.dispatchResult(pickerRequest.getAndSet(-1), android.app.Activity.RESULT_OK, Intent().setData(chosen))
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("Choose another folder").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("nothing is written before the copy is confirmed", 0, card.list()!!.size)
+        rule.onNodeWithTag("$REMOTE_COPY_TAG.confirm").assertIsEnabled()
+        click("$REMOTE_COPY_TAG.confirm")
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("Clear this result").fetchSemanticsNodes().isNotEmpty() }
+        val copied = card.walk().single { it.isFile }
+        assertEquals("film.mkv", copied.name)
+        assertTrue(bytes.contentEquals(copied.readBytes()))
+        click("$REMOTE_COPY_TAG.forget")
+        rule.waitUntil(15_000) { rule.onAllNodesWithTag("$REMOTE_COPY_TAG.open").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(copied.isFile)
+    }
+
     @Test fun mappedMediaRequiresFullProofAndExplicitFreshReadBeforeInspectingTracks() {
         val bytes = javaClass.classLoader!!.getResource("media-fixtures/embedded/tracks.mkv")!!.readBytes()
         val sidecar = "<b>Notes</b>\u202E".toByteArray()

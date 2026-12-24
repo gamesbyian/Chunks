@@ -200,7 +200,9 @@ internal class PendingLocalAdd(
     val originalDocument: Uri? = null,
     val proposedFiles: LocalMagnetFiles? = null,
     val watchedOrigin: WatchedOrigin? = null,
-    val snapshotChoices: io.github.gamesbyian.chunks.snapshots.SnapshotAddChoices? = null
+    val snapshotChoices: io.github.gamesbyian.chunks.snapshots.SnapshotAddChoices? = null,
+    /** Peers named by the magnet this definition was reviewed from. */
+    val namedPeers: List<java.net.InetSocketAddress> = emptyList()
 ) {
     private val reviewedSourceSha256 =
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -1383,6 +1385,7 @@ internal fun LocalEngineScreen(
                                         },
                                         onAdded = { result ->
                                             returned.set(result)
+                                            connectNamedPeers(engine, result, add)
                                             // Before any Start, under the key the seeding owner will read.
                                             if (ruleAtClick != null && result is LocalAddResult.AddedStopped)
                                                 seedingNote = io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(
