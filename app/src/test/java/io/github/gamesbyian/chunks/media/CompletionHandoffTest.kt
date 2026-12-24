@@ -630,6 +630,78 @@ class CompletionHandoffTest {
         assertEquals(2, receiver.bodies.size)
     }
 
+    @Test fun anErrorWebhookAnnouncesEachFailureOnceUntilTheTransferWorksAgain() {
+        val receiver = Receiver()
+        var dns = listOf(java.net.InetAddress.getByName("93.184.216.34"))
+        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ dns }, receiver)
+        val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
+        assertTrue(runCatching { rule.copy(onError = true) }.isFailure)
+        assertTrue(store.remove(rule.id))
+        assertTrue(store.add(CompletionHandoff.Rule("hook-e", CompletionHandoff.DEVICE, CompletionHandoff.DEVICE, null, review.uri.toString(),
+            "", "", label = review.label, pins = review.pins.map { it.hostAddress!! }, onError = true), "s3cret!"))
+        var confirmed = true
+        // A new store and runner each time, as after a restart.
+        fun pass(failing: Set<Int>, working: Set<Int> = emptySet()) = CompletionHandoff.Runner(CompletionHandoff.Store(context, keys),
+            { error("No manager") }, { now }, webhook).tickDevice((failing + working).map { n ->
+                CompletionHandoff.Runner.DeviceTransfer(hash(n), false, n in working, failing = n in failing) },
+            { true }, { confirmed }) { error("Completion is not read for an error rule") }
+        pass(setOf(1), setOf(2, 3))
+        assertEquals("Already failing at setup", 0, pass(setOf(1), setOf(2, 3)))
+        confirmed = false
+        assertEquals("The fresh check shows no error", 0, pass(setOf(1, 2), setOf(3)))
+        confirmed = true
+        assertEquals(1, pass(setOf(1, 2), setOf(3)))
+        assertEquals(0, pass(setOf(1, 2), setOf(3)))
+        assertEquals("The engine is still loading", 0, pass(emptySet()))
+        assertEquals(0, pass(setOf(1, 2), setOf(3)))
+        val body = JSONObject(receiver.bodies.single())
+        assertEquals("transfer_error", body.getString("event"))
+        assertEquals(setOf("event", "time", "id"), body.keys().asSequence().toSet())
+        val saved = store.journal().single()
+        assertEquals(receiver.bodies.single(), saved.reservedBody())
+        assertFalse("${receiver.bodies} $saved".contains(hash(2)))
+        // It worked and failed again: within the hour nothing more is sent, later it is.
+        pass(emptySet(), setOf(2))
+        assertEquals(0, pass(setOf(2)))
+        now += 2 * 3_600_000L
+        assertEquals("The same lasting failure", 0, pass(setOf(2)))
+        pass(emptySet(), setOf(2))
+        assertEquals(1, pass(setOf(2)))
+        // Nothing leaves on a changed address, and the failure is kept for later.
+        dns = listOf(java.net.InetAddress.getByName("93.184.216.35"))
+        pass(setOf(3))
+        assertEquals(2, receiver.bodies.size)
+        assertTrue(store.rules().single().lastIssue!!.contains("changed"))
+        dns = listOf(java.net.InetAddress.getByName("93.184.216.34"))
+        now += 3_600_000
+        receiver.lose = true
+        assertEquals(1, pass(setOf(3)))
+        assertEquals("A lost reply is never resent", 0, pass(setOf(3)))
+        assertEquals(3, receiver.bodies.size)
+        assertEquals(1, store.journal().count { it.state == State.UNCERTAIN })
+    }
+
+    @Test fun aRemoteErrorWebhookCoversOnlyItsFolder() {
+        val receiver = Receiver()
+        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ listOf(java.net.InetAddress.getByName("93.184.216.34")) }, receiver)
+        val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
+        assertTrue(store.remove(rule.id))
+        assertTrue(store.add(CompletionHandoff.Rule("hook-e", "client-1", "binding-1", null, review.uri.toString(), "/srv/dl", "",
+            label = review.label, pins = review.pins.map { it.hostAddress!! }, onError = true), "s3cret!"))
+        val client = Client()
+        fun pass() = runBlocking { CompletionHandoff.Runner(store, { error("No manager") }, { now }, webhook)
+            .tick("client-1", "binding-1", { true }) { client } }
+        fun fail(n: Int) { client.listed[hash(n)] = client.listed.getValue(hash(n)).copy(runState = io.github.gamesbyian.chunks.rpc.ClientRunState.ERROR) }
+        client.put(1); client.put(2); client.put(3, dir = "/elsewhere")
+        fail(1)
+        pass()
+        assertEquals("Completions and the earlier error are not announced", 0, pass())
+        fail(2); fail(3)
+        assertEquals(1, pass())
+        assertEquals(0, pass())
+        assertEquals("remote_transfer_error", JSONObject(receiver.bodies.single()).getString("event"))
+    }
+
     @Test fun savedConditionsHoldBackAHandoffForGoodAndSurviveReopening() {
         val base = LocalCompletionWatches.Rule.DEFAULT
         val only = base.copy(requireCharging = true, minimumSelectedMiB = 1)

@@ -36,6 +36,9 @@ import org.json.JSONObject
  *
  * A webhook rule can also cover this device's own downloads ([Rule.device]). Those come from the running engine
  * through [Runner.tickDevice], each after a fresh check that its selected files are verified.
+ *
+ * A webhook rule can announce errors instead of completions ([Rule.onError]). A failure is claimed on disk before
+ * it is sent, once until the transfer has worked again, and at most once an hour for one transfer.
  */
 internal object CompletionHandoff {
     const val MAX_PER_CHECK = 2
@@ -70,9 +73,11 @@ internal object CompletionHandoff {
         val plexSection: Int? = null,
         val omitTime: Boolean = false,
         /** Checked once when a completion is seen, as for notices. An unmet or unknown condition uses the event up. */
-        val conditions: LocalCompletionWatches.Rule? = null
+        val conditions: LocalCompletionWatches.Rule? = null,
+        /** Webhook only: announce transfers that stop with an error. [known] then holds the ones already failing. */
+        val onError: Boolean = false
     ) {
-        init { require(conditions == null || supported(conditions)) }
+        init { require((conditions == null || supported(conditions)) && (!onError || kind == null && plexSection == null)) }
         val webhook get() = kind == null && plexSection == null
         /** Webhook only, for every download on this device. It has no client folder. */
         val device get() = profileId == DEVICE
@@ -96,8 +101,10 @@ internal object CompletionHandoff {
 
     data class Record(val key: String, val ruleId: String, val hash: String, val state: State, val atMillis: Long,
                       val commandId: Long? = null, val scanBinding: String? = null,
-                      val webhookAt: Long? = null, val omitTime: Boolean = false, val device: Boolean = false) {
-        fun reservedBody() = webhookAt?.let { webhookBody(ruleId, hash, it, omitTime, device) }
+                      val webhookAt: Long? = null, val omitTime: Boolean = false, val device: Boolean = false,
+                      /** [hash] is then [failureKey], which does not reveal the transfer. */
+                      val error: Boolean = false) {
+        fun reservedBody() = webhookAt?.let { webhookBody(ruleId, hash, it, omitTime, device, error) }
     }
 
     /** Only the conditions of a saved completion template. Its other choices belong to notices. */
@@ -111,10 +118,15 @@ internal object CompletionHandoff {
     fun eventId(ruleId: String, hash: String) = sha256("chunks.webhook.remote.v1:$ruleId:$hash")
 
     /** Use the reservation time, even when a much later response changes the receipt time. */
-    fun webhookBody(ruleId: String, hash: String, at: Long, omitTime: Boolean = false, device: Boolean = false) =
-        "{\"event\":\"${if (device) "selected_files_verified_complete" else "remote_transfer_complete"}\"," +
+    fun webhookBody(ruleId: String, hash: String, at: Long, omitTime: Boolean = false, device: Boolean = false,
+                    error: Boolean = false) =
+        "{\"event\":\"${if (error) { if (device) "transfer_error" else "remote_transfer_error" }
+            else if (device) "selected_files_verified_complete" else "remote_transfer_complete"}\"," +
             (if (omitTime) "" else "\"time\":\"${java.time.Instant.ofEpochMilli(at)}\",") +
             "\"id\":\"${eventId(ruleId, hash)}\"}"
+
+    /** One failure of one transfer. The hour bounds how often a transfer that keeps failing can be announced. */
+    internal fun failureKey(hash: String, at: Long) = sha256("handoff-error-v1\u0000$hash\u0000${at / 3_600_000}").take(40)
 
     fun recordKey(ruleId: String, hash: String) = sha256("handoff-item-v1\u0000$ruleId\u0000$hash")
 
@@ -147,6 +159,9 @@ internal object CompletionHandoff {
                 (t.runState == ClientRunState.STOPPED || t.runState == ClientRunState.QUEUED))
 
     private val HASH = Regex("[0-9a-f]{40}")
+    /** States that show a transfer is past its error. Checking and unknown ones do not. */
+    private val WORKING = setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING, ClientRunState.QUEUED,
+        ClientRunState.METADATA, ClientRunState.STOPPED)
     private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /**
@@ -238,7 +253,7 @@ internal object CompletionHandoff {
         fun add(rule: Rule, apiKey: String): Boolean = synchronized(LOCK) {
             if (!readable()) return@synchronized false
             val all = rules()
-            if (rule.device && !rule.webhook) return@synchronized false
+            if (rule.device && !rule.webhook || rule.onError && !rule.webhook) return@synchronized false
             if (rule.id in rejected || all.size >= MAX_RULES || all.any { it.id == rule.id }) return@synchronized false
             val sealed = try {
                 Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), apiKey.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
@@ -352,6 +367,7 @@ internal object CompletionHandoff {
                         if (r.webhook) put("label", r.label).put("pins", JSONArray(r.pins)).put("omitTime", r.omitTime)
                         r.plexSection?.let { put("section", it) }
                         r.conditions?.let { put("conditions", PortableCompletionTemplate.encode(it)) }
+                        if (r.onError) put("onError", true)
                     })
             }
         }.toString()
@@ -364,7 +380,8 @@ internal object CompletionHandoff {
             o.optString("label"), o.optJSONArray("pins")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
             if (o.getString("kind") == PLEX) o.getInt("section") else null,
             if (o.has("omitTime")) o.get("omitTime") as Boolean else false,
-            if (o.has("conditions")) requireNotNull(PortableCompletionTemplate.decode(o.getString("conditions"))) else null)
+            if (o.has("conditions")) requireNotNull(PortableCompletionTemplate.decode(o.getString("conditions"))) else null,
+            if (o.has("onError")) o.get("onError") as Boolean else false)
 
         private fun encodeJournal(records: List<Record>) = JSONArray().apply {
             records.forEach { r ->
@@ -372,6 +389,7 @@ internal object CompletionHandoff {
                     .put("at", r.atMillis).apply { r.commandId?.let { put("command", it) }
                         r.webhookAt?.let { put("webhookAt", it).put("omitTime", r.omitTime) }
                         if (r.device) put("device", true)
+                        if (r.error) put("error", true)
                         r.scanBinding?.let { put("scanBinding", it) } })
             }
         }.toString()
@@ -382,7 +400,8 @@ internal object CompletionHandoff {
             (o.opt("scanBinding") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
             if (o.has("webhookAt")) o.getLong("webhookAt") else null,
             if (o.has("webhookAt")) o.get("omitTime") as Boolean else false,
-            if (o.has("device")) o.get("device") as Boolean else false)
+            if (o.has("device")) o.get("device") as Boolean else false,
+            if (o.has("error")) o.get("error") as Boolean else false)
 
         private fun retained(records: List<Record>) = sentOrNull()?.let { sent ->
             retainDispatches(sent, records.map { it.ruleId to it.hash })
@@ -447,6 +466,13 @@ internal object CompletionHandoff {
             for (rule in eligible) {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
                 if (!current()) return attempted
+                if (rule.onError) {
+                    attempted += failures(rule, listed.filter { it.hash.matches(HASH) && relativeParts(rule, it) != null }.map {
+                        DeviceTransfer(it.hash, finished = false, running = it.runState in WORKING, it.totalBytes,
+                            failing = it.runState == ClientRunState.ERROR)
+                    }, ownerCurrent) { true }
+                    continue
+                }
                 val known = rule.known
                 if (known == null) {
                     // First check: what is complete now is recorded, not handed off.
@@ -521,13 +547,79 @@ internal object CompletionHandoff {
         }
 
         /** One of this device's transfers. [running] is positive evidence that it is downloading, not just unfinished. */
-        class DeviceTransfer(val hash: String, val finished: Boolean, val running: Boolean, val selectedBytes: Long? = null)
+        class DeviceTransfer(val hash: String, val finished: Boolean, val running: Boolean, val selectedBytes: Long? = null,
+                             val failing: Boolean = false)
+
+        /**
+         * One pass over one [Rule.onError] rule. The first check records what is already failing and announces nothing.
+         * Later a failing transfer is claimed in the saved rule before anything is sent, so a crash can lose an
+         * announcement but never repeat it. Only working again releases the claim.
+         */
+        private fun failures(start: Rule, rows: List<DeviceTransfer>, ownerCurrent: () -> Boolean,
+                             fresh: (DeviceTransfer) -> Boolean): Int {
+            var rule = start
+            fun current() = ownerCurrent() && store.rules().any { it == rule }
+            val failing = rows.filter { it.failing }
+            if (rule.known == null) {
+                store.advance(rule, rule.copy(known = failing.map { it.hash }.distinct().take(MAX_KNOWN)))
+                return 0
+            }
+            fun save(known: Collection<String>, issue: String? = null): Boolean {
+                val failures = if (issue != null) rule.failures + 1 else 0
+                val next = rule.copy(known = known.toList().takeLast(MAX_KNOWN), failures = failures, lastIssue = issue,
+                    nextDueMillis = if (issue != null) clock() + minOf(MAX_RETRY_MS, RETRY_MS shl minOf(failures - 1, 6)) else 0)
+                if (next == rule) return true
+                return store.advance(rule, next).also { if (it) rule = next }
+            }
+            val working = rows.filter { it.running || it.finished }.map { it.hash }.toSet()
+            val known = LinkedHashSet(rule.known.orEmpty().filter { it !in working })
+            var attempted = 0
+            for (row in failing) {
+                if (attempted >= MAX_PER_CHECK || !current()) break
+                if (row.hash in known || !fresh(row)) continue
+                val at = clock()
+                val key = failureKey(row.hash, at)
+                val record = Record(recordKey(rule.id, key), rule.id, key, State.SENDING, at,
+                    webhookAt = at, omitTime = rule.omitTime, device = rule.device, error = true)
+                known += row.hash
+                if (store.sent(rule.id, key)) continue
+                if (unmet(rule, row.selectedBytes)) {
+                    if (store.begin(record.copy(state = State.CONDITIONS))) continue
+                    known -= row.hash
+                    save(known, OPEN_LIMIT)
+                    return attempted
+                }
+                val secret = store.apiKey(rule.id)
+                if (secret == null) {
+                    known -= row.hash
+                    save(known, "The saved signing secret cannot be opened. Remove and add this webhook again.")
+                    return attempted
+                }
+                if (!save(known)) return attempted
+                if (!inFlight.add(record.key)) continue
+                val issue = try {
+                    if (!store.begin(record)) OPEN_LIMIT
+                    else { attempted++; deliver(rule, record, secret) { current() && record in store.journal() && current() } }
+                } finally {
+                    inFlight -= record.key
+                }
+                if (issue != null) {
+                    // Nothing was sent, so a later check may announce it.
+                    known -= row.hash
+                    save(known, issue.takeIf { it != STOPPED })
+                    return attempted
+                }
+            }
+            save(known)
+            return attempted
+        }
 
         /**
          * One pass over the rules for this device. [verified] freshly proves one transfer's selected files. A transfer
          * missing from [rows] stays known, because the engine may still be loading: only running again makes it new.
          */
-        fun tickDevice(rows: List<DeviceTransfer>, ownerCurrent: () -> Boolean, verified: (DeviceTransfer) -> Boolean): Int {
+        fun tickDevice(rows: List<DeviceTransfer>, ownerCurrent: () -> Boolean, failed: (DeviceTransfer) -> Boolean = { false },
+                       verified: (DeviceTransfer) -> Boolean): Int {
             if (!ownerCurrent() || !store.readable()) return 0
             val due = store.rules().filter { it.device && it.webhook && clock() >= it.nextDueMillis }
             if (due.isEmpty()) return 0
@@ -539,6 +631,10 @@ internal object CompletionHandoff {
             for (rule in due.filter { it.id !in full }) {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
                 if (!current()) return attempted
+                if (rule.onError) {
+                    attempted += failures(rule, rows.filter { it.hash.matches(HASH) }, ownerCurrent, failed)
+                    continue
+                }
                 if (rule.known == null) {
                     store.advance(rule, rule.copy(known = finished.map { it.hash }.distinct().take(MAX_KNOWN)))
                     continue

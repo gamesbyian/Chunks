@@ -668,7 +668,7 @@ internal object LocalCompletionNotices {
         publishHistory(context)
         placements.forEach { place(context, it, engineCurrent, readCompletion) }
         webhooks.forEach { dispatchWebhook(context, it, engineCurrent, readCompletion) }
-        dispatchStandingWebhook(context, rows, engineCurrent, readCompletion)
+        dispatchStandingWebhook(context, rows, engineCurrent, readFailure, readCompletion)
     }
 
     private val standingLane = java.util.concurrent.atomic.AtomicBoolean()
@@ -677,6 +677,7 @@ internal object LocalCompletionNotices {
     /** Standing webhook rules for this device, checked off the engine poll lane and never twice at once. */
     private fun dispatchStandingWebhook(
         context: Context, rows: List<LocalTransferStatus>, engineCurrent: () -> Boolean,
+        readFailure: (LocalCompletionWatches.Key) -> LocalCompletionObservation?,
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
         val now = SystemClock.elapsedRealtime()
@@ -687,8 +688,14 @@ internal object LocalCompletionNotices {
                 try {
                     val byHash = rows.associateBy { it.infoHash }
                     CompletionHandoff.runner(context).tickDevice(rows.map {
-                        CompletionHandoff.Runner.DeviceTransfer(it.infoHash, LocalCompletionWatches.completed(it), LocalCompletionWatches.canWatch(it), it.wantedBytes)
-                    }, { engineCurrent() && activityVisible(context) }) { row ->
+                        CompletionHandoff.Runner.DeviceTransfer(it.infoHash, LocalCompletionWatches.completed(it), LocalCompletionWatches.canWatch(it), it.wantedBytes,
+                            LocalCompletionWatches.nativeFailure(it))
+                    }, { engineCurrent() && activityVisible(context) }, failed = { row ->
+                        val key = LocalCompletionWatches.key(byHash.getValue(row.hash))
+                        key.generation.isNotBlank() && readFailure(key)?.let {
+                            LocalCompletionWatches.key(it.status) == key && LocalCompletionWatches.nativeFailure(it.status)
+                        } == true
+                    }) { row ->
                         val key = LocalCompletionWatches.key(byHash.getValue(row.hash))
                         key.generation.isNotBlank() && readCompletion(key)?.let {
                             LocalCompletionWatches.key(it.status) == key && it.selectedFiles.isNotEmpty() &&
