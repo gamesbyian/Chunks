@@ -19,6 +19,7 @@ import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
 import io.github.gamesbyian.chunks.routing.RoutingCondition
+import io.github.gamesbyian.chunks.rpc.ClientRoute
 import io.github.gamesbyian.chunks.seeding.SeedingPolicy
 import io.github.gamesbyian.chunks.seeding.SeedingRule
 import io.github.gamesbyian.chunks.seeding.SeedingRuleStore
@@ -142,5 +143,39 @@ class PortableSettingsFileTest {
             androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
         assertEquals(1, PortableSettingsFile.parse(shown)?.setup?.entries?.size)
         assertNull(PortableSettingsFile.parse(shown)?.preferences)
+    }
+
+    @Test fun proxiesMoveAsAddressesAndOnlyTheChosenOnesAreSaved() {
+        WebTraffic.initialize(context)
+        val store = ClientProxyStore.shared(context)
+        val server = "https://studio.example:443"
+        val feeds = "socks5://127.0.0.1:1080\nfeeds.example.org=93.184.216.34"
+        assertTrue(WebTraffic.DISCOVERY.save("", feeds))
+        assertTrue(store.save(server, requireNotNull(ClientRoute.parse("http://proxy.example:8080"))))
+        val saved = PortableProxies.read(context)
+        assertEquals(2, saved.entries.size)
+        val text = requireNotNull(PortableSettingsFile.export(null, null, null, null, emptyList(), saved)).text
+        val read = requireNotNull(PortableSettingsFile.parse(text))
+        assertEquals(saved.entries, read.proxies)
+        for (bad in listOf("proxy.example:8080" to "user:pass@proxy.example:8080", "DISCOVERY" to "OTHER",
+            "example:443" to "example", "93.184.216.34" to "nowhere"))
+            text.replace(bad.first, bad.second).let { assertTrue(it != text); assertNull(PortableSettingsFile.parse(it)) }
+
+        // The other device uses its own proxy for feeds and none for the server.
+        assertTrue(WebTraffic.DISCOVERY.save(feeds, "127.0.0.1:8080\nfeeds.example.org=93.184.216.34"))
+        assertTrue(store.remove(server))
+        rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) { ProxyPart(read.proxies) } } }
+        fun shown(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        rule.waitUntil(10_000) { shown("Here: no proxy") }
+        assertEquals("reading changes nothing", io.github.gamesbyian.chunks.rpc.ClientRouteLookup.None, store.lookup(server))
+        rule.onNodeWithText("studio.example:443", substring = true).performScrollTo().performClick()
+        rule.onNodeWithText("Use 1 chosen proxies").performScrollTo().performClick()
+        rule.waitUntil(10_000) { shown("1 of 1 proxies saved.") }
+        assertEquals("http://proxy.example:8080", PortableProxies.current(context, read.proxies.single { it.server == server }))
+        assertTrue("an unchosen proxy stays as it was", WebTraffic.DISCOVERY.raw().startsWith("127.0.0.1:8080"))
+        // A setting that changed since it was compared is not overwritten.
+        assertFalse(PortableProxies.apply(context, read.proxies.single { it.traffic == WebTraffic.DISCOVERY }, ""))
+        assertTrue(WebTraffic.DISCOVERY.save(WebTraffic.DISCOVERY.raw(), ""))
+        assertTrue(store.remove(server))
     }
 }

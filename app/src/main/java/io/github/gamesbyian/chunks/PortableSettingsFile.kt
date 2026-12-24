@@ -86,12 +86,12 @@ internal object PortableSettingsFile {
     }
 
     data class Contents(val preferences: String?, val setup: PortableSetup.Parsed.Ok?, val seeding: List<PortableSeedingRules.Entry>,
-                        val routes: List<Route>, val unknownParts: Int)
+                        val routes: List<Route>, val unknownParts: Int, val proxies: List<PortableProxies.Entry> = emptyList())
 
     data class Export(val text: String, val notes: List<String>)
 
     fun export(preferences: Map<String, String>?, clients: List<SavedClientName>?, seeding: List<SeedingRule>?,
-               routing: List<SmartRoutingPreview.Rule>?, names: List<SavedClientName>): Export? {
+               routing: List<SmartRoutingPreview.Rule>?, names: List<SavedClientName>, proxies: PortableProxies.Saved? = null): Export? {
         val parts = JSONObject()
         val notes = mutableListOf<String>()
         fun left(count: Int, what: String) { if (count > 0) notes += "$count $what left out." }
@@ -127,6 +127,11 @@ internal object PortableSettingsFile {
             if (rows.length() > 0) parts.put("routingRules", rows)
             left(rules.size - rows.length(), "routing rules for a client that is no longer saved were")
         }
+        proxies?.let { saved ->
+            val rows = PortableProxies.encode(saved.entries)
+            if (rows != null) parts.put("proxies", rows)
+            left(saved.unreadable + if (rows == null) saved.entries.size else 0, "proxies that could not be read were")
+        }
         if (parts.length() == 0) return null
         val text = JSONObject().put("format", FORMAT).put("version", VERSION).put("parts", parts).toString(2)
         return if (text.length > MAX_CHARS) null else Export(text, notes)
@@ -140,7 +145,7 @@ internal object PortableSettingsFile {
             require(root.keys().asSequence().toSet() == setOf("format", "version", "parts") && root.opt("format") == FORMAT &&
                 root.opt("version") == VERSION.toLong())
             val parts = root.getJSONObject("parts")
-            val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules")
+            val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules", "proxies")
             fun part(name: String): JSONObject? = if (parts.has(name)) parts.getJSONObject(name) else null
             val preferences = if (parts.has("devicePreferences")) parts.get("devicePreferences") as String else null
             require(preferences == null || PortableDevicePreferences.parse(preferences) is PortableDevicePreferences.Parsed.Ok)
@@ -148,7 +153,8 @@ internal object PortableSettingsFile {
                 part("clients")?.let { PortableSetup.parse(it.toString()) as PortableSetup.Parsed.Ok },
                 part("seedingRules")?.let { requireNotNull(PortableSeedingRules.decode(it.toString())) }.orEmpty(),
                 if (parts.has("routingRules")) routes(parts.getJSONArray("routingRules")) else emptyList(),
-                parts.keys().asSequence().count { it !in known })
+                parts.keys().asSequence().count { it !in known },
+                if (parts.has("proxies")) PortableProxies.decode(parts.getJSONArray("proxies")) else emptyList())
         } catch (_: Exception) { null }
     }
 
@@ -213,7 +219,8 @@ private enum class FilePart(val label: String, val detail: String) {
     PREFERENCES("Device preferences", "Settings of this device, without proxies or folders"),
     CLIENTS("Remote clients", "Type, name and HTTPS address. No sign-ins"),
     SEEDING("Seeding rules", "Names, tracker hosts and limits. No clients or assignments"),
-    ROUTING("Smart Routing rules", "Conditions, and the type and name of each client")
+    ROUTING("Smart Routing rules", "Conditions, and the type and name of each client"),
+    PROXIES("Proxies", "Addresses for web traffic and clients, and any fixed host addresses. No sign-ins, and not the peer proxy")
 }
 
 @Composable
@@ -266,7 +273,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
         Text("Move your preferences, client list and rules to another device in one file. It has no usernames, passwords or " +
             "transfers. The other device reviews each part before anything changes.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton({
-            chosen = if (chosen == null) FilePart.entries.toSet() else null
+            chosen = if (chosen == null) FilePart.entries.toSet() - FilePart.PROXIES else null
             exported = null; importing = false; contents = null; notice = ""
         }, target, enabled = !busy) { Text(if (chosen == null) "Export a settings file" else "Cancel export") }
         chosen?.let { parts ->
@@ -285,7 +292,8 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                 val next = withContext(Dispatchers.IO) {
                     val rules = if (FilePart.SEEDING in parts) SeedingRuleStore(context).load().also { check(!it.unreadable) }.rules else null
                     val routing = if (FilePart.ROUTING in parts) (SmartRoutingPolicyStore(context).read() as SmartRoutingPolicyStore.Read.Ready).policy.rules else null
-                    PortableSettingsFile.export(preferences, known.clients.takeIf { FilePart.CLIENTS in parts }, rules, routing, known.clients)
+                    PortableSettingsFile.export(preferences, known.clients.takeIf { FilePart.CLIENTS in parts }, rules, routing, known.clients,
+                        if (FilePart.PROXIES in parts) PortableProxies.read(context) else null)
                 }
                 exported = next
                 if (next == null) notice = "There is nothing to export in the chosen parts, or it is too large for one file."
@@ -323,6 +331,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
             file.setup?.let { ClientPart(it, known) }
             if (file.seeding.isNotEmpty()) SeedingPart(file.seeding)
             if (file.routes.isNotEmpty()) RoutingPart(file.routes, known)
+            if (file.proxies.isNotEmpty()) ProxyPart(file.proxies)
             OutlinedButton({ contents = null; notice = "" }, target, enabled = !busy) { Text("Close settings file") }
         }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
