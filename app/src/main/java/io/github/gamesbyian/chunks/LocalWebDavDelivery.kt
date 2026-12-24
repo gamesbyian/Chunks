@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
+import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import io.github.gamesbyian.chunks.storage.sha256
@@ -203,6 +204,32 @@ internal object LocalWebDavDelivery {
     internal fun localDigest(source: Source, current: () -> Boolean): String? =
         if (source.size <= MAX_DAV_UPLOAD_BYTES) read(source, current)?.sha256 else verifiedDigest(source, current)
 
+    /**
+     * The completed file's bytes once they match the torrent, for as long as [use] runs: held when small, otherwise
+     * read from one pinned descriptor. Null when they cannot be verified.
+     */
+    internal fun <T : Any> withContent(source: Source, current: () -> Boolean,
+                                       use: (SftpDelivery.Content, digest: String) -> T?): T? {
+        if (source.size <= MAX_DAV_UPLOAD_BYTES)
+            return read(source, current)?.let { use(SftpDelivery.Content.of(it.captured), it.sha256) }
+        if (!current() || !matches(source) || !source.engine.flushCompletedForLibraryRead(source.transfer.infoHash, 30_000L) ||
+            !matches(source)) return null
+        val v2 = source.transfer.verifiedV2Identity
+        if (v2 != null && source.pieces?.identity != v2) return null
+        return LocalPinnedPayloadRead.withPinnedContent(source.root, source.file.source, source.size, { !current() },
+            source.pieces) { content, digest ->
+            if ((v2 != null || v1PiecesMatch(source, SftpContentStream(content), current)) && current() && matches(source))
+                use(content, digest)
+            else null
+        }
+    }
+
+    /** [current] for a long transfer of [source]: a small one repeats the full source check for every block. */
+    internal fun whileUnchanged(source: Source, current: () -> Boolean): () -> Boolean {
+        val full = { current() && matches(source) && current() }
+        return if (source.size <= MAX_DAV_UPLOAD_BYTES) full else periodically(current, full)
+    }
+
     private fun verifiedDigest(source: Source, current: () -> Boolean): String? {
         if (!current() || !matches(source) || !source.engine.flushCompletedForLibraryRead(source.transfer.infoHash, 30_000L) ||
             !matches(source)) return null
@@ -251,15 +278,20 @@ internal object LocalWebDavDelivery {
         if (!WebDavRetrieval.download(context, source, from, record, stage, checkpoint, current))
             return Outcome.Refused("The saved source copy could not be verified, or there is not room for twice its size. " +
                 "No upload was requested.")
-        return try {
-            if (!active()) Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
-            else stage.inputStream().use { input ->
-                publish(journal, source, to.owner, to, { name, sent, allowed ->
-                    to.owner.create(to, name, input, source.size, sent, periodically(current, allowed))
-                }, record.digest, false, active, true, readback = periodically(current, active)) {}
-            }
-        } finally { stage.delete() }
+        return publishStaged(journal, source, to, stage, record.digest, current, active)
     }
+
+    /** Sends a complete, already verified private file and always removes it. */
+    internal fun publishStaged(journal: LocalWebDavReceiptJournal, source: Source, to: WebDavDelivery.ReviewedPlace,
+                               stage: File, digest: String, permitted: () -> Boolean, active: () -> Boolean): Outcome = try {
+        if (!active() || !to.place.relayDestination() || stage.length() != source.size)
+            Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
+        else stage.inputStream().use { input ->
+            publish(journal, source, to.owner, to, { name, sent, allowed ->
+                to.owner.create(to, name, input, source.size, sent, periodically(permitted, allowed))
+            }, digest, false, active, true, readback = periodically(permitted, active)) {}
+        }
+    } finally { stage.delete() }
 
     private fun relayStage(context: Context, record: LocalWebDavReceiptJournal.Pending,
                            to: WebDavDelivery.ReviewedPlace): java.io.File {

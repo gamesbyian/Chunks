@@ -28,7 +28,7 @@ Development in this lane stopped here at the owner's request. Nothing is left un
 **Other limits left by this lane**
 
 - O178/O179: timing and memory at 1 GiB are unmeasured on a device; the large-file proof is JVM with real libtorrent.
-- O094/O116: large WebDAV uploads continue on Nextcloud, ownCloud (untested) and servers that take ranged uploads (Apache). nginx and WsgiDAV get the whole file again. A manual single-file SFTP copy and its retrieval stop at 8 MiB; SFTP folder delivery streams larger files.
+- O094/O116: large WebDAV uploads continue on Nextcloud, ownCloud (untested) and servers that take ranged uploads (Apache). nginx and WsgiDAV get the whole file again. Manual SFTP copies, resumes, retrieval and copies to or from WebDAV stream large files too.
 - O061: split or joined files must keep their order. O181: no piece merge between two servers.
 
 **Register rows to reconcile** (development agents do not edit scores): O085 (v2, hybrid and very large pieces are now proven on mapped reads), O094 ([#3879](https://github.com/gamesbyian/Chunks/pull/3879), [#3884](https://github.com/gamesbyian/Chunks/pull/3884), #3909), O116 (WebDAV folder rules, [#3882](https://github.com/gamesbyian/Chunks/pull/3882)), O141 (the uncalled relationship graph was removed in `b304a28`), O178 (#3907).

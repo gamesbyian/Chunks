@@ -259,6 +259,7 @@ if [[ "$scope" == sftp-delivery ]]; then
            'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource'
            'InstalledWebDavDeliveryTest#lostWriteResponseHoldsTheCopyUntilAReviewedReadbackAfterReopening'
            'InstalledSftpDeliveryTest#recoverTwoPendingFolderMembersWithoutReplayingEitherUpload'
+           'InstalledSftpDeliveryTest#aLargeFileIsContinuedCopiedOnAndRetrieved'
            'InstalledSftpDeliveryTest#aFinishedFolderIsDeliveredAfterARestartWithItsKeptPassword')
     python3 -m pip install 'WsgiDAV==4.3.3' 'cheroot==10.0.1'
     bash tools/interop/installed_sftp.sh start "$scratch"

@@ -284,6 +284,28 @@ internal object LocalPinnedPayloadRead {
         }
     }
 
+    /** The same pinned descriptor, readable at any position and more than once while [use] runs. */
+    fun <T> withPinnedContent(
+        sourceRoot: File, file: File, expectedLength: Long, cancelled: () -> Boolean, proof: LocalLibraryPieceProof?,
+        use: (io.github.gamesbyian.chunks.storage.SftpDelivery.Content, sha256: String) -> T
+    ): T = readPinned(sourceRoot, file, expectedLength, 0, cancelled, false, {}) { fd, result ->
+        val content = object : io.github.gamesbyian.chunks.storage.SftpDelivery.Content {
+            override fun size() = expectedLength
+            override fun read(offset: Long, into: ByteArray, length: Int) {
+                var done = 0
+                while (done < length) {
+                    val n = android.system.Os.pread(fd, into, done, length - done, offset + done)
+                    if (n <= 0 || n > length - done) throw IOException("Incomplete source read")
+                    done += n
+                }
+            }
+        }
+        proof?.verify(file, expectedLength, result.sha256, cancelled) { position, block, count ->
+            content.read(position, block, count)
+        }
+        use(content, result.sha256)
+    }
+
     private fun <T> readPinned(
         sourceRoot: File, file: File, expectedLength: Long, captureLimit: Int,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit,
