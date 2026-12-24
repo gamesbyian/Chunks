@@ -41,8 +41,7 @@ internal class RTorrentClientAdapter(
     override suspend fun trackerStatus(hash: String) = remote.readTrackerStatus(hash)
     override val reportsLabels: Boolean get() = true
     override suspend fun labels(hash: String): List<ClientLabelField>? = remote.readLabels(hash)?.let { (label, known) ->
-        listOf(ClientLabelField("label", single = true, listOfNotNull(label.takeIf { it.isNotEmpty() }), ClientLabelText.known(known),
-            createsNew = true))
+        listOf(ClientLabelField("label", single = true, listOfNotNull(label.takeIf { it.isNotEmpty() }), ClientLabelText.known(known)))
     }
     override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) {
         try { remote.setLabel(hash, if (on) label else "") }

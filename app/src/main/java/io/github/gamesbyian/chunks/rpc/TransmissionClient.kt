@@ -564,7 +564,7 @@ internal class TransmissionClient(
         val values = ClientLabelText.strings(row.optJSONArray("labels") ?: return null)
         val rows = call("torrent-get", JSONObject().put("fields", JSONArray().put("labels")), mutating = false).getJSONArray("torrents")
         val known = (0 until rows.length()).flatMap { ClientLabelText.strings(rows.getJSONObject(it).getJSONArray("labels")) }
-        return listOf(ClientLabelField("label", single = false, values, ClientLabelText.known(known), createsNew = true))
+        return listOf(ClientLabelField("label", single = false, values, ClientLabelText.known(known)))
     }
 
     /** Transmission takes only the whole list, so [fresh] is written back with this one difference. */

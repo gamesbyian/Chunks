@@ -145,7 +145,7 @@ internal fun rememberCombinedTransferSearch(
         UnifiedTransferCatalog.pending(sources, query.scope).sources.flatMap { source ->
             source.transfers.map { row ->
                 CombinedSearchCandidate(row.key, row.displayName, row.originalName,
-                    row.privateRecordKey?.let { searchable(it, mediaTitles[MediaTransferKey.of(it)]) })
+                    row.searchableWith(row.privateRecordKey?.let { searchable(it, mediaTitles[MediaTransferKey.of(it)]) }))
             }
         }
     }

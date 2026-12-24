@@ -449,7 +449,7 @@ class RemoteBackgroundMonitorTest {
             }
             seen += method
             fun row(n: Int, size: Long, completed: Long, meta: Long) =
-                listOf(h(n), "private name $n", size, completed, 1L, "/dl", 0L, 0L, 0L, meta)
+                listOf(h(n), "private name $n", size, completed, 1L, "/dl", 0L, 0L, 0L, meta, "")
             val body = "<methodResponse><params><param>" + xml(when (method) {
                 "view.size_not_visible" -> hidden.toLong()
                 // A magnet still fetching metadata reports a small finished size.

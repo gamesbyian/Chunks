@@ -85,6 +85,7 @@ internal object RemoteProtocolObservations {
             peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
             ratioThousandths = transfer.ratioThousandths,
+            clientLabels = transfer.labels,
             addedAtEpochMillis = transfer.addedAtEpochMillis,
             metadataPending = false.takeIf { transfer.totalBytes > 0 },
             // The server's directory is presentation evidence, never Place
@@ -127,6 +128,7 @@ internal object RemoteProtocolObservations {
             peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
             ratioThousandths = transfer.ratioThousandths,
+            clientLabels = transfer.labels,
             addedAtEpochMillis = transfer.addedAtEpochMillis,
             hasError = transfer.state in setOf("error", "missingFiles"),
             metadataPending = when {
@@ -164,6 +166,7 @@ internal object RemoteProtocolObservations {
             peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
             ratioThousandths = transfer.ratioThousandths,
+            clientLabels = transfer.labels,
             addedAtEpochMillis = transfer.addedAtEpochMillis,
             hasError = transfer.state == "Error",
             metadataPending = false.takeIf { (transfer.totalSizeBytes ?: 0) > 0 },

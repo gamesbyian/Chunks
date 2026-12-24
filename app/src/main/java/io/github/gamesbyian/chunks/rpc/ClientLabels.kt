@@ -13,14 +13,19 @@ internal data class ClientLabelField(
     val values: List<String>,
     /** Labels that already exist on this client, to choose from. */
     val known: List<String>,
-    /** Whether a label that does not exist yet can be sent. */
-    val createsNew: Boolean,
+    /** Whether a new label has to be created on the client before a transfer can have it. */
+    val createdFirst: Boolean = false,
+    /** Whether a new name can only have lower-case letters, digits, _, - and a dot. */
+    val plainNames: Boolean = false,
     /** Why this transfer's label cannot be changed here, although it can be read. */
     val locked: String? = null
 ) {
     /** The values once [label] is on or off; a single choice replaces the one before it. */
     fun with(label: String, on: Boolean): List<String> =
         if (single) listOfNotNull(label.takeIf { on }) else if (on) values + label else values - label
+
+    /** Setting [label] would create it on the client first. */
+    fun creates(label: String) = createdFirst && label !in known
 
     override fun toString() = "ClientLabelField($word, private values)"
 }
@@ -30,13 +35,14 @@ internal class ClientLabelRefusedException(val reason: String) : ClientRefusedEx
 
 internal object ClientLabelText {
     const val MAX_LENGTH = 100
-    private const val MAX_KNOWN = 200
+    private const val MAX_KNOWN = 2_000
 
     fun problem(field: ClientLabelField, label: String): String? = when {
         label.isBlank() || label != label.trim() -> "Enter a ${field.word}."
         label.length > MAX_LENGTH || label.any { it.isISOControl() } -> "Use up to $MAX_LENGTH letters and symbols on one line."
         !field.single && ',' in label -> "A comma would make this more than one ${field.word}."
-        !field.createsNew && label !in field.known -> "Choose one that already exists on the client."
+        field.plainNames && label !in field.known && !label.all { it in 'a'..'z' || it in '0'..'9' || it in "_-." } ->
+            "This client takes new names of lower-case letters, digits, _, - and dots only."
         else -> null
     }
 

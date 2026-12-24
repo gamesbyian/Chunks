@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.model.TransferRowField
 import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
 import io.github.gamesbyian.chunks.model.UnifiedSortKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferCatalog
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -37,7 +38,7 @@ class CombinedExpertFieldsTest {
     private fun row(env: EnvironmentId) = UnifiedTransferObservation(UnifiedTransferKey.of(env, "a".repeat(40)),
         "Sample", "Sample", null, null, null, null, null, null)
     private val full = row(device).copy(sizeBytes = 100, remainingWantedBytes = 60, peers = 7, reportedSaveFolder = "/data",
-        swarm = SwarmHealthFacts("Test", 7, 3, 20, 9, null, 1250), trackers = TrackerFacts.of(3, 1, 0, 1))
+        swarm = SwarmHealthFacts("Test", 7, 3, 20, 9, null, 1250), trackers = TrackerFacts.of(3, 1, 0, 1), clientLabels = listOf("tv", "keep"))
     private fun source(env: EnvironmentId, vararg rows: UnifiedTransferObservation) =
         EnvironmentTransferSnapshot(env, EnvironmentAvailability.LIVE, true, 1L, rows.toList())
 
@@ -47,8 +48,27 @@ class CombinedExpertFieldsTest {
             "Remaining bytes · 60 bytes", "Connected seeds · 3", "Tracker-reported seeds · 20",
             "Tracker-reported leechers · 9", "Available copies · 1.25",
             "Tracker status · 1 working, 0 updating, 1 failing, 1 not contacted", "Save folder · /data",
-            "Info hash · " + "a".repeat(40)).joinToString("\n")).assertIsDisplayed()
+            "Info hash · " + "a".repeat(40), "Client labels · tv, keep").joinToString("\n")).assertIsDisplayed()
         assertEquals(listOf(TransferRowField.INFO_HASH), TransferRowField.entries.filter { it.reported(row(server)) != null })
+    }
+
+    @Test fun aSearchFindsAClientsOwnLabelsAndNoneIsNotUnknown() {
+        val labelled = row(server).copy(clientLabels = listOf("tv/new", "Keep"))
+        val other = row(server).copy(key = UnifiedTransferKey.of(server, "b".repeat(40)), clientLabels = emptyList())
+        fun found(search: String) = UnifiedTransferCatalog.query(listOf(source(server, labelled, other)),
+            UnifiedTransferQuery(search = search)).transfers
+        assertEquals(listOf(labelled), found("keep"))
+        assertEquals(listOf(labelled), found("tv/new"))
+        assertEquals(2, found("Sample").size)
+        assertEquals("None", TransferRowField.CLIENT_LABELS.reported(other))
+        assertNull(TransferRowField.CLIENT_LABELS.reported(row(server)))
+    }
+
+    @Test fun reportedLabelsKeepTheirTextAndAnOddReportIsUnknown() {
+        val labels = io.github.gamesbyian.chunks.model.ReportedTransferFacts::labels
+        assertEquals(listOf("a", "b c"), labels(org.json.JSONArray("""["a"," b c ","","a"]""")))
+        assertEquals(emptyList<String>(), labels(""))
+        for (odd in listOf(null, 3, org.json.JSONArray("[1]"), "x".repeat(2_000), org.json.JSONObject.NULL)) assertNull(labels(odd))
     }
 
     @Test fun aLocalLocatorIsNeverShownAsAnInfoHash() {

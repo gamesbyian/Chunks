@@ -161,15 +161,13 @@ private fun LabelField(field: ClientLabelField, clientLabel: String, enabled: Bo
     if (shown.size < field.values.size + others.size) OutlinedButton(onClick = { all = true }, modifier = button) {
         Text("Show ${others.size - MAX_LABELS_SHOWN} more")
     }
-    if (!field.createsNew) {
-        if (field.locked == null) Text("Create a new $noun on $clientLabel first to use it here.", style = MaterialTheme.typography.bodySmall)
-        return
-    }
     val label = typed.trim()
     val problem = if (label.isEmpty()) null else ClientLabelText.problem(field, label)
     OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true, enabled = editable, isError = problem != null,
-        label = { Text("New $noun") }, modifier = Modifier.fillMaxWidth().testTag("$LABELS_TAG.new"))
+        label = { Text("New $noun") }, modifier = Modifier.fillMaxWidth().testTag("$LABELS_TAG.new.$noun"))
     if (problem != null) Text(problem, style = MaterialTheme.typography.bodySmall)
+    else if (label.isNotEmpty() && field.creates(label))
+        Text("$clientLabel gets this new $noun first, without a folder or rules.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = { change(label, true) }, enabled = editable && label.isNotEmpty() && problem == null, modifier = button) {
         Text(if (field.single) "Set $noun" else "Add $noun")
     }

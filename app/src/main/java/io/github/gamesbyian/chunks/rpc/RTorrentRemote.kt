@@ -38,7 +38,9 @@ data class RemoteTransfer(
     val upBytesPerSecond: Long? = null,
     val ratioThousandths: Long? = null,
     /** rTorrent d.is_meta, never inferred from a small positive size. */
-    val metadataPending: Boolean? = null
+    val metadataPending: Boolean? = null,
+    /** ruTorrent's label (d.custom1); empty when there is none, null when it was not read. */
+    val label: String? = null
 ) {
     val fractionComplete: Float
         get() = if (metadataPending != true && sizeBytes > 0) (completedBytes.toDouble() / sizeBytes).coerceIn(0.0, 1.0).toFloat() else 0f
@@ -605,7 +607,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         require(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}").matches(view)) { "Invalid view" }
         return try {
             try {
-                val rows = extractRows(call("d.multicall2", listOf("", view) + EXTENDED_FIELDS + "d.is_meta="))
+                val rows = extractRows(call("d.multicall2", listOf("", view) + METADATA_FIELDS))
                 require(rows.size <= MAX_TRANSFERS)
                 resolveInventoryDirectories(requireUniqueIdentities(rows.map { raw ->
                     transferWithMetadata(raw as? List<*> ?: error("Invalid metadata row"))
@@ -620,10 +622,12 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private fun transferWithMetadata(row: List<*>): RemoteTransfer {
-        require(row.size == EXTENDED_FIELDS.size + 1) { "Invalid metadata field layout" }
-        val flag = number(row.last())
+        require(row.size == METADATA_FIELDS.size) { "Invalid metadata field layout" }
+        val flag = number(row[EXTENDED_FIELDS.size])
         require(flag in 0L..1L) { "Invalid metadata state flag" }
-        return transferFromRow(row.dropLast(1), true).copy(metadataPending = flag == 1L)
+        val label = (row.last() as? String)?.takeIf { it.length <= 4_096 }
+            ?.let { ClientLabelText.ruTorrent(it).filterNot(Char::isISOControl).trim() }
+        return transferFromRow(row.take(EXTENDED_FIELDS.size), true).copy(metadataPending = flag == 1L, label = label)
     }
 
     /**
@@ -635,7 +639,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     internal suspend fun listTransfersPaged(view: String, includeMetadata: Boolean = false): List<RemoteTransfer> {
         require(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}").matches(view)) { "Invalid view" }
         val minimum = MINIMUM_FIELDS
-        val extended = if (includeMetadata) EXTENDED_FIELDS + "d.is_meta=" else EXTENDED_FIELDS
+        val extended = if (includeMetadata) METADATA_FIELDS else EXTENDED_FIELDS
         val hashes = readViewIdentities(view)
         if (hashes.isEmpty()) {
             // Even an empty first read is not a stable snapshot: a server
@@ -3169,8 +3173,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             if (method == RTorrentDailyLimits.RECORD) return params.isEmpty()
             if (method == "d.multicall2") {
                 if (params == listOf("", "main", "d.custom1=")) return true
-                return params.size in 3..(3 + EXTENDED_FIELDS.size) &&
-                    params.drop(2).all { it is String && (it in EXTENDED_FIELDS || it == "d.is_meta=") }
+                return params.size in 3..(2 + METADATA_FIELDS.size) &&
+                    params.drop(2).all { it is String && it in METADATA_FIELDS }
             }
             // F08.07 peer directions and F04.11 connected peers: exactly these peer getters, nothing else.
             if (method == "p.multicall")
@@ -3187,7 +3191,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                     nested == DOWNLOAD_GETTERS) return true
                 // Production paging emits one exact-hash getter per entry.
                 // Refuse nested multicall recursion and unrecognized methods.
-                return nested.isNotEmpty() && nested.size <= PAGE_SIZE * (EXTENDED_FIELDS.size + 1) &&
+                return nested.isNotEmpty() && nested.size <= PAGE_SIZE * METADATA_FIELDS.size &&
                     nested.all { item ->
                         val fields = item as? Map<*, *> ?: return@all false
                         val name = fields["methodName"] as? String ?: return@all false
@@ -3205,6 +3209,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val MINIMUM_FIELDS = listOf("d.hash=", "d.name=", "d.size_bytes=", "d.completed_bytes=",
             "d.state=", "d.directory=")
         val EXTENDED_FIELDS = MINIMUM_FIELDS + listOf("d.down.rate=", "d.up.rate=", "d.ratio=")
+        /** The metadata flag, then ruTorrent's label. */
+        val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.custom1=")
         val identityPattern = Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")
     }
 }

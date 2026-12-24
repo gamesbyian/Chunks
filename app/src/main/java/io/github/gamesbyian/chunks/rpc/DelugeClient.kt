@@ -324,18 +324,21 @@ internal class DelugeClientCore(
         val label = row.opt("label") as? String ?: return null
         val known = call("label.get_labels", JSONArray()) as? JSONArray ?: return null
         return listOf(ClientLabelField("label", single = true, listOfNotNull(label.takeIf { it.isNotEmpty() }),
-            ClientLabelText.known(ClientLabelText.strings(known)), createsNew = false))
+            ClientLabelText.known(ClientLabelText.strings(known)), createdFirst = true, plainNames = true))
     }
 
     /** A Deluge label can carry its own limits, queue rules and folder, which it applies to a transfer or resets when it is taken off. */
     override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) {
         connect()
+        val creates = on && fresh.creates(label)
         for (name in (fresh.values + label).distinct()) {
+            if (creates && name == label) continue
             val options = call("label.get_options", JSONArray().put(name)) as? JSONObject
                 ?: throw ClientLabelRefusedException("Deluge did not say what that label does, so nothing was changed.")
             if (listOf("apply_max", "apply_queue", "apply_move_completed").any { options.opt(it) != false })
                 throw ClientLabelRefusedException("The label $name also sets limits, queue rules or a folder in Deluge. Change it in Deluge.")
         }
+        if (creates) call("label.add", JSONArray().put(label), mutating = true)
         call("label.set_torrent", JSONArray().put(ClientHashes.requireHash(hash)).put(if (on) label else ""), mutating = true)
     }
 

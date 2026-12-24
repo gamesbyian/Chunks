@@ -90,7 +90,7 @@ class RemoteNumericInventoryIntegrityTest {
             for (metadata in listOf(false, true)) {
                 Gateway { method ->
                     assertEquals("No fallback, partial read or mutation", "d.multicall2", method)
-                    rpc(arrayRow(if (metadata) row + integer(0) else row))
+                    rpc(arrayRow(if (metadata) row + integer(0) + text("") else row))
                 }.use { gateway ->
                     val remote = RTorrentRemote(RemoteCredentials(gateway.endpoint, "", ""))
                     try {
@@ -114,12 +114,13 @@ class RemoteNumericInventoryIntegrityTest {
         }
         Gateway { method ->
             assertEquals("d.multicall2", method)
-            rpc(arrayRow(row + integer(0)))
+            rpc(arrayRow(row + integer(0) + text("a%20b")))
         }.use { gateway ->
             val snapshot = RTorrentRemote(RemoteCredentials(gateway.endpoint, "", ""))
                 .listTransfersWithMetadata("main").single()
             assertEquals(exactName, snapshot.name)
             assertEquals(exactDirectory, snapshot.directory)
+            assertEquals("a b", snapshot.label)
             assertEquals(listOf("d.multicall2"), gateway.methods)
         }
     }

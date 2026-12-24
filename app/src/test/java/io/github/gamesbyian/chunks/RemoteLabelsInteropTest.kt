@@ -10,11 +10,13 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -72,11 +74,12 @@ class RemoteLabelsInteropTest {
     private fun journey(kind: RemoteBackendKind): Unit = runBlocking {
         assumeTrue("Real ${kind.name} client not configured", env(kind, "URL").isNotBlank() && env(kind, "PAYLOAD_DIR").isNotBlank())
         val credentials = RemoteCredentials(env(kind, "URL"), env(kind, "USER"), env(kind, "PASS"))
+        val daemon = if (kind == RemoteBackendKind.DELUGE) env(kind, "DAEMON_ID").ifBlank {
+            DelugeReadOnlyRpc(credentials, "unselected").registeredDaemonIds().single() } else ""
         val client: TorrentClient = when (kind) {
             RemoteBackendKind.TRANSMISSION -> TransmissionClient(credentials)
             RemoteBackendKind.QBITTORRENT -> QBittorrentClient(credentials)
-            RemoteBackendKind.DELUGE -> DelugeClient(credentials, env(kind, "DAEMON_ID").ifBlank {
-                DelugeReadOnlyRpc(credentials, "unselected").registeredDaemonIds().single() })
+            RemoteBackendKind.DELUGE -> DelugeClient(credentials, daemon)
             else -> RTorrentClientAdapter(RTorrentRemote(credentials))
         }
         val ops = ClientOperations(client, 60, 500)
@@ -99,16 +102,16 @@ class RemoteLabelsInteropTest {
             when (kind) {
                 RemoteBackendKind.QBITTORRENT -> {
                     qb("auth/login", "username" to env(kind, "USER"), "password" to env(kind, "PASS"))
-                    listOf(plain, "$plain/new").forEach { qb("torrents/createCategory", "category" to it, "savePath" to "") }
                 }
                 RemoteBackendKind.DELUGE -> {
                     client.torrents()
                     check(deluge("auth.login", env(kind, "PASS")) == true)
                     assertNull("no labels without the plugin", client.labels(hash))
+                    assertNull(DelugeReadOnlyRpc(credentials, daemon).inspect().torrents.single { it.hash == hash }.labels)
                     plugin = true
                     deluge("core.enable_plugin", "Label")
                     delay(1_000)
-                    listOf(plain, "$plain-new", ruled).forEach { deluge("label.add", it) }
+                    deluge("label.add", ruled)
                     deluge("label.set_options", ruled, JSONObject().put("apply_max", true).put("max_upload_speed", 5))
                 }
                 else -> Unit
@@ -116,22 +119,41 @@ class RemoteLabelsInteropTest {
             suspend fun field(word: String): ClientLabelField = requireNotNull(client.labels(hash)).single { it.word == word }
             suspend fun change(word: String, label: String, on: Boolean) =
                 RemoteLabels.change(client, null, hash, field(word), label, on)
+            suspend fun listed(): List<String>? = when (kind) {
+                RemoteBackendKind.TRANSMISSION -> TransmissionReadOnlyRpc(credentials).inspect().torrents.single { it.hash == hash }.labels
+                RemoteBackendKind.QBITTORRENT -> QBittorrentReadOnlyRpc(credentials).inspect().torrents.single { it.hash == hash }.labels
+                RemoteBackendKind.DELUGE -> DelugeReadOnlyRpc(credentials, daemon).inspect().torrents.single { it.hash == hash }.labels
+                else -> RTorrentRemote(credentials).let { remote ->
+                    val whole = remote.listTransfersWithMetadata("main").single { it.hash.equals(hash, true) }.label
+                    assertEquals(whole, remote.listTransfersPaged("main", includeMetadata = true).single { it.hash.equals(hash, true) }.label)
+                    whole?.let { listOf(it).filter(String::isNotEmpty) }
+                }
+            }
             val words = requireNotNull(client.labels(hash)).map { it.word }
+            assertEquals(emptyList<String>(), listed())
             for (word in words) {
                 val empty = field(word)
                 assertEquals(emptyList<String>(), empty.values)
                 val (first, second) = when {
                     kind == RemoteBackendKind.DELUGE -> plain to "$plain-new"
-                    empty.single && !empty.createsNew -> plain to "$plain/new"
+                    empty.createdFirst -> plain to "$plain/new"
                     else -> "tv é & 100% + $unique" to "second/$unique"
                 }
                 assertEquals(RemotePeerBans.Result.Verified, change(word, first, true))
                 assertEquals(listOf(first), field(word).values)
                 assertTrue("in the list to choose from", first in field(word).known)
+                // Deluge's Web UI answers list reads from a short cache.
+                for (i in 0 until 20) { if (listed() == listOf(first)) break; delay(250) }
+                assertEquals("shown in the transfer list", listOf(first), listed())
                 assertTrue("an old view", RemoteLabels.change(client, null, hash, empty, second, true) is RemotePeerBans.Result.Refused)
                 assertEquals(RemotePeerBans.Result.Verified, change(word, second, true))
                 assertEquals(if (empty.single) setOf(second) else setOf(first, second), field(word).values.toSet())
-                if (!empty.createsNew) assertTrue(change(word, "missing-$unique", true) is RemotePeerBans.Result.Refused)
+                if (empty.plainNames) assertTrue(change(word, "Not Plain", true) is RemotePeerBans.Result.Refused)
+                if (empty.createdFirst) {
+                    // The two above did not exist on this client before.
+                    assertTrue(empty.creates(first) && empty.creates(second))
+                    assertTrue(field(word).known.containsAll(listOf(first, second)))
+                }
                 if (!empty.single) assertTrue(change(word, "a,b", true) is RemotePeerBans.Result.Refused)
                 assertEquals(RemotePeerBans.Result.Verified, change(word, second, false))
                 assertEquals(if (empty.single) emptyList() else listOf(first), field(word).values)

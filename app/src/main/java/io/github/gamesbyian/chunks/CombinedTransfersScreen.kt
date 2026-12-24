@@ -2822,6 +2822,19 @@ private fun CombinedClientBatchMove(
             if (it.id != EnvironmentSnapshots.LOCAL.value) it.createOperations()
             else io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context))
         })
+    val remotes = connections.filter { it.id != EnvironmentSnapshots.LOCAL.value }
+    val chosen = if (!controls.selecting) emptyList() else sources.flatMap { it.transfers }.filter { it.key in controls.selected }
+    val places = chosen.mapTo(mutableSetOf()) { it.key.environment }
+    if (remotes.any { EnvironmentId(it.id) in places }) CombinedBatchLabels(chosen,
+        known = sources.filter { it.environment in places }.flatMap { it.transfers }.flatMap { it.clientLabels.orEmpty() }
+            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key },
+        offersCategory = protocolProfiles.any {
+            it.environment in places && it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT
+        }, enabled = !controls.batchRunning && controls.quickRunning == null, connections = { remotes }, scope = scope,
+        current = current, onRunning = { controls.batchRunning = it }, onDone = { lines, touched ->
+            controls.batchResult = lines
+            onChanged(touched)
+        })
 }
 
 /** The saved clients whose complete, current list can check a request that left it. */

@@ -34,8 +34,8 @@ class RemoteLabelsTest {
         var writes = 0
         override val reportsLabels get() = true
         override suspend fun labels(hash: String) = listOf(
-            ClientLabelField("category", true, listOf(category).filter { it.isNotEmpty() }, listOf("movies", "tv"), false, locked),
-            ClientLabelField("tag", false, tags, listOf("keep", "new"), true))
+            ClientLabelField("category", true, listOf(category).filter { it.isNotEmpty() }, listOf("movies", "tv"), createdFirst = true, plainNames = true, locked = locked),
+            ClientLabelField("tag", false, tags, listOf("keep", "new")))
         override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) {
             writes++
             write?.let { it(); return }
@@ -57,7 +57,7 @@ class RemoteLabelsTest {
         for (refused in listOf(
             change(client, "tag", "other", true) { client.tags = listOf("keep") },
             change(client, "tag", "keep", true), change(client, "tag", "a,b", true), change(client, "tag", " x", true),
-            change(client, "category", "books", true), change(client, "category", "tv", false)))
+            change(client, "category", "Books", true), change(client, "category", "tv", false)))
             assertTrue("$refused", refused is RemotePeerBans.Result.Refused)
         client.locked = "It could move files."
         assertEquals(RemotePeerBans.Result.Refused("It could move files."), change(client, "category", "tv", true))
@@ -87,14 +87,13 @@ class RemoteLabelsTest {
         fun wait(text: String) = rule.waitUntil(10_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag(LABELS_TAG).performClick()
         wait("This transfer has no tag on Studio.")
-        rule.onNodeWithText("Create a new category on Studio first to use it here.").assertExists()
         assertEquals(0, client.writes)
         rule.onNodeWithText("movies").performClick()
         wait("Studio now shows the category as you set it.")
         assertEquals("movies", client.category)
-        rule.onNodeWithTag("$LABELS_TAG.new").performTextReplacement("a,b")
+        rule.onNodeWithTag("$LABELS_TAG.new.tag").performTextReplacement("a,b")
         rule.onNodeWithText("Add tag").assertIsNotEnabled()
-        rule.onNodeWithTag("$LABELS_TAG.new").performTextReplacement("later")
+        rule.onNodeWithTag("$LABELS_TAG.new.tag").performTextReplacement("later")
         rule.onNodeWithText("Add tag").performClick()
         wait("Studio now shows the tag as you set it.")
         assertEquals(listOf("later"), client.tags)

@@ -820,16 +820,19 @@ internal class QBittorrentClient(
         val categories = ExactRpcJson.objectBody(get("torrents/categories")).keys().asSequence().toList()
         return listOf(
             ClientLabelField("category", single = true, listOfNotNull(category.takeIf { it.isNotEmpty() }), ClientLabelText.known(categories),
-                createsNew = false, locked = if (moves) "Automatic torrent management is on for this transfer, so another category could " +
+                createdFirst = true, locked = if (moves) "Automatic torrent management is on for this transfer, so another category could " +
                     "move its files. Change it in qBittorrent." else null),
             ClientLabelField("tag", single = false, tags.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-                ClientLabelText.known(ClientLabelText.strings(ExactRpcJson.arrayBody(get("torrents/tags")))), createsNew = true))
+                ClientLabelText.known(ClientLabelText.strings(ExactRpcJson.arrayBody(get("torrents/tags"))))))
     }
 
     override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) {
         val exact = ClientHashes.requireHash(hash)
-        if (fresh.single) form("torrents/setCategory", "hashes" to exact, "category" to if (on) label else "")
-        else form(if (on) "torrents/addTags" else "torrents/removeTags", "hashes" to exact, "tags" to label)
+        if (fresh.single) {
+            // A category without a folder of its own. qBittorrent refuses a name that it already has.
+            if (on && fresh.creates(label)) form("torrents/createCategory", "category" to label, "savePath" to "")
+            form("torrents/setCategory", "hashes" to exact, "category" to if (on) label else "")
+        } else form(if (on) "torrents/addTags" else "torrents/removeTags", "hashes" to exact, "tags" to label)
     }
 
     override val sourceKinds: Set<ClientSourceKind> get() = ClientSourceKind.entries.toSet()
