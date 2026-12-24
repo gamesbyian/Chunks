@@ -17,7 +17,7 @@ import org.json.JSONObject
 internal const val DELUGE_REVIEWED_QUEUE_VERSION = "2.2.0"
 internal const val DELUGE_STOP_ONLY_VERSION = "2.1.2.dev0"
 internal val delugeAdmissionVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, DELUGE_STOP_ONLY_VERSION)
-internal val delugeQueueOrderVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.1.2.dev0")
+internal val delugeQueueOrderVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.2.1.dev0", "2.1.2.dev0")
 internal val delugeTransferSettingsVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.1.2.dev0")
 
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")

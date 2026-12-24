@@ -78,15 +78,16 @@ class RemoteAnnounceInteropTest {
                 val before = announces.get()
                 val environment = "interop-$kind-$name"
                 assertEquals(RemoteAnnounce.Result.Accepted, RemoteAnnounce.ask(client, environment, source.infoHash, { true }))
-                // Transmission accepts and silently ignores a request this soon after its own announce.
-                if (kind == "TRANSMISSION") { delay(3_000); assertEquals(before, announces.get()) }
+                // Transmission 4.0 accepts and silently ignores a request this soon after its own announce; 4.1 does not.
+                val ignores = kind == "TRANSMISSION" && client.session().version.startsWith("4.0.")
+                if (ignores) { delay(3_000); assertEquals(before, announces.get()) }
                 else assertTrue("$kind did not contact the tracker again", wait(20) { announces.get() > before })
                 assertTrue(RemoteAnnounce.ask(client, environment, source.infoHash, { true }) is RemoteAnnounce.Result.TooSoon)
                 client.setStarted(source.infoHash, false)
                 assertTrue(wait(15) { client.torrent(source.infoHash)?.runState == ClientRunState.STOPPED })
                 assertEquals(RemoteAnnounce.Result.Stopped,
                     RemoteAnnounce.ask(client, "$environment-stopped", source.infoHash, { true }))
-                println("CHUNKS_ANNOUNCE: $kind " + (if (kind == "TRANSMISSION") "took the request but waits before a repeat"
+                println("CHUNKS_ANNOUNCE: $kind " + (if (ignores) "took the request but waits before a repeat"
                     else "contacted its tracker again when asked") + ", and nothing was sent while stopped")
             } finally {
                 runCatching { client.remove(source.infoHash, deleteData = false) }

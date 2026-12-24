@@ -191,7 +191,7 @@ rTorrent has no queue order to change. It keeps a `d.priority` for each job, but
 
 ### qBittorrent queue order
 
-Reviewed queue moves on qBittorrent accept 4.6.3, 5.1.0 and 5.3.1. Changing version invalidates an open review. On 5.1.0, full-queue Start supports reviewed Stops without removal.
+Reviewed queue moves accept qBittorrent 4.6.3, 5.1.0, 5.1.4 and 5.3.1, and Deluge 2.1.2.dev0, 2.2.0 and 2.2.1.dev0. Changing version invalidates an open review. On 5.1.0, full-queue Start supports reviewed Stops without removal.
 
 qBittorrent seeds with verified completion and priority zero stay in the reviewed snapshot. They have no download position. A changed seed registration prevents confirmation.
 
