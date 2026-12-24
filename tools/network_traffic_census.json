@@ -17,15 +17,6 @@
     "media/MediaHttp.kt": "MEDIA",
     "media/artwork/UserImageUrlPolicy.kt": "MEDIA",
     "model/LocalReachability.kt": "REMOTE_CLIENTS",
-    "rpc/Aria2Rpc.kt": "REMOTE_CLIENTS",
-    "rpc/ClientTrust.kt": "REMOTE_CLIENTS",
-    "rpc/BitCometInventory.kt": "REMOTE_CLIENTS",
-    "rpc/DelugeReadOnlyRpc.kt": "REMOTE_CLIENTS",
-    "rpc/QBittorrentReadOnlyRpc.kt": "REMOTE_CLIENTS",
-    "rpc/RTorrentRemote.kt": "REMOTE_CLIENTS",
-    "rpc/RuTorrentDirectoryListing.kt": "REMOTE_CLIENTS",
-    "rpc/RuTorrentFileManager.kt": "REMOTE_CLIENTS",
-    "rpc/RuTorrentSourceMetainfo.kt": "REMOTE_CLIENTS",
-    "rpc/TransmissionReadOnlyRpc.kt": "REMOTE_CLIENTS"
+    "rpc/ClientTrust.kt": "REMOTE_CLIENTS"
   }
 }

@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.create.PeerCertificateRoot
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -15,11 +17,10 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.libtorrent4j.Entry
-import org.libtorrent4j.TorrentBuilder
 
 /**
  * O223 on the installed app: Android's PKCS #12 provider reads the person's file, the keystore
@@ -44,9 +45,13 @@ class LocalSslTorrentInstrumentedTest {
             val payload = ByteArray(40_000) { (it * 13 + 1).toByte() }
             val seedFolder = File(work, "seed").apply { check(mkdirs()) }
             val source = File(seedFolder, "fixture.bin").apply { writeBytes(payload) }
-            val root = TorrentBuilder().path(source).pieceSize(16_384).flags(TorrentBuilder.V1_ONLY).generate().entry()
-            root.dictionary().getValue("info").dictionary()["ssl-cert"] = Entry(SslTorrentFixture.ROOT)
-            val torrent = root.bencode()
+            // Create reads the issuer with Android's certificate provider and publishes that certificate alone.
+            val issuer = PeerCertificateRoot.read(("Issued for Example Person\n" + SslTorrentFixture.ROOT).toByteArray())
+            assertEquals(SslTorrentFixture.ROOT, issuer.pem)
+            assertThrows(IllegalArgumentException::class.java) { PeerCertificateRoot.read(SslTorrentFixture.SOURCE_CERT.toByteArray()) }
+            val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("fixture.bin",
+                listOf(TorrentMetainfoBuilder.Entry(listOf("fixture.bin"), source.length()) { source.inputStream() }),
+                peerRoot = issuer)).torrent
             fun engine(listen: Boolean, stored: (String) -> io.github.gamesbyian.chunks.engine.LocalSslCredential? = { null }) =
                 LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true,
                     minReconnectSeconds = 1, sslListen = listen, sslCredentials = stored)).also { it.start(); engines += it }

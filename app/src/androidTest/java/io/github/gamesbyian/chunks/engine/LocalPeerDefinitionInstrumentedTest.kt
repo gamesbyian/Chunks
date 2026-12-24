@@ -184,6 +184,43 @@ class LocalPeerDefinitionInstrumentedTest {
         } finally { check(root.deleteRecursively()) }
     }
 
+    /** O153: an ordinary magnet's files can be read before Add, for a v1 torrent and for a hybrid found by its v1 topic. */
+    @Test fun anOrdinaryMagnetIsReviewedWithoutAnAdd() {
+        val parent = Files.createTempDirectory(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(), "v1-review-test").toFile()
+        try {
+            for (hybrid in listOf(false, true)) {
+                val root = File(parent, "$hybrid").apply { check(mkdir()) }
+                val file = File(root, "seed/data.bin").apply {
+                    check(requireNotNull(parentFile).mkdir())
+                    writeBytes(ByteArray(40_000).also { java.util.Random(33).nextBytes(it) })
+                }
+                val bytes = TorrentBuilder().path(file).pieceSize(16_384).apply {
+                    if (!hybrid) flags(TorrentBuilder.V1_ONLY)
+                }.generate().entry().bencode()
+                val owner = TorrentMetainfoReader.reviewLocalFile(bytes).identity
+                val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true)
+                LocalTorrentEngine(config.copy(stateDirectory = File(root, "seed-state"))).use { seed ->
+                    seed.start()
+                    val place = requireNotNull(file.parentFile)
+                    val row = ((if (hybrid) seed.addStoppedChecked(bytes, place, owner) else seed.addStoppedChecked(bytes, place))
+                        as LocalAddResult.AddedStopped).status
+                    check(seed.recheckRegistration(row).status?.progressPpm == 1_000_000)
+                    assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(row.infoHash).outcome)
+                    LocalTorrentEngine(config.copy(stateDirectory = File(root, "client-state"))).use { client ->
+                        client.start()
+                        val cache = File(root, "scratch").apply { check(mkdir()) }
+                        val request = requireNotNull(LocalPeerDefinition.forLocalDraft("magnet:?xt=urn:btih:${owner.v1}"))
+                        val definition = requireNotNull(client.reviewPeerDefinition(request, cache,
+                            listOf(InetSocketAddress("127.0.0.1", seed.listenPort()))) { true })
+                        assertEquals(owner, TorrentMetainfoReader.reviewLocalFile(definition).identity)
+                        assertTrue(client.list().isEmpty())
+                        assertTrue(cache.list().isNullOrEmpty())
+                    }
+                }
+            }
+        } finally { parent.deleteRecursively() }
+    }
+
     @Test fun isolatedPeerMetadataHasNoAddAuthorityUntilFullReview() {
         val parent = Files.createTempDirectory(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(), "peer-review-test").toFile()
         try {

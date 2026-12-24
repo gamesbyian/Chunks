@@ -1,8 +1,13 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URI
+import java.net.URL
+import java.net.UnknownHostException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertificateException
@@ -137,12 +142,67 @@ internal fun interface ClientTrustSource {
     fun lookup(account: ClientAccount): ClientTrustLookup
 }
 
-/** The one place a client connection takes its certificate rules from, read again for every request. */
+/**
+ * The proxy one server is reached through: an HTTP proxy that allows CONNECT, or SOCKS5. The proxy sees the server's
+ * address and encrypted traffic. The server's certificate is still checked, so the proxy cannot stand in for it.
+ */
+internal data class ClientRoute(val socks: Boolean, val host: String, val port: Int) {
+    val text get() = (if (socks) "socks5://" else "http://") + "$host:$port"
+
+    fun proxy(): Proxy {
+        val address = InetSocketAddress(host, port)
+        if (address.isUnresolved) throw UnknownHostException("The proxy's name could not be found")
+        return Proxy(if (socks) Proxy.Type.SOCKS else Proxy.Type.HTTP, address)
+    }
+
+    companion object {
+        /** Exactly http://host:port or socks5://host:port. Null for anything else, including a sign-in. */
+        fun parse(text: String): ClientRoute? {
+            val uri = try { URI(text.trim()) } catch (_: Exception) { return null }
+            val socks = when (uri.scheme?.lowercase(Locale.ROOT)) { "socks5" -> true; "http" -> false; else -> return null }
+            val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+            if (uri.rawUserInfo != null || uri.port !in 1..65535 || uri.rawPath !in listOf(null, "", "/") ||
+                uri.rawQuery != null || uri.rawFragment != null) return null
+            return ClientRoute(socks, host, uri.port)
+        }
+    }
+}
+
+internal sealed interface ClientRouteLookup {
+    object None : ClientRouteLookup
+    data class Saved(val route: ClientRoute) : ClientRouteLookup
+    /** A proxy was required but cannot be read. The connection stops instead of going out directly. */
+    object Unreadable : ClientRouteLookup
+}
+
+internal fun interface ClientRouteSource {
+    fun lookup(origin: String): ClientRouteLookup
+}
+
+/** The one place a client connection takes its route and certificate rules from, read again for every request. */
 internal object ClientTrusts {
     @Volatile var source: ClientTrustSource = ClientTrustSource { ClientTrustLookup.None }
+    @Volatile var routes: ClientRouteSource = ClientRouteSource { ClientRouteLookup.None }
+
+    /** Every request to a client starts here. A server with a proxy is never reached any other way. */
+    fun open(url: URL, name: String): HttpURLConnection = secure(connection(url) {
+        when (val found = routes.lookup(it)) {
+            ClientRouteLookup.None -> null
+            ClientRouteLookup.Unreadable -> throw IOException("The saved proxy for this client cannot be read")
+            is ClientRouteLookup.Saved -> found.route
+        }
+    }, name)
+
+    /** Plain http is loopback only and keeps its direct path. */
+    private fun connection(url: URL, route: (String) -> ClientRoute?): HttpURLConnection {
+        val chosen = if (!url.protocol.equals("https", true)) null
+        else route((ClientAccount.of("https://${url.host}:${if (url.port == -1) url.defaultPort else url.port}", "")
+            ?: throw SSLException("This client's address is not one server")).origin)
+        return (if (chosen == null) url.openConnection() else url.openConnection(chosen.proxy())) as HttpURLConnection
+    }
 
     /** Leaves plain loopback connections and accounts without a saved choice exactly as they were. */
-    fun <T : HttpURLConnection> secure(connection: T, name: String): T {
+    private fun secure(connection: HttpURLConnection, name: String): HttpURLConnection {
         if (connection !is HttpsURLConnection) return connection
         val url = connection.url
         val account = ClientAccount.of("https://${url.host}:${if (url.port == -1) url.defaultPort else url.port}", name)
@@ -159,15 +219,24 @@ internal object ClientTrusts {
 
     /** TLS only, over the same path a real request takes: no login, no request. Throws when [trust] would refuse. */
     fun check(account: ClientAccount, trust: ClientTrust): Seen {
-        val connection = URI("${account.origin}/").toURL().openConnection() as HttpsURLConnection
+        val shown = shown(open(URI("${account.origin}/").toURL(), account.name) as HttpsURLConnection, trust)
+        return Seen(subject(shown), shown.notAfter.time, trust.matched(shown))
+    }
+
+    /** The same through [route] under this account's certificate rules: proves the proxy reaches the real server. */
+    fun check(account: ClientAccount, route: ClientRoute): String =
+        subject(shown(secure(connection(URI("${account.origin}/").toURL()) { route }, account.name) as HttpsURLConnection, null))
+
+    private fun subject(certificate: X509Certificate) = certificate.subjectX500Principal.name.filterNot(Char::isISOControl).take(200)
+
+    private fun shown(connection: HttpsURLConnection, trust: ClientTrust?): X509Certificate {
         try {
             connection.connectTimeout = 8_000
             connection.readTimeout = 8_000
             connection.instanceFollowRedirects = false
-            trust.apply(connection)
+            trust?.apply(connection)
             connection.connect()
-            val shown = connection.serverCertificates.first() as X509Certificate
-            return Seen(shown.subjectX500Principal.name.filterNot(Char::isISOControl).take(200), shown.notAfter.time, trust.matched(shown))
+            return connection.serverCertificates.first() as X509Certificate
         } finally { connection.disconnect() }
     }
 }

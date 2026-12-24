@@ -15,6 +15,7 @@ class ChunksApplication : Application() {
         WebTraffic.initialize(this)
         // Before any client connection, including one from background work.
         io.github.gamesbyian.chunks.rpc.ClientTrusts.source = PrivateCertificateStore.shared(this)
+        io.github.gamesbyian.chunks.rpc.ClientTrusts.routes = ClientProxyStore.shared(this)
         io.github.gamesbyian.chunks.model.TransferActionLog.sink = TransferActionStore.shared(this)
         configureSelectionToolbar(resources.configuration)
     }

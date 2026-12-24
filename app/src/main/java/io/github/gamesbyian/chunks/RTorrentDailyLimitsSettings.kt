@@ -1,0 +1,114 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.RTorrentDailyLimits
+import io.github.gamesbyian.chunks.rpc.RTorrentDailyLimits.Rates
+import io.github.gamesbyian.chunks.rpc.RTorrentDailyLimits.Window
+import io.github.gamesbyian.chunks.rpc.RTorrentDailyLimitsEditor
+import io.github.gamesbyian.chunks.rpc.RTorrentDailyLimitsTarget
+
+private val touch = Modifier.heightIn(min = 48.dp)
+
+internal fun rTorrentDailyLimitsLines(window: Window): List<String> {
+    fun rate(kib: Long) = if (kib == 0L) "unlimited" else "$kib KiB/s"
+    fun rates(value: Rates) = "Download ${rate(value.downKiB)} · Upload ${rate(value.upKiB)}"
+    return listOf("From ${scheduleTime(window.from)} · ${rates(window.during)}", "From ${scheduleTime(window.to)} · ${rates(window.after)}")
+}
+
+/** The two daily limit changes rTorrent's own scheduler makes for Chunks. */
+@Composable
+internal fun RTorrentDailyLimitsSettings(label: String, editor: RTorrentDailyLimitsEditor, ownerCurrent: () -> Boolean) {
+    val setting = remember(editor, label) {
+        ReviewedClientSetting<RTorrentDailyLimits, Boolean, RTorrentDailyLimitsTarget>(
+            title = "rTorrent · Daily speed limits", noun = "daily speed limits",
+            read = editor::read, apply = { reviewed, _, target -> editor.apply(reviewed, target) },
+            status = { if (it.window == null) "No daily limits set by Chunks." else "Daily limits confirmed by this client." },
+            values = { limits, current ->
+                limits.window?.let { CopyableClientSettingValues(editor, rTorrentDailyLimitsLines(it), "Copy daily limits", current = current) }
+                Text("rTorrent changes its limits itself at these times, on its server's clock, even when Chunks is closed. It forgets " +
+                    "them when it restarts. Schedules in its configuration file are separate and Chunks cannot see them.",
+                    style = MaterialTheme.typography.bodySmall)
+            },
+            actions = { limits, edit -> RTorrentDailyLimitsActions(limits.window != null, edit) },
+            // The edited field is whether a window is being set (true) or removed (false).
+            editor = { limits, set, cancel, apply ->
+                if (set) RTorrentDailyLimitsEdit(label, limits.window, cancel) { apply(RTorrentDailyLimitsTarget(it)) }
+                else RTorrentDailyLimitsReview("Remove the daily limits from $label? The limits in use now stay until you change them.",
+                    cancel) { apply(RTorrentDailyLimitsTarget(null)) }
+            })
+    }
+    ReviewedClientSection(editor, setting, ownerCurrent)
+}
+
+@Composable
+private fun RTorrentDailyLimitsActions(set: Boolean, edit: (Boolean) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    OutlinedButton(onClick = { edit(true) }, modifier = touch) { Text(if (set) "Change daily limits" else "Set daily limits") }
+    if (set) OutlinedButton(onClick = { edit(false) }, modifier = touch) { Text("Remove daily limits") }
+}
+
+@Composable
+private fun RTorrentDailyLimitsReview(text: String, cancel: () -> Unit, apply: () -> Unit) {
+    Text(text)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = apply, modifier = touch) { Text("Apply daily limits change") }
+        OutlinedButton(onClick = cancel, modifier = touch) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun RTorrentDailyLimitsEdit(label: String, existing: Window?, cancel: () -> Unit, apply: (Window) -> Unit) {
+    fun shown(kib: Long?) = kib?.takeIf { it > 0 }?.toString().orEmpty()
+    var from by remember { mutableStateOf(existing?.let { scheduleTime(it.from) }.orEmpty()) }
+    var to by remember { mutableStateOf(existing?.let { scheduleTime(it.to) }.orEmpty()) }
+    var duringDown by remember { mutableStateOf(shown(existing?.during?.downKiB)) }
+    var duringUp by remember { mutableStateOf(shown(existing?.during?.upKiB)) }
+    var afterDown by remember { mutableStateOf(shown(existing?.after?.downKiB)) }
+    var afterUp by remember { mutableStateOf(shown(existing?.after?.upKiB)) }
+    var reviewing by remember { mutableStateOf<Window?>(null) }
+    val review = reviewing
+    if (review != null) {
+        RTorrentDailyLimitsReview("Have $label change its limits every day?\n" + rTorrentDailyLimitsLines(review).joinToString("\n") +
+            "\nThis replaces the limits above at each time, starting with the next one. After a clock change for daylight saving, " +
+            "apply it again to keep the times exact.", { reviewing = null }) { apply(review) }
+        return
+    }
+    fun rates(down: String, up: String): Rates? {
+        fun kib(text: String) = if (text.isEmpty()) 0L else text.toLongOrNull()?.takeIf { it > 0 }
+        return Rates(kib(down) ?: return null, kib(up) ?: return null)
+    }
+    val next = parseTime(from)?.let { start -> parseTime(to)?.let { end ->
+        rates(duringDown, duringUp)?.let { during -> rates(afterDown, afterUp)?.let { Window(start, end, during, it) } } } }?.takeIf { it.valid }
+    DailyField("First time (HH:MM, server time)", from, false) { from = it }
+    DailyField("Download limit from then (KiB/s)", duringDown, true) { duringDown = it }
+    DailyField("Upload limit from then (KiB/s)", duringUp, true) { duringUp = it }
+    DailyField("Second time (HH:MM, server time)", to, false) { to = it }
+    DailyField("Download limit after that (KiB/s)", afterDown, true) { afterDown = it }
+    DailyField("Upload limit after that (KiB/s)", afterUp, true) { afterUp = it }
+    Text("Leave a limit empty for unlimited. The two times must have different limits.", style = MaterialTheme.typography.bodySmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { reviewing = next }, enabled = next != null, modifier = touch) { Text("Review daily limits") }
+        OutlinedButton(onClick = cancel, modifier = touch) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun DailyField(label: String, value: String, digits: Boolean, change: (String) -> Unit) = OutlinedTextField(value,
+    { text -> change(if (digits) text.filter { it in '0'..'9' }.take(7) else text.take(5)) }, label = { Text(label) }, singleLine = true,
+    keyboardOptions = KeyboardOptions(keyboardType = if (digits) KeyboardType.Number else KeyboardType.Text), modifier = Modifier.fillMaxWidth())

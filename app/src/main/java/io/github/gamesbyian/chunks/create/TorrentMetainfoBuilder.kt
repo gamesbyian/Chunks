@@ -56,7 +56,9 @@ object TorrentMetainfoBuilder {
         val similarV1: List<String> = emptyList(),
         val collectionNames: List<String> = emptyList(),
         /** BEP 5 public nodes in trackerless .torrent files. Never populate from a live routing table. */
-        val bootstrapNodes: List<String> = emptyList()
+        val bootstrapNodes: List<String> = emptyList(),
+        /** O223: only peers with a certificate from this issuer can exchange the payload. Part of the info hash. */
+        val peerRoot: PeerCertificateRoot? = null
     ) {
         override fun toString() = "Torrent creation request"
     }
@@ -66,7 +68,7 @@ object TorrentMetainfoBuilder {
         val pieceLength: Int,
         val pieceCount: Int,
         val totalBytes: Long,
-        /** Private torrents never expose tracker URLs in a magnet. */
+        /** Absent for a private torrent, whose trackers stay out of links, and for an SSL torrent, which no link can start. */
         val magnet: String?,
         val paddingBytes: Long,
         val infoHashV2: String?
@@ -144,6 +146,8 @@ object TorrentMetainfoBuilder {
             "Enter up to 20 distinct web seeds"
         }
         mirrors.forEach { validateMirror(it, single) }
+        // A web server hands the files to anyone, so it would defeat the certificate.
+        require(request.peerRoot == null || mirrors.isEmpty()) { "Remove web seeds from a torrent that needs peer certificates" }
         val similar = request.similarV1.map { it.lowercase(Locale.ROOT) }
         val collections = request.collectionNames.toList()
         require(!request.private || (similar.isEmpty() && collections.isEmpty())) {
@@ -189,7 +193,7 @@ object TorrentMetainfoBuilder {
         require(total <= Long.MAX_VALUE - paddingBytes) { "Aligned torrent size overflow" }
         val v2 = if (includeV2) entries.map { V2FileHasher(pieceLength) } else null
         // Compare the same source bytes with browser peers without reopening the document.
-        val browserDigest = if (!request.private && !includeV2 && entries.size == 1 && total in 1L..67_108_864L)
+        val browserDigest = if (!request.private && request.peerRoot == null && !includeV2 && entries.size == 1 && total in 1L..67_108_864L)
             MessageDigest.getInstance("SHA-256") else null
         val pieces = hashPieces(entries, padding, pieceLength, total, onProgress, isCancelled, v2, v2Only, browserDigest)
         // Identical files share one binary key. ByteArray equality alone compares references.
@@ -231,6 +235,7 @@ object TorrentMetainfoBuilder {
         info["piece length"] = pieceLength.toLong()
         if (!v2Only) info["pieces"] = pieces
         if (request.private) info["private"] = 1L
+        request.peerRoot?.let { info["ssl-cert"] = it.pem }
         if (similar.isNotEmpty()) info["similar"] = similar.map { hex ->
             ByteArray(20) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
         }
@@ -255,7 +260,7 @@ object TorrentMetainfoBuilder {
         if (v2 != null) root["piece layers"] = layers
         val torrent = Bencode.encode(root)
         val identity = TorrentIdentity.fromInfoBytes(infoBytes, 0, infoBytes.size, !v2Only, includeV2)
-        val magnet = if (request.private) null else buildString {
+        val magnet = if (request.private || request.peerRoot != null) null else buildString {
             append("magnet:?")
             identity.v1?.let { append("xt=urn:btih:").append(it) }
             identity.v2?.let {

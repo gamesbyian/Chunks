@@ -372,9 +372,10 @@ class LocalTorrentClientTest {
                     "d6:lengthi512e4:pathl${prefix}8:next.mp3eee4:name5:songs12:piece lengthi16384e6:pieces20:").toByteArray() +
                     piece + "ee".toByteArray()
                 val parser = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
-                for (prefix in listOf("3:con", "8:SONG.mp3", "4:Disc3:Sub", "2:..")) {
-                    assertTrue(runCatching { parser.routingFolder(nestedBytes(prefix), allowSubfolder = true) }.isFailure)
+                for (prefix in listOf("8:SONG.mp3", "2:..", "3:a\\b", "0:", "1:a".repeat(8))) {
+                    assertTrue(prefix, runCatching { parser.routedDefinition(nestedBytes(prefix)) }.isFailure)
                 }
+                assertEquals(2, parser.routedDefinition(nestedBytes("4:Disc3:Sub")).files.size)
                 val valid = nestedBytes("4:Disc")
                 assertTrue(runCatching { parser.routingFolder(valid) }.isFailure)
                 valid
@@ -396,14 +397,14 @@ class LocalTorrentClientTest {
         val policy = SmartRoutingPolicyStore.Read.Ready(1, SmartRoutingPolicyStore.Policy(true, rules = listOf(rule)))
         fun grant(ok: Boolean = true, selected: SmartRoutingPreview.Rule = rule, token: String = owner.token) =
             LateRoute(hash, owner.copy(token = token), "other", target.place.path,
-                policy.copy(policy = policy.policy.copy(rules = listOf(selected))), folder = folder, prepareLookup = { true }) { ok }
+                policy.copy(policy = policy.policy.copy(rules = listOf(selected))), prepareLookup = { true }) { ok }
         val exact = rule.copy(conditions = listOf(RoutingCondition.Extension("mp3"),
             RoutingCondition.FileCount(if (folder) 2 else 1), RoutingCondition.EveryExtension(".MP3"),
             RoutingCondition.MinimumBytes(1024), RoutingCondition.MaximumBytes(1024), RoutingCondition.NameContains("song")))
         val earlier = rule.copy(id = "other-rule", priority = 1, kind = SmartRoutingPreview.Kind.TV)
         fun ordered(first: SmartRoutingPreview.Rule) = policy.copy(policy = policy.policy.copy(rules = listOf(exact, first)))
         fun choose(first: SmartRoutingPreview.Rule, persist: Boolean = true) = LateRoute(hash, owner, "other", target.place.path,
-            ordered(first), exact.id, folder = folder, prepareLookup = { persist }) { true }
+            ordered(first), exact.id, prepareLookup = { persist }) { true }
         val incomplete = ordered(earlier.copy(conditions = listOf(RoutingCondition.TrackerHost("example.org"))))
         assertTrue(LateRoute.eligible(incomplete, "other").isEmpty())
         val once = choose(earlier)
@@ -422,9 +423,6 @@ class LocalTorrentClientTest {
                 recorded++
                 true
             })
-        val wrongLayout = LateRoute(hash, owner, "other", target.place.path, policy,
-            folder = !folder, prepareLookup = { true }) { true }
-        assertTrue(copy(wrongLayout) is ClientJobTransfer.CopyResult.Refused)
         for (result in listOf(copy(grant(false)), copy(grant(), true), copy(grant(token = "replaced")),
                 copy(grant(selected = rule.copy(conditions = listOf(RoutingCondition.MinimumBytes(1025))))),
                 copy(grant(selected = rule.copy(conditions = listOf(RoutingCondition.FileCount(3))))),

@@ -310,6 +310,48 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("More sharing options").assertDoesNotExist()
     }
 
+    @Test fun aPeerCertificateRequirementIsChosenReviewedAndRemovedDeliberately() {
+        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+        var request = -1
+        val registry = object : androidx.activity.result.ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : androidx.activity.result.ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+                    input: I, options: androidx.core.app.ActivityOptionsCompat?) { request = requestCode }
+            }
+        }
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.activity.compose.LocalActivityResultRegistryOwner provides registry) {
+                ChunksTheme { CreateTorrentScreen(onBack = {}, initialSource = source("Closed")) }
+            }
+        }
+        fun pick(label: String, name: String, pem: String) {
+            val uri = android.net.Uri.parse("content://fixture/$name")
+            org.robolectric.Shadows.shadowOf(resolver).registerInputStream(uri, pem.byteInputStream())
+            rule.onNodeWithText(label).performScrollTo().performClick()
+            rule.runOnIdle {
+                registry.activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK,
+                    android.content.Intent().setData(uri))
+            }
+        }
+        fun await(text: String) = rule.waitUntil(10_000) {
+            rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Only peers with a certificate (SSL torrent)…").performScrollTo().performClick()
+        pick("Choose the root certificate", "peer.pem", io.github.gamesbyian.chunks.engine.SslTorrentFixture.SOURCE_CERT)
+        await("cannot issue others")
+        pick("Choose the root certificate", "root.pem", io.github.gamesbyian.chunks.engine.SslTorrentFixture.ROOT)
+        await("CN=ChunksSslFixtureRoot")
+        rule.onNodeWithText("cannot issue others", substring = true).assertDoesNotExist()
+        createAndWait()
+        rule.onNodeWithText("Share magnet link").assertDoesNotExist()
+        rule.onNodeWithText("More sharing options").assertDoesNotExist()
+        rule.onNodeWithText("Remove the certificate requirement").performScrollTo().performClick()
+        rule.onNodeWithText("Torrent created").assertDoesNotExist()
+        createAndWait()
+        rule.onNodeWithText("Share magnet link").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun anInvalidTrackerIsReportedAndNothingIsCreated() {
         screen(source("Bad"))
         rule.onNodeWithText("Trackers (optional, one per line)").performScrollTo()

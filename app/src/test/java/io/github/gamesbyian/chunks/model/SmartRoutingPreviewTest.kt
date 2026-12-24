@@ -68,6 +68,17 @@ class SmartRoutingPreviewTest {
             listOf(server)).outcome)
     }
 
+    @Test fun aFilmReleaseNamesItsYearAndQuality() {
+        fun confidence(title: String, file: String) = SmartRoutingPreview.classify(Evidence(title, listOf(file))).confidence
+        assertEquals(92, confidence("Heat (1995) [1080p]", "Heat.mkv"))
+        assertEquals(92, confidence("pack", "Heat/Heat.1995.BluRay.mkv"))
+        for (name in listOf("Heat 1995", "Heat 1080p", "Trip 2020-01-05 clips", "Heat19951080p"))
+            assertEquals(name, 65, confidence(name, "clip.mkv"))
+        assertEquals("an episode is never a film", Kind.TV,
+            SmartRoutingPreview.classify(Evidence("Show.2019.S01E02.1080p", listOf("a.mkv"))).kind)
+        for (kind in Kind.entries) assertTrue(SmartRoutingPreview.highestConfidence(kind) in 75..96)
+    }
+
     @Test fun higherPriorityRuleWinsAndTiesHonorSavedUserOrder() {
         val evidence = Evidence("show", listOf("Show.S01E01.mkv"))
         val rules = listOf(

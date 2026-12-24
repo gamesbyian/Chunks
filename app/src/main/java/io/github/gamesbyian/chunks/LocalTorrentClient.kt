@@ -46,6 +46,7 @@ import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.moveReviewedStoppedQueue
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import java.io.File
 import java.io.IOException
@@ -326,8 +327,9 @@ internal class LocalTorrentClient(
             if (!sameStoppedJob()) return@synchronized false
             if (layout == null) return@synchronized true
             // A skipped neighbor can share a wanted piece. Never infer file selection from total bytes.
-            val native = running.readFilePriorities(hash, 32) ?: return@synchronized false
-            native.size == layout.size && layout.size in 2..32 && native.indices.all { i ->
+            val limit = TorrentMetainfoReader.MAX_ROUTED_FILES
+            val native = running.readFilePriorities(hash, limit) ?: return@synchronized false
+            native.size == layout.size && layout.size in 1..limit && native.indices.all { i ->
                 val file = native[i]
                 file.index == i && file.wanted && file.priority in 1..7 &&
                     file.path == layout[i].path && file.sizeBytes == layout[i].sizeBytes

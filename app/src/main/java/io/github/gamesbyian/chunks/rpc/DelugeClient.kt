@@ -105,6 +105,11 @@ internal class DelugeClient(
         ) { exact, beforeWrite -> core.moveQueue(exact, direction, beforeWrite) }
     }
 
+    /** The bundled Scheduler plugin, or null when this Deluge does not have it. */
+    suspend fun weekSchedule(): DelugeWeekSchedule? = routed { core.weekSchedule() }
+    suspend fun weekScheduleNow(): DelugeWeekSchedule.Mode? = routed { core.weekScheduleNow() }
+    suspend fun setWeekSchedule(field: DelugeScheduleField, target: DelugeScheduleTarget) = routed { core.setWeekSchedule(field, target) }
+
     override suspend fun nativeSeedingLimits() = routed { core.nativeSeedingLimits() }
     override suspend fun nativeNetwork() = routed { core.nativeNetwork() }
     override suspend fun nativeDiskCache() = routed { core.nativeDiskCache() }
@@ -704,6 +709,48 @@ internal class DelugeClientCore(
         call("core.set_config", JSONArray().put(config), mutating = true, reauthenticate = false)
     }
 
+    private suspend fun plugins(method: String): Set<String>? =
+        (call(method, JSONArray()) as? JSONArray)?.let { names -> (0 until names.length()).mapNotNull { names.opt(it) as? String }.toSet() }
+
+    suspend fun weekSchedule(): DelugeWeekSchedule? {
+        connect()
+        if (!daemonMethods.orEmpty().containsAll(setOf("core.get_enabled_plugins", "core.get_available_plugins"))) return null
+        val enabled = plugins("core.get_enabled_plugins") ?: throw IOException("Deluge did not report its plugins")
+        if (DelugeWeekSchedule.PLUGIN !in enabled) return DelugeWeekSchedule(null, null)
+            .takeIf { DelugeWeekSchedule.PLUGIN in plugins("core.get_available_plugins").orEmpty() }
+        val config = call("scheduler.get_config", JSONArray()) as? JSONObject
+        return config?.let(DelugeWeekSchedule::parse) ?: throw IOException("Deluge reported an unreadable schedule")
+    }
+
+    suspend fun weekScheduleNow(): DelugeWeekSchedule.Mode? {
+        connect()
+        return when (call("scheduler.get_state", JSONArray())) {
+            "Green" -> DelugeWeekSchedule.Mode.NORMAL
+            "Yellow" -> DelugeWeekSchedule.Mode.SLOW
+            "Red" -> DelugeWeekSchedule.Mode.STOPPED
+            else -> null
+        }
+    }
+
+    /** One plugin switch, or one `scheduler.set_config` of exactly one key. */
+    suspend fun setWeekSchedule(field: DelugeScheduleField, target: DelugeScheduleTarget) {
+        connect()
+        if (field == DelugeScheduleField.PLUGIN) {
+            val on = (target as? DelugeScheduleTarget.Plugin)?.on ?: throw ClientRefusedException("Choose on or off")
+            val method = if (on) "core.enable_plugin" else "core.disable_plugin"
+            if (method !in daemonMethods.orEmpty()) throw ClientRefusedException("Deluge cannot change its plugins")
+            call(method, JSONArray().put(DelugeWeekSchedule.PLUGIN), mutating = true, reauthenticate = false)
+            return
+        }
+        val (key, value) = when (field) {
+            DelugeScheduleField.HOURS -> "button_state" to DelugeWeekSchedule.wire((target as? DelugeScheduleTarget.Hours)?.hours
+                ?: throw ClientRefusedException("Choose the days and hours"))
+            else -> (if (field == DelugeScheduleField.SLOW_DOWN) "low_down" else "low_up") to
+                ((target as? DelugeScheduleTarget.Limit) ?: throw ClientRefusedException("Choose a limit")).let { it.kib ?: -1L }
+        }
+        call("scheduler.set_config", JSONArray().put(JSONObject().put(key, value)), mutating = true, reauthenticate = false)
+    }
+
     /** One `core.set_config` of exactly one network key. */
     override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
         if (field == NetworkField.ATTEMPTS_PER_SECOND && ClientNetworkEditor.representable(reviewed, field, target) != null)
@@ -1222,7 +1269,7 @@ internal class DelugeClientCore(
                     }
                     throw ClientRefusedException("Deluge refused this request")
                 }
-                if (method.startsWith("core.")) {
+                if (method.startsWith("core.") || method.startsWith("scheduler.")) {
                     // The Web UI routes core.* through one process-global daemon slot and the call carries no
                     // host ID, so the pre-call status proves nothing about where this call ran. Bracket it: if
                     // the selected daemon is not bound afterwards, a read's rows may belong to another daemon

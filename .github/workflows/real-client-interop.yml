@@ -159,6 +159,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.SharedAddFileChoicesInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetInventoryInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.DelugeWeekScheduleInteropTest \
             --tests io.github.gamesbyian.chunks.DelugeSameEndpointReceiptIsolationInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeConcurrentSessionInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeRoutingInteropTest \

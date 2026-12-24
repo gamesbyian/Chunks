@@ -272,19 +272,13 @@ object TorrentMetainfoReader {
     }
 
     /** Same literal, info-only v1 layout as scheduled folders, with canonical keys and bounded names. */
-    internal fun routingFolder(bytes: ByteArray, allowSubfolder: Boolean = false): TorrentMetainfoPreview {
+    internal fun routingFolder(bytes: ByteArray): TorrentMetainfoPreview {
         require(bytes.size in 1..100_000)
         val reader = Reader(bytes, canonicalBinaryKeys = true)
         val root = reader.readRoot()
         require(root.keys == setOf("info"))
         val info = root["info"] as Map<*, *>
-        if (!allowSubfolder) checkScheduledV1Folder(bytes) else {
-            require(info.keys == setOf("files", "name", "piece length", "pieces"))
-            for (file in info["files"] as List<*>) {
-                val fields = file as Map<*, *>
-                require(fields.keys == setOf("length", "path") && (fields["path"] as List<*>).size in 1..2)
-            }
-        }
+        checkScheduledV1Folder(bytes)
         val plan = v1Preview(root, info, reader.identity(v1 = true, v2 = false))
         require(plan.files.size in 2..32 && plan.sizeBytes in 1L..67_108_864L &&
             plan.pieceLength in 16_384L..16_777_216L && (plan.pieceLength and (plan.pieceLength - 1)) == 0L)
@@ -294,22 +288,57 @@ object TorrentMetainfoReader {
             !reserved.matches(name.substringBefore('.').trimEnd())
         require(safe(plan.name))
         val names = HashSet<String>()
+        for (file in plan.files) {
+            val name = file.path.removePrefix(plan.name + "/")
+            require(name != file.path && file.sizeBytes > 0 && !file.padding && safe(name) && names.add(name.lowercase()))
+        }
+        return plan
+    }
+
+    /**
+     * O153: the info-only definition an approved metadata-late Copy may send, for one file or a folder of any size.
+     * The result always lists every file, unlike [preview].
+     * Only the plain v1 dictionary is accepted: a private flag, an alternate path or any other extension is refused.
+     */
+    internal fun routedDefinition(bytes: ByteArray): TorrentMetainfoPreview {
+        require(bytes.size in 1..MAX_BYTES)
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        val root = reader.readRoot()
+        require(root.keys == setOf("info"))
+        val info = root["info"] as Map<*, *>
+        val members = info["files"] as? List<*>
+        require(info.keys == setOf(if (members == null) "length" else "files", "name", "piece length", "pieces"))
+        members?.forEach { file ->
+            val fields = file as Map<*, *>
+            require(fields.keys == setOf("length", "path") && (fields["path"] as List<*>).size in 1..MAX_ROUTED_DEPTH)
+        }
+        val plan = v1Preview(root, info, reader.identity(v1 = true, v2 = false))
+        require(plan.fileCount in 1..MAX_ROUTED_FILES && plan.sizeBytes > 0 &&
+            plan.pieceLength >= 16_384L && (plan.pieceLength and (plan.pieceLength - 1)) == 0L)
+        fun safe(name: String) = name.isNotBlank() && name != "." && name != ".." && name.toByteArray().size <= 255 &&
+            name.indices.none { name[it].isISOControl() || name[it] == '/' || name[it] == '\\' ||
+                Character.getType(name.codePointAt(it)) == Character.FORMAT.toInt() }
+        require(safe(plan.name))
+        if (members == null) return plan.copy(files = listOf(TorrentMetainfoFile(plan.name, plan.sizeBytes, false)))
+        val names = HashSet<String>()
         val folders = mutableMapOf<String, String>()
         for (file in plan.files) {
             val relative = file.path.removePrefix(plan.name + "/")
-            val parts = relative.split('/')
-            require(relative != file.path && file.sizeBytes > 0 && !file.padding &&
-                parts.size in 1..(if (allowSubfolder) 2 else 1) && parts.all(::safe))
-            if (parts.size == 2) {
-                require(file.path.length <= 220)
-                val parent = parts.first()
-                require(folders.getOrPut(parent.lowercase()) { parent } == parent)
-            }
+            require(relative != file.path && !file.padding && relative.split('/').all(::safe))
+            // Two names that differ only in case, or a file and a folder of one name, are one path on some servers.
             require(names.add(relative.lowercase()))
+            var parent = relative.substringBeforeLast('/', "")
+            while (parent.isNotEmpty()) {
+                require(folders.getOrPut(parent.lowercase()) { parent } == parent)
+                parent = parent.substringBeforeLast('/', "")
+            }
         }
         require(folders.keys.none { it in names })
         return plan
     }
+
+    const val MAX_ROUTED_FILES = 2_000
+    private const val MAX_ROUTED_DEPTH = 8
 
     /** Only the canonical dictionary understood by the browser peer. No other client directives. */
     internal fun browserDefinition(bytes: ByteArray): TorrentMetainfoPreview {

@@ -52,6 +52,20 @@ internal fun LocalPeerMetadataReview(
     begin: suspend () -> Job, finish: (Job) -> Unit,
     onReview: (Job, PendingLocalAdd?) -> Unit
 ) {
+    // An ordinary magnet needs no review, so it stays one line until asked for.
+    var open by remember(request) { mutableStateOf(!request.v1Only) }
+    if (open) PeerMetadataReview(request, enabled, dht, begin, finish, onReview)
+    else OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("See this magnet's files before adding…")
+    }
+}
+
+@Composable
+private fun PeerMetadataReview(
+    request: LocalPeerDefinition, enabled: Boolean, dht: Boolean,
+    begin: suspend () -> Job, finish: (Job) -> Unit,
+    onReview: (Job, PendingLocalAdd?) -> Unit
+) {
     val app = LocalContext.current.applicationContext
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -70,7 +84,8 @@ internal fun LocalPeerMetadataReview(
     var choosingPayload by remember(request) { mutableStateOf(false) }
     var source by remember(request) { mutableStateOf<List<Uri>?>(null) }
     var problem by remember(request) { mutableStateOf("") }
-    val donorEngine = LocalEngineHolder.current()
+    // Only a v2 definition can lack piece layers that matching files could rebuild.
+    val donorEngine = LocalEngineHolder.current().takeUnless { request.v1Only }
     var offline by remember(request) {
         mutableStateOf<Pair<io.github.gamesbyian.chunks.engine.LocalTorrentEngine, List<LocalStoppedSwarmReview.Sample>>?>(null)
     }
@@ -128,20 +143,20 @@ internal fun LocalPeerMetadataReview(
         dht -> "Find peers using DHT."
         else -> "No tracker. Enable DHT in Local options to find peers."
     }
-    request.requiredV1?.let { v1 ->
+    if (!request.v1Only) request.requiredV1?.let { v1 ->
         Text("Optional hybrid review · v1 $v1\nPeer lookup uses v2 only. Both hashes must match before review.")
     }
     request.selected?.let {
         Text("This magnet proposes ${it.size} files by native index. Check and edit the selection after metadata review. Missing or padding indices prevent review.")
     }
-    Text("Public v2 metadata · ${request.digest}\n$discovery")
+    Text("Public ${if (request.v1Only) "v1" else "v2"} metadata · ${request.digest}\n$discovery")
     if (request.mirrorHosts.isNotEmpty()) {
         Text("Web seeds · " + request.mirrorHosts.joinToString(" · "))
         Text("These servers can see your IP address and file requests after Start. Metadata review does not contact them.")
     }
     Text("Peers, trackers and enabled discovery services can see your network address and the requested torrent. " +
-        "This checks metadata and piece hashes for up to 30 seconds without adding a transfer or downloading files. " +
-        "If piece layers are missing, choose a .torrent or check matching files.")
+        "This checks metadata and piece hashes for up to ${request.lookupSeconds} seconds without adding a transfer or downloading files. " +
+        if (request.v1Only) "You can still add the magnet as it is." else "If piece layers are missing, choose a .torrent or check matching files.")
     MetadataTrackerChoice(request, canChoose(), tracker) { tracker = it }
     val touch = Modifier.heightIn(min = 48.dp)
     Text("To check offline, choose a matching public .torrent. Only trackers and web seeds listed in this magnet are kept. " +
@@ -164,7 +179,7 @@ internal fun LocalPeerMetadataReview(
         Text(if (source == null) "Check a .torrent against this magnet"
             else "Rebuild a .torrent offline with ${source.orEmpty().size} selected files")
     }
-    if (source.orEmpty().size < LocalPeerLayers.MAX_COPIES) {
+    if (!request.v1Only && source.orEmpty().size < LocalPeerLayers.MAX_COPIES) {
         Text("To rebuild missing piece layers, select a copy of each file larger than one piece (up to 32 files, 8 MiB total). " +
             "Chunks reads each copy once, keeps it with its provider and never sends its contents to peers or downloads into it.")
         OutlinedButton(enabled = canChoose(), modifier = touch, onClick = {
@@ -214,7 +229,8 @@ internal fun LocalPeerMetadataReview(
                     if (read.isActive) {
                         if (reviewed != null) onReview(read, reviewed)
                         else problem = if (selected == null && donors == null)
-                            "Peers did not provide a complete, verified public definition. You can check a matching .torrent or choose matching files."
+                            "Peers did not provide a complete, verified public definition. " +
+                                if (request.v1Only) "Try again, or add the magnet as it is." else "You can check a matching .torrent or choose matching files."
                         else "Could not verify the selected files and the public peer metadata. Check the file, size and discovery settings."
                     }
                 } finally {
@@ -258,8 +274,7 @@ internal class LocalMagnetFiles(val files: List<DeclaredAddFile>, val skipped: S
 /** Resolve BEP 53 only after the exact public definition is known. No transient all-files draft. */
 internal fun LocalPeerDefinition.prepareDraft(bytes: ByteArray): PendingLocalAdd? {
     val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
-    if (preview.isPrivate || preview.v2InfoHash != digest ||
-        requiredV1 != null && requiredV1 != preview.infoHashV1) return null
+    if (preview.isPrivate || !accepts(preview.identity)) return null
     val wanted = selected ?: return PendingLocalAdd(preview, bytes)
     return selectedLocalDraft(bytes, preview, wanted)
 }
