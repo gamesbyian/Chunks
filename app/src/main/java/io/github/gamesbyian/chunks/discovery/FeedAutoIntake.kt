@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.AddClientLabel
 import io.github.gamesbyian.chunks.LocalTransferConditions
 import io.github.gamesbyian.chunks.DeviceTransferConditions
 
@@ -43,6 +44,8 @@ internal object FeedAutoIntake {
     const val MAX_BASELINE = 1000
     const val MAX_JOURNAL = 200
     private const val STOPPED = "Automatic intake stopped before sending"
+    private const val LABEL_TRIES = 20
+    private const val LABEL_WAIT_MS = 500L
     private val TRANSIENT_REFUSALS = setOf("Client session unavailable", "Could not verify the client first")
     /**
      * Refusals worth another try at the next check: the site or network was unavailable, the check stopped, or a saved
@@ -100,9 +103,17 @@ internal object FeedAutoIntake {
         val revision: String = "",
         /** Keep old exclusions while a resumed rule waits for a fresh record-only check. */
         val priorBaseline: List<String>? = null,
-        val maxPayloadMiB: Int? = null
+        val maxPayloadMiB: Int? = null,
+        /** One of the remote client's own labels, set once a new transfer is confirmed. */
+        val label: String? = null,
+        /** An exact folder on the remote client for this rule's Adds. Null is the client's own default. */
+        val folder: String? = null,
+        /** Post a notification for each transfer this rule sent. */
+        val notify: Boolean = false
     ) {
         init {
+            require(folder == null || !localDownloads && folderProblem(folder) == null)
+            require(label == null || !localDownloads && label == AddClientLabel.chosen(label) && AddClientLabel.problem(label) == null)
             if (maxPayloadMiB != null) {
                 require(if (localDownloads) localFiles else links)
                 require(maxPayloadMiB in 1..(if (localDownloads) 64 else 1048576))
@@ -133,7 +144,9 @@ internal object FeedAutoIntake {
     }
 
     data class Record(val key: String, val feedId: String, val profileId: String, val hash: String, val state: State,
-                      val atMillis: Long, val started: Boolean)
+                      val atMillis: Long, val started: Boolean,
+                      /** Null when no label was asked for; true only when the client showed it afterwards. */
+                      val labelled: Boolean? = null)
 
     fun binding(sub: FeedSubscription): String = sha256("auto-intake-v1\u0000${sub.id}\u0000${sub.url}\u0000${sub.addedAtMillis}")
 
@@ -319,6 +332,13 @@ internal object FeedAutoIntake {
             write { putString(K_JOURNAL, encodeJournal(current.map { if (it.key == key) it.copy(state = state, atMillis = at) else it })) }
         }
 
+        /** Says whether the label asked for with this added transfer is on it. The Add record itself stays. */
+        fun recordLabel(key: String, set: Boolean): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            if (current.none { it.key == key && it.state == State.ADDED }) return@synchronized false
+            write { putString(K_JOURNAL, encodeJournal(current.map { if (it.key == key) it.copy(labelled = set) else it })) }
+        }
+
         /** Nothing was sent for [record] (stopped or refused before any request): forget it so a later check can try again. */
         fun withdraw(record: Record): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
@@ -389,6 +409,8 @@ internal object FeedAutoIntake {
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .apply { r.maxPayloadMiB?.let { put("maxPayloadMiB", it) } }
+            .apply { r.label?.let { put("clientLabel", it) } }
+            .apply { r.folder?.let { put("clientFolder", it) } }.put("notify", r.notify)
             .apply { r.window?.let { put("utcHours", it.toString()) } }
             .apply {
                 val c = r.conditions
@@ -418,15 +440,20 @@ internal object FeedAutoIntake {
                 if (o.has("priorBaseline")) o.getJSONArray("priorBaseline").let { a ->
                     (0 until a.length()).map { a.getString(it) }
                 } else null,
-                if (o.has("maxPayloadMiB")) o.get("maxPayloadMiB") as Int else null)
+                if (o.has("maxPayloadMiB")) o.get("maxPayloadMiB") as Int else null,
+                if (o.has("clientLabel")) o.get("clientLabel") as String else null,
+                if (o.has("clientFolder")) o.get("clientFolder") as String else null,
+                o.opt("notify") == true)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
             .put("hash", r.hash).put("state", r.state.wire).put("at", r.atMillis).put("started", r.started)
+            .apply { r.labelled?.let { put("labelled", it) } }
 
         private fun decodeRecord(o: JSONObject) = Record(o.getString("key"), o.getString("feed"), o.getString("profile"),
             o.getString("hash").also { require(it.matches(V1)) },
-            State.entries.single { it.wire == o.getString("state") }, o.getLong("at"), o.getBoolean("started"))
+            State.entries.single { it.wire == o.getString("state") }, o.getLong("at"), o.getBoolean("started"),
+            if (o.has("labelled")) o.get("labelled") as Boolean else null)
 
         private companion object {
             val LOCK = Any()
@@ -449,6 +476,21 @@ internal object FeedAutoIntake {
                               beforeAdd: suspend () -> String?): ClientOperationOutcome =
             ClientOperationOutcome.Refused(request.source.infoHash, "Unsupported Local folder")
         suspend fun observe(hash: String): ObservedJob?
+        /** True only when the client shows [label] on the job afterwards. */
+        suspend fun label(hash: String, label: String, eligible: () -> Boolean): Boolean = false
+    }
+
+    /** Null when [folder] can be sent to a client exactly as it is written. */
+    fun folderProblem(folder: String): String? = if (io.github.gamesbyian.chunks.rpc.ClientHashes.usableDirectory(folder)) null
+        else "Enter the full folder path on the client, starting with /."
+
+    /** Admits one write at a time where a client's writes are shared with other owners. Null: not now, and nothing was sent. */
+    interface Exclusive {
+        suspend fun <T : Any> run(write: suspend () -> T): T?
+
+        object None : Exclusive {
+            override suspend fun <T : Any> run(write: suspend () -> T): T? = write()
+        }
     }
 
     /** Dependencies of one check, replaceable in tests. */
@@ -464,12 +506,14 @@ internal object FeedAutoIntake {
         /** Downloads one HTTPS .torrent link with the same checks as a manual link fetch. */
         private val fetchLink: suspend (String, () -> Boolean) -> io.github.gamesbyian.chunks.TorrentLinkResult = { link, proceed ->
             fetchTorrentLink(link, proceed, io.github.gamesbyian.chunks.DownloadSignInSource.current)
-        }
+        },
+        private val notice: (confirmed: Boolean, local: Boolean) -> Unit = { _, _ -> }
     ) {
         private class IntakeRevoked : CancellationException("Intake authorization ended")
 
         /** One pass for [profileId]. Returns the number of Add requests sent. */
-        suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, operations: () -> ClientOperations): Int {
+        suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, exclusive: Exclusive = Exclusive.None,
+                         operations: () -> ClientOperations): Int {
             if (profileId == "local") return 0
             return pass(profileId, ownerCurrent) {
                 val ops = operations()
@@ -487,12 +531,35 @@ internal object FeedAutoIntake {
                                 io.github.gamesbyian.chunks.rpc.recordedRule(profileId, request.source.infoHash,
                                     io.github.gamesbyian.chunks.model.TransferActionKind.ADD,
                                     io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED) {
-                                    ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
+                                    exclusive.run {
+                                        ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
+                                    } ?: ClientOperationOutcome.Refused(request.source.infoHash, STOPPED)
                                 }
                             }
                         } catch (_: IntakeRevoked) {
                             if (approved) ClientOperationOutcome.Uncertain(request.source.infoHash, "Authorization ended during Add")
                             else ClientOperationOutcome.Refused(request.source.infoHash, STOPPED)
+                        }
+                    }
+                    override suspend fun label(hash: String, label: String, eligible: () -> Boolean): Boolean {
+                        val owner = currentCoroutineContext()[RemoteWriteOwnerFence]
+                        return try {
+                            withContext(io.github.gamesbyian.chunks.model.TransferActionRule(
+                                io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED) + RemoteWriteOwnerFence {
+                                owner?.ensureCurrent()
+                                if (!eligible()) throw IntakeRevoked()
+                                true
+                            }) {
+                                // The Add itself asked for a fresh list first, which takes a moment.
+                                repeat(LABEL_TRIES) { attempt ->
+                                    if (attempt > 0) kotlinx.coroutines.delay(LABEL_WAIT_MS)
+                                    exclusive.run { AddClientLabel.set(ops.client, profileId, hash, label, "The client", eligible) }
+                                        ?.let { return@withContext it.set }
+                                }
+                                false
+                            }
+                        } catch (_: IntakeRevoked) {
+                            false
                         }
                     }
                     override suspend fun observe(hash: String): ObservedJob? = ops.client.torrent(hash)
@@ -644,7 +711,7 @@ internal object FeedAutoIntake {
                 var attempted = false
                 val outcome = try {
                     fun eligible() = selected() && (!start || gate.autoStartAllowed)
-                    val request = ClientAddRequest(source, null, startNow = start)
+                    val request = ClientAddRequest(source, rule.folder, startNow = start)
                     suspend fun boundary(): String? = if (!eligible()) STOPPED else { attempted = true; null }
                     if (folder) ops.addFolder(request, ::eligible, ::boundary) else ops.add(request, ::eligible, ::boundary)
                 } catch (cancel: CancellationException) {
@@ -664,10 +731,18 @@ internal object FeedAutoIntake {
                         else -> State.REFUSED
                     }
                     is ClientOperationOutcome.Uncertain -> State.UNCERTAIN
-                }?.let { store.settle(key, it, clock()) } ?: run {
+                }?.let { state ->
+                    store.settle(key, state, clock()).also {
+                        if (rule.notify && (state == State.ADDED || state == State.PENDING || state == State.UNCERTAIN) && gate.automaticIntakeAllowed)
+                            notice(state == State.ADDED, rule.localDownloads)
+                    }
+                } ?: run {
                     store.withdraw(record)
                     deferred += digest
                 }
+                // The Add is already recorded. An interruption from here on leaves "label not confirmed", never a second Add.
+                if (rule.label != null && outcome is ClientOperationOutcome.Verified && store.recordLabel(key, false) &&
+                    selected() && ops.label(hash, rule.label, ::selected)) store.recordLabel(key, true)
             }
             // Items left for a later check stay outside the baseline. Everything the feed still lists stays known.
             val kept = digests.filter { it !in deferred }.distinct()
@@ -717,6 +792,7 @@ internal object FeedAutoIntake {
                 val valid: () -> Boolean = { ticket?.current == true }
                 valid
             },
-            fetchLink = { link, proceed -> fetchTorrentLink(link, proceed, signIns) })
+            fetchLink = { link, proceed -> fetchTorrentLink(link, proceed, signIns) },
+            notice = { confirmed, local -> FeedIntakeNotice.post(context, confirmed, local) })
     }
 }

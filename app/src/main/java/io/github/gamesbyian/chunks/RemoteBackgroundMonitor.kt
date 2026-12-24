@@ -61,6 +61,8 @@ internal object RemoteBackgroundMonitor {
         val shownErrors: Int = 0,
         /** Separately consented: feed intake and completion handoffs for this client also run in the background. */
         val automation: Boolean = false,
+        /** [automation] was allowed with feed intake named. rTorrent's older consent covered completion handoffs only. */
+        val feeds: Boolean = false,
         /** O080: separately chosen, each check also saves the client's own traffic counters. */
         val traffic: Boolean = false,
         /** O040: this client's background automation also waits for this phone. Never assumed; off unless chosen. */
@@ -72,7 +74,7 @@ internal object RemoteBackgroundMonitor {
         val phone get() = LocalTransferConditions(requireUnmetered = phoneUnmetered, requireCharging = phoneCharging)
 
         /** The person's own choices stay as stored when a check saves its result. */
-        internal fun choicesOf(other: Entry) = copy(automation = other.automation, traffic = other.traffic,
+        internal fun choicesOf(other: Entry) = copy(automation = other.automation, feeds = other.feeds, traffic = other.traffic,
             phoneUnmetered = other.phoneUnmetered, phoneCharging = other.phoneCharging)
         override fun toString() = "Background monitor entry (redacted)"
     }
@@ -127,7 +129,7 @@ internal object RemoteBackgroundMonitor {
         fun setAutomation(profileId: String, on: Boolean): Boolean = synchronized(LOCK) {
             val all = entriesOrNull() ?: return@synchronized false
             if (all.none { it.profileId == profileId }) return@synchronized false
-            write(all.map { if (it.profileId == profileId) it.copy(automation = on) else it })
+            write(all.map { if (it.profileId == profileId) it.copy(automation = on, feeds = on) else it })
         }
 
         /** What this phone must be before this client's background automation runs. Remote transfers themselves go on. */
@@ -147,7 +149,7 @@ internal object RemoteBackgroundMonitor {
 
         private fun encode(e: Entry) = JSONObject().put("profile", e.profileId).put("binding", e.binding)
             .put("attempt", e.lastAttemptMillis).put("success", e.lastSuccessMillis)
-            .put("shownCompleted", e.shownCompleted).put("shownErrors", e.shownErrors).put("automation", e.automation).put("traffic", e.traffic)
+            .put("shownCompleted", e.shownCompleted).put("shownErrors", e.shownErrors).put("automation", e.automation).put("feeds", e.feeds).put("traffic", e.traffic)
             .put("phoneUnmetered", e.phoneUnmetered).put("phoneCharging", e.phoneCharging).apply {
                 e.waitingFor?.let { put("waitingFor", it) }
                 e.complete?.let { put("complete", JSONArray(it)) }
@@ -161,7 +163,7 @@ internal object RemoteBackgroundMonitor {
             o.optJSONArray("errors")?.let { a -> (0 until a.length()).map { a.getString(it) } },
             o.getLong("attempt"), o.getLong("success"),
             if (o.has("summary")) o.getString("summary") else null, if (o.has("problem")) o.getString("problem") else null,
-            o.optInt("shownCompleted"), o.optInt("shownErrors"), o.optBoolean("automation"), o.optBoolean("traffic"),
+            o.optInt("shownCompleted"), o.optInt("shownErrors"), o.optBoolean("automation"), o.optBoolean("feeds"), o.optBoolean("traffic"),
             o.optBoolean("phoneUnmetered"), o.optBoolean("phoneCharging"), if (o.has("waitingFor")) o.getString("waitingFor") else null)
 
         private companion object {
@@ -197,6 +199,9 @@ internal object RemoteBackgroundMonitor {
     /** Feed intake needs a typed command client. Completion handoffs also work for aria2, rTorrent and BiglyBT, which are only read. */
     fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(
         RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE)
+
+    /** Clients that a feed rule can add to. */
+    fun takesFeeds(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT
 
     /** Completion handoffs exist for every client. */
     fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2 ||
@@ -395,11 +400,17 @@ internal object RemoteBackgroundMonitor {
             RemoteTrafficHistory.Sample(now(), totals.downloadedBytes, totals.uploadedBytes, totals.scope))
     }
 
+    /** True only when background automation was allowed with feed intake named, and there is a rule to run. */
+    private fun feedsAllowed(context: Context, profile: RememberedRemoteProtocolProfiles.Profile) =
+        Store(context).entriesOrNull()?.any { it.profileId == profile.id && it.automation && it.feeds } == true &&
+            io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Store(context).rules().values.any { it.profileId == profile.id && !it.paused }
+
     /** Feed intake, then completion handoff, for one client with its own records, exactly as in the foreground. */
     private suspend fun automate(context: Context, profile: RememberedRemoteProtocolProfiles.Profile, client: TorrentClient,
                                  owner: () -> Boolean) {
-        if (automatable(profile)) try {
-            val ops = io.github.gamesbyian.chunks.rpc.ClientOperations(client)
+        if (automatable(profile) || profile.backend == RemoteBackendKind.RTORRENT && feedsAllowed(context, profile)) try {
+            val ops = if (automatable(profile)) io.github.gamesbyian.chunks.rpc.ClientOperations(client)
+                else RTorrentFeedIntake.background(profile)
             io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, owner) { ops }
         } catch (cancel: CancellationException) {
             throw cancel

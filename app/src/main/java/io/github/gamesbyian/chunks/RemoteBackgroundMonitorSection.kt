@@ -57,7 +57,7 @@ internal fun RemoteBackgroundMonitorSection() {
             val saved = try {
                 RemoteBackgroundMonitor.savedClients(context).filter(RemoteBackgroundMonitor::eligible).map { p ->
                     MonitorRow(p.id, p.label, CompletionHandoff.clientBinding(p), entries?.firstOrNull { it.profileId == p.id },
-                        RemoteBackgroundMonitor.automatable(p), RemoteBackgroundMonitor.handsOff(p),
+                        RemoteBackgroundMonitor.takesFeeds(p), RemoteBackgroundMonitor.handsOff(p),
                         RemoteBackgroundMonitor.tracksTraffic(p),
                         p.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT)
                 }
@@ -157,7 +157,10 @@ internal fun RemoteBackgroundMonitorSection() {
                     .toggleable(entry.automation, enabled = current.readable, role = Role.Switch) {
                         if (it) automating = row else setAutomation(row, false)
                     }, verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (row.automatable) "Also run automatic intake and handoffs in the background"
+                    Text(if (row.automatable && (!entry.automation || entry.feeds || !row.overhead))
+                            "Also run automatic intake and handoffs in the background"
+                        else if (row.automatable) "Also run completion handoffs in the background. To include automatic intake, " +
+                            "turn this off and on again"
                         else "Also run completion handoffs in the background", Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium)
                     Switch(entry.automation, onCheckedChange = null)
