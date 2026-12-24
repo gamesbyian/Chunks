@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.discovery.PortableDiscovery
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
@@ -86,12 +87,14 @@ internal object PortableSettingsFile {
     }
 
     data class Contents(val preferences: String?, val setup: PortableSetup.Parsed.Ok?, val seeding: List<PortableSeedingRules.Entry>,
-                        val routes: List<Route>, val unknownParts: Int, val proxies: List<PortableProxies.Entry> = emptyList())
+                        val routes: List<Route>, val unknownParts: Int, val proxies: List<PortableProxies.Entry> = emptyList(),
+                        val discovery: PortableDiscovery.Contents? = null)
 
     data class Export(val text: String, val notes: List<String>)
 
     fun export(preferences: Map<String, String>?, clients: List<SavedClientName>?, seeding: List<SeedingRule>?,
-               routing: List<SmartRoutingPreview.Rule>?, names: List<SavedClientName>, proxies: PortableProxies.Saved? = null): Export? {
+               routing: List<SmartRoutingPreview.Rule>?, names: List<SavedClientName>, proxies: PortableProxies.Saved? = null,
+               discovery: PortableDiscovery.Saved? = null): Export? {
         val parts = JSONObject()
         val notes = mutableListOf<String>()
         fun left(count: Int, what: String) { if (count > 0) notes += "$count $what left out." }
@@ -134,6 +137,11 @@ internal object PortableSettingsFile {
             if (rows != null) parts.put("proxies", rows)
             left(saved.unreadable + if (rows == null) others.size else 0, "proxies that could not be read were")
         }
+        discovery?.let { saved ->
+            PortableDiscovery.encode(saved.contents)?.let { parts.put("discovery", it) }
+            left(saved.left, "feeds or indexers with private or unclear addresses were")
+            left(saved.unreadable, "Discover lists that could not be read were")
+        }
         if (parts.length() == 0) return null
         val text = JSONObject().put("format", FORMAT).put("version", VERSION).put("parts", parts).toString(2)
         return if (text.length > MAX_CHARS) null else Export(text, notes)
@@ -147,7 +155,7 @@ internal object PortableSettingsFile {
             require(root.keys().asSequence().toSet() == setOf("format", "version", "parts") && root.opt("format") == FORMAT &&
                 root.opt("version") == VERSION.toLong())
             val parts = root.getJSONObject("parts")
-            val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules", "proxies", "peerProxy")
+            val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules", "proxies", "peerProxy", "discovery")
             fun part(name: String): JSONObject? = if (parts.has(name)) parts.getJSONObject(name) else null
             val preferences = if (parts.has("devicePreferences")) parts.get("devicePreferences") as String else null
             require(preferences == null || PortableDevicePreferences.parse(preferences) is PortableDevicePreferences.Parsed.Ok)
@@ -158,7 +166,8 @@ internal object PortableSettingsFile {
                 parts.keys().asSequence().count { it !in known },
                 (if (parts.has("peerProxy")) listOf(PortableProxies.Entry(null, null, (parts.get("peerProxy") as String)
                     .also { requireNotNull(PortableProxies.peerProxy(it)) })) else emptyList()) +
-                    if (parts.has("proxies")) PortableProxies.decode(parts.getJSONArray("proxies")) else emptyList())
+                    if (parts.has("proxies")) PortableProxies.decode(parts.getJSONArray("proxies")) else emptyList(),
+                part("discovery")?.let(PortableDiscovery::decode))
         } catch (_: Exception) { null }
     }
 
@@ -224,7 +233,8 @@ private enum class FilePart(val label: String, val detail: String) {
     CLIENTS("Remote clients", "Type, name and HTTPS address. No sign-ins"),
     SEEDING("Seeding rules", "Names, tracker hosts and limits. No clients or assignments"),
     ROUTING("Smart Routing rules", "Conditions, and the type and name of each client"),
-    PROXIES("Proxies", "Addresses for web traffic, clients and this device's peers, and any fixed host addresses. No sign-ins")
+    PROXIES("Proxies", "Addresses for web traffic, clients and this device's peers, and any fixed host addresses. No sign-ins"),
+    DISCOVERY("Discover feeds, filters and searches", "Public feed addresses and your saved words. No indexers, sign-ins or private addresses")
 }
 
 @Composable
@@ -277,7 +287,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
         Text("Move your preferences, client list and rules to another device in one file. It has no usernames, passwords or " +
             "transfers. The other device reviews each part before anything changes.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton({
-            chosen = if (chosen == null) FilePart.entries.toSet() - FilePart.PROXIES else null
+            chosen = if (chosen == null) FilePart.entries.toSet() - FilePart.PROXIES - FilePart.DISCOVERY else null
             exported = null; importing = false; contents = null; notice = ""
         }, target, enabled = !busy) { Text(if (chosen == null) "Export a settings file" else "Cancel export") }
         chosen?.let { parts ->
@@ -297,7 +307,8 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                     val rules = if (FilePart.SEEDING in parts) SeedingRuleStore(context).load().also { check(!it.unreadable) }.rules else null
                     val routing = if (FilePart.ROUTING in parts) (SmartRoutingPolicyStore(context).read() as SmartRoutingPolicyStore.Read.Ready).policy.rules else null
                     PortableSettingsFile.export(preferences, known.clients.takeIf { FilePart.CLIENTS in parts }, rules, routing, known.clients,
-                        if (FilePart.PROXIES in parts) PortableProxies.read(context) else null)
+                        if (FilePart.PROXIES in parts) PortableProxies.read(context) else null,
+                        if (FilePart.DISCOVERY in parts) PortableDiscovery.read(context) else null)
                 }
                 exported = next
                 if (next == null) notice = "There is nothing to export in the chosen parts, or it is too large for one file."
@@ -336,6 +347,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
             if (file.seeding.isNotEmpty()) SeedingPart(file.seeding)
             if (file.routes.isNotEmpty()) RoutingPart(file.routes, known)
             if (file.proxies.isNotEmpty()) ProxyPart(file.proxies)
+            file.discovery?.let { DiscoveryPart(it) }
             OutlinedButton({ contents = null; notice = "" }, target, enabled = !busy) { Text("Close settings file") }
         }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -424,6 +436,37 @@ private fun SeedingPart(entries: List<PortableSeedingRules.Entry>) {
             } finally { busy = false }
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text("Add seeding rules, applying to no client") }
+}
+
+@Composable
+private fun DiscoveryPart(contents: PortableDiscovery.Contents) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember(contents) { mutableStateOf(false) }
+    var said by remember(contents) { mutableStateOf<String?>(null) }
+    PartHeading("Discover lists in the file")
+    contents.feeds.forEach { Text("Feed: ${it.name} · ${it.host}") }
+    contents.filters.forEach { Text("Filter: $it") }
+    contents.searches.forEach { Text("Search: $it") }
+    val done = said
+    if (done != null) { Text(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite }); return }
+    Text("Adding them does not turn Discover on. If feeds are already checked in the background, new ones are checked too.",
+        style = MaterialTheme.typography.bodySmall)
+    OutlinedButton({
+        busy = true
+        scope.launch {
+            try {
+                val added = withContext(Dispatchers.IO) { PortableDiscovery.add(context, contents) }
+                val count = added.feeds + added.filters + added.searches
+                said = when {
+                    count > 0 -> "Added ${added.feeds} feeds, ${added.filters} filters and ${added.searches} searches." +
+                        if (added.problem) " Some could not be saved, or a list is full." else ""
+                    added.problem -> "These could not be saved, or a list is full. Your saved lists were not changed."
+                    else -> "These are already saved."
+                }
+            } finally { busy = false }
+        }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text("Add to Discover") }
 }
 
 @Composable
