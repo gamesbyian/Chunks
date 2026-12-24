@@ -55,7 +55,9 @@ internal object LocalZipInnerSets {
 
         override fun review(set: Set, volumes: List<Copy>, password: CharArray?, budget: Long,
                             cancelled: () -> Boolean): List<LocalArchiveOutputManifest.Member>? = when (set.kind) {
-            Kind.RAR -> extract(set, volumes, password, budget, cancelled) { manifest, _ -> manifest.members }
+            Kind.RAR -> if (LocalArchiveOutputStage.busy)
+                throw LocalZipTransferExtraction.Refusal("Another archive is being extracted. Try again when it finishes.", temporary = true)
+            else extract(set, volumes, password, budget, cancelled) { manifest, _ -> manifest.members }
             Kind.SEVEN_ZIP -> lend(volumes) { lent ->
                 LocalSevenZipAndroidWorker.verify(context, lent, password ?: CharArray(0), cancelled)
             }?.takeIf { members -> members.sumOf { it.size } <= budget }
@@ -63,7 +65,8 @@ internal object LocalZipInnerSets {
 
         override fun <T : Any> extract(set: Set, volumes: List<Copy>, password: CharArray?, budget: Long, cancelled: () -> Boolean,
                                        consume: (LocalArchiveOutputManifest.Manifest, InputStream) -> T?): T? {
-            val room = LocalRarDownloadsExtraction.outputBudget(context.cacheDir) ?: return null
+            val room = LocalRarDownloadsExtraction.outputBudget(context.cacheDir)
+                ?: throw LocalZipTransferExtraction.Refusal("There is too little free space to open an archive inside this ZIP.", temporary = true)
             val secret = if (set.kind == Kind.RAR) rarPassword(password) else null
             return try {
                 lend(volumes) { lent ->

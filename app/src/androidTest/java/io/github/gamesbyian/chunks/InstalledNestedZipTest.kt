@@ -183,8 +183,11 @@ class InstalledNestedZipTest {
             assertTrue("a file is still unsaved",
                 port.checkZipCleanup(context, review, file) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
 
-            assertEquals(Outcome.Saved(inside.size - 1, 1, 0, inside.size, wholeArchive = true),
+            // Opening ZIPs inside ZIPs never implies opening these: nothing here qualifies as it stands but RAR volumes.
+            if (!rar) assertEquals(null,
                 LocalZipTransferExtraction.extractAutomatically(context, engine, review, file, nested = true) { true })
+            assertEquals(Outcome.Saved(inside.size - 1, 1, 0, inside.size, wholeArchive = true),
+                LocalZipTransferExtraction.extractAutomatically(context, engine, review, file, sets = true) { true })
             assertArrayEquals(video, saved("Show.7z.001 › Seven.mkv"))
             if (rar) for (name in listOf("Rar.mkv", "Rar.srt")) assertEquals(member("Film.part1.rar › $name").size,
                 saved("Film.part1.rar › $name").size.toLong())

@@ -158,6 +158,22 @@ class LocalZipTransferExtractionTest {
         assertTrue(all(outer, clock = { time.also { time += 11L * 60 * 1_000_000_000 } }, sets = Sets())[0].inner!!.problem!!.contains("limit"))
         val deep = zip(listOf("1.zip" to zip(listOf("2.zip" to zip(listOf("a.rar" to text)).readBytes())).readBytes()), stored = true)
         assertTrue(all(deep, sets = Sets()).last().inner!!.problem!!.contains("too deeply"))
+        // A passing shortage closes only the set in a review, but makes an automatic pass wait.
+        val short = object : LocalZipInnerSets.Decoder by Sets() {
+            override fun review(set: LocalZipInnerSets.Set, volumes: List<LocalZipInnerSets.Copy>, password: CharArray?, budget: Long,
+                                cancelled: () -> Boolean): List<LocalArchiveOutputManifest.Member>? =
+                throw LocalZipTransferExtraction.Refusal("Busy.", temporary = true)
+        }
+        assertEquals("Not opened: Busy.", all(outer, sets = short)[0].inner!!.problem)
+        val stage = LocalZipTransferExtraction.InnerStage { _, source, use ->
+            folder.newFile().let { copy -> copy.writeBytes(source().use { it.readBytes() }); use(copy, sha(copy.readBytes())) }
+        }
+        fun automatic(file: File, zips: Boolean) = LocalZipTransferExtraction.decodeAll(file, null,
+            LocalZipTransferExtraction.Nested(file.length(), stage, short, zips = zips, strict = true)) { false }
+        val around = zip(listOf("in.zip" to outer.readBytes()), stored = true)
+        for (file in listOf(outer, around)) assertTrue(try { automatic(file, true); false }
+            catch (refusal: LocalZipTransferExtraction.Refusal) { refusal.temporary })
+        assertEquals("a ZIP inside is opened only when that is on", null, automatic(around, false).single().inner)
         assertEquals("correct horse", LocalZipInnerSets.rarPassword("correct horse".toCharArray())!!.decodeToString())
         assertEquals(null, LocalZipInnerSets.rarPassword("pässword".toCharArray()))
     }

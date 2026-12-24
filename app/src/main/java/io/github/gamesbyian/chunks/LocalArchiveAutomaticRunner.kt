@@ -96,7 +96,7 @@ internal object LocalArchiveAutomaticRunner {
                         if (!LocalZipTransferExtraction.complete(file)) continue
                         val attempt = Attempt(review.nativeToken, file, approval.values)
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
-                        val outcome = LocalZipTransferExtraction.extractAutomatically(app, engine, zips, file, approval.values.nested, ::authorized)
+                        val outcome = LocalZipTransferExtraction.extractAutomatically(app, engine, zips, file, approval.values.nested, approval.values.nestedSets, ::authorized)
                         if (authorized()) {
                             // Receipts fence every publication; only a refusal before any write may retry.
                             attempted[attempt] = if (outcome is LocalZipTransferExtraction.Outcome.Refused)

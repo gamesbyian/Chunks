@@ -48,7 +48,9 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     private val store = context.applicationContext.getSharedPreferences("local-archive-automatic",
         Context.MODE_PRIVATE)
 
-    data class Values(val enabled: Boolean = false, val early: Boolean = false, val nested: Boolean = false) {
+    data class Values(val enabled: Boolean = false, val early: Boolean = false, val nested: Boolean = false,
+                      /** RAR and 7z archives inside ZIPs: a choice of its own, never implied by [nested]. */
+                      val nestedSets: Boolean = false) {
         fun allows(review: LocalArchiveInventory.Review) =
             enabled && (early || (review.allFilesVerified && review.torrentProgressPpm == 1_000_000))
     }
@@ -169,7 +171,8 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         if (timingUnconfirmed) return@synchronized Values()
         try {
             val snapshot = store.all
-            Values(snapshot[ENABLED] == true, snapshot[EARLY] == true, snapshot[NESTED] == true)
+            Values(snapshot[ENABLED] == true, snapshot[EARLY] == true, snapshot[NESTED] == true,
+                snapshot[NESTED_SETS] == true)
         } catch (_: RuntimeException) { Values() }
     }
 
@@ -177,7 +180,7 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         activeApprovals = emptyMap()
         val saved = try {
             store.edit().putBoolean(ENABLED, values.enabled).putBoolean(EARLY, values.early)
-                .putBoolean(NESTED, values.nested).commit()
+                .putBoolean(NESTED, values.nested).putBoolean(NESTED_SETS, values.nestedSets).commit()
         } catch (_: RuntimeException) { false }
         timingUnconfirmed = !saved
         saved
@@ -233,6 +236,7 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         const val ENABLED = "automatic-enabled"
         const val EARLY = "early-verified-archive-sets"
         const val NESTED = "nested-zips"
+        const val NESTED_SETS = "nested-rar-7z"
         const val RULES = "standing-rules"
         const val EXCLUSIONS = "standing-rule-exclusions"
         const val MAX_RULES = 64

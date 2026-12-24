@@ -80,7 +80,7 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
             androidx.compose.runtime.key(current) {
                 LocalArchiveAutomaticApproval(current.hash, current.place, current.token, current.full, engine,
                     "Automatic extraction saves the supported files at the top level of each complete ZIP, under their exact " +
-                        "names, when Auto-extract archives is on. Opening archives inside a ZIP has its own switch there. Other files stay available here.")
+                        "names, when Auto-extract archives is on. Opening archives inside a ZIP has its own switches there. Other files stay available here.")
             }
             if (current.zips.size > 1) {
                 Text("ZIP ${index + 1} of ${current.zips.size}", style = MaterialTheme.typography.bodySmall)
