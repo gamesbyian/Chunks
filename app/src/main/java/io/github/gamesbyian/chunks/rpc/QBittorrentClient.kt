@@ -1695,10 +1695,20 @@ internal class QBittorrentClient(
         val canSelect: Boolean,
         val startSelected: (suspend () -> ClientOperationOutcome)?,
         val completedBytes: Long? = null,
-        private val change: suspend (Int, WantedPriority) -> ClientOperationOutcome
+        private val change: suspend (Set<Int>, WantedPriority) -> ClientOperationOutcome
     ) {
         fun priority(index: Int) = levels[index]
-        suspend fun set(index: Int, target: WantedPriority) = change(index, target)
+        suspend fun set(index: Int, target: WantedPriority) = change(setOf(index), target)
+        /** All of [indices] in one request. Files that already have [target] are left out. */
+        suspend fun set(indices: Set<Int>, target: WantedPriority) = change(indices.filterTo(LinkedHashSet()) { levels.getOrNull(it) != target }, target)
+
+        /** Whether [indices] may take [target]: at least one file stays wanted, and Skip changes only where it can be verified. */
+        fun allows(indices: Set<Int>, target: WantedPriority): Boolean {
+            val changed = indices.filter { it in levels.indices && levels[it] != target }
+            if (changed.isEmpty()) return false
+            if (target != WantedPriority.SKIP) return canSelect || changed.none { levels[it] == WantedPriority.SKIP }
+            return canSelect && levels.indices.any { levels[it] != WantedPriority.SKIP && it !in indices }
+        }
         override fun toString() = "qBittorrent file priorities (redacted)"
     }
 
@@ -1744,16 +1754,16 @@ internal class QBittorrentClient(
                 else setReviewedStarted(expected, true, false, document, before, generation)
             }
         }
-        PriorityReview(java.util.Collections.unmodifiableList(before.files), levels, selectable, start, before.selectionProgress?.completed) change@{ index, target ->
+        PriorityReview(java.util.Collections.unmodifiableList(before.files), levels, selectable, start, before.selectionProgress?.completed) change@{ indices, target ->
             val key = expected.receiptHash
             fun refused() = ClientOperationOutcome.Refused(key, "Review the stopped transfer and file priorities again")
             val context = kotlinx.coroutines.currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
-            if (index !in before.files.indices || levels[index] == target || context[RemoteWriteOwnerFence] == null ||
+            if (indices.isEmpty() || indices.any { it !in before.files.indices || levels[it] == target } || context[RemoteWriteOwnerFence] == null ||
                 generation !== loginGeneration || !used.compareAndSet(false, true)) return@change refused()
             val value = target.wire
-            val selection = target == WantedPriority.SKIP || levels[index] == WantedPriority.SKIP
-            if (selection && (!selectable || target == WantedPriority.SKIP && levels.count { it != WantedPriority.SKIP } == 1))
+            val selection = target == WantedPriority.SKIP || indices.any { levels[it] == WantedPriority.SKIP }
+            if (selection && (!selectable || target == WantedPriority.SKIP && levels.indices.none { levels[it] != WantedPriority.SKIP && it !in indices }))
                 return@change refused()
             val level = when (target) {
                 WantedPriority.SKIP -> ClientFilePriority.SKIP
@@ -1761,15 +1771,15 @@ internal class QBittorrentClient(
                 else -> ClientFilePriority.HIGH
             }
             val wanted = before.copy(
-                files = before.files.mapIndexed { i, file -> if (index == i) file.copy(priority = level) else file },
-                nativePriorities = before.nativePriorities.mapIndexed { i, old -> if (index == i) value else old })
+                files = before.files.mapIndexed { i, file -> if (i in indices) file.copy(priority = level) else file },
+                nativePriorities = before.nativePriorities.mapIndexed { i, old -> if (i in indices) value else old })
             var dispatched = false
             try {
                 suspend fun read() = stableFileReport(expected, version, pinnedGeneration = generation, document = document, allowSkipped = true)
                 suspend fun stopped() = info(null).singleOrNull { it.reportedBep52 == expected }?.runState ==
                     ClientRunState.STOPPED && generation === loginGeneration
                 if (read() != before || !stopped() || selection && !selectionReady(expected, generation, before)) return@change refused()
-                form("torrents/filePrio", "hash" to expected.locator, "id" to index.toString(),
+                form("torrents/filePrio", "hash" to expected.locator, "id" to indices.sorted().joinToString("|"),
                     "priority" to value.toString(), reauthenticate = false) {
                     if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
                     boundary.beforeWrite()

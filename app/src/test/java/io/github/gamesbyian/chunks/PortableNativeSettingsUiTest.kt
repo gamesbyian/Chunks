@@ -309,6 +309,30 @@ class PortableNativeSettingsUiTest {
         assertEquals(1, starts)
     }
 
+    @Test fun severalReportedFilesTakeOneLevelAndTheLastWantedOneCannotBeSkipped() {
+        val files = (0 until 60).map { ClientFile(it, "show/e%02d.mkv".format(it), 1_000, null,
+            if (it == 0) ClientFilePriority.SKIP else ClientFilePriority.NORMAL) }
+        val review = QBittorrentClient.PriorityReview(files, files.map { if (it.index == 0) WantedPriority.SKIP else WantedPriority.NORMAL },
+            true, null) { _, _ -> error("Unexpected edit") }
+        val changes = mutableListOf<Pair<Set<Int>, WantedPriority>>()
+        rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+            ReportedFileChoices(review, true) { indices, target -> changes += indices to target }
+        } } }
+        rule.onNodeWithText("60 files · 59 to download").assertExists()
+        rule.onNodeWithText("show/e55.mkv", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("show/e01.mkv", substring = true).performScrollTo().performClick()
+        rule.onNodeWithText("show/e02.mkv", substring = true).performScrollTo().performClick()
+        rule.onNodeWithText("Set these 2 files to Normal").assertDoesNotExist()
+        rule.onNodeWithText("Skip these 2 files").performScrollTo().performClick()
+        assertEquals(listOf(setOf(1, 2) to WantedPriority.SKIP), changes)
+        rule.onNodeWithText("Tick all 60 files").performScrollTo().performClick()
+        rule.onNodeWithText("Skip these 60 files").assertDoesNotExist()
+        rule.onNodeWithText("Set these 60 files to High").performScrollTo().performClick()
+        assertEquals((0 until 60).toSet() to WantedPriority.HIGH, changes.last())
+        rule.onNodeWithText("Show more files (10 left)").performScrollTo().performClick()
+        rule.onNodeWithText("show/e55.mkv", substring = true).assertExists()
+    }
+
     @Test fun partialSelectionRequiresExplicitResume() {
         var starts = 0
         val review = QBittorrentClient.PriorityReview(listOf(

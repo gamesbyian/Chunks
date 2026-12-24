@@ -71,9 +71,11 @@ class ClientBackupRestoreInteropTest {
         val version = ops.session().version
         assumeTrue("Not a version with complete identities", version in QBittorrentClient.fullIdentityVersions)
         val queueing = client.nativeQueue()?.queueing
+        // Every other of 150 files is skipped, more than one write each could ever carry in one restore.
+        val files = (100 until 250).map { "f$it.bin" }
         for (v2Only in listOf(true, false)) {
             val name = "chunks-full-" + System.nanoTime().toString(36)
-            val torrent = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(name, listOf("a.bin", "b.bin").map { file ->
+            val torrent = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(name, files.map { file ->
                 TorrentMetainfoBuilder.Entry(listOf(file), 20_000) { ByteArray(20_000) { it.toByte() }.inputStream() }
             }, trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024, hybrid = !v2Only), v2Only).torrent
             val identity = TorrentMetainfoReader.inspectV2(torrent).identity
@@ -81,7 +83,8 @@ class ClientBackupRestoreInteropTest {
             val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(SnapshotManifestV1.Manifest("chunks-android",
                 "2026-12-24T00:00:00Z", SnapshotManifestV1.Source.QBITTORRENT, emptyList(),
                 listOf(SnapshotManifestV1.Bep52Inventory(identity, name, hasDefinition = true,
-                    filePriorities = listOf(SnapshotFilePriorities.Level.SKIP, SnapshotFilePriorities.Level.HIGH)))),
+                    filePriorities = files.indices.map {
+                        if (it % 2 == 0) SnapshotFilePriorities.Level.SKIP else SnapshotFilePriorities.Level.HIGH }))),
                 mapOf(requireNotNull(identity.v2) to torrent)))
             try {
                 val plan = ClientBackupPlan.read(archive, ops)
@@ -96,9 +99,9 @@ class ClientBackupRestoreInteropTest {
                 val registration = requireNotNull(job.reportedBep52)
                 kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { }) {
                     fun verified(what: String, outcome: ClientOperationOutcome?) = assertTrue("$what: $outcome", outcome is ClientOperationOutcome.Verified)
-                    assertEquals(listOf(ClientFilePriority.SKIP, ClientFilePriority.HIGH),
+                    assertEquals(files.indices.map { if (it % 2 == 0) ClientFilePriority.SKIP else ClientFilePriority.HIGH },
                         client.reviewReportedPriorities(registration)?.files?.map { it.priority })
-                    verified("select", client.reviewReportedPriorities(registration)?.set(0, QBittorrentClient.WantedPriority.NORMAL))
+                    verified("select", client.reviewReportedPriorities(registration)?.set(files.indices.filterTo(HashSet()) { it % 2 == 0 }, QBittorrentClient.WantedPriority.NORMAL))
                     verified("levels", client.setReportedFileLevels(registration, mapOf(0 to ClientFilePriority.HIGH, 1 to ClientFilePriority.NORMAL)) { true })
                     for (direction in QBittorrentClient.CapDirection.entries)
                         verified("limit", client.reviewReportedCap(registration, direction)?.apply(51_200))

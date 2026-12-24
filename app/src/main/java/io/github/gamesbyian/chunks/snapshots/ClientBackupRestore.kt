@@ -125,18 +125,15 @@ internal class QBittorrentBackupPort(private val client: QBittorrentClient) : Fu
         var review = client.reviewReportedPriorities(registration) ?: return false
         val choice = saved.match(review.files.map { DeclaredAddFile(it.index, it.path, it.sizeBytes) },
             setOf(ClientFilePriority.NORMAL, ClientFilePriority.HIGH)) ?: return false
-        val levels = choice.priorities.keys.associateWith { QBittorrentClient.WantedPriority.HIGH } +
-            choice.skipped.associateWith { QBittorrentClient.WantedPriority.SKIP }
-        // Each write is one file, checked against the whole file list before and after.
-        if (levels.size > MAX_CHOICES) return false
-        for ((index, level) in levels) {
-            if (review.set(index, level) !is ClientOperationOutcome.Verified) return false
+        val high = choice.priorities.filterValues { it == ClientFilePriority.HIGH }.keys
+        // One write for each level, checked against the whole file list before and after.
+        for ((files, level) in listOf(high to QBittorrentClient.WantedPriority.HIGH, choice.skipped to QBittorrentClient.WantedPriority.SKIP)) {
+            if (files.isEmpty()) continue
+            if (review.set(files.toSet(), level) !is ClientOperationOutcome.Verified) return false
             review = client.reviewReportedPriorities(registration) ?: return false
         }
         return true
     }
-
-    private companion object { const val MAX_CHOICES = 64 }
 }
 
 /**

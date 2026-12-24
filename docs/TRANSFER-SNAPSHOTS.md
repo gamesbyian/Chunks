@@ -120,7 +120,7 @@ restored only where none exists. The first result that cannot be confirmed ends
 the run, nothing is repeated, and Details offers the read-only check. No payload
 is copied and nothing starts. qBittorrent 5.1.0, 5.1.2, 5.1.4 and 5.3.1 also take
 v2 and hybrid definitions, under their complete identity. Their saved Skip and
-High choices are set one file at a time, up to 64, and a choice that cannot be
+High choices are set in one write for each level, and a choice that cannot be
 confirmed is named in the result. aria2
 chooses files inside its Add and has no priority levels: a job with a saved High
 or Low choice is added with all files and the result says so. Magnet records and
