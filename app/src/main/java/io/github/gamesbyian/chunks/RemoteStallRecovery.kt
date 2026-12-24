@@ -32,6 +32,8 @@ import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionRule
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
@@ -45,6 +47,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import io.github.gamesbyian.chunks.rpc.asClientTorrent
+import io.github.gamesbyian.chunks.rpc.lifecycleState
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.recordedRule
 import java.util.concurrent.ConcurrentHashMap
@@ -65,6 +68,10 @@ internal enum class RemoteStallAction(val label: String, val runs: Int, val expl
     RESTART("Start again after an error", 3, "If the remote client stops this download because of an error, such as a full or " +
         "disconnected disk, starts it again after 10 minutes, up to 3 times, waiting longer after each time. It never starts a " +
         "download that you stopped, or one whose files qBittorrent reports missing.", "Started again");
+
+    /** What this client needs besides, before the person agrees. */
+    fun conditionOn(client: TorrentClient) = if (this == STOP && client.kind == TorrentClientKind.BIGLYBT)
+        " BiglyBT confirms a stop only while no other transfer runs there. Otherwise nothing is stopped." else ""
 
     fun offeredBy(client: TorrentClient) = when (this) {
         ANNOUNCE -> client.supportsAnnounce
@@ -358,11 +365,44 @@ internal class AriaStallClient(private val inspect: suspend () -> Aria2Rpc.Regis
         if (started) throw ClientRefusedException("Only Stop is available here") else owned(hash).setStarted(hash, false)
 
     companion object {
+        /** Also for BiglyBT: both are saved clients without typed background commands. */
         fun saved(context: Context, id: String): TimedSwitchTarget? =
             RememberedRemoteProtocolProfiles(context).list().singleOrNull { it.id == id &&
-                it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 && RemoteBackgroundMonitor.eligible(it) }
+                AdditionalClientFeedIntake.serves(it) && RemoteBackgroundMonitor.eligible(it) }
                 ?.let { TimedSwitchTarget(it.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(it)) }
     }
+}
+
+/**
+ * The BiglyBT rows a stall watch judges. Its WebUI has no announce command, and it can confirm a Stop only while no other
+ * transfer runs, so only that is offered. Each exact read binds the job's own registration again.
+ */
+internal class BiglyStallClient(private val rpc: BiglyBtRpc) : TorrentClient by
+    io.github.gamesbyian.chunks.media.InventoryReadClient(TorrentClientKind.BIGLYBT, read = { emptyList() }) {
+    private var bound: Pair<String, TorrentClient>? = null
+
+    override suspend fun torrents() = rpc.transfers().jobs.map { job ->
+        // A job without a proven identity could be the watched one. Missing it would end the person's consent.
+        val hash = job.catalogIdentity?.v1 ?: throw java.io.IOException("BiglyBT did not identify every job")
+        ClientTorrent(hash, job.name, job.lifecycleState, job.totalBytes,
+            job.selectedCompletedBytes.takeIf { job.selectedBytes == job.totalBytes },
+            job.downloadBytesPerSecond, job.uploadBytesPerSecond, job.reportedDirectory)
+    }
+
+    override suspend fun torrent(hash: String): ClientTorrent? {
+        bound?.takeIf { it.first == hash }?.let { return it.second.torrent(hash) }
+        val snapshot = rpc.transfers()
+        val job = snapshot.jobs.singleOrNull { it.catalogIdentity?.v1 == hash } ?: return null
+        val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
+        bound = hash to client
+        return client.torrent(hash)
+    }
+
+    private fun owned(hash: String) = bound?.takeIf { it.first == hash }?.second
+        ?: throw ClientRefusedException("Read this BiglyBT registration first")
+    override suspend fun session() = requireNotNull(bound) { "No BiglyBT registration was read" }.second.session()
+    override suspend fun setStarted(hash: String, started: Boolean) =
+        if (started) throw ClientRefusedException("Only Stop is available here") else owned(hash).setStarted(hash, false)
 }
 
 /** Remote Details: consent to one bounded response if this exact download stalls. Only for a saved client. */
@@ -372,7 +412,7 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
                                 /** Not running, but not finished either: it may have stopped over an error. */
                                 unfinished: Boolean = false,
                                 saved: (Context) -> TimedSwitchTarget? = {
-                                    if (client.kind == TorrentClientKind.ARIA2) AriaStallClient.saved(it, sourceClientId)
+                                    if (client.kind == TorrentClientKind.ARIA2 || client.kind == TorrentClientKind.BIGLYBT) AriaStallClient.saved(it, sourceClientId)
                                     else TimedSwitchTarget.saved(it, sourceClientId)
                                 }) {
     val context = LocalContext.current.applicationContext
@@ -415,7 +455,7 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
             FilterChip(selected = chosen == action, onClick = { picked = action }, label = { Text(action.label) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_STALL_TAG.${action.name}"))
         }
-        Text((if (active) requireNotNull(watch).action else chosen).explanation, style = MaterialTheme.typography.bodySmall)
+        Text((if (active) requireNotNull(watch).action else chosen).let { it.explanation + it.conditionOn(client) }, style = MaterialTheme.typography.bodySmall)
         Text(remoteStallStatus(watch, watch?.let(RemoteStallRecovery::evidence), now),
             Modifier.testTag("$REMOTE_STALL_TAG.state").semantics { liveRegion = LiveRegionMode.Polite })
         OutlinedButton(enabled = active || actions.isNotEmpty() && current && (watch == null || now >= watch.readyAt),

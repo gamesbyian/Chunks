@@ -877,6 +877,38 @@ class BiglyBtQueueRpcTest {
         } finally { rig.close() }
     }
 
+    /** O035/O044: only the consented Stop, once, after a whole window without progress, and never beside another running job. */
+    @Test fun aStalledDownloadIsStoppedOnceOnlyWhileNothingElseRuns() = runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = io.github.gamesbyian.chunks.RemoteStallStore(context)
+        val hash = "a".repeat(40)
+        for (other in listOf(true, false)) {
+            val fixture = Fixture()
+            fixture.started = true
+            fixture.idleRates = true
+            if (other) fixture.alterSibling = { it.put("status", 4).put("status.biglybt", 50) }
+            val profile = "bigly-stall-$other"
+            assertTrue(store.arm(io.github.gamesbyian.chunks.RemoteStallWatch(profile, "binding", hash,
+                io.github.gamesbyian.chunks.RemoteStallAction.STOP), 1))
+            var now = 1_000L
+            suspend fun tick(owner: Boolean = true) = io.github.gamesbyian.chunks.RemoteStallRecovery.tick(context, profile, "binding", { owner },
+                store = store, elapsed = { now }, clock = { now }, reserve = { AutoCloseable { } }) {
+                ClientOperations(io.github.gamesbyian.chunks.BiglyStallClient(fixture.client()), readbackAttempts = 1)
+            }
+            tick()
+            repeat(9) { now += 60_000; assertFalse(tick()) }
+            assertTrue(fixture.writes.isEmpty())
+            now += 60_000
+            assertFalse(tick(owner = false))
+            tick()
+            assertEquals(if (other) emptyList<Pair<String, Long>>() else listOf("torrent-stop" to 65L), fixture.writes)
+            assertEquals(if (other) io.github.gamesbyian.chunks.RemoteStallWatch.State.REFUSED
+                else io.github.gamesbyian.chunks.RemoteStallWatch.State.DONE, store.find(profile, hash)?.state)
+            now += 24 * 60 * 60_000L
+            assertFalse("a used consent never acts again", tick())
+        }
+    }
+
     @Test fun torrentSetCannotClearCapsEvenIfTheyAppearAfterReview() = runBlocking {
         for (value in listOf(51237, -1, "0", null, false)) for (down in listOf(true, false)) {
             val fixture = Fixture()
@@ -958,6 +990,7 @@ class BiglyBtQueueRpcTest {
         var suffix = false
         var received: Any = 900
         var started = false
+        var idleRates = false
         var splitSeed: Char? = null
         var defaultFolder: String? = "/fixture/default"
         var defaultFolderFails = false
@@ -1147,6 +1180,7 @@ class BiglyBtQueueRpcTest {
             put("addedDate", registrationTime)
             put("magnetLink", "magnet:?xt=urn:btih:" + letter.lowercase().repeat(40) + "&dn=Fixture")
             put("isPrivate", false)
+            if (idleRates) put("rateDownload", 0).put("rateUpload", 0)
             put("error", 0)
             put("isForced", false)
             put("speedLimitDownload", downCap)
