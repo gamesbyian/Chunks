@@ -607,13 +607,13 @@ class InstalledSftpDeliveryTest {
                 assertNotNull(pending.etag)
                 val firstResume = LocalSftpDelivery.review(context, source(), destination)
                 assertEquals(emptyList<String>(), firstResume.attempts)
-                var afterAck = 0
+                var wrote = 0L
                 // Allow the server copy, prefix verification and first new block. Leave both partials.
                 assertThrows(IOException::class.java) {
-                    LocalSftpDelivery.send(context, firstResume, password, soleWriter = true) {
-                        LocalSftpDelivery.attempts(context, pending).isNullOrEmpty() || afterAck++ < 6
-                    }
+                    LocalSftpDelivery.deliver(context, firstResume, password, soleWriter = true, null,
+                        { phase, count -> if (phase == SftpDelivery.Phase.WRITE) wrote = count }) { wrote == 0L }
                 }
+                assertEquals(16384L, wrote)
                 assertEquals(1, requireNotNull(LocalSftpDelivery.attempts(context, pending)).size)
                 assertFalse(LocalSftpDelivery.send(context, firstResume, password, soleWriter = true) { true })
                 work.resolve("scope").writeText(original.source.scope)
