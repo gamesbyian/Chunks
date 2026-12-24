@@ -97,7 +97,7 @@ internal object RuTorrentSourceMetainfo {
         // accepts either case. Use the wire spelling the Source plugin expects.
         val form = ("hash=" + URLEncoder.encode(hash.uppercase(Locale.ROOT), Charsets.US_ASCII.name()))
             .toByteArray(Charsets.US_ASCII)
-        val connection = ClientTrusts.secure(url.toURL().openConnection() as HttpURLConnection, account)
+        val connection = ClientTrusts.open(url.toURL(), account)
         connection.connectTimeout = 7_000
         connection.readTimeout = 7_000
         connection.instanceFollowRedirects = false

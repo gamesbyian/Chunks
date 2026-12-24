@@ -214,4 +214,4 @@ Evidence (JVM, desktop libtorrent): a verified seeded copy was downloaded **byte
 
 ## Native-engine creation extensions (owner 2026-12-09)
 
-[Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) governs verified initial super-seeding, reviewed web seeds, selective-file magnet and metadata extensions (BEP53/BEP38/bootstrap), and conditional SSL torrent certificates. Keep the existing wizard, exact original identity, private/passkey disclosure gates, interoperable native proof and separate publication authorization. No automatic public sharing or seed-mode hash bypass.
+[Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) governs verified initial super-seeding, reviewed web seeds, selective-file magnet and metadata extensions (BEP53/BEP38/bootstrap), and SSL torrents created from a reviewed issuer certificate. Keep the existing wizard, exact original identity, private/passkey disclosure gates, interoperable native proof and separate publication authorization. No automatic public sharing or seed-mode hash bypass.

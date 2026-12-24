@@ -10,7 +10,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class LateRoute(
     val hash: String, val registration: LocalJobRegistration, val target: String, val directory: String,
     val policy: SmartRoutingPolicyStore.Read.Ready, ruleId: String? = null,
-    val folder: Boolean = false,
     val prepareLookup: suspend () -> Boolean, val current: () -> Boolean
 ) {
     private val claimed = AtomicBoolean()
@@ -30,7 +29,8 @@ internal class LateRoute(
         }
     }
 
-    class Prepared(val source: ClientAddSource.TorrentFile, val evidence: Evidence)
+    /** [files] is the complete layout the source must still have, all wanted, when the one Add is sent. */
+    class Prepared(val source: ClientAddSource.TorrentFile, val evidence: Evidence, val files: List<TorrentMetainfoFile>)
 
     fun prepare(source: ClientTorrent, exported: ClientAddSource, destination: String,
                 session: ClientSessionInfo): Prepared? {
@@ -42,17 +42,15 @@ internal class LateRoute(
         return runCatching {
             // No passkeys, web seeds, client state, private flag, hybrid or unreviewed extensions.
             val bytes = TorrentMetainfoReader.infoOnlyCopy(exported.bytes).bytes
-            val plan = if (folder) TorrentMetainfoReader.routingFolder(bytes, allowSubfolder = true)
-                else TorrentMetainfoReader.browserDefinition(bytes)
-            val paths = if (folder) {
-                require(source.totalBytes == plan.sizeBytes)
-                plan.files.map { file ->
-                    val member = SmartRoutingPreview.classify(SmartRoutingPreview.Evidence(plan.name, listOf(file.path)))
-                    require(member.kind == rule.kind && member.confidence >= maxOf(90, rule.minimumConfidence))
-                    file.path
-                }
-            } else listOf(plan.name)
-            require(plan.infoHashV1 == hash && plan.name.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,179}")))
+            val plan = TorrentMetainfoReader.routedDefinition(bytes)
+            require(plan.infoHashV1 == hash && source.totalBytes == plan.sizeBytes)
+            val paths = plan.files.map { file ->
+                val member = SmartRoutingPreview.classify(SmartRoutingPreview.Evidence(plan.name, listOf(file.path)))
+                // Subtitles and release notes travel with their film. Any other unknown file refuses the whole job.
+                require(if (member.kind == null) file.path.substringAfterLast('.', "").lowercase() in COMPANIONS
+                    else member.kind == rule.kind && member.confidence >= maxOf(90, rule.minimumConfidence))
+                file.path
+            }
             val candidate = SmartRoutingAddSuggestion.candidateFor(target, target, session, false, false)
             val suggestion = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, plan.name, false, "local",
                 listOf(candidate), paths, plan.sizeBytes)
@@ -60,11 +58,15 @@ internal class LateRoute(
             fun digest(value: String) = io.github.gamesbyian.chunks.storage.sha256("$hash:$value".encodeToByteArray())
             val evidence = Evidence(policy.revision, requireNotNull(rule.kind), suggestion.confidence,
                 digest(rule.id), digest(directory))
-            Prepared(ClientAddSource.TorrentFile(bytes), evidence).takeIf { current() }
+            Prepared(ClientAddSource.TorrentFile(bytes), evidence, plan.files).takeIf { current() }
         }.getOrNull()
     }
 
     companion object {
+        /** Long enough for a slow magnet. Every part of the grant is still checked again when metadata arrives. */
+        const val GRANT_MILLIS = 30 * 60_000L
+        private val COMPANIONS = setOf("srt", "ass", "ssa", "sub", "idx", "sup", "vtt", "nfo", "sfv", "md5", "cue", "log", "m3u", "m3u8")
+
         /** A rule that needs unavailable evidence can never be silently bypassed. */
         fun eligible(snapshot: SmartRoutingPolicyStore.Read.Ready, target: String): List<SmartRoutingPreview.Rule> {
             val policy = snapshot.policy
@@ -74,7 +76,10 @@ internal class LateRoute(
                 rule.conditions.all { it is RoutingCondition.Extension || it is RoutingCondition.NameContains ||
                     it is RoutingCondition.EveryExtension || it is RoutingCondition.FileCount ||
                     it is RoutingCondition.MinimumBytes || it is RoutingCondition.MaximumBytes }
-            }.filter { it.targetEnvironmentId == target && it.kind != null }
+            }.filter { rule ->
+                // A kind that no file name can prove at 90% would wait for nothing.
+                rule.targetEnvironmentId == target && rule.kind?.let { SmartRoutingPreview.highestConfidence(it) >= 90 } == true
+            }
         }
     }
 }

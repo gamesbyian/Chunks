@@ -332,7 +332,7 @@ internal class DelugeReadOnlyRpc(
         val inFlight: Int get() = inFlightCount.get()
 
         private class Call(val request: Request) {
-            val connection = ClientTrusts.secure(request.endpoint.toURL().openConnection() as HttpURLConnection, "")
+            val connection = ClientTrusts.open(request.endpoint.toURL(), "")
             @Volatile var cancelled = false
             val result = kotlinx.coroutines.CompletableDeferred<Response>()
             val ended = kotlinx.coroutines.CompletableDeferred<Unit>()

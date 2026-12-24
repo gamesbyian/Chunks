@@ -93,6 +93,7 @@ internal class ClientJobTransfer(
                 "This job cannot be re-created faithfully (private or no metainfo)")
         if (recreate.infoHash != exact)
             return@withLock CopyResult.Refused(exact, "Source exported a different identity")
+        var layout: List<TorrentMetainfoFile>? = null
         val approved = if (late == null) recreate else {
             if (startOnTarget || targetDirectory != late.directory || !stillAuthorized() || !late.current())
                 return@withLock CopyResult.Refused(exact, changed)
@@ -101,9 +102,9 @@ internal class ClientJobTransfer(
             if (!stillAuthorized() || !late.current() || !recordMatch(match.evidence) ||
                 !stillAuthorized() || !late.current())
                 return@withLock CopyResult.Refused(exact, "The routing decision could not be recorded or changed")
+            layout = match.files
             match.source
         }
-        val layout = if (late?.folder == true) (approved as ClientAddSource.TorrentFile).preview.files else null
         val outcome = target.add(ClientAddRequest(approved, targetDirectory, startOnTarget),
             beforeAdd = {
                 val owner = present.localRegistration

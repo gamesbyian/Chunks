@@ -40,7 +40,7 @@ internal object BitCometInventory {
         var authorization: String? = null
         for (attempt in 0..1) {
             currentCoroutineContext().ensureActive()
-            val connection = ClientTrusts.secure(url.openConnection() as HttpURLConnection, credentials.username)
+            val connection = ClientTrusts.open(url, credentials.username)
             try {
                 connection.connectTimeout = 8_000
                 connection.readTimeout = 15_000

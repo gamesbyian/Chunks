@@ -104,6 +104,7 @@ internal fun CreateTorrentScreen(
     var mirrors by remember(source) { mutableStateOf("") }
     var trackers by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
+    var peerRoot by remember(source) { mutableStateOf<PeerCertificateRoot?>(null) }
     var alignFiles by remember(source) { mutableStateOf(false) }
     var format by remember { mutableStateOf(CreationFormat.V1) }
     var progress by remember { mutableStateOf<Long?>(null) }
@@ -226,6 +227,15 @@ internal fun CreateTorrentScreen(
                 Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
                     modifier = Modifier.padding(start = 8.dp))
             }
+            PeerCertificateRootSection(peerRoot, !busy) { chosen ->
+                // A build in progress keeps the choice it started with.
+                if (sourceHolder.value === picked && buildSignal == null && copying == null) {
+                    peerRoot = chosen
+                    created = null
+                    seedReview = null
+                    message = null
+                }
+            }
             OutlinedButton(onClick = { editNodes = !editNodes }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(if (editNodes) "Hide DHT bootstrap nodes" else "DHT bootstrap nodes (BEP 5)…")
@@ -306,7 +316,7 @@ internal fun CreateTorrentScreen(
                     "Files are aligned to piece boundaries, and the torrent has two info hashes."
                 CreationFormat.V2 -> "Only v2 clients can join this swarm. Seeding a copy verifies the full SHA-256 info hash."
             }, style = MaterialTheme.typography.bodySmall)
-            val compactLength = if (format == CreationFormat.V1 && !private && similar.isBlank() && collectionNames.isBlank())
+            val compactLength = if (format == CreationFormat.V1 && !private && peerRoot == null && similar.isBlank() && collectionNames.isBlank())
                 BrowserSeederExport.compactPieceLength(picked.name, picked.entries) else null
             var compact by remember(picked, compactLength) { mutableStateOf(false) }
             if (compactLength != null) {
@@ -355,7 +365,8 @@ internal fun CreateTorrentScreen(
                     webSeeds = mirrors.lines().map { it.trim() }.filter { it.isNotEmpty() },
                     similarV1 = similar.lines().map { it.trim() }.filter { it.isNotEmpty() },
                     bootstrapNodes = nodes.lines().map { it.trim() }.filter { it.isNotEmpty() },
-                    collectionNames = collectionNames.lines().map { it.trim() }.filter { it.isNotEmpty() })
+                    collectionNames = collectionNames.lines().map { it.trim() }.filter { it.isNotEmpty() },
+                    peerRoot = peerRoot)
                 val v2Only = format == CreationFormat.V2
                 val revision = scanRevision
                 val signal = AtomicBoolean(false)
@@ -405,6 +416,7 @@ internal fun CreateTorrentScreen(
                     if (done is TorrentMetainfoBuilder.Result) Text(if (done.infoHashV2 == null) "Info hash ${done.infoHashV1}" else "v1 info hash ${done.infoHashV1}",
                         style = MaterialTheme.typography.bodySmall)
                     done.infoHashV2?.let { Text("v2 info hash $it", style = MaterialTheme.typography.bodySmall) }
+                    finished.request.peerRoot?.let { Text("Peers need a certificate from ${it.subject}") }
                     finished.request.similarV1.forEach { Text("Similar torrent · $it") }
                     finished.request.collectionNames.forEach { Text("Public collection · $it") }
                     if (finished.request.bootstrapNodes.isNotEmpty()) {
@@ -440,6 +452,9 @@ internal fun CreateTorrentScreen(
                     "At creation, Chunks verified every piece at ${seeded.copy.path} and started seeding. " +
                         "Manage this copy from On this device." +
                         (seeded.superSeeding?.let { " " + createdSuperSeedingNote(it) } ?: ""), ChunksTone.COMPLETE)
+                if (finished.request.peerRoot != null) ChunksBanner("This device needs its certificate",
+                    "No peer can connect until this copy has one. Open it from On this device and choose SSL torrent certificate.",
+                    ChunksTone.PAUSED)
                 CreatedSeedStatus(seeded, currentResult)
             } else {
                 ChunksBanner("Not seeding yet",
@@ -504,7 +519,8 @@ internal fun CreateTorrentScreen(
                     }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_phone, stacked = false)
                 }
             }
-            RemoteCreateSeedPanel(done, finished.request, seedTargets, currentResult)
+            // Chunks cannot give another client its peer certificate, so a job there could never seed.
+            if (finished.request.peerRoot == null) RemoteCreateSeedPanel(done, finished.request, seedTargets, currentResult)
             CreatedShareActions(finished, currentResult, resultClipboard) { active ->
                 scope.launch {
                     try {
@@ -534,7 +550,7 @@ internal fun CreateTorrentScreen(
             }
             val trackerOptions: (@Composable () -> Unit)? =
                 if (seeded != null && done is TorrentMetainfoBuilder.Result && done.infoHashV2 == null &&
-                    seeded.identity.v1 == done.infoHashV1 && !finished.request.private) {
+                    seeded.identity.v1 == done.infoHashV1 && done.magnet != null) {
                     {
                         androidx.compose.runtime.key(finished, seeded.registration.nativeReviewToken) {
                             LanSeedTrackerPanel(seeded, currentResult)

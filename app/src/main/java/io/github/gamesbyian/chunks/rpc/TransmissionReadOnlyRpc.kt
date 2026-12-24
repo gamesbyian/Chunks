@@ -296,7 +296,7 @@ internal class TransmissionReadOnlyRpc(
         companion object : HttpWire("")
 
         override suspend fun exchange(request: Request): Response {
-            val connection = ClientTrusts.secure(request.endpoint.toURL().openConnection() as HttpURLConnection, account)
+            val connection = ClientTrusts.open(request.endpoint.toURL(), account)
             connection.connectTimeout = 8_000
             connection.readTimeout = 15_000
             connection.instanceFollowRedirects = false
