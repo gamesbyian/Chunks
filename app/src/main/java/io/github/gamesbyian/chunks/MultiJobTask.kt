@@ -12,7 +12,7 @@ internal enum class TaskEvidence(val label: String, vararg val kinds: TransferAc
     CHOICES("File choices applied", TransferActionKind.FILE_PRIORITY),
     MOVED("Files moved", TransferActionKind.MOVE_FILES),
     COPIED("Job copied to this client", TransferActionKind.COPY_JOB),
-    DELIVERED("Files delivered to your server", TransferActionKind.DELIVER),
+    DELIVERED("Files delivered", TransferActionKind.DELIVER),
     PUBLISHED("Files copied to Downloads", TransferActionKind.PUBLISH),
     EXTRACTED("Archive files extracted", TransferActionKind.EXTRACT)
 }

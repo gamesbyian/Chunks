@@ -31,9 +31,10 @@ internal object AndroidTreeReadGrants {
         }
     }
 
+    /** Only a folder delivery takes write access, and it gives that back itself. */
     fun releaseUnused(context: Context, tree: Uri) = synchronized(active) {
         if (tree in active || LocalWatchedFolder(context).selected() == tree ||
-            RemotePathRuleStore(context).treeInUse(tree.toString())) return@synchronized
+            RemotePathRuleStore(context).treeInUse(tree.toString()) || context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }) return@synchronized
         try {
             context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) {

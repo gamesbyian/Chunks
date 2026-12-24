@@ -320,6 +320,27 @@ pinned desktop engine. Server messages, paths and raw URLs never enter this
 diagnostic history. Live traffic remains attributed to web-seed connections in
 aggregate. Per-mirror rates and redirect attribution are still open.
 
+### O219 and O220 on a remote client
+
+Details on a connected client reads its trackers and web seeds on request, by scheme and host only.
+
+| Client | Trackers | Web seeds |
+| --- | --- | --- |
+| qBittorrent | Add, remove | Read; add and remove from WebAPI 2.11.3 (5.1) |
+| Transmission | Add, remove | Read; it has no command to change them |
+| Deluge | Add, remove | Not reported |
+| rTorrent | Add only; it has no remove command | Not supported by the client |
+| aria2, BiglyBT | Not offered | Not offered |
+
+- One address is added or removed at a time. Private torrents are refused, and so is a client that does not say whether the
+  torrent is private.
+- The list is read again just before the change and must match the one shown. The result is confirmed only when a later read
+  shows exactly that change. A lost reply is never retried.
+- Deluge accepts only a whole list. A tracker that someone else changes there between that read and the write would be lost.
+- WebAPI 2.11.2 (qBittorrent 5.0) covers versions that read an encoded address differently, so removing an address that
+  contains `%` or `|` is refused there.
+- The client may contact a new server at once. Tracker tiers are shown but cannot be reordered.
+
 ### Local full-queue deletion consent
 
 The final destructive review lists the device, job name and identifier,

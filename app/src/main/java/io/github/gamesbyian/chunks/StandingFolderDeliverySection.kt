@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.storage.SafRoute
 import io.github.gamesbyian.chunks.storage.SftpReadPlace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -55,7 +56,7 @@ internal fun StandingFolderDeliverySection() {
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Column(Modifier.fillMaxWidth().testTag(STANDING_DELIVERY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Deliver every finished download", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-        Text("Each download gets its own new folder on your server, over SFTP or WebDAV, and every byte is read back. Nothing " +
+        Text("Each download gets its own new folder on your server over SFTP or WebDAV, or in a folder you choose on this device, and every byte is read back. Nothing " +
             "there is replaced, and the download and its files stay here. Covers downloads still running and any you add later, " +
             "also after a restart. It works while Chunks is open or its transfer notification is showing. Progress is in each " +
             "transfer's Details, where you can also end one delivery.", style = MaterialTheme.typography.bodySmall)
@@ -80,7 +81,7 @@ private fun scopeTitle(scope: LocalArchiveRule?) = if (scope == null) "Every dow
 private fun StandingDeliveryRow(rule: StandingFolderDeliveries.Standing, act: (String, () -> Boolean) -> Unit) {
     val app = LocalContext.current.applicationContext
     val server = remember(rule.route) {
-        SftpReadRoutes.place(rule.route)?.let { "${it.label} · ${it.root}" } ?: WebDavReadRoutes.label(rule.route).orEmpty()
+        SftpReadRoutes.place(rule.route)?.let { "${it.label} · ${it.root}" } ?: SafRoute.of(rule.route)?.label ?: WebDavReadRoutes.label(rule.route).orEmpty()
     }
     var password by remember(rule.id) { mutableStateOf("") }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -114,6 +115,8 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     }
     var covered by remember { mutableStateOf<LocalArchiveRule?>(null) }
     var webDav by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    var chosen by remember { mutableStateOf<SafRoute?>(null) }
     var server by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
@@ -131,33 +134,42 @@ private fun StandingDeliveryForm(close: () -> Unit) {
             Text(scopeTitle(option))
         }
     }
-    FilterChip(!webDav, { webDav = false }, { Text("SFTP") })
-    FilterChip(webDav, { webDav = true }, { Text("WebDAV") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.webdav"))
-    if (webDav) DeliveryField("Existing HTTPS folder", "standing_address", root) { root = it.take(2048) }
+    FilterChip(!webDav && !picking, { webDav = false; picking = false }, { Text("SFTP") })
+    FilterChip(webDav && !picking, { webDav = true; picking = false }, { Text("WebDAV") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.webdav"))
+    FilterChip(picking, { picking = true }, { Text("Folder or storage app") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.chosen"))
+    if (picking) ChooseDeliveryFolder(chosen, "$STANDING_DELIVERY_TAG.choose") { chosen = it }
+    else if (webDav) DeliveryField("Existing HTTPS folder", "standing_address", root) { root = it.take(2048) }
     else {
         DeliveryField("Server or server:port", "standing_server", server) { server = it }
         DeliveryField("Host fingerprint (SHA256:…)", "standing_pin", pin) { pin = it }
         DeliveryField("Existing folder on the server", "standing_root", root) { root = it }
     }
-    DeliveryField(if (webDav) "WebDAV account" else "SFTP account", "standing_user", user) { user = it.take(128) }
-    DeliveryPassword(password, webDav) { password = it.take(512) }
-    Text("The password is encrypted on this device and kept until you stop these deliveries or turn off remembered sign-ins.",
-        style = MaterialTheme.typography.bodySmall)
+    if (!picking) {
+        DeliveryField(if (webDav) "WebDAV account" else "SFTP account", "standing_user", user) { user = it.take(128) }
+        DeliveryPassword(password, webDav) { password = it.take(512) }
+        Text("The password is encrypted on this device and kept until you stop these deliveries or turn off remembered sign-ins.",
+            style = MaterialTheme.typography.bodySmall)
+    }
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
-    val route = if (webDav) WebDavReadRoutes.route(root, user)
+    val route = if (picking) chosen?.encode() else if (webDav) WebDavReadRoutes.route(root, user)
         else SftpReadPlace.of(server, user.trim(), pin.trim(), root.trim())?.let(SftpReadRoutes::encode)
     Button({
         val rule = StandingFolderDeliveries.Standing(requireNotNull(route), covered, conditions.unmetered, conditions.charging)
         val typed = password
+        val place = chosen.takeIf { picking }
         password = ""
         busy = true
         scope.launch {
-            val saved = withContext(Dispatchers.IO) { StandingFolderDeliveries.add(app, rule, typed) }
+            val saved = withContext(Dispatchers.IO) {
+                (place == null || keepDeliveryFolder(app, place)) && StandingFolderDeliveries.add(app, rule, typed).also {
+                    if (!it && place != null) LocalFolderDeliveries.releaseTree(app, rule.route)
+                }
+            }
             busy = false
             if (saved) close() else message = "The rule could not be saved. One like it may already exist. Nothing was sent."
         }
-    }, button.testTag("$STANDING_DELIVERY_TAG.confirm"), enabled = !busy && route != null && password.isNotEmpty()) {
+    }, button.testTag("$STANDING_DELIVERY_TAG.confirm"), enabled = !busy && route != null && (picking || password.isNotEmpty())) {
         Text("Deliver these when finished")
     }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

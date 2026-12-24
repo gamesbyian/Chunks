@@ -310,7 +310,7 @@ class LocalFileInspectionInstrumentedTest {
             compose.onNodeWithText("Release/second file.bin — Differs from supplied checksum").assertExists()
             val copy = hasText("Copy displayed manifest rows") and hasClickAction()
             val expected = listOf("GNU SHA-256 · 3 rows · 2 exact eligible files", summary,
-                "The manifest is supplied by you. A match neither verifies its origin nor checks BitTorrent pieces.",
+                "Anyone could have written the manifest. A match neither verifies its origin nor checks BitTorrent pieces.",
                 "Manifest rows 1–3 of 3", "Release/first.bin — Matches supplied checksum",
                 "Release/second file.bin — Differs from supplied checksum", "second file.bin — No exact eligible file")
                 .joinToString("\n")

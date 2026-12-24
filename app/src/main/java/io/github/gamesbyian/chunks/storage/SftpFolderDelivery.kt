@@ -15,8 +15,8 @@ import net.schmizz.sshj.sftp.SFTPException
 
 /**
  * Copies finished files into one folder it creates itself, and can continue after any interruption. A file appears
- * under its own name only when complete, is never replaced, and counts as delivered only after a second connection
- * has read every byte back. [save] records each step before the server can act on it.
+ * under its own name only when complete, is replaced only as [DeliveredNames] allows, and counts as delivered only
+ * after a second connection has read every byte back. [save] records each step before the server can act on it.
  */
 internal class SftpFolderDelivery(
     private val connect: () -> SSHClient, private val root: String, private val name: String,
@@ -43,11 +43,23 @@ internal class SftpFolderDelivery(
         /** WebDAV only: the server was asked for a folder that collects the pieces of [part]. */
         val pieces: Boolean = false,
         /** WebDAV only: the server was asked to join the pieces of [part], and may have done so. */
-        val joining: Boolean = false
+        val joining: Boolean = false,
+        /** Different files found under members' names, for review. */
+        val held: Map<String, Held> = emptyMap(),
+        /** Members of [held] whose exact file was approved for replacement. */
+        val replace: Set<String> = emptySet(),
+        /** Private name of the approved old file of [asideOf], kept until the new one was read back. */
+        val aside: String? = null,
+        val asideOf: String? = null
     ) {
         init { require(part == null || part.startsWith(".chunks-") && '/' !in part &&
-            (part.endsWith(".part") || part.endsWith(WebDavFolderDelivery.PRIVATE_SUFFIX))) }
+            (part.endsWith(".part") || part.endsWith(WebDavFolderDelivery.PRIVATE_SUFFIX)))
+            require((aside == null) == (asideOf == null) && (aside == null || aside.startsWith(".chunks-") && '/' !in aside &&
+                aside.endsWith(".old")) && held.keys.containsAll(replace)) }
     }
+
+    /** One file as it was on the server. */
+    data class Held(val size: Long, val sha256: String)
 
     /** Something on the server differs from what this delivery recorded. Trying again cannot settle it. */
     class Conflict(message: String) : Exception(message)
@@ -56,9 +68,13 @@ internal class SftpFolderDelivery(
 
     /** Removes only the unfinished private file [from] recorded, for a delivery that will not continue. */
     fun discard(from: State) = connection { sftp ->
-        val path = "$folder/${from.part ?: return@connection}"
-        if (kind(sftp, path) == FileMode.Type.REGULAR) allowed("remove the unfinished file") { sftp.rm(path) }
-        if (kind(sftp, path) != null) throw Conflict("$path is no longer the file Chunks was writing.")
+        from.part?.let { part ->
+            val path = "$folder/$part"
+            if (kind(sftp, path) == FileMode.Type.REGULAR) allowed("remove the unfinished file") { sftp.rm(path) }
+            if (kind(sftp, path) != null) throw Conflict("$path is no longer the file Chunks was writing.")
+        }
+        if (!DeliveredNames(files(sftp, sftp), { from }, {}).restore())
+            throw Conflict("A replaced copy of ${from.asideOf} is still there as ${from.aside}.")
     }
 
     /** An [IOException] may be tried again with the last saved state. */
@@ -81,38 +97,32 @@ internal class SftpFolderDelivery(
                 if (kind(writer, "$folder/$old") == FileMode.Type.REGULAR) writer.rm("$folder/$old")
                 record(state.copy(part = null, partOf = null))
             }
-            // An unfinished file is kept only while its member still has to be sent.
-            if (state.partOf == null || members.none { it.key == state.partOf && it.key !in state.verified } ||
-                kind(writer, "$folder/${state.partOf}") != null) discardPart()
             val folders = HashSet<String>()
             connection { reader ->
+                val names = DeliveredNames(files(writer, reader), { state }, ::record)
+                // An unfinished file is kept only while its member still has to be sent.
+                val partOf = state.partOf
+                if (partOf == null || members.none { it.key == partOf && it.key !in state.verified } ||
+                    !names.mayBeTaken(partOf) && kind(writer, "$folder/$partOf") != null) discardPart()
+                if (members.none { it.key == state.asideOf }) names.restore()
                 for (member in members) {
                     val before = settled
                     if (member.key !in state.verified) {
-                        val target = "$folder/${member.key}"
-                        val known = state.sent[member.key]
-                        when (kind(writer, target)) {
-                            null -> {
-                                // Another member's unfinished file must not be forgotten by this upload.
-                                if (state.partOf != member.key) discardPart()
-                                parents(writer, member, folders)
-                                if (!upload(writer, member, target, { state }, ::record) { progress(before + it) }) {
-                                    discardPart()
-                                    upload(writer, member, target, { state }, ::record) { progress(before + it) }
-                                }
+                        names.settle(member, ::discardPart) {
+                            // Another member's unfinished file must not be forgotten by this upload.
+                            if (state.partOf != member.key) discardPart()
+                            parents(writer, member, folders)
+                            if (!upload(writer, member, names, { state }, ::record) { progress(before + it) }) {
+                                discardPart()
+                                upload(writer, member, names, { state }, ::record) { progress(before + it) }
                             }
-                            FileMode.Type.REGULAR -> if (known == null)
-                                throw Conflict("$target was put there by something else.")
-                            else -> throw Conflict("$target is not a file.")
+                            progress(before + member.size)
                         }
-                        progress(before + member.size)
-                        if (digest(reader, target, member.size) != state.sent[member.key])
-                            throw Conflict("The server's copy of ${member.key} is different.")
-                        record(state.copy(verified = state.verified + member.key))
                     }
                     settled += member.size
                     progress(settled)
                 }
+                names.finish()
             }
         }
         active()
@@ -123,7 +133,7 @@ internal class SftpFolderDelivery(
      * Sends one file under its private name, then gives it its own. What an earlier run already sent is compared
      * with this device's bytes first; false means it differs and the whole file has to be sent again.
      */
-    private fun upload(sftp: SFTPClient, member: Member, target: String, state: () -> State, record: (State) -> Unit,
+    private fun upload(sftp: SFTPClient, member: Member, names: DeliveredNames, state: () -> State, record: (State) -> Unit,
                        progress: (Long) -> Unit): Boolean {
         var usable = true
         member.read { input, sha256 ->
@@ -157,8 +167,9 @@ internal class SftpFolderDelivery(
             if (!usable) return@read
             active()
             record(state().copy(sent = state().sent + (member.key to sha256)))
+            names.makeRoom(member)
             // SFTP v3 rename does not replace, so a name taken meanwhile is a failure rather than a loss.
-            sftp.rename(path, target)
+            sftp.rename(path, "$folder/${member.key}")
             record(state().copy(part = null, partOf = null))
         }
         return usable
@@ -213,26 +224,41 @@ internal class SftpFolderDelivery(
         }
     }
 
-    private fun digest(sftp: SFTPClient, path: String, size: Long): String {
-        val attributes = sftp.lstat(path)
-        if (attributes.type != FileMode.Type.REGULAR || attributes.has(FileAttributes.Flag.SIZE) && attributes.size != size)
-            throw Conflict("The server's copy at $path is different.")
+    private fun files(writer: SFTPClient, reader: SFTPClient) = object : DeliveredNames.Files {
+        private fun at(path: List<String>) = "$folder/${path.joinToString("/")}"
+        override fun held(path: List<String>, expected: Long): Held? {
+            active()
+            return when (kind(writer, at(path))) {
+                null -> null
+                FileMode.Type.REGULAR -> read(reader, at(path))
+                else -> throw Conflict("${at(path)} is not a file.")
+            }
+        }
+        override fun move(from: List<String>, to: List<String>) {
+            active()
+            allowed("rename files there") { writer.rename(at(from), at(to)) }
+        }
+        override fun remove(path: List<String>) {
+            active()
+            allowed("remove files there") { writer.rm(at(path)) }
+        }
+    }
+
+    private fun read(sftp: SFTPClient, path: String): Held {
         val digest = MessageDigest.getInstance("SHA-256")
+        var total = 0L
         sftp.open(path, EnumSet.of(OpenMode.READ)).use { file ->
             val input = file.ReadAheadRemoteFileInputStream(READS)
             val buffer = ByteArray(BLOCK)
-            var total = 0L
             while (true) {
                 active()
                 val count = input.read(buffer)
                 if (count < 0) break
                 total += count
-                if (total > size) throw Conflict("The server's copy at $path is longer.")
                 digest.update(buffer, 0, count)
             }
-            if (total != size) throw Conflict("The server's copy at $path is shorter.")
         }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        return Held(total, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
     }
 
     private fun kind(sftp: SFTPClient, path: String): FileMode.Type? = try { sftp.lstat(path).type }

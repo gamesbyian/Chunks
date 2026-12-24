@@ -56,8 +56,12 @@ class RemoteRenameInteropTest {
                 is ClientOperationOutcome.Verified)
             ops.recheck(hash)
             var files = client.files(hash)
-            for (attempt in 1..80) {
-                if (files.isNotEmpty() && files.all { it.completedBytes == it.sizeBytes }) break
+            // A client that checks on Add can show finished files just before the requested check begins.
+            var settled = 0
+            for (attempt in 1..120) {
+                val checking = client.torrent(hash)?.runState == ClientRunState.CHECKING
+                settled = if (!checking && files.isNotEmpty() && files.all { it.completedBytes == it.sizeBytes }) settled + 1 else 0
+                if (settled == 6) break
                 delay(250); files = client.files(hash)
             }
             assertTrue("payload was not verified", files.all { it.completedBytes == it.sizeBytes })
@@ -74,6 +78,7 @@ class RemoteRenameInteropTest {
             val subtitle = files.single { it.path.endsWith(".srt") }
             val both = ops.rename(hash, files, listOf(ClientRename.named(video.index, video.path, "Two é [b].mkv"),
                 ClientRename.named(subtitle.index, subtitle.path, "Two é [b].en.srt")))
+            if (both !is ClientOperationOutcome.Verified) println("CHUNKS_RENAME_INTEROP: ${kind.name} files=$both".replace(hash, "job"))
             assertTrue("$both", both is ClientOperationOutcome.Verified)
             files = client.files(hash)
             val folder = ops.rename(hash, files, listOf(ClientRename.named(null, name, renamed.name)))
