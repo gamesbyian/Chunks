@@ -160,6 +160,24 @@ internal object CompletionHandoff {
         return MediaManagerImport.normalPath(managerRoot + separator + parts.joinToString(separator))
     }
 
+    /**
+     * rTorrent lists a multi-file job with its own folder, not the folder that holds it. Read the job again to learn
+     * which one it is. A job whose folder was renamed has no known payload name, so it maps nowhere. Null when the job
+     * is no longer complete.
+     */
+    private suspend fun placed(rule: Rule, listed: ClientTorrent, client: TorrentClient): ClientTorrent? {
+        if (client.kind != io.github.gamesbyian.chunks.rpc.TorrentClientKind.RTORRENT) return listed
+        val folder = listed.downloadDirectory?.trimEnd('/') ?: return listed
+        val root = rule.clientRoot.trimEnd('/', '\\')
+        val nowhere = listed.copy(downloadDirectory = "")
+        if (folder != root && !folder.startsWith("$root/")) return nowhere
+        val exact = client.torrent(listed.hash)?.takeIf { complete(it, client.kind) } ?: return null
+        val now = exact.downloadDirectory ?: return nowhere
+        // A different folder than listed is the parent, or a move that the next check sees whole.
+        if (now.trimEnd('/') != folder) return exact.takeIf { "${now.trimEnd('/')}/${exact.name}" == folder }
+        return if (client.files(listed.hash).singleOrNull()?.path == exact.name) exact else nowhere
+    }
+
     /** The job's own payload below [Rule.clientRoot], as path segments, or null when it is not strictly inside. */
     fun relativeParts(rule: Rule, t: ClientTorrent): List<String>? {
         val folder = t.downloadDirectory ?: return null
@@ -440,9 +458,17 @@ internal object CompletionHandoff {
                 val knownSet = known.toHashSet()
                 val handled = mutableSetOf<String>()
                 var issue: String? = null
-                for (t in completeNow) {
+                for (row in completeNow) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
-                    if (t.hash in knownSet || store.sent(rule.id, t.hash)) continue
+                    if (row.hash in knownSet || store.sent(rule.id, row.hash)) continue
+                    val t = try {
+                        placed(rule, row, torrentClient) ?: continue
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // The client stopped answering: nothing was recorded, so a later check reads it again.
+                        break
+                    }
                     // The client did not report a folder: nothing is known yet, so nothing is recorded.
                     if (t.downloadDirectory == null) continue
                     val at = clock()
