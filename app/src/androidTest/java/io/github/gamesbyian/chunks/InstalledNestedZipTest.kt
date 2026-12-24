@@ -195,7 +195,7 @@ class InstalledNestedZipTest {
             assertArrayEquals("the source ZIP is untouched", original, outer.readBytes())
             val eligible = port.checkZipCleanup(context, review, file) { false }
             assertTrue("$eligible", eligible is LocalArchiveSourceCleanup.Check.Eligible)
-            println("CHUNKS_ZIP_SETS: sevenZip=true rar=$rar")
+            android.util.Log.i("ChunksArchiveStages", "zip_inner_sets sevenzip=true rar=$rar saved=${inside.size} cleanup_eligible=true")
         } finally {
             engine.close()
             // Remove only this test's own extracted Downloads rows.
