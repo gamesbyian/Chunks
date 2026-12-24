@@ -1245,7 +1245,8 @@ internal fun ChunksApp(
                 if (source.files.isEmpty() && source.fileCount == 1) listOf(source.name)
                 else source.files.filterNot { it.padding }.map { it.path }
             }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts ?: routingHosts, sizeBytes = routingSource?.sizeBytes,
-            sourcePresent = routingSource != null || routingMagnetHash != null, displayName = addAliasDraft.value)
+            sourcePresent = routingSource != null || routingMagnetHash != null, displayName = addAliasDraft.value,
+            privateTorrent = routingSource?.isPrivate)
     }
     val routingSuggestion = (routingResult as?
         io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.Result.Suggested)?.suggestion

@@ -74,6 +74,7 @@ internal class LateRoute(
                 return emptyList()
             return policy.rules.sortedByDescending { it.priority }.takeWhile { rule ->
                 rule.conditions.all { it is RoutingCondition.Extension || it is RoutingCondition.NameContains ||
+                    it is RoutingCondition.NameExcludes ||
                     it is RoutingCondition.EveryExtension || it is RoutingCondition.FileCount ||
                     it is RoutingCondition.MinimumBytes || it is RoutingCondition.MaximumBytes }
             }.filter { rule ->

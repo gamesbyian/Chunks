@@ -17,7 +17,9 @@ data class RoutingEvidence(
     /** Optional previously resolved identity; evaluating rules never contacts a provider. */
     val resolvedKind: MediaKind? = null,
     val sizeBytes: Long? = null,
-    val displayName: String? = null
+    val displayName: String? = null,
+    /** Read from a torrent file. A magnet does not say, so it stays unknown and is never taken as public. */
+    val privateTorrent: Boolean? = null
 ) {
     init {
         require(revision.isNotBlank() && revision.length <= 128 && revision.none(Char::isISOControl))
@@ -40,6 +42,10 @@ sealed interface RoutingCondition {
     data class NameContains(val value: String) : RoutingCondition {
         init { require(value.isNotBlank() && value.length <= 256 && value.none(Char::isISOControl)) }
     }
+    data class NameExcludes(val value: String) : RoutingCondition {
+        init { require(value.isNotBlank() && value.length <= 256 && value.none(Char::isISOControl)) }
+    }
+    data class PrivateTorrent(val value: Boolean) : RoutingCondition
     data class Folder(val value: String) : RoutingCondition {
         init { require(value.isNotBlank() && value !in setOf(".", "..") && value.none { it == '/' || it == '\\' || it.isISOControl() }) }
     }
@@ -73,7 +79,7 @@ sealed interface RoutingFallback {
     data class Target(val environment: EnvironmentId) : RoutingFallback
 }
 
-enum class RoutingEvidenceField { FILES, TRACKERS, CLASSIFICATION, SIZE, ALIAS }
+enum class RoutingEvidenceField { FILES, TRACKERS, CLASSIFICATION, SIZE, ALIAS, NAME, PRIVACY }
 enum class RoutingRuleStatus { DISABLED, NOT_MATCHED, MISSING_EVIDENCE, LOW_CONFIDENCE, MATCHED }
 enum class RoutingSelection { RULE, USER_OVERRIDE, FALLBACK, ASK }
 enum class RoutingReason { MATCHED_RULE, USER_SELECTED, NO_QUALIFYING_RULE, RULE_TARGET_UNAVAILABLE, OVERRIDE_UNAVAILABLE, FALLBACK_UNAVAILABLE }
@@ -158,6 +164,11 @@ object SmartRoutingEvaluator {
                 } ?: Match(null, missing = RoutingEvidenceField.ALIAS)
                 is RoutingCondition.NameContains -> Match(evidence.originalName.lowercase(Locale.ROOT)
                     .contains(condition.value.lowercase(Locale.ROOT)), MediaConfidence.MEDIUM)
+                // An unknown name has not been shown to leave anything out.
+                is RoutingCondition.NameExcludes -> if (evidence.originalName.isBlank()) Match(null, missing = RoutingEvidenceField.NAME)
+                    else Match(!evidence.originalName.lowercase(Locale.ROOT).contains(condition.value.lowercase(Locale.ROOT)), MediaConfidence.MEDIUM)
+                is RoutingCondition.PrivateTorrent -> evidence.privateTorrent?.let { Match(it == condition.value, MediaConfidence.HIGH) }
+                    ?: Match(null, missing = RoutingEvidenceField.PRIVACY)
                 is RoutingCondition.TrackerHost -> evidence.trackerHosts?.let { hosts ->
                     Match(hosts.any { canonicalHost(it) == canonicalHost(condition.value) }, MediaConfidence.HIGH)
                 } ?: Match(null, missing = RoutingEvidenceField.TRACKERS)
