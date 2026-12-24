@@ -19,7 +19,7 @@ internal fun WebProxyOptions() {
     if (!open) return
     Text("Set a separate HTTP CONNECT or SOCKS5 proxy for each group. Only listed HTTPS or SFTP hosts can connect through a configured proxy. " +
         "Use trusted IPv4 addresses. The proxy sees the destination address and may see the host name. " +
-        "TLS or the SSH key pin still checks the host. No proxy sign-in or DNS lookup. Unlisted hosts and redirects are blocked.")
+        "TLS or the SSH key pin still checks the host. No DNS lookup. Unlisted hosts and redirects are blocked.")
     Text("These settings do not cover peer traffic, browser handoffs or remote client control. Set a remote client's proxy when connecting to it, under Proxy for this server. " +
         "Changes apply to new requests. Reopen the affected screen or restart Chunks to refresh existing connections.")
     Text("Each override follows its named group until you set a separate proxy. WebDAV sources and separately reopened history use WebDAV. Atom snapshots, remote copy destinations and quota checks each have an override. Searches through imported indexers use Torznab searches. Prowlarr connection checks have a separate setting.")
@@ -85,12 +85,14 @@ private fun WebRouteEditor(traffic: WebTraffic) {
     }
     if (editing) {
         val port = if (traffic == WebTraffic.SFTP) 22 else 443
-        Text("First line · IPv4:port for HTTP CONNECT or socks5://127.0.0.1:1080 for SOCKS5 with your own address and port. Then one host=public IPv4 per line. Do not enter passwords or tokens.")
+        Text("First line · IPv4:port for HTTP CONNECT or socks5://127.0.0.1:1080 for SOCKS5 with your own address and port. Then one host=public IPv4 per line. Do not enter passwords here. A proxy that needs a sign-in has its own fields below.")
         if (traffic.supportsHostRoutes) Text("To use a different proxy for one host, append via and its endpoint on that line. " +
             "For example, index.example=93.184.216.34 via socks5://127.0.0.1:1080. " +
             "Each listed host uses its own route, including on redirects. The test uses the first host’s route.")
         OutlinedTextField(draft, { draft = it.take(8193) }, enabled = !busy, minLines = 3,
             label = { Text(traffic.label) }, placeholder = { Text("127.0.0.1:8080\nfeeds.example.org=93.184.216.34") })
+        val proxies = remember(draft) { runCatching { traffic.parse(draft).proxies }.getOrDefault(emptyList()) }
+        ProxySignInSection(proxies, !busy)
         OutlinedButton({
             val tested = draft
             busy = true

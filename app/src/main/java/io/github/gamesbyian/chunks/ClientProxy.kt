@@ -82,7 +82,7 @@ internal object ClientProxy {
                 "The certificate shown was refused. If the server uses its own, accept it under Private certificate first."
             TransportFailure.Stage.REFUSED, TransportFailure.Stage.TIMEOUT, TransportFailure.Stage.NO_ROUTE ->
                 "The proxy or the server did not accept the connection."
-            else -> "Check the proxy's address and type, and that it allows this server and port."
+            else -> "Check the proxy's address, type and sign-in, and that it allows this server and port."
         }
         else -> ""
     }
@@ -135,12 +135,14 @@ internal fun ClientProxyForm(account: ClientAccount?, enabled: Boolean,
         Text(if (account == null) "Enter the client's https:// address first." else ClientProxy.describe(saved),
             modifier = Modifier.testTag("$CLIENT_PROXY_TAG.saved"))
         OutlinedTextField(typed, { typed = it.take(300); reviewed = null; message = null }, label = { Text("Proxy address") },
-            supportingText = { Text("http://address:port or socks5://address:port. Proxies that need a sign-in are not supported.") },
+            supportingText = { Text("http://address:port or socks5://address:port. Enter a sign-in separately below.") },
             enabled = ready, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("$CLIENT_PROXY_TAG.address"))
+        val signedIn = ClientRoute.parse(typed) ?: (saved as? ClientRouteLookup.Saved)?.route
+        ProxySignInSection(listOfNotNull(signedIn?.text), ready)
         Button(onClick = {
             val target = account
             val route = ClientRoute.parse(typed)
-            if (route == null) message = "Enter a proxy as http://address:port or socks5://address:port, without a sign-in."
+            if (route == null) message = "Enter a proxy as http://address:port or socks5://address:port, without a sign-in in the address."
             else if (target != null) run { val seen = check(target, route); reviewed = route to seen; null }
         }, enabled = ready && typed.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$CLIENT_PROXY_TAG.check")) {
             Text(if (busy) "Checking…" else "Check this proxy")
