@@ -31,7 +31,7 @@ class Aria2SettingsTest {
         rule.setContent {
             ChunksTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Aria2LimitForm("Studio", limits, draft) { field, target -> sent += field to target }
+                    Aria2LimitForm("Studio", limits, draft) { field, target, _ -> sent += field to target }
                 }
             }
         }
@@ -48,6 +48,14 @@ class Aria2SettingsTest {
         assertTrue(sent.isEmpty())
         click("Apply aria2 limit")
         assertEquals(listOf(Aria2Limit.SELECTOR to 1L), sent)
+    }
+
+    @Test fun aSettingIsFoundByItsAria2NameAndOpensItsOwnReview() {
+        open(1)
+        rule.onNodeWithText("Find a setting on this client").performScrollTo().performTextInput("max-overall-upload-limit")
+        click("Overall upload · 65537 bytes/s · aria2 daemon")
+        rule.onNodeWithText("Overall upload").performScrollTo().assertExists()
+        assertTrue(sent.isEmpty())
     }
 
     @Test fun reviewSwitchAndCancelBeforeManualChange() {

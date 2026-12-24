@@ -63,7 +63,7 @@ internal suspend fun runProtocolPolicyLoop(
         for (profile in profiles) {
             val factory = profile.operations
             val aria = profile.ariaCapAuthority
-            // BiglyBT has no policies here yet, only its completion handoffs.
+            // BiglyBT has no policies here yet, only its feed intake, timed limits, stall watches and completion handoffs.
             val bigly = expectedSaved[profile.id]?.takeIf {
                 it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT && RemoteBackgroundMonitor.eligible(it) }
             if (factory == null && aria == null && bigly == null) continue
@@ -86,12 +86,41 @@ internal suspend fun runProtocolPolicyLoop(
                             host.transientProfile() === expectedTransient
                     }
             }
-            // O093/O114: completion handoff for a saved aria2 or BiglyBT client, which is only read.
+            // O027/O093/O114: feed intake and completion handoff for a saved aria2 or BiglyBT client.
             if ((aria != null || factory == null && bigly != null) && expected != null && intakeJobs[profile.id]?.isActive != true) {
                 intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
                     val gate = AutomationGate.forProfile(profile.id)
                     if (!gate.tryLock()) return@launch
                     try {
+                        try {
+                            AdditionalClientFeedIntake.tick(context, expected, ownerCurrent)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            // Unreachable or refused: the rule's next due time decides the retry.
+                        }
+                        try {
+                            AdditionalClientFeedIntake.copyTarget(expected, ownerCurrent)?.let { target ->
+                                LateRouteGrants.tick(context, target, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected),
+                                    localAllowed = {
+                                        privacyStore.loadInto(privacySession, TransferCollectionStore.LOCAL_ENGINE_SCOPE) &&
+                                            privacySession.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+                                    }, ownerCurrent = ownerCurrent)
+                            }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            // A permission that was not claimed waits; a claimed one is never used again.
+                        }
+                        // O043: the end of a timed overall limit.
+                        try {
+                            TemporarySpeedMode.tick(context, profile.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected),
+                                ownerCurrent) { requireNotNull(OverallRateClient.of(expected)) }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            // The limit stays for a later try.
+                        }
                         io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
                             io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
                             if (bigly != null) RemoteBackgroundMonitor.reader(bigly)
@@ -108,11 +137,13 @@ internal suspend fun runProtocolPolicyLoop(
                     }
                 }
             }
-            // O035/O044: a consented Stop for a stalled download on this exact saved aria2 client.
-            if (aria != null && expected != null) try {
+            // O035/O044: a consented Stop for a stalled download on this exact saved aria2 or BiglyBT client.
+            if ((aria != null || factory == null && bigly != null) && expected != null) try {
                 RemoteStallRecovery.tick(context, profile.id,
                     io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
-                    io.github.gamesbyian.chunks.rpc.ClientOperations(AriaStallClient {
+                    if (bigly != null) io.github.gamesbyian.chunks.rpc.ClientOperations(
+                        BiglyStallClient(io.github.gamesbyian.chunks.rpc.BiglyBtRpc(bigly.credentials)))
+                    else io.github.gamesbyian.chunks.rpc.ClientOperations(AriaStallClient {
                         profile.inspect().also { CombinedReadOnlyProtocolAdmission.accept(profile, it, System.currentTimeMillis()) }
                             .ariaRegistration
                     })

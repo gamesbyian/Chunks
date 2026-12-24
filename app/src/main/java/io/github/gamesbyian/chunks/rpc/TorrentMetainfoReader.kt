@@ -315,16 +315,45 @@ object TorrentMetainfoReader {
         val plan = v1Preview(root, info, reader.identity(v1 = true, v2 = false))
         require(plan.fileCount in 1..MAX_ROUTED_FILES && plan.sizeBytes > 0 &&
             plan.pieceLength >= 16_384L && (plan.pieceLength and (plan.pieceLength - 1)) == 0L)
+        if (members == null) {
+            checkRoutedPaths(plan.name, null)
+            return plan.copy(files = listOf(TorrentMetainfoFile(plan.name, plan.sizeBytes, false)))
+        }
+        checkRoutedPaths(plan.name, plan.files)
+        return plan
+    }
+
+    /**
+     * The v2 or hybrid counterpart of [routedDefinition]: a public definition without trackers, web seeds or other outer
+     * fields, and every file of it as a client lays it out. Throws for anything that cannot be routed without review.
+     */
+    internal fun routedV2Definition(bytes: ByteArray, expected: TorrentIdentity): RoutedV2 {
+        require(bytes.size in 1..MAX_BYTES)
+        val copy = trackerlessV2Copy(bytes, expected)
+        val info = Reader(copy, canonicalBinaryKeys = true).readRoot()["info"] as Map<*, *>
+        require("private" !in info)
+        val definition = inspectV2(copy)
+        val files = definition.files.map { TorrentMetainfoFile(definition.declaredBackingPath(it), it.length, false) }
+        require(files.size in 1..MAX_ROUTED_FILES && files.all { it.sizeBytes > 0 })
+        val single = files.singleOrNull()?.path == definition.name
+        checkRoutedPaths(definition.name, files.takeUnless { single })
+        return RoutedV2(copy, definition.name, files)
+    }
+
+    internal class RoutedV2(val bytes: ByteArray, val name: String, val files: List<TorrentMetainfoFile>)
+
+    /** One plain path per file on every server. [files] is null for a single file that is named like the torrent. */
+    private fun checkRoutedPaths(root: String, files: List<TorrentMetainfoFile>?) {
         fun safe(name: String) = name.isNotBlank() && name != "." && name != ".." && name.toByteArray().size <= 255 &&
             name.indices.none { name[it].isISOControl() || name[it] == '/' || name[it] == '\\' ||
                 Character.getType(name.codePointAt(it)) == Character.FORMAT.toInt() }
-        require(safe(plan.name))
-        if (members == null) return plan.copy(files = listOf(TorrentMetainfoFile(plan.name, plan.sizeBytes, false)))
+        require(safe(root))
         val names = HashSet<String>()
         val folders = mutableMapOf<String, String>()
-        for (file in plan.files) {
-            val relative = file.path.removePrefix(plan.name + "/")
-            require(relative != file.path && !file.padding && relative.split('/').all(::safe))
+        for (file in files.orEmpty()) {
+            val relative = file.path.removePrefix("$root/")
+            val parts = relative.split('/')
+            require(relative != file.path && !file.padding && parts.size <= MAX_ROUTED_DEPTH && parts.all(::safe))
             // Two names that differ only in case, or a file and a folder of one name, are one path on some servers.
             require(names.add(relative.lowercase()))
             var parent = relative.substringBeforeLast('/', "")
@@ -334,7 +363,6 @@ object TorrentMetainfoReader {
             }
         }
         require(folders.keys.none { it in names })
-        return plan
     }
 
     const val MAX_ROUTED_FILES = 2_000

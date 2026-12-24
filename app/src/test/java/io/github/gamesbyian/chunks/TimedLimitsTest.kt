@@ -178,6 +178,43 @@ class TimedLimitsTest {
         assertEquals(free, client.value)
     }
 
+    /** aria2 1.37.0 from CHUNKS_INTEROP_ARIA2_URL/SECRET, through the same client the Android job creates. */
+    @Test fun aLiveAria2LimitGoesBackAndAChangedOneIsLeftAlone() = runBlocking {
+        val url = System.getenv("CHUNKS_INTEROP_ARIA2_URL").orEmpty()
+        org.junit.Assume.assumeTrue("Only with an explicitly configured real client", url.isNotBlank())
+        val saved = AdditionalFeedRig.profile(RemoteBackendKind.ARIA2,
+            RemoteCredentials(url, "", System.getenv("CHUNKS_INTEROP_ARIA2_SECRET").orEmpty()))
+        val here = TimedSwitchTarget(saved.id, CompletionHandoff.clientBinding(saved))
+        val client = requireNotNull(OverallRateClient.of(saved))
+        val start = requireNotNull(client.nativeBandwidth())
+        suspend fun limit(bytes: Long, millis: Long?) {
+            val before = requireNotNull(client.nativeBandwidth())
+            val wanted = if (bytes == 0L) BandwidthTarget.Unlimited else BandwidthTarget.Limit(bytes)
+            val outcome = ClientBandwidthEditor(client).apply(before, BandwidthField.DOWNLOAD, wanted)
+            assertTrue("$outcome", outcome is BandwidthEditOutcome.Verified)
+            assertNull(TimedLimits.record(context, here, BandwidthField.DOWNLOAD, before, wanted, millis, outcome, now))
+        }
+        suspend fun job() = TemporarySpeedMode.runOnce(context, profiles = { listOf(saved) }, locked = { false }, now = { now })
+        try {
+            limit(123_457, hour)
+            now += hour
+            job()
+            assertEquals(start, client.nativeBandwidth())
+            assertEquals("The earlier limit is back.", store.results().single().text)
+            limit(123_457, hour)
+            ClientBandwidthEditor(client).apply(requireNotNull(client.nativeBandwidth()), BandwidthField.DOWNLOAD, BandwidthTarget.Limit(77_777))
+            now += hour
+            job()
+            assertEquals(77_777L, client.nativeBandwidth()?.download?.bytesPerSecond)
+            assertEquals("The limit changed since, so it was left as it is.", store.results().single().text)
+            println("CHUNKS_ARIA2_TIMED_LIMIT: restored=true changed_left_alone=true")
+        } finally {
+            val now = requireNotNull(client.nativeBandwidth())
+            ClientBandwidthEditor(client).apply(now, BandwidthField.DOWNLOAD,
+                if (start.download.enabled) BandwidthTarget.Limit(start.download.bytesPerSecond) else BandwidthTarget.Unlimited)
+        }
+    }
+
     @Test fun theTimeIsChosenInTheReviewAndTheLimitCanBeKept() {
         val client = Client(free)
         rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {

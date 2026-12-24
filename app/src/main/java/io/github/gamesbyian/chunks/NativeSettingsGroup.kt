@@ -156,8 +156,8 @@ private fun GroupDocumentPicker(group: GroupState) {
     if (group.current()) key(group) {
         val scope = rememberCoroutineScope()
         val readings = group.readings.toMap()
-        if (readings.isNotEmpty()) NativeSettingSearchField(readings.mapValues { it.value.values }, group.current) { section ->
-            group.readings[section]?.takeIf { it.current() }?.let { scope.launch { it.anchor.bringIntoView() } }
+        if (readings.isNotEmpty()) NativeSettingSearchField(readings.mapValues { it.value.values }, group.current) { match ->
+            group.readings[match.section]?.takeIf { it.current() }?.let { scope.launch { it.anchor.bringIntoView() } }
         }
         GroupControls(group) {
             if (!awaiting && group.current()) {

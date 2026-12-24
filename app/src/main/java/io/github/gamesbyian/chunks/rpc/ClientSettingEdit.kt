@@ -17,6 +17,8 @@ import kotlinx.coroutines.ensureActive
 internal interface ClientSettingFamily<S : Any, F : Any, T : Any> {
     /** A fresh bounded read, or null when it cannot be confirmed. */
     suspend fun read(): S?
+    /** True when [write] itself calls [ClientOperationWriteBoundary] just before the wire, after its own last reads. */
+    val marksWrite: Boolean get() = false
     /** ONE write of only [field]'s native keys. [ClientRefusedException] means nothing was sent. */
     suspend fun write(reviewed: S, field: F, target: T)
     /** Null when [target] is exactly expressible on this observed client, else why not. */
@@ -92,7 +94,7 @@ internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
             checkBeforeWrite?.invoke()?.let { return SettingEditOutcome.Refused(it) }
             context.ensureActive()
             RemoteWriteOwnerFence.check()
-            context[ClientOperationWriteBoundary]?.beforeWrite()
+            if (!family.marksWrite) context[ClientOperationWriteBoundary]?.beforeWrite()
             recordWrite()
             family.write(reviewed, field, target)
         } catch (cancel: CancellationException) {

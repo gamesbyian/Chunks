@@ -36,14 +36,11 @@ import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobPort
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobTransfer
 import io.github.gamesbyian.chunks.rpc.FullJob
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -166,7 +163,7 @@ private suspend fun copyFullJob(
         val attempt = performFullJobCopy(TransferMoveStore(context), receipts, ticket, FullIdentityJobTransfer(from, to),
             job.key.identity, source.id, target.id,
             { media.prepareJobCopy(job.key.identity, source.id, target.id) },
-            fullJobHistory(context, source.aliasScope, target.aliasScope, stored).takeIf { absent }, owner)
+            fullJobHistory(context, source.aliasScope, target.aliasScope, stored).takeIf { absent }, ownerCurrent = owner)
         when (val result = attempt.result) {
             is FullIdentityJobTransfer.CopyResult.Refused ->
                 ClientBatchResult(job.name, "Not changed. ${result.reason}", done = false)
@@ -311,20 +308,8 @@ internal suspend fun finishClientMoves(
             return
         }
         val line = try {
-            val outcome = withContext(RemoteWriteOwnerFence(owner) + ClientOperationWriteBoundary {
-                if (!owner() || !receipts.possibleWrite(ticket))
-                    throw ClientRefusedException("The selected connection changed; source kept")
-            }) {
-                val clients = try { read(move.source) to read(move.target) }
-                    catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-                if (clients == null) ClientOperationOutcome.Refused(hash, "Could not open both clients; source kept")
-                else retireJournaledClientJob(store, move.record, move.source.id, move.target.id) { journal ->
-                    val (source, target) = clients
-                    ClientJobTransfer(source, source.client, target, target.client, move.source.id, move.target.id)
-                        .retireReviewed(hash, job, journal) { owner() && !receipts.blocksWrite(targetKey) }
-                }
-            }
-            receipts.complete(ticket, outcome)
+            val outcome = finishJobMove(store, receipts, ticket, move.record, job, move.source.id, move.target.id,
+                { read(move.source) to read(move.target) }, owner)
             describe(move.name, outcome, "Moved. Original job removed from ${move.source.label}; files kept")
         } catch (cancel: CancellationException) {
             currentCoroutineContext().ensureActive()

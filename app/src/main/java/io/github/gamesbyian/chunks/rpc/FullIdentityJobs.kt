@@ -27,8 +27,9 @@ internal interface FullIdentityJobPort {
     /** This exact job's own verified definition, or null when it cannot be re-created faithfully. */
     suspend fun fullDefinition(job: FullJob): ByteArray?
 
-    /** One stopped registration in this client's default folder, with exact readback. */
-    suspend fun addFullStopped(identity: TorrentIdentity, definition: ByteArray, beforeWrite: () -> Unit): ClientOperationOutcome
+    /** One stopped registration in this client's default folder, with exact readback. Refused if that is not [approvedFolder]. */
+    suspend fun addFullStopped(identity: TorrentIdentity, definition: ByteArray, approvedFolder: String? = null,
+                               beforeWrite: () -> Unit): ClientOperationOutcome
 
     /** Removes only the reviewed job, keeping its files. */
     suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit): ClientOperationOutcome
@@ -64,15 +65,18 @@ internal class FullIdentityJobTransfer(private val source: FullIdentityJobPort, 
 
     init { require(source !== target) { "Choose two different clients" } }
 
+    /** [approve] sees the exact job and definition, once both sides were read, and returns what to register or null to stop. */
     suspend fun copy(
-        identity: TorrentIdentity, beforeWrite: () -> Unit, stillAuthorized: () -> Boolean = { true }
+        identity: TorrentIdentity, beforeWrite: () -> Unit, stillAuthorized: () -> Boolean = { true },
+        approvedFolder: String? = null,
+        approve: suspend (FullJob, ByteArray) -> ByteArray? = { _, exported -> exported }
     ): CopyResult {
         requireNotNull(identity.v2)
         val changed = "The selected connection changed"
         if (!stillAuthorized()) return CopyResult.Refused(changed)
         val job = read(source, identity).getOrElse { return CopyResult.Refused("Could not read the source first") }
             ?: return CopyResult.Refused("Transfer is not in the source client")
-        val definition = try { source.fullDefinition(job) }
+        val exported = try { source.fullDefinition(job) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
             ?: return CopyResult.Refused("This job's definition cannot be copied faithfully")
@@ -83,7 +87,9 @@ internal class FullIdentityJobTransfer(private val source: FullIdentityJobPort, 
             .getOrElse { return CopyResult.Refused("The destination could not be checked; nothing was added") }
         if (existing != null) return CopyResult.Refused("The destination already has this job")
         if (!stillAuthorized()) return CopyResult.Refused(changed)
-        val outcome = target.addFullStopped(identity, definition) {
+        val definition = approve(job, exported) ?: return CopyResult.Refused("This job does not match what you allowed")
+        if (!stillAuthorized()) return CopyResult.Refused(changed)
+        val outcome = target.addFullStopped(identity, definition, approvedFolder) {
             if (!stillAuthorized()) throw ClientRefusedException(changed)
             beforeWrite()
         }

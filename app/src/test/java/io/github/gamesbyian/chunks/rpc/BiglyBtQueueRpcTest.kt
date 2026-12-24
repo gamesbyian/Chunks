@@ -853,6 +853,100 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    /** O027: BiglyBT takes only files, and only while its list is stopped. Until then an item waits; it is sent once. */
+    @Test fun aFeedItemWaitsForAStoppedListAndIsSentOnceToTheReportedFolder() {
+        val fixture = Fixture(lostAcknowledgement = true)
+        fixture.defaultFolder = "/fixture/payload"
+        val credentials = RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "ephemeral")
+        val rig = io.github.gamesbyian.chunks.AdditionalFeedRig(io.github.gamesbyian.chunks.AdditionalFeedRig.profile(
+            io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT, credentials))
+        try {
+            rig.check(bigly = fixture::client)
+            val file = document()
+            rig.entries = listOf(rig.magnet("d".repeat(40)), rig.document(file.bytes))
+            fixture.started = true
+            rig.check(bigly = fixture::client)
+            assertTrue("nothing was sent or recorded", fixture.writes.isEmpty() && rig.states().isEmpty())
+            fixture.started = false
+            rig.check(bigly = fixture::client)
+            assertEquals(listOf("torrent-add" to 1L), fixture.writes)
+            assertEquals(setOf(file.infoHash), rig.states().keys)
+            rig.check(bigly = fixture::client)
+            assertEquals("a lost reply is never sent again", 1, fixture.writes.size)
+            assertEquals(io.github.gamesbyian.chunks.discovery.FeedAutoIntake.State.UNCERTAIN, rig.states()[file.infoHash])
+        } finally { rig.close() }
+    }
+
+    /** O043: BiglyBT counts KiB, and its running jobs do not stand in the way of a timed limit ending. */
+    @Test fun aTimedOverallLimitGoesBackOnceWithTheSharedPass() = runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = io.github.gamesbyian.chunks.TimedLimits.Store(context)
+        assertTrue(store.reset())
+        val fixture = Fixture()
+        val rpc = fixture.client()
+        val client = io.github.gamesbyian.chunks.OverallRateClient.biglyBt(rpc)
+        val before = rpc.limits()
+        val earlier = before[BiglyLimit.UPLOAD]
+        val rates = requireNotNull(io.github.gamesbyian.chunks.OverallRateClient.rates(before))
+        val set = rpc.limitEditor { true }.apply(before, BiglyLimit.UPLOAD, 41) as SettingEditOutcome.Verified
+        val target = io.github.gamesbyian.chunks.TimedSwitchTarget("bigly-timed", "binding")
+        org.junit.Assert.assertNull(io.github.gamesbyian.chunks.TimedLimits.recordOverall(context, target, BandwidthField.UPLOAD, rates, 41 * 1024, 1_000,
+            io.github.gamesbyian.chunks.OverallRateClient.rates(set.observed)))
+        fixture.started = true
+        val timed = requireNotNull(store.limitsOrNull()).single()
+        val now = timed.endsAtMillis
+        assertFalse("another owner sends nothing", io.github.gamesbyian.chunks.TimedLimits.end(context, timed, now, { false }, client))
+        // A job that moves between the last two reads: nothing is sent, and the end stays due.
+        val held = requireNotNull(store.limitsOrNull()).single()
+        val busy = object : TorrentClient by client {
+            override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
+                fixture.alterSibling = { it.put("addedDate", 99) }
+                client.setNativeBandwidth(reviewed, field, target)
+            }
+        }
+        assertFalse(io.github.gamesbyian.chunks.TimedLimits.end(context, held, held.nextTryMillis, { true }, busy))
+        assertEquals(1, fixture.writes.size)
+        fixture.alterSibling = {}
+        val waiting = requireNotNull(store.limitsOrNull()).single()
+        assertFalse(waiting.sent)
+        assertTrue(io.github.gamesbyian.chunks.TimedLimits.end(context, waiting, waiting.nextTryMillis, { true }, client))
+        assertEquals(listOf("speed-limit-up" to 41L, "speed-limit-up" to earlier), fixture.writes)
+        assertTrue(requireNotNull(store.limitsOrNull()).isEmpty())
+        assertEquals("The earlier limit is back.", store.results().single().text)
+    }
+
+    /** O035/O044: only the consented Stop, once, after a whole window without progress, and never beside another running job. */
+    @Test fun aStalledDownloadIsStoppedOnceOnlyWhileNothingElseRuns() = runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = io.github.gamesbyian.chunks.RemoteStallStore(context)
+        val hash = "a".repeat(40)
+        for (other in listOf(true, false)) {
+            val fixture = Fixture()
+            fixture.started = true
+            fixture.idleRates = true
+            if (other) fixture.alterSibling = { it.put("status", 4).put("status.biglybt", 50) }
+            val profile = "bigly-stall-$other"
+            assertTrue(store.arm(io.github.gamesbyian.chunks.RemoteStallWatch(profile, "binding", hash,
+                io.github.gamesbyian.chunks.RemoteStallAction.STOP), 1))
+            var now = 1_000L
+            suspend fun tick(owner: Boolean = true) = io.github.gamesbyian.chunks.RemoteStallRecovery.tick(context, profile, "binding", { owner },
+                store = store, elapsed = { now }, clock = { now }, reserve = { AutoCloseable { } }) {
+                ClientOperations(io.github.gamesbyian.chunks.BiglyStallClient(fixture.client()), readbackAttempts = 1)
+            }
+            tick()
+            repeat(9) { now += 60_000; assertFalse(tick()) }
+            assertTrue(fixture.writes.isEmpty())
+            now += 60_000
+            assertFalse(tick(owner = false))
+            tick()
+            assertEquals(if (other) emptyList<Pair<String, Long>>() else listOf("torrent-stop" to 65L), fixture.writes)
+            assertEquals(if (other) io.github.gamesbyian.chunks.RemoteStallWatch.State.REFUSED
+                else io.github.gamesbyian.chunks.RemoteStallWatch.State.DONE, store.find(profile, hash)?.state)
+            now += 24 * 60 * 60_000L
+            assertFalse("a used consent never acts again", tick())
+        }
+    }
+
     @Test fun torrentSetCannotClearCapsEvenIfTheyAppearAfterReview() = runBlocking {
         for (value in listOf(51237, -1, "0", null, false)) for (down in listOf(true, false)) {
             val fixture = Fixture()
@@ -934,6 +1028,7 @@ class BiglyBtQueueRpcTest {
         var suffix = false
         var received: Any = 900
         var started = false
+        var idleRates = false
         var splitSeed: Char? = null
         var defaultFolder: String? = "/fixture/default"
         var defaultFolderFails = false
@@ -1123,6 +1218,7 @@ class BiglyBtQueueRpcTest {
             put("addedDate", registrationTime)
             put("magnetLink", "magnet:?xt=urn:btih:" + letter.lowercase().repeat(40) + "&dn=Fixture")
             put("isPrivate", false)
+            if (idleRates) put("rateDownload", 0).put("rateUpload", 0)
             put("error", 0)
             put("isForced", false)
             put("speedLimitDownload", downCap)

@@ -62,7 +62,7 @@ class FullIdentityJobMoveTest {
         }
         override suspend fun fullJob(identity: TorrentIdentity) = job
         override suspend fun fullDefinition(job: FullJob) = definition
-        override suspend fun addFullStopped(identity: TorrentIdentity, definition: ByteArray,
+        override suspend fun addFullStopped(identity: TorrentIdentity, definition: ByteArray, approvedFolder: String?,
                                             beforeWrite: () -> Unit): ClientOperationOutcome {
             beforeWrite(); added++
             return onAdd(identity).also {

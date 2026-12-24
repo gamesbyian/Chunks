@@ -5,13 +5,21 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.FullIdentityJobPort
+import io.github.gamesbyian.chunks.rpc.FullIdentityJobTransfer
 import io.github.gamesbyian.chunks.rpc.LateRoute
 import io.github.gamesbyian.chunks.rpc.LocalJobRegistration
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -31,16 +39,23 @@ internal data class LateRouteGrant(
     val targetBinding: String,
     val directory: String, val policyRevision: Long, val ruleId: String,
     val grantedAt: Long, val expiresAt: Long,
+    /** Separately allowed: once that client shows the copy, the job here is removed. Its files are always kept. */
+    val removeHere: Boolean = false,
+    /** Given by a [StandingRoute], and withdrawn with it while unused. */
+    val standing: Boolean = false,
     val state: State = State.WAITING, val settledAt: Long = 0
 ) {
     enum class State(val text: String) {
         WAITING("Waiting for metadata"),
         SENT("Sent, but the result was not recorded. Check the client. Nothing is sent again"),
         COPIED("Copied"),
+        MOVED("Copied, and the job here was removed. No files were deleted"),
+        KEPT("Copied. The job here was not confirmed as removed. Check it in Transfers"),
+        UNSUPPORTED("Not copied: this is a hybrid (v1 and v2) torrent, and that client cannot take one by its full identity"),
         REFUSED("Not copied: the client refused it, or the job, rule or client no longer matched what you allowed"),
         UNCONFIRMED("May have been copied. Check the client. Nothing is sent again"),
         ENDED("Ended: the transfer, client or rules changed"),
-        EXPIRED("Ended: metadata did not arrive in time")
+        EXPIRED("Ended unused: metadata, or proof of the full identity, did not arrive in time")
     }
     init {
         require(hash.matches(HASH) && id.isNotBlank() && place.isNotBlank() && addedAt > 0 && ruleId.isNotBlank())
@@ -85,6 +100,13 @@ internal class LateRouteGrantStore(context: Context) {
     /** Withdraws a waiting permission or forgets a finished one. Nothing is sent and no client changes. */
     fun remove(id: String): Boolean = change { rows -> rows.filterNot { it.id == id }.takeIf { it.size != rows.size } }
 
+    /** Ends unused grants that a standing permission gave, in one edit, so a claimed one is never erased. */
+    fun withdrawStanding(which: (LateRouteGrant) -> Boolean): Boolean {
+        fun unused(g: LateRouteGrant) = g.standing && g.state == LateRouteGrant.State.WAITING && which(g)
+        // Unreadable permissions cannot act either.
+        return synchronized(LOCK) { read().orEmpty().none(::unused) || change { rows -> rows.filterNot(::unused) } }
+    }
+
     private fun replace(expected: LateRouteGrant, next: LateRouteGrant) = change { rows ->
         if (rows.none { it == expected }) null else rows.map { if (it == expected) next else it }
     }
@@ -111,11 +133,12 @@ internal class LateRouteGrantStore(context: Context) {
         private fun encode(g: LateRouteGrant) = JSONObject().put("id", g.id).put("hash", g.hash).put("place", g.place)
             .put("added", g.addedAt).put("target", g.targetId).put("binding", g.targetBinding).put("directory", g.directory)
             .put("policy", g.policyRevision).put("rule", g.ruleId).put("at", g.grantedAt).put("until", g.expiresAt)
+            .put("removeHere", g.removeHere).put("standing", g.standing)
             .put("state", g.state.name).put("settled", g.settledAt)
 
         private fun decode(o: JSONObject) = LateRouteGrant(o.getString("id"), o.getString("hash"), o.getString("place"),
             o.getLong("added"), o.getString("target"), o.getString("binding"), o.getString("directory"), o.getLong("policy"),
-            o.getString("rule"), o.getLong("at"), o.getLong("until"), LateRouteGrant.State.valueOf(o.getString("state")),
+            o.getString("rule"), o.getLong("at"), o.getLong("until"), o.optBoolean("removeHere"), o.optBoolean("standing"), LateRouteGrant.State.valueOf(o.getString("state")),
             o.getLong("settled"))
     }
 }
@@ -136,6 +159,9 @@ internal object LateRouteGrants {
         clock: () -> Long = System::currentTimeMillis
     ): Int = withContext(Dispatchers.IO) {
         var attempted = 0
+        if (localAllowed() && ownerCurrent()) engine()?.let {
+            StandingRoutes.arrivals(context, target.id, binding, it, policies, store, clock())
+        }
         for (grant in store.read().orEmpty()) {
             if (grant.targetId != target.id || grant.state != LateRouteGrant.State.WAITING) continue
             if (!localAllowed() || !ownerCurrent()) return@withContext attempted
@@ -161,15 +187,17 @@ internal object LateRouteGrants {
             // Started here: this device is downloading it, so the stopped copy no longer applies.
             if (row.payloadDownloadedBytes > 0) { store.settle(grant, LateRouteGrant.State.ENDED, now); continue }
             if (!row.stopped || row.stopsAfterCheck) continue
-            if (copy(context, target, grant, policy, LocalJobRegistration(row.nativeReviewToken, row.savePath), running, engine,
-                    source, store, policies, receipts, localAllowed, ownerCurrent, clock)) attempted++
+            // A hybrid whose v2 half is unproven, as after a v1-only link: neither identity may be sent until the engine binds it.
+            if (row.identityUnresolved) continue
+            if (copy(context, target, grant, policy, row.verifiedV2Identity, LocalJobRegistration(row.nativeReviewToken, row.savePath),
+                    running, engine, source, store, policies, receipts, localAllowed, ownerCurrent, clock)) attempted++
         }
         attempted
     }
 
     private suspend fun copy(
         context: Context, target: ProtocolMoveTarget, grant: LateRouteGrant, policy: SmartRoutingPolicyStore.Read.Ready,
-        registration: LocalJobRegistration, running: LocalTorrentEngine, engine: () -> LocalTorrentEngine?,
+        full: TorrentIdentity?, registration: LocalJobRegistration, running: LocalTorrentEngine, engine: () -> LocalTorrentEngine?,
         source: () -> ClientOperations, store: LateRouteGrantStore, policies: SmartRoutingPolicyStore,
         receipts: ProtocolOperationReceiptOwner?, localAllowed: () -> Boolean, ownerCurrent: () -> Boolean, clock: () -> Long
     ): Boolean {
@@ -179,6 +207,15 @@ internal object LateRouteGrants {
         val current = { ownerCurrent() && localAllowed() && clock() in 1 until grant.expiresAt && engine() === running &&
             policies.read() == policy }
         if (!current()) return false
+        val prepareLookup = {
+            val media = io.github.gamesbyian.chunks.media.ChunksMedia.get(context).controller
+            if (full == null) media.prepareLateCopy(grant.hash, target.id)
+            else media.prepareJobCopy(full, EnvironmentSnapshots.LOCAL.value, target.id)
+        }
+        val late = LateRoute(grant.hash, registration, target.id, grant.directory, policy, grant.ruleId,
+            prepareLookup = { current() && prepareLookup() }, current = current)
+        if (full != null) return copyFull(context, target, grant, full, registration, running, late, prepareLookup, source, store, owner,
+            current, clock)
         val ticket = owner.begin(ProtocolOperationReceiptOwner.Key(target.id, grant.hash),
             RemoteCredentialLock.capture().toString(), ProtocolOperationKind.COPY_TARGET) ?: return false
         ticket.rule = TransferActionOrigin.ROUTING
@@ -188,10 +225,8 @@ internal object LateRouteGrants {
             val history = RoutingHistory(context.noBackupFilesDir, localScope, targetScope, grant.hash)
             val entry = history.begin(RoutingHistory.Match.AUTOMATIC)
             if (entry == null) { store.settle(claimed, LateRouteGrant.State.REFUSED, clock()); return false }
-            val late = LateRoute(grant.hash, registration, target.id, grant.directory, policy, grant.ruleId, prepareLookup = {
-                current() && io.github.gamesbyian.chunks.media.ChunksMedia.get(context).controller.prepareLateCopy(grant.hash, target.id)
-            }, current = current)
-            val attempt = performJobCopy(context, owner, ticket, source(), EnvironmentSnapshots.LOCAL.value, target, grant.hash,
+            val here = source()
+            val attempt = performJobCopy(context, owner, ticket, here, EnvironmentSnapshots.LOCAL.value, target, grant.hash,
                 start = false, late = late, recordMatch = { proof -> current() && history.record(entry, proof) }, ownerCurrent = current)
             var alias: TransferAliasStore.MoveAliasCarry? = null
             var art: CarriedArt? = null
@@ -206,12 +241,112 @@ internal object LateRouteGrants {
                     if (attempt.outcome is io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Refused) LateRouteGrant.State.REFUSED
                     else LateRouteGrant.State.UNCONFIRMED
             }, clock())
+            val copied = attempt.result as? ClientJobTransfer.CopyResult.Copied
+            if (copied != null) removeHere(store, claimed, running, clock) {
+                val record = attempt.record ?: return@removeHere null
+                val device = here.client as? LocalTorrentClient ?: return@removeHere null
+                val reviewed = attempt.transfer?.sourceOf(copied) ?: return@removeHere null
+                val key = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value, grant.hash)
+                val removal = owner.begin(key, RemoteCredentialLock.capture().toString(), ProtocolOperationKind.RETIRE_SOURCE)
+                    ?: return@removeHere null
+                removal.rule = TransferActionOrigin.ROUTING
+                try {
+                    finishJobMove(TransferMoveStore(context), owner, removal, record, reviewed, EnvironmentSnapshots.LOCAL.value,
+                        target.id, { here to target.createOperations() }, { current() && neverStarted(running, device, grant, registration, null) })
+                } finally { owner.cancel(removal) }
+            }
             return true
         } finally { owner.cancel(ticket) }
     }
 
+    /** The same one stopped copy for a magnet that turned out to be a hybrid torrent, under its complete identity on both sides. */
+    private suspend fun copyFull(
+        context: Context, target: ProtocolMoveTarget, grant: LateRouteGrant, identity: TorrentIdentity,
+        registration: LocalJobRegistration, running: LocalTorrentEngine, late: LateRoute, prepareLookup: () -> Boolean, source: () -> ClientOperations,
+        store: LateRouteGrantStore, owner: ProtocolOperationReceiptOwner, current: () -> Boolean, clock: () -> Long
+    ): Boolean {
+        val local = EnvironmentSnapshots.LOCAL.value
+        val here = source().client as? LocalTorrentClient ?: return false
+        val there = target.createOperations()
+        val port = there.client as? FullIdentityJobPort
+        if (port == null) { store.settle(grant, LateRouteGrant.State.UNSUPPORTED, clock()); return false }
+        // A larger file's hashes can arrive after the metadata. The permission is not spent on a definition without them.
+        val definition = try { here.fullJob(identity)?.let { here.fullDefinition(it) } }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+        if (definition == null) return false
+        val session = try { there.session(refresh = true) }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { return false }
+        if (!current()) return false
+        val stored = identity.storedIdentity()
+        val history = fullJobHistory(context, TransferCollectionStore.LOCAL_ENGINE_SCOPE, target.aliasScope, stored) ?: return false
+        val ticket = owner.begin(ProtocolOperationReceiptOwner.Key(target.id, stored), RemoteCredentialLock.capture().toString(),
+            ProtocolOperationKind.FULL_COPY_TARGET) ?: return false
+        ticket.rule = TransferActionOrigin.ROUTING
+        try {
+            if (!store.claim(grant)) return false
+            val claimed = grant.copy(state = LateRouteGrant.State.SENT)
+            val transfer = FullIdentityJobTransfer(here, port)
+            var layout: List<TorrentMetainfoFile>? = null
+            fun unchanged() = layout.let { it != null && here.stillStoppedAndWanted(grant.hash, registration, it, identity) }
+            val moves = TransferMoveStore(context)
+            val attempt = performFullJobCopy(moves, owner, ticket, transfer, identity, local, target.id,
+                keepLookupChoice = { unchanged() && prepareLookup() && unchanged() }, history = history,
+                approvedFolder = grant.directory,
+                approve = { entry, job, exported ->
+                    late.prepareFull(job, exported, target.id, session)?.let { match ->
+                        layout = match.files
+                        match.definition.takeIf { current() && history.record(entry, match.evidence) }
+                    }
+                }, ownerCurrent = current)
+            val copied = attempt.result as? FullIdentityJobTransfer.CopyResult.Copied
+            if (copied != null) carryFullJobNames(context, stored, local, TransferCollectionStore.LOCAL_ENGINE_SCOPE, target, current)
+            store.settle(claimed, when (val result = attempt.result) {
+                is FullIdentityJobTransfer.CopyResult.Copied -> LateRouteGrant.State.COPIED
+                is FullIdentityJobTransfer.CopyResult.Refused -> LateRouteGrant.State.REFUSED
+                is FullIdentityJobTransfer.CopyResult.NotCopied ->
+                    if (result.outcome is ClientOperationOutcome.Refused) LateRouteGrant.State.REFUSED
+                    else LateRouteGrant.State.UNCONFIRMED
+            }, clock())
+            if (copied != null) removeHere(store, claimed, running, clock) {
+                attempt.record?.let { finishFullJobMove(moves, owner, it, copied.source, transfer, local, target.id,
+                    TransferActionOrigin.ROUTING) { current() && neverStarted(running, here, grant, registration, identity) } }
+            }
+            return true
+        } finally { owner.cancel(ticket) }
+    }
+
+    /** Only after a settled verified copy, and only when that was allowed too. Anything short of confirmed absence keeps the job listed. */
+    private suspend fun removeHere(store: LateRouteGrantStore, claimed: LateRouteGrant, running: LocalTorrentEngine, clock: () -> Long,
+                                   remove: suspend () -> ClientOperationOutcome?) {
+        if (!claimed.removeHere) return
+        val done = store.read()?.singleOrNull { it.id == claimed.id && it.state == LateRouteGrant.State.COPIED } ?: return
+        // Saved first: an interrupted removal never reads as a plain copy.
+        val asked = done.copy(state = LateRouteGrant.State.KEPT)
+        if (!store.settle(done, asked.state, done.settledAt)) return
+        if (!awaitLocalList(EnvironmentSnapshots.LOCAL.value)) return
+        val removed = try { remove() } catch (cancel: CancellationException) {
+            // The write fence also ends a removal that no longer applies. That is no reason to stop this client's other checks.
+            currentCoroutineContext().ensureActive()
+            null
+        } finally {
+            // No Local screen need be open to read the list again, and every later change on this device waits for that.
+            val fence = LocalMutationFence.revision
+            val revision = fence.snapshot()
+            running.completeIdentityInventory()?.let { fence.acceptObservation(revision, it) }
+        }
+        if (removed is ClientOperationOutcome.Verified) store.settle(asked, LateRouteGrant.State.MOVED, clock())
+    }
+
+    /** A job the person started after the copy is kept. An absent one has nothing left to remove. */
+    private fun neverStarted(running: LocalTorrentEngine, device: LocalTorrentClient, grant: LateRouteGrant,
+                             registration: LocalJobRegistration, identity: TorrentIdentity?) =
+        running.status(grant.hash).let {
+            it == null || it.payloadDownloadedBytes == 0L && device.stillStoppedAndWanted(grant.hash, registration, null, identity)
+        }
+
     fun grant(hash: String, place: String, addedAt: Long, targetId: String, binding: String, directory: String,
-              policyRevision: Long, ruleId: String, now: Long = System.currentTimeMillis()) =
+              policyRevision: Long, ruleId: String, now: Long = System.currentTimeMillis(), removeHere: Boolean = false,
+              standing: Boolean = false) =
         LateRouteGrant(UUID.randomUUID().toString(), hash, place, addedAt, targetId, binding, directory, policyRevision, ruleId,
-            now, now + LateRouteGrant.LIFETIME_MS)
+            now, now + LateRouteGrant.LIFETIME_MS, removeHere, standing)
 }

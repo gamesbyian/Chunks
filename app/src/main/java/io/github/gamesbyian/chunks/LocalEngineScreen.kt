@@ -1194,6 +1194,8 @@ internal fun LocalEngineScreen(
                             }
                             rememberAdded(registeredHash, message, LocalAddNotice.magnet(result, selectedMagnet),
                                 mayCopyLater = !autoStart && result is LocalAddResult.FetchingMetadata)
+                            if (!autoStart && result is LocalAddResult.FetchingMetadata)
+                                withContext(Dispatchers.IO) { StandingRoutes.enroll(context, result.status) }
                         }
                         if (result !is LocalAddResult.Refused) {
                             automaticArtwork = true
@@ -2008,9 +2010,11 @@ internal fun LocalEngineScreen(
                             })
                     }
                     if (pane == LocalPane.ADD && lastAddedMayCopyLater && lateCopyTargets.isNotEmpty())
-                        observedAdd?.takeIf { it.identity.v2 == null }?.let { added ->
-                            transfers.singleOrNull { it.infoHash == added.infoHash && !it.metadataKnown }
-                        }?.let { LateRouteAfterAdd(it, lateCopyTargets, enabled = !busy && !inventoryStale) }
+                        observedAdd?.let { added ->
+                            transfers.singleOrNull { it.infoHash == added.infoHash }?.let {
+                                LateRouteAfterAdd(it, lateCopyTargets, enabled = !busy && !inventoryStale)
+                            }
+                        }
                     restoreNotice?.let {
                         SelectableMessage(it, color = MaterialTheme.colorScheme.error)
                         LocalReturnedMagnetRecovery(!inventoryStale && !busy) { engine, review ->

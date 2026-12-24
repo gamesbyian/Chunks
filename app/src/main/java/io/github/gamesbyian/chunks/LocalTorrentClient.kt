@@ -316,14 +316,20 @@ internal class LocalTorrentClient(
 
     internal suspend fun stoppedRouteOwner(hash: String, registration: LocalJobRegistration,
         layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>? = null): Boolean = withContext(io) {
-        val running = engine() ?: return@withContext false
+        stillStoppedAndWanted(hash, registration, layout, null)
+    }
+
+    /** [identity] is the complete one of a v2 or hybrid job, and null for v1. Reads only the engine's own memory. */
+    internal fun stillStoppedAndWanted(hash: String, registration: LocalJobRegistration,
+        layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>?, identity: TorrentIdentity?): Boolean {
+        val running = engine() ?: return false
         fun sameStoppedJob(): Boolean {
             val row = running.exactStatus(hash) ?: return false
             return row.metadataKnown && row.stopped && !row.stopsAfterCheck && row.error == null &&
-                !row.identityUnresolved && row.verifiedV2Identity == null && row.infoHash == hash &&
-                torrentOf(row).localRegistration == registration && running.registrationCurrent(row)
+                !row.identityUnresolved && row.verifiedV2Identity == identity && row.infoHash == hash &&
+                LocalJobRegistration(row.nativeReviewToken, row.savePath) == registration && running.registrationCurrent(row)
         }
-        synchronized(running) {
+        return synchronized(running) {
             if (!sameStoppedJob()) return@synchronized false
             if (layout == null) return@synchronized true
             // A skipped neighbor can share a wanted piece. Never infer file selection from total bytes.
@@ -331,7 +337,8 @@ internal class LocalTorrentClient(
             val native = running.readFilePriorities(hash, limit) ?: return@synchronized false
             native.size == layout.size && layout.size in 1..limit && native.indices.all { i ->
                 val file = native[i]
-                file.index == i && file.wanted && file.priority in 1..7 &&
+                // Alignment files of a hybrid take an index of their own.
+                (file.index == i || identity != null) && file.wanted && file.priority in 1..7 &&
                     file.path == layout[i].path && file.sizeBytes == layout[i].sizeBytes
             } && sameStoppedJob()
         } && engine() === running
@@ -407,13 +414,15 @@ internal class LocalTorrentClient(
     }
 
     override suspend fun addFullStopped(
-        identity: TorrentIdentity, definition: ByteArray, beforeWrite: () -> Unit
+        identity: TorrentIdentity, definition: ByteArray, approvedFolder: String?, beforeWrite: () -> Unit
     ): ClientOperationOutcome {
         val key = identity.storedIdentity()
         var sent = false
         return try {
             val folder = withContext(io) { places.resolve(null) }
                 ?: return ClientOperationOutcome.Refused(key, "No verified download location on this device")
+            if (approvedFolder != null && folder.path != approvedFolder)
+                return ClientOperationOutcome.Refused(key, "This device's download location changed; nothing was added")
             var added: LocalAddResult? = null
             write(forAdd = true) { running ->
                 if (fullJobIn(running, identity) != null) throw ClientRefusedException("This device already has this job")

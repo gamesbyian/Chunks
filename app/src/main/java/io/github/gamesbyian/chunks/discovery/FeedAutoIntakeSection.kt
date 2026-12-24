@@ -37,7 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.AddClientLabel
 import io.github.gamesbyian.chunks.RemoteBackgroundMonitor
-import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.AdditionalClientFeedIntake
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +73,7 @@ private fun localVisible(context: android.content.Context) = TransferPrivacyPoli
     io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER
 
 private class IntakeView(val rules: Map<String, FeedAutoIntake.Rule>, val journal: List<FeedAutoIntake.Record>, val readable: Boolean,
-                         val clients: List<Pair<String, String>>, val full: Set<String>, val showLocal: Boolean)
+                         val clients: List<Pair<String, String>>, val limits: Map<String, FeedAutoIntake.Limits>, val full: Set<String>, val showLocal: Boolean)
 
 /** O027: the consents, per-feed rules and recent outcomes of automatic feed intake. */
 @Composable
@@ -90,12 +90,14 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
     LaunchedEffect(refresh, privacyRevision) {
         view = withContext(Dispatchers.IO) {
             val store = FeedAutoIntake.Store(context)
-            val clients = try {
-                RemoteBackgroundMonitor.savedClients(context).filter(RemoteBackgroundMonitor::takesFeeds).map { it.id to "${it.label} · " +
-                    if (it.backend == RemoteBackendKind.RTORRENT) "rTorrent" else it.backend.name.lowercase().replaceFirstChar(Char::uppercase) }
-            } catch (_: Exception) { emptyList() }
+            val saved = try { RemoteBackgroundMonitor.savedClients(context).filter(RemoteBackgroundMonitor::takesFeeds) }
+                catch (_: Exception) { emptyList() }
+            val clients = saved.map { it.id to "${it.label} · " +
+                    io.github.gamesbyian.chunks.RemoteProtocolLabels.kind(it.backend) }
+            val limits = saved.filter(AdditionalClientFeedIntake::serves).associate {
+                it.id to FeedAutoIntake.Limits(stoppedOnly = true, documentsOnly = AdditionalClientFeedIntake.documentsOnly(it)) }
             val showLocal = localVisible(context)
-            IntakeView(store.rules(), store.journal().filter { showLocal || it.profileId != "local" }, store.readable(), listOf("local" to "This device · Downloads/Chunks Downloads") + clients.filterNot { it.first == "local" }, store.fullHistories(), showLocal)
+            IntakeView(store.rules(), store.journal().filter { showLocal || it.profileId != "local" }, store.readable(), listOf("local" to "This device · Downloads/Chunks Downloads") + clients.filterNot { it.first == "local" }, limits, store.fullHistories(), showLocal)
         }
         settings = gate.settings
     }
@@ -234,7 +236,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         }) { Text("Allow") } },
         dismissButton = { TextButton(onClick = { confirmIntake = false }) { Text("Cancel") } })
     val feed = editing ?: return
-    RuleEditor(feed, savedFilters, view?.clients.orEmpty(), view?.rules?.get(feed.id)?.takeIf {
+    RuleEditor(feed, savedFilters, view?.clients.orEmpty(), view?.limits.orEmpty(), view?.rules?.get(feed.id)?.takeIf {
         it.feedBinding == FeedAutoIntake.binding(feed)
     }, onDismiss = { editing = null }) { rule ->
         editing = null
@@ -243,7 +245,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
@@ -253,7 +255,8 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 
 @Composable
 private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: List<Pair<String, String>>,
-                       existing: FeedAutoIntake.Rule?, onDismiss: () -> Unit, onSave: (FeedAutoIntake.Rule) -> Unit) {
+                       limits: Map<String, FeedAutoIntake.Limits>, existing: FeedAutoIntake.Rule?, onDismiss: () -> Unit, onSave: (FeedAutoIntake.Rule) -> Unit) {
+    fun limitsOf(id: String?) = limits[id] ?: FeedAutoIntake.Limits()
     val usable = filters.filter { DiscoveryFilter.parse(it).let { f -> !f.isEmpty && f.invalid.isEmpty() } }
     var filter by remember(feed) { mutableStateOf(usable.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == existing?.filter }) }
     var client by remember(feed) { mutableStateOf(clients.firstOrNull { it.first == existing?.profileId }?.first) }
@@ -296,14 +299,17 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 }
                 Text("Add to this saved client")
 
-                clients.forEach { (id, label) ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; folder = ""; start = false; links = false; background = false; closed = false; folders = false; fileStart = false } },
+                clients.forEach { (id, name) ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; folder = ""; start = false; links = limitsOf(id).documentsOnly; label = ""; background = false; closed = false; folders = false; fileStart = false } },
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(client == id, onClick = null)
-                        Text(label)
+                        Text(name)
                     }
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { closed = false; start = it; if (!it) fileStart = false },
+                if (limitsOf(client).stoppedOnly) Text("Transfers are always added stopped here. Start them yourself." +
+                    if (limitsOf(client).documentsOnly) " Only .torrent links are added, not magnets, and only while every transfer in " +
+                        "BiglyBT is stopped. Until then new items wait." else "")
+                else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { closed = false; start = it; if (!it) fileStart = false },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(start, onCheckedChange = null)
                     Text("Start after adding. Also needs Start automatically after auto-add.")
@@ -323,6 +329,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
                         "The file is added only if it is a v1 torrent with the hash the feed states.")
                 }
+                if (!links && limitsOf(client).documentsOnly) Text("Allow .torrent links to use this client.")
                 if (client == "local" && links) {
                     SwitchRow("Also add new flat folders, always stopped", folders) { closed = false; folders = it }
                     if (folders) Text("Only public v1 folders with 2–32 files, no subfolders, no trackers or web seeds, and up to 64 MiB total. Existing folders are skipped.")
@@ -348,9 +355,9 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                         label = { Text("Folder on the client (optional)") })
                     Text(folderProblem ?: "Leave blank for the client's own folder. The client must be allowed to write there, and an Add " +
                         "that it puts elsewhere stays unconfirmed.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(label, { label = it }, singleLine = true, isError = labelProblem != null,
+                    if (!limitsOf(client).stoppedOnly) OutlinedTextField(label, { label = it }, singleLine = true, isError = labelProblem != null,
                         label = { Text("Label on the client (optional)") })
-                    Text(labelProblem ?: "Set once each new transfer is confirmed. On qBittorrent this is its category. " +
+                    if (!limitsOf(client).stoppedOnly) Text(labelProblem ?: "Set once each new transfer is confirmed. On qBittorrent this is its category. " +
                         "Deluge needs its Label plugin.", style = MaterialTheme.typography.bodySmall)
                 }
                 IntakeNoticeChoice(notify) { notify = it }
@@ -382,10 +389,10 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
         confirmButton = {
             val chosenFilter = filter
             val chosenClient = client
-            TextButton(enabled = labelProblem == null && folderProblem == null && validCap && days != 0 && validHours && chosenFilter != null && chosenClient != null, onClick = {
+            TextButton(enabled = (links || !limitsOf(client).documentsOnly) && labelProblem == null && folderProblem == null && validCap && days != 0 && validHours && chosenFilter != null && chosenClient != null, onClick = {
                 if (labelProblem != null || folderProblem != null || !validCap || days == 0 || !validHours || chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
-                    chosenClient, start, revision = java.util.UUID.randomUUID().toString(), label = AddClientLabel.chosen(label).takeIf { chosenClient != "local" },
+                    chosenClient, start && !limitsOf(chosenClient).stoppedOnly, revision = java.util.UUID.randomUUID().toString(), label = AddClientLabel.chosen(label).takeIf { chosenClient != "local" },
                     notify = notify, folder = folder.trim().takeIf { it.isNotEmpty() && chosenClient != "local" }, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
                     localFolders = chosenClient == "local" && links && folders,

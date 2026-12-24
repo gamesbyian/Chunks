@@ -38,6 +38,8 @@ class NativeSettingSearchTest {
         for (kind in listOf("Transmission", "qBittorrent", "Deluge", "rTorrent"))
             for (section in NativeSettingsGroup.sections(kind))
                 assertTrue(section.wire, NativeSettingSearch.unknownKeys(section).isEmpty())
+        for (section in listOf(Client.ARIA2, Client.BIGLYBT)) assertTrue(NativeSettingSearch.unknownKeys(section).isEmpty())
+        assertTrue(NativeSettingSearch.knows("max-overall-download-limit"))
         assertTrue(NativeSettingSearch.knows("alt-speed-time-day"))
         assertFalse(NativeSettingSearch.knows("dht"))
         assertFalse(NativeSettingSearch.knows("not_a_setting"))

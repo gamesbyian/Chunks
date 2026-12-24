@@ -33,9 +33,11 @@ import kotlinx.coroutines.withContext
 
 private class MonitorRow(val id: String, val label: String, val binding: String?, val entry: RemoteBackgroundMonitor.Entry?,
                          val automatable: Boolean = false, val handsOff: Boolean = false, val traffic: Boolean = false,
-                         val overhead: Boolean = false) {
-    /** Saved job copies (O153) reach the typed clients and rTorrent. */
-    val copiesLater get() = automatable || overhead
+                         val overhead: Boolean = false,
+                         /** An older background consent for this kind of client did not name feed intake. */
+                         val feedsAskedLater: Boolean = false, val routes: Boolean = true) {
+    /** Saved job copies (O153) reach every client that is a Smart Routing destination. */
+    val copiesLater get() = automatable && routes
 }
 
 private class MonitorView(val rows: List<MonitorRow>, val readable: Boolean, val notificationsAllowed: Boolean)
@@ -62,7 +64,9 @@ internal fun RemoteBackgroundMonitorSection() {
                     MonitorRow(p.id, p.label, CompletionHandoff.clientBinding(p), entries?.firstOrNull { it.profileId == p.id },
                         RemoteBackgroundMonitor.takesFeeds(p), RemoteBackgroundMonitor.handsOff(p),
                         RemoteBackgroundMonitor.tracksTraffic(p),
-                        p.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT)
+                        p.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT,
+                        RemoteBackgroundMonitor.takesFeeds(p) && !RemoteBackgroundMonitor.automatable(p),
+                        p.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT)
                 }
             } catch (_: Exception) { emptyList() }
             // Monitoring left on for a client that is no longer listed stays visible so it can be turned off.
@@ -172,7 +176,7 @@ internal fun RemoteBackgroundMonitorSection() {
                     .toggleable(entry.automation, enabled = current.readable, role = Role.Switch) {
                         if (it) automating = row else setAutomation(row, false)
                     }, verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (row.automatable && (!entry.automation || entry.feeds || !row.overhead))
+                    Text(if (row.automatable && (!entry.automation || entry.feeds || !row.feedsAskedLater))
                             "Also run automatic intake and handoffs in the background"
                         else if (row.automatable) "Also run completion handoffs in the background. To include automatic intake, " +
                             "turn this off and on again"

@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.discovery.SwitchRow
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.SmartRoutingConditionInput
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
@@ -34,6 +35,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         policy = withContext(Dispatchers.IO) { store.read() as? SmartRoutingPolicyStore.Read.Ready }
     }
     LateRouteGrantStatus(hash, target)
+    if (standingMagnetStatus(hash, target)) return
     val snapshot = policy ?: return
     val choices = remember(snapshot, target.id) { LateRoute.eligible(snapshot, target.id) }
     if (choices.isEmpty()) return
@@ -124,9 +126,11 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         "saved ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))} rule matches at ${maxOf(90, rule.minimumConfidence)}% classification confidence or higher. " +
         "Every file must be wanted and match that category; subtitles and release notes may come with them. " +
         "The client receives the names, folders and sizes of its files and its piece hashes. Priorities are not copied. " +
-        "Only a stopped public v1 job qualifies. Trackers are omitted. The client may check existing files. No Start or payload copy. " +
+        (if (send == null) "Only a stopped public job qualifies. If it turns out to be a hybrid (v1 and v2) torrent, the " +
+            "client must be able to take it by its full identity, and a link with only a v1 infohash may never prove that identity: nothing is then sent. " else "Only a stopped public v1 job qualifies. ") +
+        "Trackers are omitted. The client may check existing files. No Start or payload copy. " +
         "A Local automatic artwork and metadata opt-out will also apply at the destination, even if Add is unconfirmed. " +
-        "The Local job stays until you separately confirm removal." + (if (send == null) "" else
+        "The Local job stays unless you separately allow or confirm its removal." + (if (send == null) "" else
             " If you allow it here only, keep this view open; that permission ends after ${LateRoute.GRANT_MILLIS / 60_000} minutes."))
     if (!armed && send != null) OutlinedButton(onClick = {
         if (loading || !enabled || draft !== proposed || !proposed.current() || pending != true)
@@ -181,7 +185,7 @@ internal fun LateRouteAfterAdd(row: LocalTransferStatus, targets: List<ProtocolM
 /** The saved client a permission can find again later. */
 internal fun savedGrantClient(app: Context, id: String): TimedSwitchTarget? = runCatching {
     // rTorrent copies need its live connection.
-    TimedSwitchTarget.saved(app, id) ?: RTorrentStallClient.saved(app, id)
+    TimedSwitchTarget.saved(app, id) ?: RTorrentStallClient.saved(app, id) ?: AriaStallClient.saved(app, id)
 }.getOrNull()
 
 /** The saved permission for this magnet and client, with its state, Cancel and Clear. */
@@ -204,6 +208,7 @@ internal fun LateRouteGrantRow(grant: LateRouteGrant, clientLabel: String, store
     var failed by remember(grant) { mutableStateOf(false) }
     val waiting = grant.state == LateRouteGrant.State.WAITING
     Text("Automatic job copy to $clientLabel: ${grant.state.text}." +
+        (if (waiting && grant.removeHere) " The job here is then removed; files stay." else "") +
         if (waiting) " Allowed until ${outcomeTime(grant.expiresAt)}. Works while Chunks is open and connected to that client." else "")
     if (failed) Text("The change could not be saved.")
     OutlinedButton(onClick = {
@@ -227,6 +232,8 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
     val scope = rememberCoroutineScope()
     var binding by remember(target.id) { mutableStateOf<String?>(null) }
     var saving by remember(proposed) { mutableStateOf(false) }
+    var removeHere by remember(proposed) { mutableStateOf(false) }
+    var always by remember(proposed) { mutableStateOf(false) }
     LaunchedEffect(target.id) {
         binding = withContext(Dispatchers.IO) { savedClient(app, target.id) }?.binding
     }
@@ -234,6 +241,13 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
     Text("You can also leave this view. Chunks then copies the job once when metadata arrives in the next 7 days, from any " +
         "screen while it is open and connected to ${target.label}, " +
         "or in a background check if you allowed automation there. Changing Smart Routing rules ends it.")
+    SwitchRow("Then also remove the job here", removeHere) { if (!saving) removeHere = it }
+    if (removeHere) Text("Once ${target.label} shows the stopped copy, Chunks removes the job from this device, one time. " +
+        "Files are never deleted. If the removal cannot be confirmed, both jobs stay and Chunks says so.")
+    SwitchRow("Also do this for later magnets", always) { if (!saving) always = it }
+    if (always) Text("Each magnet you later add stopped on this device is copied once to ${target.label} in ${proposed.directory} " +
+        "without asking again, if a rule for that client is the first to match its details within 7 days. The same limits apply. " +
+        "You can keep a single job here, or end this in Options, Smart Routing. A change to the rules pauses it.")
     OutlinedButton(onClick = {
         if (saving || !enabled || pending != true || !proposed.current()) return@OutlinedButton
         saving = true
@@ -247,7 +261,11 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
                         !row.metadataKnown && row.nativeReviewToken == proposed.registration.token &&
                         row.savePath == proposed.registration.place && LateRouteGrantStore(app).add(LateRouteGrants.grant(
                             proposed.hash, row.savePath, added, target.id, saved, proposed.directory,
-                            proposed.policy.revision, proposed.rule.id))
+                            proposed.policy.revision, proposed.rule.id, removeHere = removeHere)) &&
+                        // This magnet now has its own permission; no other one may judge it later.
+                        StandingRouteStore(app).drop(proposed.hash) &&
+                        (!always || StandingRouteStore(app).allow(StandingRoute(target.id, saved, proposed.directory,
+                            proposed.policy.revision, removeHere)))
                 }
             } finally {
                 saving = false

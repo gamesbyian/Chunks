@@ -246,7 +246,9 @@ internal object TemporarySpeedMode {
         if (due.isEmpty()) return
         try {
             val session = client()
-            due.forEach { it.settle(System.currentTimeMillis(), owner, session) }
+            kotlinx.coroutines.withContext(TransferActionRule(TransferActionOrigin.TIMER)) {
+                due.forEach { it.settle(System.currentTimeMillis(), owner, session) }
+            }
         } finally {
             sync(context)
         }
@@ -279,7 +281,7 @@ internal object TemporarySpeedMode {
         cancelled: () -> Boolean = { false },
         profiles: () -> List<RememberedRemoteProtocolProfiles.Profile> = { RememberedRemoteProtocolProfiles(context).list() },
         clientFor: (RememberedRemoteProtocolProfiles.Profile) -> TorrentClient = {
-            RemoteTorrentClients.create(it.backend, it.credentials, it.delugeDaemonHostId)
+            OverallRateClient.of(it) ?: RemoteTorrentClients.create(it.backend, it.credentials, it.delugeDaemonHostId)
         },
         locked: (RememberedRemoteProtocolProfiles.Profile) -> Boolean = { p ->
             val scope = CombinedReadOnlyProtocolAdmission.accountPrivacyScope(p.backend, p.id)
@@ -293,7 +295,9 @@ internal object TemporarySpeedMode {
             if (cancelled()) break
             if (now() < o.nextTryMillis) continue
             val profile = saved.firstOrNull { it.id == o.profileId }
-            if (profile == null || !RemoteBackgroundMonitor.automatable(profile) || !RemoteBackgroundMonitor.eligible(profile) ||
+            if (profile == null ||
+                !RemoteBackgroundMonitor.automatable(profile) && !AdditionalClientFeedIntake.serves(profile) ||
+                !RemoteBackgroundMonitor.eligible(profile) ||
                 CompletionHandoff.clientBinding(profile) != o.binding) {
                 o.gone(now())
                 continue

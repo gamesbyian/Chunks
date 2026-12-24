@@ -470,7 +470,11 @@ internal object FeedAutoIntake {
     /** The exact job exists even if its current state cannot confirm either Start or Stop. */
     data class ObservedJob(val started: Boolean?)
 
+    /** What a client's own Add cannot do. Items outside it are skipped, never sent in another form. */
+    data class Limits(val stoppedOnly: Boolean = false, val documentsOnly: Boolean = false)
+
     interface Target {
+        val limits: Limits get() = Limits()
         suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome
         suspend fun addFolder(request: ClientAddRequest, eligible: () -> Boolean,
                               beforeAdd: suspend () -> String?): ClientOperationOutcome =
@@ -513,11 +517,15 @@ internal object FeedAutoIntake {
 
         /** One pass for [profileId]. Returns the number of Add requests sent. */
         suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, exclusive: Exclusive = Exclusive.None,
-                         operations: () -> ClientOperations): Int {
+                         limits: Limits = Limits(),
+                         /** For a client whose Add authority cannot read other jobs. */
+                         observe: (suspend (hash: String) -> ObservedJob?)? = null,
+                         /** Asked again for every Add, so authority for one registration is never reused. */
+                         operations: suspend () -> ClientOperations): Int {
             if (profileId == "local") return 0
             return pass(profileId, ownerCurrent) {
-                val ops = operations()
                 object : Target {
+                    override val limits = limits
                     override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome {
                         val owner = currentCoroutineContext()[RemoteWriteOwnerFence]
                         var approved = false
@@ -531,6 +539,7 @@ internal object FeedAutoIntake {
                                 io.github.gamesbyian.chunks.rpc.recordedRule(profileId, request.source.infoHash,
                                     io.github.gamesbyian.chunks.model.TransferActionKind.ADD,
                                     io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED) {
+                                    val ops = operations()
                                     exclusive.run {
                                         ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
                                     } ?: ClientOperationOutcome.Refused(request.source.infoHash, STOPPED)
@@ -550,6 +559,7 @@ internal object FeedAutoIntake {
                                 if (!eligible()) throw IntakeRevoked()
                                 true
                             }) {
+                                val ops = operations()
                                 // The Add itself asked for a fresh list first, which takes a moment.
                                 repeat(LABEL_TRIES) { attempt ->
                                     if (attempt > 0) kotlinx.coroutines.delay(LABEL_WAIT_MS)
@@ -562,7 +572,7 @@ internal object FeedAutoIntake {
                             false
                         }
                     }
-                    override suspend fun observe(hash: String): ObservedJob? = ops.client.torrent(hash)
+                    override suspend fun observe(hash: String): ObservedJob? = if (observe != null) observe(hash) else operations().client.torrent(hash)
                         ?.takeIf { it.hash.equals(hash, ignoreCase = true) && it.reportedBep52 == null }?.let { ObservedJob(it.runState.started) }
                 }
             }
@@ -671,6 +681,7 @@ internal object FeedAutoIntake {
                 if (exact == null || !filter.matches(entry, result.fetchedAtMillis, sub.host)) continue
                 // A magnet or feed size cannot establish the exact payload before Add.
                 if (rule.maxPayloadMiB != null && entry.magnet != null) continue
+                if (ops.limits.documentsOnly && entry.magnet != null) continue
                 val hash = exact.first
                 val key = recordKey(rule.feedId, hash)
                 if (store.has(rule.feedId, hash)) continue
@@ -699,7 +710,7 @@ internal object FeedAutoIntake {
                     (definition == null || definition.sizeBytes !in 1L..(rule.maxPayloadMiB * 1048576L))) continue
                 val folder = rule.localDownloads && definition != null && definition.files.isNotEmpty()
                 if (folder && (!rule.localFiles || !rule.localFolders)) continue
-                val start = !folder && rule.start && gate.autoStartAllowed &&
+                val start = !folder && !ops.limits.stoppedOnly && rule.start && gate.autoStartAllowed &&
                     (!rule.localDownloads || source !is ClientAddSource.TorrentFile || (rule.localFiles && rule.localFileStart))
                 val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
                 if (!selected() || !store.begin(record)) {

@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -21,6 +22,7 @@ import io.github.gamesbyian.chunks.rpc.BiglyLimit
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,6 +42,11 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
     var busy by remember(rpc) { mutableStateOf(true) }
     var message by remember(rpc) { mutableStateOf("") }
     var comparison by remember(rpc) { mutableStateOf<UnconfirmedSetting<BiglyLimit>?>(null) }
+    val context = LocalContext.current
+    var reads by remember(rpc) { mutableIntStateOf(0) }
+    val saved by produceState<TimedSwitchTarget?>(null, account) {
+        value = if (account.saved == null) null else withContext(Dispatchers.IO) { AriaStallClient.saved(context, account.id) }
+    }
     suspend fun refresh() {
         limits = null
         message = ""
@@ -101,7 +108,8 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                             }
                         }
                     }
-                    BiglyLimitForm(before, portableDraft) { field, count ->
+                    saved?.let { TimedLimitStatus(it, reads) { bytes -> "${bytes / 1024} KiB/s" } }
+                    BiglyLimitForm(before, portableDraft, timed = saved != null) { field, count, until ->
                         if (busy || !current() || limits !== before) return@BiglyLimitForm
                         busy = true
                         message = ""
@@ -111,10 +119,17 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                                     rpc.limitEditor(::current).apply(before, field, count)
                                 }
                             }
+                            val note = saved?.let { client -> OverallRateClient.field(field)?.let { rate ->
+                                OverallRateClient.rates(before)?.let { was ->
+                                    TimedLimits.recordOverall(context, client, rate, was, count * 1024, until,
+                                        (result as? SettingEditOutcome.Verified)?.observed?.let { OverallRateClient.rates(it) })
+                                }
+                            } }
+                            reads++
                             if (current()) {
                                 comparison = UnconfirmedSetting.after(result, field, before[field], count)
                                 limits = (result as? SettingEditOutcome.Verified)?.observed
-                                message = biglyOutcome(result, "${field.label} · ${field.display(count)}")
+                                message = biglyOutcome(result, "${field.label} · ${field.display(count)}") + note?.let { " $it" }.orEmpty()
                             }
                             busy = false
                         }
@@ -174,7 +189,7 @@ internal fun BiglyDefaultFolderForm(owner: Any, shown: String, apply: (String) -
 
 @Composable
 internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? = null,
-    apply: (BiglyLimit, Long) -> Unit) {
+    timed: Boolean = false, apply: (BiglyLimit, Long, Long?) -> Unit) {
     val proposed = draft?.takeIf { PortableNativeSettings.reviewable(before, it.key, it.value) }
     var selected by remember(before, draft) {
         mutableStateOf(proposed?.let { candidate -> before.reported.singleOrNull { it.key == candidate.key } })
@@ -188,8 +203,12 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
             Text("Slots and the stop ratio can change only while every job is stopped and identified. Slot changes also " +
                 "require positive limits with downloads within the total.")
         }
-        before.reported.filter { !before.available(it).isEmpty() }.forEach {
-            OutlinedButton(onClick = { selected = it; text = it.input(before[it]); review = false },
+        val editable = before.reported.filter { !before.available(it).isEmpty() }
+        fun edit(it: BiglyLimit) { selected = it; text = it.input(before[it]); review = false }
+        val readings = remember(before) { mapOf(PortableNativeSettings.Client.BIGLYBT to PortableNativeSettings.capture(before)) }
+        NativeSettingSearchField(readings, { true }) { match -> editable.singleOrNull { it.key == match.key }?.let(::edit) }
+        editable.forEach {
+            OutlinedButton(onClick = { edit(it) },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${it.label}") }
         }
         return
@@ -203,7 +222,7 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
         else Text(if (field == BiglyLimit.START)
             "This changes the default for additions that use BiglyBT’s start preference. Chunks still requests stopped Add. No current job will be started."
         else "This changes how BiglyBT names incomplete files for new transfers. Other apps using this client share the default.")
-        Button(onClick = { apply(field, target) }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Button(onClick = { apply(field, target, null) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Apply BiglyBT default")
         }
         TextButton(onClick = { selected = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel default change") }
@@ -224,7 +243,9 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
                 "Chunks does not change that. UDP and tracker ports are not changed.")
         } else Text("All ${before.queue.rows.size} jobs are stopped. This changes future admission for the entire client. " +
             "More active transfers can use more bandwidth. BiglyBT may persist the change.")
-        Button(onClick = { apply(field, count) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply BiglyBT limit") }
+        var until by remember(field, count) { mutableStateOf<Long?>(null) }
+        if (timed && OverallRateClient.field(field) != null) TimedSwitchChoice(until, limit = true) { until = it }
+        Button(onClick = { apply(field, count, until) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply BiglyBT limit") }
     } else {
         val ratio = field == BiglyLimit.RATIO
         OutlinedTextField(value = text, onValueChange = { raw ->

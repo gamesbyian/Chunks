@@ -87,7 +87,10 @@ internal object NativeSettingSearch {
         Client.DELUGE_DISK to mapOf("cache_size" to "cache_size", "cache_expiry" to "cache_expiry"),
         Client.QBITTORRENT_DISK to io.github.gamesbyian.chunks.rpc.QBittorrentClient.diskSettingNames
             .mapKeys { it.key.name.lowercase() },
-        Client.RTORRENT_DISK to mapOf("piece_memory_bytes" to "pieces.memory.max", "file_pool" to "network.max_open_files"))
+        Client.RTORRENT_DISK to mapOf("piece_memory_bytes" to "pieces.memory.max", "file_pool" to "network.max_open_files"),
+        // Their own names are already the keys.
+        Client.ARIA2 to PortableNativeSettings.labels(Client.ARIA2).mapValues { it.key },
+        Client.BIGLYBT to PortableNativeSettings.labels(Client.BIGLYBT).mapValues { it.key })
 
     private fun plain(text: String) = text.lowercase().map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("")
         .split(' ').filter { it.isNotEmpty() }.joinToString(" ")
@@ -132,7 +135,7 @@ internal object NativeSettingSearch {
 
 /** Search the sections of one client that are loaded now, and go to the section that edits a match. */
 @Composable
-internal fun NativeSettingSearchField(readings: Map<Client, Map<String, Long>>, current: () -> Boolean, show: (Client) -> Unit) {
+internal fun NativeSettingSearchField(readings: Map<Client, Map<String, Long>>, current: () -> Boolean, show: (NativeSettingSearch.Match) -> Unit) {
     var query by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedTextField(query, { if (current()) query = it.take(80) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -145,7 +148,7 @@ internal fun NativeSettingSearchField(readings: Map<Client, Map<String, Long>>, 
             else -> "${found.size} ${if (found.size == 1) "match" else "matches"}"
         }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         found.take(NativeSettingSearch.MAX_SHOWN).forEach { match ->
-            TextButton(onClick = { if (current()) show(match.section) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            TextButton(onClick = { if (current()) show(match) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("${match.label} · ${match.value ?: "see section"} · ${match.section.title}", Modifier.fillMaxWidth())
             }
         }

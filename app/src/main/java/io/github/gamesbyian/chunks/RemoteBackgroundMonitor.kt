@@ -217,12 +217,13 @@ internal object RemoteBackgroundMonitor {
             null
         }
 
-    /** Feed intake needs a typed command client. Completion handoffs also work for aria2, rTorrent and BiglyBT, whose [reader] cannot write. */
+    /** A typed command client for every background command. The [reader] of aria2, rTorrent and BiglyBT cannot write. */
     fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(
         RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE)
 
     /** Clients that a feed rule can add to. */
-    fun takesFeeds(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT
+    fun takesFeeds(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT ||
+        AdditionalClientFeedIntake.serves(p)
 
     /** Completion handoffs exist for every client. */
     fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2 ||
@@ -435,9 +436,12 @@ internal object RemoteBackgroundMonitor {
             RemoteTrafficHistory.Sample(now(), totals.downloadedBytes, totals.uploadedBytes, totals.scope))
     }
 
+    private fun feedsAllowedConsent(context: Context, profile: RememberedRemoteProtocolProfiles.Profile) =
+        Store(context).entriesOrNull()?.any { it.profileId == profile.id && it.automation && it.feeds } == true
+
     /** True only when background automation was allowed with feed intake named, and there is a rule to run. */
     private fun feedsAllowed(context: Context, profile: RememberedRemoteProtocolProfiles.Profile) =
-        Store(context).entriesOrNull()?.any { it.profileId == profile.id && it.automation && it.feeds } == true &&
+        feedsAllowedConsent(context, profile) &&
             io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Store(context).rules().values.any { it.profileId == profile.id && !it.paused }
 
     /** Feed intake, then completion handoff, for one client with its own records, exactly as in the foreground. */
@@ -447,6 +451,13 @@ internal object RemoteBackgroundMonitor {
             val ops = if (automatable(profile)) io.github.gamesbyian.chunks.rpc.ClientOperations(client)
                 else RTorrentFeedIntake.background(profile)
             io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, owner) { ops }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // The handoff still runs.
+        }
+        if (AdditionalClientFeedIntake.serves(profile) && feedsAllowed(context, profile)) try {
+            AdditionalClientFeedIntake.tick(context, profile, owner)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -462,11 +473,13 @@ internal object RemoteBackgroundMonitor {
         }
         // O153: only while this device's own engine is already running and its transfers have no lock.
         val copies = when {
-            LateRouteGrantStore(context).read().orEmpty().none { it.targetId == profile.id && it.state == LateRouteGrant.State.WAITING } -> null
+            !StandingRoutes.pending(context, profile.id) -> null
             automatable(profile) -> ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id),
                 ownerCurrent = owner) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) } to CompletionHandoff.clientBinding(profile)
             // An rTorrent ID already names its address and account, and the permission was saved with it.
             profile.backend == RemoteBackendKind.RTORRENT -> rTorrentCopyTarget(profile, owner)?.to(profile.id)
+            // The consent that names feed intake also names these copies.
+            feedsAllowedConsent(context, profile) -> AdditionalClientFeedIntake.copyTarget(profile, owner)?.to(CompletionHandoff.clientBinding(profile))
             else -> null
         }
         if (copies != null) try {
