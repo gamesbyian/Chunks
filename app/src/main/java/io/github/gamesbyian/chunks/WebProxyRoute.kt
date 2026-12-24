@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.util.AtomicFile
+import io.github.gamesbyian.chunks.rpc.ProxySignIn
+import io.github.gamesbyian.chunks.rpc.ProxySignInLookup
+import io.github.gamesbyian.chunks.rpc.ProxySignIns
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -25,6 +28,17 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
 
     val protocol get() = if (socks) "SOCKS5" else "HTTP CONNECT"
 
+    private val address = (if (socks) "socks5://" else "http://") + "${endpoint.address.hostAddress}:${endpoint.port}"
+
+    /** Every proxy these hosts can use, as the exact address its sign-in is saved for. */
+    val proxies: List<String> get() = (listOf(address) + overrides.values.map { it.address }).distinct()
+
+    private fun signIn(): ProxySignIn? = when (val found = ProxySignIns.source.lookup(address)) {
+        ProxySignInLookup.None -> null
+        ProxySignInLookup.Unreadable -> throw IOException("The saved proxy sign-in cannot be read")
+        is ProxySignInLookup.Saved -> found.signIn
+    }
+
     fun resolve(host: String): List<InetAddress> = listOf(pins[host.lowercase(Locale.ROOT)]
         ?: throw UnknownHostException("No proxy route for this host"))
 
@@ -39,14 +53,16 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
         if (origin.address !in pins.values || origin.port !in 1..65535) throw IOException("Unlisted origin")
         val destination = "${origin.address.hostAddress}:${origin.port}"
         val previous = socket.soTimeout
+        val signIn = signIn()
         socket.soTimeout = if (timeout in 1..15000) timeout else 15000
         val deadline = System.nanoTime() + socket.soTimeout * 1_000_000L
         if (socks) {
-            socksConnect(socket, origin, deadline)
+            socksConnect(socket, origin, deadline, signIn)
             socket.soTimeout = previous
             return
         }
-        socket.getOutputStream().write("CONNECT $destination HTTP/1.1\r\nHost: $destination\r\n\r\n".toByteArray(Charsets.US_ASCII))
+        val login = signIn?.let { "Proxy-Authorization: ${it.basic}\r\n" }.orEmpty()
+        socket.getOutputStream().write("CONNECT $destination HTTP/1.1\r\nHost: $destination\r\n$login\r\n".toByteArray(Charsets.US_ASCII))
         val input = socket.getInputStream()
         val header = StringBuilder()
         repeat(4096) {
@@ -64,8 +80,8 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
         throw IOException("Proxy response too large")
     }
 
-    /** RFC 1928 CONNECT. No platform proxy selector, destination DNS or sign-in negotiation. */
-    private fun socksConnect(socket: Socket, origin: InetSocketAddress, deadline: Long) {
+    /** RFC 1928 CONNECT, with RFC 1929 when a sign-in is saved. No platform proxy selector or destination DNS. */
+    private fun socksConnect(socket: Socket, origin: InetSocketAddress, deadline: Long, signIn: ProxySignIn?) {
         val input = socket.getInputStream()
         val output = socket.getOutputStream()
         fun octet(): Int {
@@ -74,8 +90,14 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
             socket.soTimeout = (remaining / 1_000_000L).toInt().coerceAtLeast(1)
             return input.read().also { if (it < 0) throw IOException("Incomplete SOCKS reply") }
         }
-        output.write(byteArrayOf(5, 1, 0))
-        if (octet() != 5 || octet() != 0) throw IOException("SOCKS5 requires a no-authentication proxy")
+        output.write(if (signIn == null) byteArrayOf(5, 1, 0) else byteArrayOf(5, 2, 0, 2))
+        val method = if (octet() == 5) octet() else -1
+        if (method == 2 && signIn != null) {
+            val user = signIn.user.toByteArray()
+            val password = signIn.password.toByteArray()
+            output.write(byteArrayOf(1, user.size.toByte()) + user + byteArrayOf(password.size.toByte()) + password)
+            if (octet() != 1 || octet() != 0) throw IOException("The proxy refused the sign-in")
+        } else if (method != 0) throw IOException("The SOCKS5 proxy needs a sign-in Chunks does not have")
         val ip = origin.address.address
         if (ip.size != 4) throw IOException("IPv4 required")
         output.write(byteArrayOf(5, 1, 0, 1) + ip + byteArrayOf((origin.port ushr 8).toByte(), origin.port.toByte()))

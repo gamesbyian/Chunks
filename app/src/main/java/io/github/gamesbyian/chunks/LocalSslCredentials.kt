@@ -12,7 +12,6 @@ import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.Signature
-import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
 
@@ -32,7 +31,7 @@ internal object LocalSslCredentialImport {
     const val MAX_BYTES = 64 * 1024
 
     fun certificate(pem: String): X509Certificate =
-        CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(pem.toByteArray())) as X509Certificate
+        CertificateFile.read(pem.toByteArray()).first()
 
     fun fingerprint(pem: String): String =
         MessageDigest.getInstance("SHA-256").digest(certificate(pem).encoded).joinToString("") { "%02x".format(it) }

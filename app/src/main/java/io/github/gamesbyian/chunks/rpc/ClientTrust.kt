@@ -100,9 +100,9 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
         fun authorityFile(bytes: ByteArray): ClientTrust {
             require(bytes.size in 1..MAX_FILE) { NOT_CERTIFICATE }
             require("PRIVATE KEY" !in String(bytes, Charsets.ISO_8859_1)) { "This file contains a private key. Choose the certificate alone; the key belongs only on the server." }
-            val found = try { CertificateFactory.getInstance("X.509").generateCertificates(ByteArrayInputStream(bytes)) }
+            val found = try { io.github.gamesbyian.chunks.CertificateFile.read(bytes) }
                 catch (_: CertificateException) { throw IllegalArgumentException(NOT_CERTIFICATE) }
-            return authority(found.singleOrNull() as? X509Certificate ?: throw IllegalArgumentException(NOT_CERTIFICATE))
+            return authority(found.singleOrNull() ?: throw IllegalArgumentException(NOT_CERTIFICATE))
         }
 
         /** A choice already accepted. Its dates are judged when it is used, so an expired one still reads and can be removed. */
@@ -152,6 +152,7 @@ internal data class ClientRoute(val socks: Boolean, val host: String, val port: 
     fun proxy(): Proxy {
         val address = InetSocketAddress(host, port)
         if (address.isUnresolved) throw UnknownHostException("The proxy's name could not be found")
+        ProxySignIns.expect(this, address)
         return Proxy(if (socks) Proxy.Type.SOCKS else Proxy.Type.HTTP, address)
     }
 

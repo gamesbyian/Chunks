@@ -21,10 +21,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import java.io.ByteArrayInputStream
 import java.security.MessageDigest
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +36,6 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
     companion object {
         const val MAX_FILE = 64 * 1024
         private const val MAX_DER = 16 * 1024
-        private val PEM_BLOCK = Regex("-----BEGIN CERTIFICATE-----[^-]*-----END CERTIFICATE-----")
 
         /** Refuses with a reason the person can act on. A file holding a private key is refused before it is parsed. */
         fun read(file: ByteArray, now: Date = Date()): PeerCertificateRoot {
@@ -49,10 +45,10 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
                 "This file holds a private key. Choose the issuer’s certificate alone; its key must stay with the issuer."
             }
             val all = try {
-                CertificateFactory.getInstance("X.509").generateCertificates(ByteArrayInputStream(certificatesOnly(file, text)))
+                io.github.gamesbyian.chunks.CertificateFile.read(file)
             } catch (_: Exception) { emptyList() }
             require(all.isNotEmpty()) { "This is not a PEM or DER certificate." }
-            val root = requireNotNull(all.singleOrNull() as? X509Certificate) { "Choose a file with exactly one certificate." }
+            val root = requireNotNull(all.singleOrNull()) { "Choose a file with exactly one certificate." }
             require(root.encoded.size <= MAX_DER) { "This certificate is too large to put in a torrent." }
             require(root.basicConstraints >= 0 && root.keyUsage?.getOrNull(5) != false) {
                 "This certificate cannot issue others. Choose the issuer’s (CA) certificate, not a peer’s."
@@ -68,12 +64,6 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
                 root.subjectX500Principal.name,
                 MessageDigest.getInstance("SHA-256").digest(root.encoded).joinToString("") { "%02x".format(it.toInt() and 255) },
                 root.notAfter)
-        }
-
-        /** Certificate tools often write notes around the PEM block, and older Android providers read none of such a file. */
-        private fun certificatesOnly(file: ByteArray, text: String): ByteArray {
-            val blocks = PEM_BLOCK.findAll(text).map { it.value }.toList()
-            return if (blocks.isEmpty()) file else blocks.joinToString("\n", postfix = "\n").toByteArray(Charsets.ISO_8859_1)
         }
 
         fun read(context: Context, uri: Uri): PeerCertificateRoot {
