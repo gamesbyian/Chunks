@@ -194,13 +194,13 @@ internal object RemoteBackgroundMonitor {
             null
         }
 
-    /** Feed intake needs a typed command client. Completion handoffs also work for aria2 and rTorrent, which are only read. */
+    /** Feed intake needs a typed command client. Completion handoffs also work for aria2, rTorrent and BiglyBT, which are only read. */
     fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(
         RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE)
 
-    /** Completion handoffs exist for these. BiglyBT is only monitored. */
+    /** Completion handoffs exist for every client. */
     fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2 ||
-        p.backend == RemoteBackendKind.RTORRENT
+        p.backend == RemoteBackendKind.RTORRENT || p.backend == RemoteBackendKind.BIGLYBT
 
     /** Clients that report byte counters of their own. */
     fun tracksTraffic(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT

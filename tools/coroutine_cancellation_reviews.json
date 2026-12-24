@@ -602,7 +602,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MediaCompletionHandoffSection.kt",
   "kind": "broad-catch",
-  "fingerprint": "1faccbad7b461ecde5e89601",
+  "fingerprint": "5b5e4bf04b9f01397cd829a3",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Wraps a synchronous roster read inside withContext(Dispatchers.IO) with no suspension point. An unreadable roster shows no client choices."
@@ -734,5 +734,13 @@
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation; a possibly sent removal keeps its receipt. The inner handler rethrows cancellation outright."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/StandingFolderDeliverySection.kt",
+  "kind": "runCatching",
+  "fingerprint": "6e0a740a1497f6425135b699",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Body is LocalArchiveRuleChoices.scopes, a plain fun that reads saved collections and folders; no suspension point inside runCatching."
  }
 ]

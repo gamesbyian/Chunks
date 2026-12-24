@@ -109,7 +109,7 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val scopes by produceState(emptyList<LocalArchiveRule>()) {
         value = withContext(Dispatchers.IO) {
-            try { LocalArchiveRuleChoices.scopes(app) } catch (_: RuntimeException) { emptyList() }
+            runCatching { LocalArchiveRuleChoices.scopes(app) }.getOrDefault(emptyList())
         }
     }
     var covered by remember { mutableStateOf<LocalArchiveRule?>(null) }
