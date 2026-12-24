@@ -34,7 +34,7 @@ object SlowDownloadDiagnosis {
 
     /**
      * Free space where the transfer saves, read by the caller off the main thread from this device's own
-     * filesystem; never a remote request. [NotReported] when the client's free space is not read here.
+     * filesystem, or by the remote client itself. [NotReported] when that client does not report this disk.
      */
     sealed interface FreeSpace {
         data object NotReported : FreeSpace
@@ -124,12 +124,20 @@ object SlowDownloadDiagnosis {
     /** The storage stage, or null when the caller supplied no free-space reading. */
     private fun storage(observation: UnifiedTransferObservation, freeSpace: FreeSpace?): Finding? = when (freeSpace) {
         null -> null
-        FreeSpace.NotReported -> Finding(Stage.STORAGE, Evidence.UNKNOWN, "This client's free space is not reported here.")
+        FreeSpace.NotReported -> Finding(Stage.STORAGE, Evidence.UNKNOWN, "This client did not report the free space where this transfer saves.")
         FreeSpace.Unreadable -> Finding(Stage.STORAGE, Evidence.UNKNOWN,
             "The free space where this transfer saves could not be read.")
         is FreeSpace.Bytes -> {
             val remaining = remainingBytes(observation)
             when {
+                remaining != null && remaining > 0 && freeSpace.available < remaining &&
+                    observation.key.environment != EnvironmentSnapshots.LOCAL -> Finding(Stage.STORAGE,
+                    // A client that reserves space first can already hold the room for the rest.
+                    if (freeSpace.available == 0L) Evidence.TESTED else Evidence.INFERRED,
+                    "The client reports ${Units.bytes(freeSpace.available)} free where this transfer saves, but " +
+                        "${Units.bytes(remaining)} is still to download. Unless the client already reserved that space, the " +
+                        "download stops when the disk is full. Some clients, such as rTorrent, then show no error.",
+                    "Free up space on the client's disk, or move this transfer to a folder with more room.")
                 remaining != null && observation.completedPayloadBytes == null -> Finding(Stage.STORAGE, Evidence.INFERRED,
                     "${Units.bytes(freeSpace.available)} is free. Reported progress suggests about " +
                         "${Units.bytes(remaining)} left to download.",
@@ -155,7 +163,8 @@ object SlowDownloadDiagnosis {
                 "Reconnect to this client, then run the check again."))
         val findings = mutableListOf(Finding(Stage.READ, Evidence.TESTED,
             "Watched ${samples.size} current reads over ${(samples.last().atEpochMillis - samples.first().atEpochMillis) / 1000}s. " +
-                "No extra request was sent."))
+                if (freeSpace is FreeSpace.Bytes && observation.key.environment != EnvironmentSnapshots.LOCAL)
+                    "The only extra request asked the client for its free space." else "No extra request was sent."))
 
         // Stage: state. A state that fully explains "no download" ends the check here.
         val stop: Finding? = when {

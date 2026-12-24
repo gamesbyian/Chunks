@@ -265,10 +265,12 @@ class SlowDownloadDiagnosisTest {
         assertNull("no reading supplied, no stage", storage(null))
         // 25% of 100 MiB done: 75 MiB left.
         val short = storage(SlowDownloadDiagnosis.FreeSpace.Bytes(10L * 1024 * 1024))!!
-        assertEquals(Evidence.TESTED, short.evidence)
-        assertEquals("Only 10.0 MiB is free where this transfer saves, but 75.0 MiB is still to download. " +
-            "The download stops with an error when space runs out.", short.text)
-        assertEquals("Free up space on this device, or choose a Place with more room.", short.nextAction)
+        assertEquals("the client may have reserved the rest", Evidence.INFERRED, short.evidence)
+        assertTrue(short.text, short.text.startsWith("The client reports 10.0 MiB free where this transfer saves, but 75.0 MiB is still to download."))
+        assertEquals("Free up space on the client's disk, or move this transfer to a folder with more room.", short.nextAction)
+        assertEquals("a full disk is certain", Evidence.TESTED, storage(SlowDownloadDiagnosis.FreeSpace.Bytes(0))!!.evidence)
+        assertTrue(SlowDownloadDiagnosis.diagnose(detail(15_000), samples, SlowDownloadDiagnosis.FreeSpace.Bytes(0)).first().text
+            .endsWith("The only extra request asked the client for its free space."))
         val exact = storage(SlowDownloadDiagnosis.FreeSpace.Bytes(75L * 1024 * 1024))!!
         assertEquals("exactly enough is enough", "75.0 MiB is free where this transfer saves; 75.0 MiB is still to download.", exact.text)
         assertNull(exact.nextAction)
@@ -305,6 +307,18 @@ class SlowDownloadDiagnosisTest {
                     0L, 0L, 0, reportedSaveFolder = root.path)))), null, 11L)
             assertEquals("a remote path names another machine's disk", SlowDownloadDiagnosis.FreeSpace.NotReported,
                 kotlinx.coroutines.runBlocking { LocalSaveFolderFreeSpace.readerFor(remote)() })
+            // Only the transfer's own connected client is asked, and only while it still belongs to this session.
+            val asked = mutableListOf<String>()
+            val client = object : io.github.gamesbyian.chunks.rpc.TorrentClient by RemotePeerBansTest.BanClient() {
+                override suspend fun freeSpaceFor(hash: String): Long? { asked += hash; return 7L }
+            }
+            fun ask(id: String, owner: Boolean = true) = kotlinx.coroutines.runBlocking { LocalSaveFolderFreeSpace.readerFor(remote,
+                ProtocolMoveTarget(id, "Client", ownerCurrent = { owner }) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) })() }
+            assertEquals(SlowDownloadDiagnosis.FreeSpace.NotReported, ask("another"))
+            assertEquals(SlowDownloadDiagnosis.FreeSpace.NotReported, ask(key.environment.value, owner = false))
+            assertTrue(asked.isEmpty())
+            assertEquals(SlowDownloadDiagnosis.FreeSpace.Bytes(7), ask(key.environment.value))
+            assertEquals(listOf(key.infoHash), asked)
         } finally { root.deleteRecursively() }
     }
 
@@ -320,10 +334,10 @@ class SlowDownloadDiagnosisTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Watching current reads: 2 so far, 7s watched.").fetchSemanticsNodes().isNotEmpty() }
         current.value = detail(16_000)
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithText("Free space (tested): Only 10.0 MiB is free where this transfer saves", substring = true)
+            rule.onAllNodesWithText("Free space (inferred): The client reports 10.0 MiB free where this transfer saves", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithText("Next: Free up space on this device, or choose a Place with more room.", substring = true).assertExists()
+        rule.onNodeWithText("Next: Free up space on the client's disk, or move this transfer to a folder with more room.", substring = true).assertExists()
         current.value = detail(30_000)
         rule.waitForIdle()
         assertEquals("one reading per check, not per read", 1, reads)

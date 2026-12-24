@@ -2796,6 +2796,18 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     /** ONE write that adds one tracker to this transfer as [group]; never replayed. */
+    /**
+     * Free bytes on the disk of this transfer's folder. rTorrent keeps a transfer active when that disk is full. For a
+     * closed transfer it answers 0 whatever the disk holds, so only an open transfer has an answer.
+     */
+    internal suspend fun freeSpace(hash: String): Long? {
+        guardPeerTransfer(hash)
+        val bytes = call("d.free_diskspace", listOf(hash)) as? Long
+        val open = call("d.is_open", listOf(hash)) == 1L
+        guardPeerTransfer(hash)
+        return bytes?.takeIf { it >= 0 && open }
+    }
+
     /** ruTorrent's label for this transfer, and every label in use. rTorrent itself gives the field no meaning. */
     internal suspend fun readLabels(hash: String): Pair<String, List<String>>? {
         guardPeerTransfer(hash)
@@ -3162,7 +3174,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // F08.11 Check swarm: connected seeds and known-but-unconnected peers.
             "d.load_date", "d.peers_min", "d.peers_max", "d.uploads_min", "d.uploads_max",
             "d.downloads_min", "d.downloads_max", "d.peers_complete", "d.peers_not_connected",
-            "d.peer_exchange", "d.custom1"
+            "d.peer_exchange", "d.custom1", "d.free_diskspace"
         )
         private val FILE_READ_FIELDS = setOf(
             "f.path=", "f.size_bytes=", "f.priority=", "f.frozen_path=",

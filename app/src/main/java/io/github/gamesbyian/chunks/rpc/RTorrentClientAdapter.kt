@@ -353,6 +353,8 @@ internal class RTorrentClientAdapter(
         null
     }
 
+    override suspend fun freeSpaceFor(hash: String): Long? = remote.freeSpace(hash)
+
     internal fun torrentOf(row: RemoteTransfer): ClientTorrent {
         val complete = row.metadataPending != true && row.sizeBytes > 0 && row.completedBytes >= row.sizeBytes
         return ClientTorrent(

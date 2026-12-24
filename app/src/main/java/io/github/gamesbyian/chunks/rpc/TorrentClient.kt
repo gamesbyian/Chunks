@@ -303,6 +303,12 @@ internal interface TorrentClient {
     /** Whether [trackerStatus] or [latestTrackerAnnounce] is available in Details. */
     val reportsTrackerStatus: Boolean get() = false
 
+    /**
+     * O082: free bytes on the disk this transfer downloads to, as the client itself reports it now. Null when the client
+     * does not report that disk. Read-only.
+     */
+    suspend fun freeSpaceFor(hash: String): Long? = null
+
     /** O014: whether this client may keep its own labels for a transfer. */
     val reportsLabels: Boolean get() = false
 

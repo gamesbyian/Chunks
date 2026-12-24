@@ -132,6 +132,7 @@ internal class DelugeClient(
     override suspend fun nativeDiskCache() = routed { core.nativeDiskCache() }
     override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) =
         routed { core.setNativeDiskCache(reviewed, field, target) }
+    override suspend fun freeSpaceFor(hash: String) = routed { core.freeSpaceFor(hash) }
     override suspend fun nativeDownloads() = routed { core.nativeDownloads() }
     override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) =
         routed { core.setNativeDownloads(reviewed, field, on) }
@@ -217,6 +218,13 @@ internal class DelugeClientCore(
         val download = delugeBandwidthLimit(result.opt(DELUGE_GLOBAL_RATE_KEYS[0])) ?: return null
         val upload = delugeBandwidthLimit(result.opt(DELUGE_GLOBAL_RATE_KEYS[1])) ?: return null
         return NativeBandwidth(download, upload, alternate = null, nativeStepBytes = null)
+    }
+
+    override suspend fun freeSpaceFor(hash: String): Long? {
+        connect()
+        if ("core.get_free_space" !in daemonMethods.orEmpty()) return null
+        val folder = torrent(hash)?.downloadDirectory ?: return null
+        return (call("core.get_free_space", JSONArray().put(ClientHashes.requireDirectory(folder))) as? Number)?.toLong()?.takeIf { it >= 0 }
     }
 
     override suspend fun session(): ClientSessionInfo {

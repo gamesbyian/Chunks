@@ -1439,6 +1439,7 @@ internal fun CombinedTransfersScreen(
         Box(Modifier.weight(1f)) {
         UnifiedTransferDetailPanel(
             detail = details,
+            connection = (protocolMoveTargets + listOfNotNull(rtorrentMoveConnection)).firstOrNull { it.id == focusedKey.environment.value },
             privateOwnerScope = renameScope,
             rename = if (renameScope == null || details.observation?.aliasOwner != focusedKey) null else ({ transfer ->
                 val media by io.github.gamesbyian.chunks.media.rememberTransferMedia(
