@@ -327,6 +327,20 @@ class LocalTorrentClientTest {
             waitFor { seeder.client.torrent(p.hash)?.runState == ClientRunState.SEEDING }
             try { waitFor(20_000) { tracker.announces.get() >= 1 } } catch (_: IllegalStateException) {
                 println("CHUNKS_DIAGNOSTIC: no announce in 20 s; trackers=${seeder.engine.trackerEntries(p.hash)} state=${seeder.engine.status(p.hash)?.state}")
+                // Which end hangs: does the tracker answer this JVM, and what is its thread doing?
+                val answers = runCatching {
+                    (java.net.URL(tracker.announceUrl).openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection).run {
+                        connectTimeout = 3_000; readTimeout = 3_000
+                        responseCode
+                    }
+                }.fold({ "$it" }, { it.javaClass.simpleName })
+                println("CHUNKS_DIAGNOSTIC: tracker answers=$answers announces=${tracker.announces.get()} listening=${seeder.engine.listenPort()}")
+                Thread.getAllStackTraces().filterKeys { "HTTP-Dispatcher" in it.name || "HttpServer" in it.name }.forEach { (thread, stack) ->
+                    println("CHUNKS_DIAGNOSTIC: ${thread.name} ${thread.state} ${stack.take(14).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }}")
+                }
+                // Whether it was only late, and by how much.
+                val late = runCatching { waitFor(25_000) { tracker.announces.get() >= 1 } }.isSuccess
+                println("CHUNKS_DIAGNOSTIC: announced later=$late trackers=${seeder.engine.trackerEntries(p.hash)}")
                 fail("The seeder never announced")
             }
 

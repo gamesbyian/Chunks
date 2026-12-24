@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 from threading import Lock, Thread
+import time
 
 from run import READ_ACCESSORS, ROUTE, body_for, docker, exchange, main, token
 
@@ -128,6 +129,13 @@ def exercise(container, secret, command):
             pass
 
         def do_POST(self):
+            began = time.monotonic()
+            method = None
+
+            def note(result):
+                # Method names and times only, so a hosted failure shows whether the fixture dropped a read.
+                print(f"CHUNKS_BIGLY_RELAY: {method} {result} after {time.monotonic() - began:.1f}s", flush=True)
+
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 if self.path != ROUTE or not 0 < size <= 8192:
@@ -212,12 +220,16 @@ def exercise(container, secret, command):
                         assert receipt["id"] > 0 and receipt["id"] not in [r["id"] for r in before]
                         submissions[0] = receipt["id"]
                 if reply is None:
+                    note("no reply from BiglyBT")
                     self.send_error(503)
                     return
-            except (ValueError, TimeoutError, subprocess.TimeoutExpired):
+            except (ValueError, TimeoutError, subprocess.TimeoutExpired) as failure:
+                note(type(failure).__name__)
                 self.send_error(400)
                 return
             code, fields, payload = reply
+            if code not in (200, 401, 409) or time.monotonic() - began > 5:
+                note(code)
             self.send_response(code)
             for name, value in fields:
                 if name.lower() in {"www-authenticate", "x-transmission-session-id"}:
