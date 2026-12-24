@@ -143,7 +143,7 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     DISCOVER("Discover", "Enable Discovery and read RSS or Atom feeds; results open in Add · in Downloads & storage",
         "discover discovery rss atom feed feeds subscribe subscription subscriptions search indexer find new releases"),
     AUTOMATION("Completion rules", "Review Local completion notices and session history · in Automation",
-        "automation completion notify notification when if then rule history dry run"),
+        "automation completion notify notification when if then rule history dry run deliver delivery every download server"),
     WATCHED_FOLDER("Watched folder", "Scan a folder for .torrent files to review in Add · in Downloads & storage",
         "watched watch folder directory scan torrent files intake"),
     ZIP_REVIEW("Review ZIP archives", "Inspect and extract downloaded ZIP files · opens ZIP review",

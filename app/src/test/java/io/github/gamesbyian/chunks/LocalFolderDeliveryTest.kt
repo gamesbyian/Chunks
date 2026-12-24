@@ -55,6 +55,7 @@ class LocalFolderDeliveryTest {
         TransferActionStore.shared(app).clear()
         DesktopLibtorrent.ensureLoaded()
         LocalFolderDeliveries.restart()
+        StandingFolderDeliveries.restart()
         LocalFolderDeliveries.keys = Keys()
         engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state")))
             .also { it.start(); holder.set(null, it) }
@@ -65,6 +66,7 @@ class LocalFolderDeliveryTest {
     }
 
     @After fun stop() {
+        StandingFolderDeliveries.rules.orEmpty().forEach { StandingFolderDeliveries.remove(app, it.id) }
         LocalFolderDeliveries.rules.keys.toList().forEach { LocalFolderDeliveries.forget(app, it) }
         LocalFolderDeliveries.open = { place, password -> SftpSession(place, password) }
         LocalFolderDeliveries.restart()
@@ -157,6 +159,87 @@ class LocalFolderDeliveryTest {
             engine!!.removeKeepingData(row.infoHash)
         }
         assertEquals(setOf("secret"), passwords.toSet())
+    }
+
+    @Test fun aStandingRuleDeliversEachNewDownloadOnceAndNothingFinishedBefore() {
+        val disk = temp.newFolder("disk")
+        val finished = v1(payload("before"))
+        assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(finished).outcome)
+        val ssh = server!!
+        val route = SftpReadRoutes.encode(requireNotNull(SftpReadPlace.of("127.0.0.1:${ssh.port}", ssh.user, ssh.pin, disk.path)))
+        val real = LocalFolderDeliveries.open
+        LocalFolderDeliveries.open = { place, password ->
+            if (password == "secret") real(place, password)
+            else SftpSession(place, password) { typed, _ -> passwords += typed; throw net.schmizz.sshj.userauth.UserAuthException("no") }
+        }
+        val rule = StandingFolderDeliveries.Standing(route, null, unmetered = false, charging = false)
+        assertTrue(StandingFolderDeliveries.add(app, rule, "wrong"))
+        assertFalse("the same rule twice", StandingFolderDeliveries.add(app, rule.copy(id = "other"), "wrong"))
+        val seeder = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("seed-state"),
+            allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start() }
+        fun observe() {
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(100))
+            LocalFolderDeliveryRunner.observe(app, engine!!, engine!!.list()) { true }
+        }
+        fun until(what: String, met: () -> Boolean) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            while (!met()) {
+                check(System.nanoTime() < deadline) { "$what ${LocalFolderDeliveries.rules.values.map { it.folder to it.phase }} ${engine!!.list()}" }
+                observe()
+                Thread.sleep(50)
+            }
+        }
+        try {
+            val seeds = temp.newFolder("seeds")
+            fun offer(name: String, seed: Int): ByteArray {
+                File(seeds, name).writeBytes(bytes(seed, 200_000))
+                val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name, listOf(
+                    TorrentMetainfoBuilder.Entry(listOf(name), 200_000) { bytes(seed, 200_000).inputStream() }), pieceLength = 16384)).torrent
+                val row = (seeder.addStoppedChecked(torrent, seeds) as LocalAddResult.AddedStopped).status
+                assertEquals(LocalCommandOutcome.VERIFIED, seeder.recheckRegistration(row).outcome)
+                seeder.resume(row.infoHash)
+                return torrent
+            }
+            fun download(label: String, torrent: ByteArray): LocalTransferStatus {
+                until("a seeder port") { seeder.listenPort() > 0 }
+                val row = (engine!!.addStopped(torrent, temp.newFolder(label),
+                    listOf(java.net.InetSocketAddress("127.0.0.1", seeder.listenPort()))) as LocalAddResult.AddedStopped).status
+                engine!!.resume(row.infoHash)
+                return row
+            }
+            fun phase(row: LocalTransferStatus) = LocalFolderDeliveries.rules[row.seedingIdentity()]?.phase
+            val first = download("first", offer("one.bin", 11))
+            until("the refusal") { phase(first) == LocalFolderDeliveries.Phase.SIGN_IN }
+            assertEquals(StandingFolderDeliveries.REFUSED, StandingFolderDeliveries.rules!!.single().problem)
+            val second = download("second", offer("two.bin", 12))
+            until("the second download") { engine!!.status(second.infoHash)?.progressPpm == 1_000_000 }
+            repeat(70) { observe(); Thread.sleep(50) }
+            assertEquals("a refused password is tried once", listOf("wrong"), passwords.distinct().also { assertEquals(1, passwords.size) })
+            assertEquals(null, phase(second))
+            assertEquals(emptyList<String>(), disk.list().orEmpty().toList())
+
+            // After a restart the right password serves the one that asked and the one that finished meanwhile.
+            LocalFolderDeliveries.restart()
+            StandingFolderDeliveries.restart()
+            observe()
+            assertTrue(StandingFolderDeliveries.signIn(app, rule.id, "secret"))
+            until("both deliveries") { phase(first) == LocalFolderDeliveries.Phase.DONE && phase(second) == LocalFolderDeliveries.Phase.DONE }
+            assertArrayEquals(bytes(11, 200_000), File(disk, "one.bin/one.bin").readBytes())
+            assertArrayEquals(bytes(12, 200_000), File(disk, "two.bin/two.bin").readBytes())
+            assertEquals(setOf("one.bin", "two.bin"), disk.list().orEmpty().toSet())
+            assertEquals("finished before the rule", null, phase(finished))
+            val saved = File(app.noBackupFilesDir, "standing-folder-deliveries.json").readText()
+            assertFalse(saved, "secret" in saved || "one.bin" in saved)
+
+            // Clearing one result is final, and removing the transfer clears the other.
+            LocalFolderDeliveries.forget(app, first.seedingIdentity()!!)
+            engine!!.removeKeepingData(second.infoHash)
+            until("the cleared record") { phase(second) == null }
+            repeat(70) { observe(); Thread.sleep(50) }
+            assertEquals(null, phase(first))
+            assertTrue(StandingFolderDeliveries.remove(app, rule.id))
+            assertTrue(app.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE).all.isEmpty())
+        } finally { seeder.close() }
     }
 
     @Test fun aRestartWithoutASavedPasswordAsksAgainAndATakenFolderNeedsReview() {

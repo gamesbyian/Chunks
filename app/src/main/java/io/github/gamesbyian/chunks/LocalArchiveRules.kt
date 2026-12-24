@@ -43,6 +43,11 @@ internal class LocalArchiveRuleChoices(val saved: List<LocalArchiveRule>, val av
     companion object {
         fun read(context: Context, settings: LocalArchiveAutomaticSettings): LocalArchiveRuleChoices {
             val saved = settings.rules()
+            return LocalArchiveRuleChoices(saved, scopes(context).filter { choice -> saved.none { it.same(choice) } })
+        }
+
+        /** Every folder and collection known on this device. */
+        fun scopes(context: Context): List<LocalArchiveRule> {
             val places = LocalDownloadPlaces.choices(context).filter { it.verified }
                 .map { LocalArchiveRule.Place(it.place.kind, it.place.root.path) }
             val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
@@ -52,9 +57,7 @@ internal class LocalArchiveRuleChoices(val saved: List<LocalArchiveRule>, val av
                     .flatMap { memberships.forTransfer(scope, it) }
             val collections = CollectionMembershipRules.ordered(names.toSet()).distinctBy { it.lowercase() }
                 .map(LocalArchiveRule::Collection)
-            return LocalArchiveRuleChoices(saved, (places + collections).filter { choice ->
-                LocalArchiveRule.decode(choice.encoded) == choice && saved.none { it.same(choice) }
-            })
+            return (places + collections).filter { choice -> LocalArchiveRule.decode(choice.encoded) == choice }
         }
 
         private fun LocalArchiveRule.same(other: LocalArchiveRule) = this == other ||

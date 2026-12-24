@@ -46,7 +46,9 @@ internal object LocalFolderDeliveries {
         val phase: Phase = Phase.WAITING, val state: SftpFolderDelivery.State = SftpFolderDelivery.State(),
         val note: String? = null, val attempts: Int = 0,
         /** One confirmation. A late step of a forgotten delivery can never write over a new one. */
-        val id: String = java.util.UUID.randomUUID().toString()
+        val id: String = java.util.UUID.randomUUID().toString(),
+        /** The [StandingFolderDeliveries] rule that set this up, if any. */
+        val standing: String? = null
     ) {
         val unfinished get() = phase != Phase.DONE && phase != Phase.REVIEW && phase != Phase.ENDING
         /** The same native Add, wherever its files have been moved since. */
@@ -123,7 +125,7 @@ internal object LocalFolderDeliveries {
         if (place == null && davPlace == null) return false
         if (rules[rule.owner]?.let { it.unfinished || it.phase == Phase.ENDING } == true || password.length !in 1..512 || !RemotePaths.safeSegment(rule.folder) ||
             '/' in rule.folder) return false
-        if (keepPassword && !SavedPassword(context).keep(rule, password)) return false
+        if (keepPassword && !SavedPassword(context).keep(rule.owner, rule.id, password)) return false
         if (!keepPassword) SavedPassword(context).forget(rule.owner)
         save(context, rule)
         sessions.remove(rule.owner)?.close()
@@ -132,6 +134,44 @@ internal object LocalFolderDeliveries {
         if (davPlace != null) davSessions[rule.owner] = davPlace
         retryAt.remove(rule.owner)
         return true
+    }
+
+    /** One new download covered by a standing rule. Nothing connects until its files are complete. */
+    @Synchronized internal fun arm(context: Context, rule: Rule, password: String): Boolean {
+        load(context)
+        if (rules[rule.owner]?.let { it.unfinished || it.phase == Phase.ENDING } == true || !RemotePaths.safeSegment(rule.folder) ||
+            '/' in rule.folder || !SavedPassword(context).keep(rule.owner, rule.id, password)) return false
+        save(context, rule)
+        return true
+    }
+
+    private fun standingOwner(id: String) = "standing:$id"
+    @Synchronized internal fun keepStanding(context: Context, id: String, password: String): Boolean {
+        if (password.length !in 1..512 || !SavedPassword(context).keep(standingOwner(id), id, password)) return false
+        rules.values.filter { it.standing == id && it.unfinished }.forEach { rule ->
+            sessions.remove(rule.owner)?.close()
+            davSessions.remove(rule.owner)
+            if (SavedPassword(context).keep(rule.owner, rule.id, password) && rule.phase == Phase.SIGN_IN) again(context, rule.owner)
+        }
+        return true
+    }
+    @Synchronized internal fun standingPassword(context: Context, id: String) = SavedPassword(context).read(standingOwner(id), id)
+
+    /** The server refused this password once. No other delivery tries it again. */
+    @Synchronized internal fun forgetStanding(context: Context, id: String) {
+        SavedPassword(context).forget(standingOwner(id))
+        rules.values.filter { it.standing == id && it.unfinished }.forEach { rule ->
+            sessions.remove(rule.owner)?.close()
+            davSessions.remove(rule.owner)
+            SavedPassword(context).forget(rule.owner)
+        }
+    }
+
+    /** Ends what a removed standing rule set up but did not begin. One already on the server finishes. */
+    @Synchronized internal fun endStanding(context: Context, id: String) {
+        SavedPassword(context).forget(standingOwner(id))
+        rules.values.filter { it.standing == id && it.unfinished && it.phase != Phase.SENDING && it.state == SftpFolderDelivery.State() }
+            .forEach { forget(context, it.owner) }
     }
 
     @Synchronized fun signIn(context: Context, owner: String, password: String): Boolean {
@@ -206,12 +246,12 @@ internal object LocalFolderDeliveries {
         sessions[rule.owner]?.takeIf { it.live() }?.let { return it }
         // A changed SFTP routing choice ends the old session; the saved password opens one on the new route.
         sessions.remove(rule.owner)?.close()
-        val password = SavedPassword(context).read(rule) ?: return null
+        val password = SavedPassword(context).read(rule.owner, rule.id) ?: return null
         return SftpReadRoutes.place(rule.route)?.let { open(it, password) }?.also { sessions[rule.owner] = it }
     }
 
     @Synchronized internal fun davSession(context: Context, rule: Rule): WebDavPlace? =
-        davSessions[rule.owner] ?: SavedPassword(context).read(rule)?.let { DavRoute.of(rule.route)?.place(it) }
+        davSessions[rule.owner] ?: SavedPassword(context).read(rule.owner, rule.id)?.let { DavRoute.of(rule.route)?.place(it) }
             ?.also { davSessions[rule.owner] = it }
 
     /** Only for the rule that just ended: a newer confirmation keeps its own sign-in. */
@@ -243,7 +283,7 @@ internal object LocalFolderDeliveries {
     }
 
     internal fun encode(rule: Rule): JSONObject = JSONObject().put("v", 1).put("owner", rule.owner).put("hash", rule.hash)
-        .put("id", rule.id).put("added", rule.added ?: JSONObject.NULL).put("route", rule.route)
+        .put("id", rule.id).put("standing", rule.standing ?: JSONObject.NULL).put("added", rule.added ?: JSONObject.NULL).put("route", rule.route)
         .put("folder", rule.folder).put("unmetered", rule.unmetered).put("charging", rule.charging)
         .put("phase", rule.phase.name).put("note", rule.note ?: JSONObject.NULL).put("attempts", rule.attempts)
         .put("remote", rule.state.folder.name).put("part", rule.state.part ?: JSONObject.NULL)
@@ -263,22 +303,22 @@ internal object LocalFolderDeliveries {
             SftpFolderDelivery.State(SftpFolderDelivery.Folder.valueOf(json.getString("remote")), text("part"),
                 if (json.has("partOf")) text("partOf") else null, sent.keys().asSequence().associateWith(sent::getString),
                 (0 until verified.length()).map(verified::getString).toSet(), json.optBoolean("appends"), json.optBoolean("pieces"), json.optBoolean("joining")),
-            text("note"), json.getInt("attempts"), json.getString("id"))
+            text("note"), json.getInt("attempts"), json.getString("id"), if (json.has("standing")) text("standing") else null)
     }
 
     /** Kept only when asked, only until its delivery ends, and only readable for the exact confirmed rule. */
     private class SavedPassword(context: Context) {
         private val prefs = context.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE)
 
-        fun keep(rule: Rule, password: String): Boolean = runCatching {
-            val sealed = SealedBlob.seal(keys.encryptionKey(), (rule.id + password).toByteArray(Charsets.UTF_8))
-            prefs.edit().putString(sha256(rule.owner.toByteArray()), Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
+        fun keep(owner: String, id: String, password: String): Boolean = runCatching {
+            val sealed = SealedBlob.seal(keys.encryptionKey(), (id + password).toByteArray(Charsets.UTF_8))
+            prefs.edit().putString(sha256(owner.toByteArray()), Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
         }.getOrDefault(false)
 
-        fun read(rule: Rule): String? = runCatching {
-            val stored = prefs.getString(sha256(rule.owner.toByteArray()), null) ?: return null
+        fun read(owner: String, id: String): String? = runCatching {
+            val stored = prefs.getString(sha256(owner.toByteArray()), null) ?: return null
             String(SealedBlob.open(keys.decryptionKey() ?: return null, Base64.decode(stored, Base64.NO_WRAP)), Charsets.UTF_8)
-                .takeIf { it.startsWith(rule.id) }?.substring(rule.id.length)
+                .takeIf { it.startsWith(id) }?.substring(id.length)
         }.getOrNull()
 
         fun forget(owner: String) { prefs.edit().remove(sha256(owner.toByteArray())).commit() }
@@ -315,13 +355,17 @@ internal object LocalFolderDeliveryRunner {
     fun observe(context: Context, engine: LocalTorrentEngine, inventory: List<LocalTransferStatus>, observationCurrent: () -> Boolean) {
         val app = context.applicationContext
         LocalFolderDeliveries.load(app)
-        if (LocalFolderDeliveries.rules.values.none { it.unfinished } || !active.compareAndSet(false, true)) return
+        StandingFolderDeliveries.load(app)
+        val arming = StandingFolderDeliveries.due(inventory)
+        if ((!arming && LocalFolderDeliveries.rules.values.none { it.unfinished }) || !active.compareAndSet(false, true)) return
         executor.execute {
             try {
                 val running = { observationCurrent() && LocalEngineHolder.current() === engine &&
                     permitted(app) }
                 val now = SystemClock.elapsedRealtime()
                 val listed = engine.completeIdentityInventory()
+                if (arming && running()) StandingFolderDeliveries.arm(app, inventory, running)
+                if (listed != null && engine.restoreProblems.isEmpty()) StandingFolderDeliveries.prune(app, inventory, listed)
                 for (rule in LocalFolderDeliveries.rules.values.toList()) {
                     if (!running()) return@execute
                     if (!rule.unfinished) continue
@@ -432,9 +476,11 @@ internal object LocalFolderDeliveryRunner {
         } catch (_: UserAuthException) {
             settle(LocalFolderDeliveries.Phase.SIGN_IN, "The server refused the sign-in.")
             LocalFolderDeliveries.finished(app, rule)
+            rule.standing?.let { StandingFolderDeliveries.refused(app, it) }
         } catch (_: WebDavDelivery.SignInRefused) {
             settle(LocalFolderDeliveries.Phase.SIGN_IN, "The server refused the sign-in.")
             LocalFolderDeliveries.finished(app, rule)
+            rule.standing?.let { StandingFolderDeliveries.refused(app, it) }
         } catch (failure: Exception) {
             val attempts = rule.attempts + 1
             when {

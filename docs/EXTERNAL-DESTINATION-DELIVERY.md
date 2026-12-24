@@ -13,6 +13,14 @@
 - Before sending, v2 and hybrid files are checked against their pieces. A v1 delivery relies on the engine's completion check, so the readback proves the server's copy equals the file on this device.
 - A delivered folder can be updated after a new confirmation: missing files are sent, existing ones are read back, and nothing is replaced.
 
+**Deliver every finished download:** Options → Automation can hold up to eight standing rules. Each covers the downloads on this device, in one folder or in one collection, that are still running, and those added later. For each one it sets up the delivery above, once, into a new folder with the download's name under the chosen server folder.
+
+- If several rules cover a download, a collection rule comes before a folder rule, and that before the rule for everything. A download has one delivery. A second download with the same name gets part of its torrent's hash added to the folder name.
+- Downloads finished before the rule, and existing data that was only checked, are not sent. Files chosen after a delivery finished are not sent by the rule; use **Update the folder on the server…** in Details.
+- The password must be kept, encrypted as above, because later downloads need it. It is erased when the rule is stopped or remembered sign-ins are turned off. If the server refuses it once, no other delivery of that rule tries it again until the person enters it again.
+- Ending one delivery in Details is final for that download. Stopping the rule also ends deliveries that have sent nothing yet; one already under way finishes.
+- If the saved rules cannot be read, nothing new is set up until they are cleared.
+
 ## Purpose and scope
 
 A person running the **phone-local** torrent engine MAY choose a final destination outside phone-native download storage, such as an authorized Google Drive folder or an FTP/FTPS/SFTP server. Chunks SHOULD make the ordinary download-then-deliver journey feel seamless while preserving explicit, independently verifiable lifecycle states. The torrent execution environment stays **On phone**; the final destination is an independent **Place**. This is a secondary workflow, not the default destination or a reason to delay native download, rTorrent, safety or unified-UI release gates.
