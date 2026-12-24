@@ -15,10 +15,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val DELUGE_REVIEWED_QUEUE_VERSION = "2.2.0"
-internal const val DELUGE_STOP_ONLY_VERSION = "2.1.2.dev0"
-internal val delugeAdmissionVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, DELUGE_STOP_ONLY_VERSION)
-internal val delugeQueueOrderVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.2.1.dev0+20250824", "2.1.2.dev0")
-internal val delugeTransferSettingsVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.1.2.dev0")
+/** Versions whose torrent options, queue and piece reports were reviewed in source and exercised on a real daemon. */
+internal val delugeReviewedVersions = setOf("2.1.1", "2.1.2.dev0", DELUGE_REVIEWED_QUEUE_VERSION, "2.2.1.dev0+20250824")
+/** Taking a job off the client to free its queue place has its own evidence, on one version only. */
+internal val delugeStopOnlyVersions = delugeReviewedVersions - DELUGE_REVIEWED_QUEUE_VERSION
+internal val delugeAdmissionVersions = delugeReviewedVersions
+internal val delugeQueueOrderVersions = delugeReviewedVersions
+internal val delugeTransferSettingsVersions = delugeReviewedVersions
 
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
 private const val DELUGE_SLOW = "dont_count_slow_torrents"

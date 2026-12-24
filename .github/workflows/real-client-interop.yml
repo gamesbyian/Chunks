@@ -163,6 +163,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetInventoryInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeWeekScheduleInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.DelugeVersionedJourneysInteropTest \
             --tests io.github.gamesbyian.chunks.DelugeSameEndpointReceiptIsolationInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeConcurrentSessionInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeRoutingInteropTest \
@@ -284,6 +285,9 @@ jobs:
                    "CHUNKS_LOCAL_TO_CLIENT_FILL:"),
                   # O177: v2 and hybrid jobs copy, move, start, stop, seed and leave two real qBittorrent 5.1 daemons.
                   ("TEST-io.github.gamesbyian.chunks.interop.FullIdentityJobInteropTest.xml", 8, "CHUNKS_FULL_IDENTITY:"),
+                  # The Deluge features that open only on reviewed versions work on this one.
+                  ("TEST-io.github.gamesbyian.chunks.rpc.DelugeVersionedJourneysInteropTest.xml", 1,
+                   "CHUNKS_DELUGE_VERSIONED:"),
                   # O160: each daemon verifies and seeds a created torrent uploaded over real SFTP, then answers as a whole seed.
                   ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 6, "CHUNKS_CREATE_SEED:"),
                   # O075: a timed qBittorrent ban ends on its own and leaves the other bans.

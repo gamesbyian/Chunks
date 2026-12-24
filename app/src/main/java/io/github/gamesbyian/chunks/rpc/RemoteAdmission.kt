@@ -48,7 +48,7 @@ internal class RemoteAdmission private constructor(
     private val categoryFull = if (target.seed) seeds.toLong() == maxSeeds else downloads.toLong() == maxDownloads
     // Registration removal needs independent evidence even when a Stop can release the same slot.
     val legacyQB = version == QBittorrentClient.LEGACY_TRANSFER_VERSION
-    val stopOnly = legacyQB || version == DELUGE_STOP_ONLY_VERSION ||
+    val stopOnly = legacyQB || version in delugeStopOnlyVersions ||
         version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ||
         version == QBittorrentClient.NON_REMOVAL_ADMISSION_VERSION
     val ready = countsSlow && total > 0 && active.size <= total && downloads <= maxDownloads && seeds <= maxSeeds &&

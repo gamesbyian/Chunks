@@ -191,7 +191,7 @@ rTorrent has no queue order to change. It keeps a `d.priority` for each job, but
 
 ### qBittorrent queue order
 
-Reviewed queue moves accept qBittorrent 4.6.3, 5.1.0, 5.1.4 and 5.3.1, and Deluge 2.1.2.dev0, 2.2.0 and 2.2.1.dev0+20250824. On qBittorrent, v2 and hybrid jobs keep their place in the review under both full hashes, and each can be moved from its own Details or in a batch. Two jobs that share any hash refuse the whole review. Changing version invalidates an open review. On 5.1.0, full-queue Start supports reviewed Stops without removal.
+Reviewed queue moves accept qBittorrent 4.6.3, 5.1.0, 5.1.4 and 5.3.1, and Deluge 2.1.1, 2.1.2.dev0, 2.2.0 and 2.2.1.dev0+20250824. On qBittorrent, v2 and hybrid jobs keep their place in the review under both full hashes, and each can be moved from its own Details or in a batch. Two jobs that share any hash refuse the whole review. Changing version invalidates an open review. On 5.1.0, full-queue Start supports reviewed Stops without removal.
 
 qBittorrent seeds with verified completion and priority zero stay in the reviewed snapshot. They have no download position. A changed seed registration prevents confirmation.
 
@@ -436,6 +436,10 @@ A seed outside the download order must report position `-1` and
 `is_finished`, with `is_seed` matching its completed bytes. The review reads
 up to 512 jobs. Only the job being moved needs a v1-only magnet topic; the
 others are compared by registration. A changed seed invalidates the review. Only downloads with consecutive positions can move.
+
+### Deluge versions reviewed for stopped limits, queue moves, piece states and full-queue Start
+
+2.1.1, 2.1.2.dev0, 2.2.0 and 2.2.1.dev0+20250824 share one list (`delugeReviewedVersions`). Between 2.1.1 and 2.1.2.dev0 the server's torrent options and status code are unchanged. `DelugeVersionedJourneysInteropTest` runs all four features on a real daemon: six stopped limits and piece-order switches written, read back and put back; the piece states read; one queue step there and back; and a full queue where one download is stopped and the waiting one takes its place. Taking a job off the client to free its place stays limited to 2.2.0.
 
 ### Deluge 2.2.0 full-queue Start (#2264)
 
