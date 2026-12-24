@@ -47,7 +47,7 @@ internal enum class OptionsCategory(
     ARTWORK("Artwork & metadata", "Automatic identification, posters and providers", Color(0xFF376E0C),
         R.drawable.chunks_ic_file_video_on_dark, "media intelligence cover image lookup consent provider tmdb cache"),
     NOTIFICATIONS("Notifications", "Android notification permissions and channels", Color(0xFF8C2664),
-        R.drawable.chunks_ic_options_notifications, "alerts completion background channel permission"),
+        R.drawable.chunks_ic_options_notifications, "alerts completion background channel category permission sound silent error"),
     AUTOMATION("Automation", "Completion rules and recent rule activity", Color(0xFF454B74),
         R.drawable.chunks_ic_options_notifications, "automation when then completion notify rule history dry run"),
     APPEARANCE("Appearance & accessibility", "Client colours, artwork size and display", Color(0xFF81500E),

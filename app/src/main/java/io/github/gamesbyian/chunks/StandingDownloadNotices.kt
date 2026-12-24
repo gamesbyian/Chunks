@@ -127,7 +127,7 @@ internal sealed class StandingDownloadRule(private val errors: Boolean, private 
      */
     @Synchronized fun enable(context: Context, rule: LocalCompletionWatches.Rule,
                              rows: List<LocalTransferStatus> = emptyList()): Boolean =
-        supported(rule) && LocalCompletionNotices.allowed(context) && read(context) == Reading.Off &&
+        supported(rule) && LocalCompletionNotices.allowed(context, errors) && read(context) == Reading.Off &&
             save(context, State(System.currentTimeMillis(), rule,
                 rows.filter(if (errors) LocalCompletionWatches::nativeFailure else LocalCompletionWatches::canWatch)
                     .take(LIMIT).associate { reference(it) to !errors }))

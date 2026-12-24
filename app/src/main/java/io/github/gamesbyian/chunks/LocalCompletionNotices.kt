@@ -580,10 +580,11 @@ internal object LocalCompletionNotices {
         catch (_: RuntimeException) { /* Withdrawal failure cannot prevent locking. */ }
     }
 
-    fun allowed(context: Context): Boolean = try {
+    /** Whether a notice can be shown now: one about an error, one about a finished download, or, with null, either. */
+    fun allowed(context: Context, error: Boolean? = null): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
         activityVisible(context) && manager.areNotificationsEnabled() &&
-            manager.getNotificationChannel(LocalEngineService.CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+            LocalNoticeChannel.entries.any { (error == null || it == LocalNoticeChannel.of(error)) && LocalNoticeChannel.open(manager, it) }
     } catch (_: RuntimeException) {
         false
     }
@@ -596,14 +597,14 @@ internal object LocalCompletionNotices {
 
     /** Its own notice, so it neither replaces nor is replaced by a chosen download's. Unread counts add up. */
     private fun postEvery(context: Context, notices: StandingDownloadRule, added: Int): Boolean {
-        if (!allowed(context)) return false
+        val error = notices === StandingErrorNotices
+        if (!allowed(context, error)) return false
         return try {
             val manager = context.getSystemService(NotificationManager::class.java)
             val unread = manager.activeNotifications.firstOrNull { it.id == notices.noticeId }
                 ?.notification?.extras?.getInt(EVERY_COUNT, 0) ?: 0
             val count = unread + added
-            val error = notices === StandingErrorNotices
-            val notification = Notification.Builder(context, LocalEngineService.CHANNEL_ID)
+            val notification = Notification.Builder(context, LocalNoticeChannel.of(error).id)
                 .setContentTitle(if (error) "Chunks transfer errors" else "Chunks downloads finished")
                 .setContentText(if (error) {
                     if (count == 1) "1 transfer on this device reported an error." else "$count transfer errors on this device."
@@ -627,12 +628,12 @@ internal object LocalCompletionNotices {
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
         fun post(count: Int, failure: Boolean, files: Boolean = false): Boolean {
-            if (!allowed(context)) return false
+            if (!allowed(context, failure)) return false
             return try {
                 val open = PendingIntent.getActivity(context, 0,
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                val notification = Notification.Builder(context, LocalEngineService.CHANNEL_ID)
+                val notification = Notification.Builder(context, LocalNoticeChannel.of(failure).id)
                         .setContentTitle(if (files) "Chunks file milestone" else if (failure) "Chunks download error" else "Chunks download finished")
                         .setContentText(if (files) "The selected file count reached its verification target." else if (failure) {
                             if (count == 1) "A watched download reported an engine error."
@@ -904,7 +905,7 @@ internal fun LocalCompletionNoticePanel(
                 scope.launch {
                     try {
                         val (allowed, selection, checks) = withContext(Dispatchers.IO) {
-                            val authorized = LocalCompletionNotices.allowed(context)
+                            val authorized = LocalCompletionNotices.allowed(context, rule?.onError)
                             val selection = if (authorized) readSelection() else null
                             val checks = if (checkOnly && selection != null && rule != null &&
                                 LocalCompletionWatches.key(selection.status) == key && CompletionReview.from(selection) == enable)
@@ -913,7 +914,7 @@ internal fun LocalCompletionNoticePanel(
                         }
                         notice = when {
                             !allowed || TransferPrivacyPolicyStore.revision != privacyRevision ||
-                                !LocalCompletionNotices.allowed(context) -> {
+                                !LocalCompletionNotices.allowed(context, rule?.onError) -> {
                                 review = null
                                 blocked = LocalCompletionNotices.activityVisible(context)
                                 "Completion notices need Android notifications and visible transfer activity."
@@ -1111,8 +1112,7 @@ internal fun LocalCompletionNoticePanel(
         OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = {
             val channel = runCatching {
                 val manager = host.getSystemService(NotificationManager::class.java)
-                LocalEngineService.CHANNEL_ID.takeIf { manager.areNotificationsEnabled() &&
-                    manager.getNotificationChannel(it)?.importance == NotificationManager.IMPORTANCE_NONE }
+                LocalNoticeChannel.of(onError).takeIf { manager.areNotificationsEnabled() && !LocalNoticeChannel.open(manager, it) }?.id
             }.getOrNull()
             notice = openNotificationSettings(host, channel) ?: "Review this download again after checking Android settings."
         }) { Text("Open completion notification settings") }

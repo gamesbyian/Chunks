@@ -239,7 +239,7 @@ internal object DurableDownloadNotices {
         val entry = candidate(context, rows, template, observation, draft, current) ?: return null
         val status = observation.status
         val checks = entry.rule.checks(DeviceTransferConditions.read(context), status.wantedBytes)
-        val allowed = LocalCompletionNotices.allowed(context)
+        val allowed = LocalCompletionNotices.allowed(context, entry.rule.onError)
         if (!current()) return null
         return buildString {
             appendLine("Local · ${status.infoHash} · ${observation.selectedFiles.size} selected files · ${status.wantedBytes} bytes")

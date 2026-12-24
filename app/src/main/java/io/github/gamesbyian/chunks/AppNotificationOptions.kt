@@ -31,13 +31,26 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.discovery.DiscoveryRuntime
 import io.github.gamesbyian.chunks.discovery.DiscoveryWatch
 import io.github.gamesbyian.chunks.discovery.DiscoveryWatchStore
+import io.github.gamesbyian.chunks.discovery.FeedIntakeNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Every notification category Chunks has, apart from Discovery's, which also has a switch of its own here. */
+internal enum class NoticeCategory(val channel: String, val label: String, val about: String) {
+    STATUS(LocalEngineService.CHANNEL_ID, "Downloads on this device", "The status shown while Chunks downloads or shares."),
+    FINISHED(LocalNoticeChannel.FINISHED.id, LocalNoticeChannel.FINISHED.label, "Downloads you chose to be told about in Automation."),
+    PROBLEMS(LocalNoticeChannel.PROBLEMS.id, LocalNoticeChannel.PROBLEMS.label,
+        "Errors you chose to be told about, and downloads paused for space, a data limit or Android's time limit."),
+    REMOTE(RemoteBackgroundMonitor.CHANNEL_ID, "Remote client monitoring", "Background checks you turned on for a saved client."),
+    WATCHED(WatchedFolderNotice.CHANNEL, "Watched folder", "New files waiting for review."),
+    FEEDS(FeedIntakeNotice.CHANNEL, "Automatic feed adds", "Transfers a feed rule added.")
+}
+
 private data class AppNotificationStatus(
     val appEnabled: Boolean,
-    val deviceDownloadsImportance: Int?,
+    /** Android's importance for each category; a category Android has not created yet is missing. */
+    val importance: Map<NoticeCategory, Int>,
     val discoveryImportance: Int?,
     val discoveryEnabled: Boolean,
     val watch: DiscoveryWatchStore.Settings
@@ -45,8 +58,10 @@ private data class AppNotificationStatus(
 
 private fun notificationStatus(context: Context): AppNotificationStatus {
     val manager = context.getSystemService(NotificationManager::class.java)
+    manager?.let(LocalNoticeChannel::ensure)
     return AppNotificationStatus(manager?.areNotificationsEnabled() == true,
-        manager?.getNotificationChannel(LocalEngineService.CHANNEL_ID)?.importance,
+        NoticeCategory.entries.mapNotNull { category ->
+            manager?.getNotificationChannel(category.channel)?.let { category to it.importance } }.toMap(),
         manager?.getNotificationChannel(DiscoveryWatch.CHANNEL_ID)?.importance,
         DiscoveryRuntime.gate(context).enabled, DiscoveryWatchStore(context).settings())
 }
@@ -74,13 +89,7 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) 
     OutlinedButton(onClick = { openAndroid() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("Open Android notification settings")
     }
-    Text("Downloads and completion notices", style = MaterialTheme.typography.titleSmall)
-    Text(channelStatus(current.appEnabled, current.deviceDownloadsImportance), style = MaterialTheme.typography.bodySmall)
-    if (current.deviceDownloadsImportance != null) {
-        OutlinedButton(onClick = { openAndroid(LocalEngineService.CHANNEL_ID) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Open download notification channel")
-        }
-    }
+    NoticeCategories(current.appEnabled, current.importance, ::openAndroid)
 
     Text("Discovery", style = MaterialTheme.typography.titleSmall)
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = current.watch.notifyNewItems,
@@ -117,11 +126,25 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) 
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
 
+/** Sound, silence and blocking belong to Android, one category at a time; this shows its current choice and opens it. */
+@Composable
+private fun NoticeCategories(appEnabled: Boolean, importance: Map<NoticeCategory, Int>, open: (String) -> Unit) {
+    NoticeCategory.entries.forEach { category ->
+        Text(category.label, style = MaterialTheme.typography.titleSmall)
+        Text(category.about + " " + channelStatus(appEnabled, importance[category]), style = MaterialTheme.typography.bodySmall)
+        if (importance[category] != null) OutlinedButton(onClick = { open(category.channel) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.options.notice.${category.name}")) {
+            Text("Change ${category.label}")
+        }
+    }
+}
+
 private fun channelStatus(appEnabled: Boolean, importance: Int?): String = when {
     !appEnabled -> "Android is blocking notifications from Chunks."
     importance == NotificationManager.IMPORTANCE_NONE -> "This notification channel is blocked in Android settings."
     importance == null -> "Android creates this channel when it is first used."
-    else -> "Android allows this notification channel."
+    importance < NotificationManager.IMPORTANCE_DEFAULT -> "Android shows these silently."
+    else -> "Android shows these with sound."
 }
 
 internal fun openNotificationSettings(context: Context, channel: String?): String? = try {

@@ -11,7 +11,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 
 /** O027/O165: tells the person that a feed rule they asked about added something. Counts only, never names or sources. */
 internal object FeedIntakeNotice {
-    private const val CHANNEL = "feed_intake_adds"
+    const val CHANNEL = "feed_intake_adds"
     const val ID = 4132
     private const val ADDED = "chunks.added"
     private const val UNCONFIRMED = "chunks.unconfirmed"
