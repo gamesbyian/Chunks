@@ -159,6 +159,11 @@ class RemoteLabelsInteropTest {
                 assertEquals(if (empty.single) emptyList() else listOf(first), field(word).values)
                 if (!empty.single) assertEquals(RemotePeerBans.Result.Verified, change(word, first, false))
             }
+            // The same label, as the Add form sets it on a verified new job.
+            assertEquals("Client shows the ${AddClientLabel.word(client)} “$plain”.",
+                AddClientLabel.apply(client, null, hash, plain, "Client", { true }))
+            val set = requireNotNull(client.labels(hash)).single { plain in it.values }
+            assertEquals(RemotePeerBans.Result.Verified, RemoteLabels.change(client, null, hash, set, plain, false))
             if (kind == RemoteBackendKind.DELUGE) {
                 assertTrue("a label with limits", change("label", ruled, true) is RemotePeerBans.Result.Refused)
                 assertEquals(emptyList<String>(), field("label").values)

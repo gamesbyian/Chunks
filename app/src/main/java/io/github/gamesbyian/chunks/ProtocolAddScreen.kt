@@ -446,6 +446,8 @@ internal fun ProtocolAddScreen(
     val seedingEnvironment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profileId)
     var seedingRule by androidx.compose.runtime.saveable.rememberSaveable(profileId, sourceDraft.value,
         torrent?.preview?.identity?.storedIdentity()) { mutableStateOf<String?>(null) }
+    val chosenLabel = androidx.compose.runtime.saveable.rememberSaveable(profileId, sourceDraft.value,
+        torrent?.preview?.identity?.storedIdentity()) { mutableStateOf("") }
     val seedingRuleOffered = capabilities.seedingRuleAtAdd && (topics != null ||
         source != null && torrent?.preview?.v2InfoHash == null)
     // aria2 receives the limits with the Add and enforces them itself, so they are read before the click.
@@ -693,6 +695,8 @@ internal fun ProtocolAddScreen(
             if (seedingRuleOffered) AddSeedingRuleChoice(seedingEnvironment, seedingRule,
                 !attempt.busy && !unresolved,
                 torrent = remember(source) { (source as? ClientAddSource.TorrentFile)?.bytes }, native = pausedAria) { seedingRule = it }
+            if (source != null || topics != null) AddClientLabelChoice(operations.client, clientLabel, chosenLabel.value,
+                !attempt.busy && !unresolved) { chosenLabel.value = it }
             if (pausedBigly) {
                 Text("BiglyBT accepts plain public v1 documents up to 1 MiB and 96 files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +
@@ -745,6 +749,11 @@ internal fun ProtocolAddScreen(
                         attempt.admissionRefusal = "Not added: choose the seeding rule again."
                         return@submit
                     } else null
+                AddClientLabel.problem(chosenLabel.value)?.let {
+                    attempt.admissionRefusal = "Not added: check the ${AddClientLabel.word(operations.client)}. $it"
+                    return@submit
+                }
+                val labelAtClick = AddClientLabel.chosen(chosenLabel.value).takeIf { operations.client.reportsLabels }
                 val request = frozen?.let { ClientAddRequest(it, folder, startState.value, skips, reviewedLevels, limitsAtClick) }
                 val orderAtClick = orderOffered && finishInOrder && skips.isEmpty() && reviewedLevels.isEmpty()
                 val arrangedAtClick = AddFinishOrder.shown(arrangedOrder, layout)
@@ -889,6 +898,13 @@ internal fun ProtocolAddScreen(
                                 else io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext,
                                     seedingEnvironment, policyOwner, ruleAtClick)
                             }
+                            attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
+                        }
+                        if (labelAtClick != null && policyOwner != null) {
+                            val note = if (registration == null) AddClientLabel.apply(operations.client, profileId, policyOwner,
+                                    labelAtClick, clientLabel, setupCurrent)
+                                else AddClientLabel.apply(io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredView(
+                                    requireNotNull(qbit), registration), profileId, registration.locator, labelAtClick, clientLabel, setupCurrent)
                             attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
                         }
                         if (orderAtClick && registration != null) {
