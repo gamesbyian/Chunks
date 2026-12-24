@@ -87,7 +87,7 @@ class RemoteCreateSeedFormatsTest {
     }
 
     /** qBittorrent 5.1.0's WebUI for one single-file job. Its check reads the disk. */
-    private inner class WebUi(val version: String = "v5.1.0", val queueing: Boolean = false, val checksOnAdd: Boolean = false,
+    private inner class WebUi(val film: ByteArray, val version: String = "v5.1.0", val queueing: Boolean = false, val checksOnAdd: Boolean = false,
                               var checkingReads: Int = 0) {
         val writes = mutableListOf<String>()
         private var definition: ByteArray? = null
@@ -95,7 +95,7 @@ class RemoteCreateSeedFormatsTest {
         private var state = "stoppedDL"
         private var whole = false
         private fun check() {
-            whole = File(folder, "Film.mkv").let { it.isFile && it.readBytes().contentEquals(main) }
+            whole = File(folder, "Film.mkv").let { it.isFile && it.readBytes().contentEquals(film) }
             state = if (whole) "stoppedUP" else "stoppedDL"
         }
         val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"), QBittorrentReadOnlyRpc.Wire { call ->
@@ -103,7 +103,7 @@ class RemoteCreateSeedFormatsTest {
             val path = call.url.path.substringAfter("/api/v2/")
             val id = definition?.let { TorrentMetainfoReader.inspectV2(it).identity }
             val claims = "\"infohash_v1\":\"${id?.v1.orEmpty()}\",\"infohash_v2\":\"${id?.v2}\""
-            val pieces = (main.size + 32767) / 32768
+            val pieces = (film.size + 32767) / 32768
             if (path == "torrents/info" && state == "checkingUP" && --checkingReads <= 0) check()
             when (path) {
                 "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.", mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
@@ -115,15 +115,15 @@ class RemoteCreateSeedFormatsTest {
                     "max_inactive_seeding_time_enabled":false,"max_active_downloads":1,"max_active_uploads":1,"max_active_torrents":1,
                     "dont_count_slow_torrents":false}""")
                 "torrents/info" -> ok(if (id == null) "[]" else """[{"hash":"${id.v2!!.take(40)}",$claims,"name":"Film.mkv","added_on":42,
-                    "state":"$state","total_size":${main.size},"size":${main.size},"completed":${if (whole) main.size else 0},
-                    "amount_left":${if (whole) 0 else main.size},"save_path":"$folder","content_path":"$folder/Film.mkv","download_path":"",
+                    "state":"$state","total_size":${film.size},"size":${film.size},"completed":${if (whole) film.size else 0},
+                    "amount_left":${if (whole) 0 else film.size},"save_path":"$folder","content_path":"$folder/Film.mkv","download_path":"",
                     "downloaded":0,"uploaded":0,"dlspeed":0,"upspeed":0,"progress":${if (whole) 1 else 0},"has_metadata":true,
                     "auto_tmm":false,"force_start":false,"max_ratio":-1,"max_seeding_time":-1,"max_inactive_seeding_time":-1,
                     "ratio_limit":-2,"seeding_time_limit":-2,"inactive_seeding_time_limit":-2}]""")
                 "torrents/properties" -> ok("""{$claims,"pieces_num":$pieces,"piece_size":32768,"addition_date":42,"save_path":"$folder","download_path":"",
-                    "total_size":${main.size}}""")
+                    "total_size":${film.size}}""")
                 "torrents/export" -> ok("").copy(raw = definition)
-                "torrents/files" -> ok("""[{"index":0,"name":"Film.mkv","size":${main.size},"piece_range":[0,${pieces - 1}],
+                "torrents/files" -> ok("""[{"index":0,"name":"Film.mkv","size":${film.size},"piece_range":[0,${pieces - 1}],
                     "priority":1,"progress":${if (whole) 1 else 0}}]""")
                 "torrents/pieceStates" -> ok(List(pieces) { if (whole) 2 else 0 }.toString())
                 "torrents/add" -> {
@@ -146,18 +146,31 @@ class RemoteCreateSeedFormatsTest {
 
     @Test fun qbittorrentSeedsV2AndHybridUploadsOnlyWhenComplete() = runBlocking {
         val disk = temp.newFolder("disk")
-        fun request(hybrid: Boolean) = TorrentMetainfoBuilder.Request("Film.mkv", listOf(
-            TorrentMetainfoBuilder.Entry(listOf("Film.mkv"), main.size.toLong()) { main.inputStream() }), pieceLength = 32768, hybrid = hybrid)
+        fun request(hybrid: Boolean, film: ByteArray = main, mirror: List<String> = emptyList()) = TorrentMetainfoBuilder.Request("Film.mkv",
+            listOf(TorrentMetainfoBuilder.Entry(listOf("Film.mkv"), film.size.toLong()) { film.inputStream() }), pieceLength = 32768,
+            hybrid = hybrid, webSeeds = mirror)
         var run = 0
         suspend fun seed(web: WebUi, made: TorrentMetainfoBuilder.Created, damage: Boolean = false): Pair<RemoteCreateSeed.Outcome, File> {
             val name = "seed-${run++}"
-            return RemoteCreateSeed.run(request(false), made, disk.path, name, { DiskUpload(File(disk, name).apply { mkdir() }, damage) },
+            return RemoteCreateSeed.run(request(false, web.film), made, disk.path, name, { DiskUpload(File(disk, name).apply { mkdir() }, damage) },
                 ClientOperations(web.client, 5, 5), { true }, pollMillis = 5) { _, _ -> } to File(disk, name)
         }
+        // What this client path can never take is refused before anything is uploaded.
+        for ((made, said) in listOf(
+            TorrentMetainfoBuilder.build(request(true, mirror = listOf("https://example.com/Film.mkv"))) to "web mirrors",
+            TorrentMetainfoBuilder.buildForShare(request(false), v2Only = true) to "hybrid torrent instead")) {
+            val web = WebUi(main)
+            val (outcome, unused) = seed(web, made)
+            assertTrue("$outcome", outcome is RemoteCreateSeed.Outcome.Refused && said in outcome.reason && outcome.leftover == null)
+            assertFalse(unused.exists())
+            assertTrue(web.writes.isEmpty())
+        }
         for (v2Only in listOf(false, true)) {
-            val made = TorrentMetainfoBuilder.buildForShare(request(hybrid = !v2Only), v2Only = v2Only)
+            // A v2-only torrent of one file needs whole pieces here.
+            val film = if (v2Only) main.copyOf(12 * 32768) else main
+            val made = TorrentMetainfoBuilder.buildForShare(request(hybrid = !v2Only, film), v2Only = v2Only)
             assertEquals(v2Only, made is TorrentMetainfoBuilder.V2Only)
-            val web = WebUi()
+            val web = WebUi(film)
             val (started, folder) = seed(web, made)
             assertEquals(RemoteCreateSeed.Outcome.Started(folder.path, true), started)
             assertEquals(listOf("torrents/add", "torrents/recheck", "torrents/start"), web.writes)
@@ -166,22 +179,22 @@ class RemoteCreateSeedFormatsTest {
             assertEquals(3, web.writes.size)
 
             // A client that checks on its own when it registers the files is not asked twice.
-            val eager = WebUi(checksOnAdd = true)
+            val eager = WebUi(film, checksOnAdd = true)
             assertTrue(seed(eager, made).first is RemoteCreateSeed.Outcome.Started)
             assertEquals(listOf("torrents/add", "torrents/start"), eager.writes)
 
             // Its own check can outlast the Add; it is waited for, not repeated.
-            val slow = WebUi(checkingReads = 40)
+            val slow = WebUi(film, checkingReads = 40)
             assertTrue(seed(slow, made).first is RemoteCreateSeed.Outcome.Started)
             assertEquals(listOf("torrents/add", "torrents/start"), slow.writes)
 
             // Wrong bytes stay stopped, so nothing is downloaded over them.
-            val damaged = WebUi()
+            val damaged = WebUi(film)
             assertTrue(seed(damaged, made, damage = true).first is RemoteCreateSeed.Outcome.Review)
             assertEquals(listOf("torrents/add", "torrents/recheck"), damaged.writes)
 
             // What the client cannot do safely is refused before anything is uploaded.
-            for (web2 in listOf(WebUi(version = "v4.6.3"), WebUi(queueing = true))) {
+            for (web2 in listOf(WebUi(film, version = "v4.6.3"), WebUi(film, queueing = true))) {
                 val (refused, unused) = seed(web2, made)
                 assertTrue("$refused", refused is RemoteCreateSeed.Outcome.Refused && refused.leftover == null)
                 assertFalse(unused.exists())

@@ -111,31 +111,23 @@ class InstalledNestedZipTest {
         }
     }
 
-    private fun sevenZip(target: File, vararg files: Pair<String, ByteArray>): ByteArray {
-        org.apache.commons.compress.archivers.sevenz.SevenZOutputFile(target).use { out ->
-            files.forEach { (name, data) ->
-                out.putArchiveEntry(out.createArchiveEntry(target, name).apply { size = data.size.toLong() })
-                out.write(data)
-                out.closeArchiveEntry()
-            }
-        }
-        return target.readBytes()
-    }
-
     /** RAR and 7z sets inside the ZIP go through the app's own isolated workers. RAR needs a build that packages its worker. */
     @Test fun filesInsideRarAndSevenZipSetsInAZipAreSavedAndCountTowardsCleanup() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val place = Files.createTempDirectory(context.filesDir.toPath(), "set-zip-").toFile()
         val state = Files.createTempDirectory(context.cacheDir.toPath(), "set-zip-state-").toFile()
         val payload = File(place, "Pack").apply { assertTrue(mkdir()) }
-        val video = Random(81).nextBytes(300_007)
-        val subtitle = Random(82).nextBytes(7_001)
-        val seven = sevenZip(File(state, "made.7z"), "Seven.mkv" to video, "Seven.srt" to subtitle)
+        // Made by 7-Zip 23.01 from these two files; Commons Compress omits the file checksums the worker requires.
+        val video = ByteArray(300_007) { (it * 31 + it / 977).toByte() }
+        val subtitle = ByteArray(7_001) { (it % 251).toByte() }
+        val seven = InstrumentationRegistry.getInstrumentation().context.assets.open("chunks/sevenzip/two-files.b64")
+            .bufferedReader().use { android.util.Base64.decode(it.readText(), android.util.Base64.DEFAULT) }
         val half = seven.size / 2 + 1
         val rar = LocalRarAndroidWorker.packaged(context)
         val volumes = RarStoreVolumeFixture.writeRar5(Files.createTempDirectory(state.toPath(), "rar").toFile(), "Film",
             listOf("Rar.mkv" to 90_001L, "Rar.srt" to 5_003L), 40_000, 83L).first().volumes
         assertTrue(volumes.size > 1)
+        val first = volumes.first().name
         val entries = listOf("Show.7z.001" to seven.copyOf(half), "Show.7z.002" to seven.copyOfRange(half, seven.size)) +
             if (rar) volumes.map { it.name to it.readBytes() } else emptyList()
         val outer = File(payload, "Sets.zip").apply { writeBytes(zip(*entries.toTypedArray())) }
@@ -161,7 +153,7 @@ class InstalledNestedZipTest {
             val file = review.zips.single()
             val verified = port.inspectZip(context, review, file) { true } as Inspection.Verified
             val inside = listOf("Show.7z.001 › Seven.mkv", "Show.7z.001 › Seven.srt") +
-                if (rar) listOf("Film.part1.rar › Rar.mkv", "Film.part1.rar › Rar.srt") else emptyList()
+                if (rar) listOf("$first › Rar.mkv", "$first › Rar.srt") else emptyList()
             assertEquals("${verified.members.mapNotNull { it.inner }}", inside,
                 verified.members.filter { it.archives.isNotEmpty() }.map { it.shownPath })
             fun member(shown: String) = verified.members.single { it.shownPath == shown }
@@ -189,8 +181,8 @@ class InstalledNestedZipTest {
             assertEquals(Outcome.Saved(inside.size - 1, 1, 0, inside.size, wholeArchive = true),
                 LocalZipTransferExtraction.extractAutomatically(context, engine, review, file, sets = true) { true })
             assertArrayEquals(video, saved("Show.7z.001 › Seven.mkv"))
-            if (rar) for (name in listOf("Rar.mkv", "Rar.srt")) assertEquals(member("Film.part1.rar › $name").size,
-                saved("Film.part1.rar › $name").size.toLong())
+            if (rar) for (name in listOf("Rar.mkv", "Rar.srt")) assertEquals(member("$first › $name").size,
+                saved("$first › $name").size.toLong())
             // Everything is recorded, so nothing is saved twice.
             assertEquals(Outcome.Saved(0, inside.size, 0, inside.size, wholeArchive = true),
                 port.saveZipMembers(context, review, verified, inside.map { member(it).key }.toSet()) { true })

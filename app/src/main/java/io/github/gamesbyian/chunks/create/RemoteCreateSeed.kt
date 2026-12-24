@@ -54,7 +54,7 @@ internal object RemoteCreateSeed {
 
     /** One torrent on one client. Every row it reads is this exact registration or null. */
     private interface Job {
-        suspend fun refusal(): String?
+        suspend fun refusal(folder: String): String?
         suspend fun add(folder: String): ClientOperationOutcome
         /** Asks for a full check of the bytes in place. */
         suspend fun check(): ClientOperationOutcome
@@ -65,7 +65,7 @@ internal object RemoteCreateSeed {
 
     private class V1Job(private val operations: ClientOperations, private val source: ClientAddSource.TorrentFile) : Job {
         private val hash = source.infoHash
-        override suspend fun refusal() = when {
+        override suspend fun refusal(folder: String) = when {
             !operations.session(refresh = true).capabilities.containsAll(NEEDED) ->
                 "This client cannot add a stopped torrent in a chosen folder and check it."
             operations.client.torrent(hash) != null -> "This torrent is already in that client."
@@ -81,7 +81,7 @@ internal object RemoteCreateSeed {
     private class FullJob(private val client: FullIdentitySeedPort, private val created: TorrentMetainfoBuilder.Created) : Job {
         private val identity = TorrentMetainfoReader.inspectV2(created.torrent).identity
         private var registered: QBittorrentReportedIdentity? = null
-        override suspend fun refusal() = client.seedRefusal(identity)
+        override suspend fun refusal(folder: String) = client.seedRefusal(folder, identity, created.torrent)
         override suspend fun add(folder: String) = client.addStoppedIn(folder, identity, created.torrent).also {
             registered = ((it as? ClientOperationOutcome.Verified)?.observed ?: (it as? ClientOperationOutcome.Pending)?.observed)
                 ?.reportedBep52?.takeIf { row -> row.identity == identity }
@@ -151,7 +151,7 @@ internal object RemoteCreateSeed {
             else -> return@withContext Outcome.Refused("This client cannot seed a v2 or hybrid torrent from here.")
         } } catch (_: IllegalArgumentException) { return@withContext Outcome.Refused("This torrent could not be read back.") }
         val folder = "$clientRoot/$name"
-        val before = try { job.refusal() } catch (cancel: CancellationException) { throw cancel }
+        val before = try { job.refusal(folder) } catch (cancel: CancellationException) { throw cancel }
           catch (_: Exception) { "The client could not be read." }
         if (before != null) return@withContext Outcome.Refused(before)
 

@@ -466,11 +466,12 @@ internal object LocalZipTransferExtraction {
      * level under its exact name, each with its own receipt. With [nested], a ZIP inside it gives way to its own files
      * when every one of them qualifies the same way. Nothing is renamed or flattened automatically;
      * other files stay available to manual review. Null when nothing qualified.
+     * With [strict], a passing shortage refuses the whole pass before anything is saved, so a later one can do better.
      * With [sets], a RAR or 7z set does the same; one whose volumes cannot be saved as files gives what qualifies in it.
      */
     fun extractAutomatically(context: Context, engine: LocalTorrentEngine, reviewed: Review, file: LocalTransferFile,
-                             nested: Boolean = false, sets: Boolean = false, authorized: () -> Boolean): Outcome? {
-        val verified = when (val inspected = inspect(context, engine, reviewed, file, null, nested, sets, strict = true, authorized = authorized)) {
+                             nested: Boolean = false, sets: Boolean = false, strict: Boolean = true, authorized: () -> Boolean): Outcome? {
+        val verified = when (val inspected = inspect(context, engine, reviewed, file, null, nested, sets, strict, authorized = authorized)) {
             is Inspection.Verified -> inspected
             is Inspection.Refused -> return Outcome.Refused(inspected.reason)
             is Inspection.NeedsPassword -> return Outcome.Refused("This ZIP needs a password. Review it in Details to save its files.")

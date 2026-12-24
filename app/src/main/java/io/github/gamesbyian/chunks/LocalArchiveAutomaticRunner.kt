@@ -24,6 +24,11 @@ internal object LocalArchiveAutomaticRunner {
         val token: String, val group: Any,
         val timing: LocalArchiveAutomaticSettings.Values
     )
+    /** A ZIP waits this often for space or a free worker, then saves what it can. */
+    private const val WAITS = 3
+    private val refused = object : LinkedHashMap<Attempt, Int>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Attempt, Int>) = size > 128
+    }
     private val attempted = object : LinkedHashMap<Attempt, Long>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Attempt, Long>?) = size > 128
     }
@@ -96,8 +101,10 @@ internal object LocalArchiveAutomaticRunner {
                         if (!LocalZipTransferExtraction.complete(file)) continue
                         val attempt = Attempt(review.nativeToken, file, approval.values)
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
-                        val outcome = LocalZipTransferExtraction.extractAutomatically(app, engine, zips, file, approval.values.nested, approval.values.nestedSets, ::authorized)
+                        val outcome = LocalZipTransferExtraction.extractAutomatically(app, engine, zips, file, approval.values.nested,
+                            approval.values.nestedSets, strict = (refused[attempt] ?: 0) < WAITS, authorized = ::authorized)
                         if (authorized()) {
+                            if (outcome is LocalZipTransferExtraction.Outcome.Refused) refused[attempt] = (refused[attempt] ?: 0) + 1
                             // Receipts fence every publication; only a refusal before any write may retry.
                             attempted[attempt] = if (outcome is LocalZipTransferExtraction.Outcome.Refused)
                                 SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
