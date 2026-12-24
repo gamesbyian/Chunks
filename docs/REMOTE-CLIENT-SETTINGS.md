@@ -523,3 +523,15 @@ The versions keep their own limits: renaming needs qBittorrent 5, and web seed e
 ## rTorrent transfer priority (O029)
 
 rTorrent has no download queue, so there is no order to move a transfer in. Its own order between transfers is `d.priority`. Details of one rTorrent transfer can read it and set Low, Normal or High, stopped or running (`RTorrentTransferPriorityEditor`). Each change is one write after a fresh read of the exact registration, with readback. rTorrent's "off" is shown when something else set it, and never offered: rTorrent keeps such a transfer started, so Stop is the clear choice.
+
+## Phone rules for a client's limits (O040/F05.07)
+
+Remote clients never follow the phone's state by themselves. A person can add a rule for one saved client: while this phone is on Wi-Fi, on a metered connection or charging, keep the download or upload limit at a chosen rate.
+
+- The rule works only while Chunks is open and connected to that client. It only ever lowers a limit.
+- The limit is a half-hour lease that Chunks renews (`PhoneSpeedRules` on `TimedLimits`). It goes back when the phone's state ends, the rule is removed or Chunks stops. Going back is the same read-first single change as a timed limit.
+- If Chunks stops first, the background job ends the lease. Android may delay it, and it needs to reach the client. rTorrent has no such job: there the limit goes back when Chunks next connects, or in a background check if those are on.
+- The earlier limit is saved before the request leaves, so a lost reply is put right too.
+- If the person changes the limit meanwhile, the rule leaves the client alone until the phone's state ends. A limit set for a chosen time is also left alone.
+- If Android does not say what the phone's state is, nothing changes.
+- The client's speed page shows whether each rule is holding, waiting or not active. The command history names these changes "phone rule".

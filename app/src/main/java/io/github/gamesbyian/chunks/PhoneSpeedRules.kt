@@ -1,0 +1,329 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionRule
+import io.github.gamesbyian.chunks.rpc.BandwidthEditOutcome
+import io.github.gamesbyian.chunks.rpc.BandwidthField
+import io.github.gamesbyian.chunks.rpc.BandwidthTarget
+import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * O040/F05.07: phone-dependent limits. While this phone is on Wi-Fi, on a metered connection or charging, one saved client
+ * keeps a lower download or upload limit. Only while Chunks is open and connected to it: the limit is a short lease of
+ * [TimedLimits], so it goes back by the same single, read-first change when the phone's state ends or Chunks stops.
+ */
+internal object PhoneSpeedRules {
+    /** Renewed at half time. After this long without Chunks the earlier limit is due back. */
+    const val LEASE_MS = 30L * 60_000
+
+    enum class While(val label: String) {
+        WIFI("on Wi-Fi"), METERED("on a metered connection"), CHARGING("charging");
+
+        /** Null when Android does not say. */
+        fun holds(phone: DeviceTransferConditions): Boolean? = when (this) {
+            WIFI -> phone.wifi
+            METERED -> phone.unmetered?.not()
+            CHARGING -> phone.charging
+        }
+    }
+
+    /** WAITING leaves the client alone until the phone's state ends: the person or the client decided otherwise. */
+    enum class State { IDLE, HOLDING, WAITING }
+
+    data class Rule(val profileId: String, val binding: String, val field: BandwidthField, val during: While, val bytesPerSecond: Long,
+                    val state: State = State.IDLE, val note: String? = null) {
+        init {
+            require(field == BandwidthField.DOWNLOAD || field == BandwidthField.UPLOAD)
+            require(bytesPerSecond > 0)
+        }
+    }
+
+    class Store(context: Context) {
+        private val prefs = context.applicationContext.getSharedPreferences("chunks_phone_speed_rules_v1", Context.MODE_PRIVATE)
+
+        /** Null when the saved rules cannot be read: none runs until they are reset. */
+        fun rulesOrNull(): List<Rule>? = synchronized(LOCK) {
+            try {
+                val all = JSONArray(prefs.getString(K_RULES, "[]"))
+                (0 until all.length()).map { i -> all.getJSONObject(i).let { o ->
+                    Rule(o.getString("p"), o.getString("b"), BandwidthField.valueOf(o.getString("f")), While.valueOf(o.getString("w")),
+                        o.getLong("r"), State.valueOf(o.getString("s")), if (o.has("n")) o.getString("n") else null)
+                } }
+            } catch (_: Exception) { null }
+        }
+
+        /** One rule per client and limit. */
+        fun put(rule: Rule): Boolean = synchronized(LOCK) {
+            val all = rulesOrNull() ?: return@synchronized false
+            write(all.filterNot { it.profileId == rule.profileId && it.field == rule.field } + rule)
+        }
+
+        fun replace(expected: Rule, next: Rule): Boolean = synchronized(LOCK) {
+            val all = rulesOrNull() ?: return@synchronized false
+            expected == next || expected in all && write(all.map { if (it == expected) next else it })
+        }
+
+        fun remove(profileId: String, field: BandwidthField): Boolean = synchronized(LOCK) {
+            val all = rulesOrNull() ?: return@synchronized false
+            write(all.filterNot { it.profileId == profileId && it.field == field })
+        }
+
+        /** The person set this limit themselves: a rule that is holding it lets go until the phone's state ends. */
+        fun overridden(profileId: String, field: BandwidthField) = synchronized(LOCK) {
+            val rule = rulesOrNull()?.singleOrNull { it.profileId == profileId && it.field == field } ?: return@synchronized
+            if (rule.state == State.HOLDING) replace(rule, rule.copy(state = State.WAITING, note = "You changed this limit, so it was left alone."))
+            Unit
+        }
+
+        fun reset(): Boolean = synchronized(LOCK) {
+            try { prefs.edit().clear().commit() } catch (_: RuntimeException) { false }
+        }
+
+        private fun write(all: List<Rule>): Boolean = try {
+            prefs.edit().putString(K_RULES, JSONArray().apply { all.forEach { r ->
+                put(JSONObject().put("p", r.profileId).put("b", r.binding).put("f", r.field.name).put("w", r.during.name)
+                    .put("r", r.bytesPerSecond).put("s", r.state.name).apply { r.note?.let { put("n", it) } })
+            } }.toString()).commit()
+        } catch (_: RuntimeException) { false }
+
+        private companion object {
+            val LOCK = Any()
+            const val K_RULES = "rules"
+        }
+    }
+
+    /** What one pass did: [changed] a lease, so its end must be scheduled again, and whether a request may have been [sent]. */
+    data class Pass(val changed: Boolean = false, val sent: Boolean = false)
+
+    private fun leaseOf(limits: List<TimedLimits.Timed>, rule: Rule) =
+        limits.singleOrNull { it.profileId == rule.profileId && it.field == rule.field }?.takeIf { it.lease && !it.sent }
+
+    /** Whether a pass has anything to do now; reads only what this phone has saved. */
+    fun due(context: Context, profileId: String, phone: DeviceTransferConditions = DeviceTransferConditions.read(context),
+            now: Long = System.currentTimeMillis()): Boolean {
+        val rules = Store(context).rulesOrNull().orEmpty().filter { it.profileId == profileId }
+        if (rules.isEmpty()) return false
+        val limits = TimedLimits.Store(context).limitsOrNull() ?: return false
+        return rules.any { rule ->
+            val lease = leaseOf(limits, rule)
+            when (rule.during.holds(phone)) {
+                null -> false
+                false -> rule.state != State.IDLE
+                true -> if (rule.state == State.HOLDING && lease != null) lease.endsAtMillis - now < LEASE_MS / 2
+                    else rule.state != State.WAITING && limits.none { it.profileId == rule.profileId && it.field == rule.field }
+            }
+        }
+    }
+
+    /** One pass for this exact connected client. */
+    suspend fun tick(context: Context, profileId: String, binding: String, owner: () -> Boolean, client: () -> TorrentClient,
+                     phone: () -> DeviceTransferConditions = { DeviceTransferConditions.read(context) },
+                     now: () -> Long = System::currentTimeMillis): Pass {
+        val store = Store(context)
+        val rules = store.rulesOrNull().orEmpty().filter { it.profileId == profileId && it.binding == binding }
+        if (rules.isEmpty()) return Pass()
+        val limits = TimedLimits.Store(context)
+        val state = phone()
+        var changed = false
+        var sent = false
+        for (rule in rules) {
+            val all = limits.limitsOrNull() ?: return Pass(changed, sent)
+            val lease = leaseOf(all, rule)
+            when (rule.during.holds(state)) {
+                null -> Unit
+                false -> {
+                    if (rule.state == State.HOLDING && lease != null) changed = endNow(limits, lease, now()) || changed
+                    if (rule.state != State.IDLE) store.replace(rule, rule.copy(state = State.IDLE, note = null))
+                }
+                true -> if (rule.state == State.HOLDING && lease != null) {
+                    if (lease.endsAtMillis - now() < LEASE_MS / 2)
+                        changed = limits.replace(lease, lease.copy(endsAtMillis = now() + LEASE_MS, nextTryMillis = now() + LEASE_MS)) || changed
+                } else if (rule.state != State.WAITING && owner() &&
+                    all.none { it.profileId == profileId && it.field == rule.field }) {
+                    // Holding without a lease: it ran out while Chunks was closed, so it starts again.
+                    if (begin(context, store, limits, rule, owner, client(), now())) { changed = true; sent = true }
+                }
+            }
+        }
+        return Pass(changed, sent)
+    }
+
+    private fun endNow(limits: TimedLimits.Store, lease: TimedLimits.Timed, now: Long) =
+        limits.replace(lease, lease.copy(endsAtMillis = now, nextTryMillis = now))
+
+    private suspend fun begin(context: Context, store: Store, limits: TimedLimits.Store, rule: Rule, owner: () -> Boolean, client: TorrentClient, now: Long): Boolean {
+        fun wait(from: Rule, note: String) { store.replace(from, rule.copy(state = State.WAITING, note = note)) }
+        val current = client.nativeBandwidth() ?: return false
+        val before = TimedLimits.targetOf(TimedLimits.limitOf(current, rule.field))
+        val step = current.nativeStepBytes ?: 1024L
+        val rate = (rule.bytesPerSecond / step).coerceAtLeast(1) * step
+        if (before is BandwidthTarget.Limit && before.bytesPerSecond <= rate) {
+            wait(rule, "The client's own limit is already as low.")
+            return false
+        }
+        if (ClientBandwidthEditor.representable(current, rule.field, before) != null) {
+            wait(rule, "The client's own limit cannot be set again exactly, so it was left alone.")
+            return false
+        }
+        val lease = TimedLimits.Timed(rule.profileId, rule.binding, rule.field, BandwidthTarget.Limit(rate), before, now + LEASE_MS, lease = true)
+        val holding = rule.copy(state = State.HOLDING, note = null)
+        // The way back is saved before the request leaves, so even a lost reply or a stop is put right later.
+        var dispatched = false
+        val boundary = ClientOperationWriteBoundary {
+            if (!limits.put(lease)) throw CancellationException("The lease could not be recorded")
+            if (!store.replace(rule, holding)) {
+                limits.forget(rule.profileId, rule.field)
+                throw CancellationException("The rule changed meanwhile")
+            }
+            dispatched = true
+        }
+        val outcome = withContext(RemoteWriteOwnerFence(owner) + boundary + TransferActionRule(TransferActionOrigin.PHONE)) {
+            ClientBandwidthEditor(client).apply(current, rule.field, BandwidthTarget.Limit(rate))
+        }
+        when (outcome) {
+            is BandwidthEditOutcome.Verified -> TemporarySpeedMode.Store(context).adopt(rule.profileId, rule.binding, current, outcome.observed)
+            is BandwidthEditOutcome.Refused -> {
+                if (dispatched) limits.forget(rule.profileId, rule.field)
+                wait(if (dispatched) holding else rule, "The client refused this limit.")
+            }
+            // Not sent, or settled by the lease's own end.
+            else -> Unit
+        }
+        return dispatched
+    }
+
+    /** Removes the rule. A limit it holds is due back now. */
+    fun remove(context: Context, rule: Rule): Boolean {
+        if (!Store(context).remove(rule.profileId, rule.field)) return false
+        val limits = TimedLimits.Store(context)
+        limits.limitsOrNull().orEmpty().singleOrNull { it.profileId == rule.profileId && it.field == rule.field && it.lease && !it.sent }
+            ?.let { endNow(limits, it, System.currentTimeMillis()) }
+        TemporarySpeedMode.sync(context)
+        return true
+    }
+}
+
+/** The phone rules of this saved client: what each does now, and one form to add or replace one. */
+@Composable
+internal fun PhoneSpeedRuleSection(target: TimedSwitchTarget, refresh: Int, rate: (Long) -> String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var local by remember { mutableIntStateOf(0) }
+    var adding by remember(target) { mutableStateOf(false) }
+    var problem by remember(target) { mutableStateOf<String?>(null) }
+    var state by remember(target) { mutableStateOf<Pair<List<PhoneSpeedRules.Rule>?, DeviceTransferConditions>?>(null) }
+    LaunchedEffect(target, refresh, local) {
+        state = withContext(Dispatchers.IO) {
+            PhoneSpeedRules.Store(context).rulesOrNull()?.filter { it.profileId == target.profileId && it.binding == target.binding } to
+                DeviceTransferConditions.read(context)
+        }
+    }
+    val (rules, phone) = state ?: return
+    fun change(failure: String, action: () -> Boolean) {
+        scope.launch {
+            problem = if (withContext(Dispatchers.IO) { action() }) null else failure
+            local++
+        }
+    }
+    Text("Phone rules", style = MaterialTheme.typography.titleSmall)
+    if (rules == null) {
+        Text("Saved phone rules could not be read, so none runs. Clearing them changes no client.")
+        OutlinedButton(onClick = { change("They could not be cleared.") { PhoneSpeedRules.Store(context).reset() } },
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear phone rules") }
+        return
+    }
+    for (rule in rules) {
+        Text(ruleText(rule, phone, rate))
+        OutlinedButton(onClick = { change("The rule could not be removed.") { PhoneSpeedRules.remove(context, rule) } },
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove ${limitName(rule.field)} rule") }
+    }
+    problem?.let { Text(it) }
+    if (!adding) OutlinedButton(onClick = { adding = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add a phone rule") }
+    else PhoneSpeedRuleForm(target, rules, onCancel = { adding = false }) { rule ->
+        adding = false
+        change("The rule could not be saved.") {
+            rules.singleOrNull { it.field == rule.field }?.let { PhoneSpeedRules.remove(context, it) }
+            PhoneSpeedRules.Store(context).put(rule)
+        }
+    }
+}
+
+private fun limitName(field: BandwidthField) = if (field == BandwidthField.DOWNLOAD) "download limit" else "upload limit"
+
+private fun ruleText(rule: PhoneSpeedRules.Rule, phone: DeviceTransferConditions, rate: (Long) -> String): String {
+    val now = when (rule.state) {
+        PhoneSpeedRules.State.HOLDING -> "Holding it now."
+        PhoneSpeedRules.State.WAITING -> "${rule.note.orEmpty()} It can apply again after this phone is no longer ${rule.during.label}."
+        PhoneSpeedRules.State.IDLE -> when (rule.during.holds(phone)) {
+            true -> "It applies at the next check."
+            false -> "Not active: this phone is not ${rule.during.label}."
+            null -> "Not active: Android does not say whether this phone is ${rule.during.label}."
+        }
+    }
+    return "While this phone is ${rule.during.label}: ${limitName(rule.field)} ${rate(rule.bytesPerSecond)}. $now"
+}
+
+@Composable
+private fun PhoneSpeedRuleForm(target: TimedSwitchTarget, existing: List<PhoneSpeedRules.Rule>, onCancel: () -> Unit,
+                               onSave: (PhoneSpeedRules.Rule) -> Unit) {
+    var during by remember { mutableStateOf(PhoneSpeedRules.While.WIFI) }
+    var field by remember { mutableStateOf(BandwidthField.DOWNLOAD) }
+    var draft by remember { mutableStateOf("") }
+    val rate = draft.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+    Text("While this phone is")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PhoneSpeedRules.While.entries.forEach { one -> FilterChip(during == one, { during = one }, { Text(one.label) },
+            modifier = Modifier.heightIn(min = 48.dp)) }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(BandwidthField.DOWNLOAD, BandwidthField.UPLOAD).forEach { one -> FilterChip(field == one, { field = one },
+            { Text(limitName(one)) }, modifier = Modifier.heightIn(min = 48.dp)) }
+    }
+    OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(10) },
+        label = { Text("Limit for the phone rule (KiB/s)") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+    Text("This changes the client itself, for every transfer on it. It works only while Chunks is open and connected to this client. " +
+        "Afterwards the earlier limit goes back, unless something else changed it. If Chunks is closed first, " +
+        (if (target.binding == target.profileId) "that happens when it next connects, or in a background check if you turned those on." else
+            "that happens in the background after about half an hour, when Android allows it and the client can be reached.") +
+        if (existing.any { it.field == field }) " It replaces the ${limitName(field)} rule." else "",
+        style = MaterialTheme.typography.bodySmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { onSave(PhoneSpeedRules.Rule(target.profileId, target.binding, field, during, requireNotNull(rate) * 1024)) },
+            enabled = rate != null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save phone rule") }
+        OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+    }
+}

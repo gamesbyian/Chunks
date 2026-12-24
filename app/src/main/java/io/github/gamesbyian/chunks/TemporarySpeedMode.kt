@@ -241,6 +241,8 @@ internal object TemporarySpeedMode {
 
     /** One foreground pass for an exact saved client, from the policy loop. */
     suspend fun tick(context: Context, profileId: String, binding: String, owner: () -> Boolean, client: () -> TorrentClient) {
+        // O040: a phone rule takes, renews or ends its lease first, so an ended one is settled in this same pass.
+        if (PhoneSpeedRules.tick(context, profileId, binding, owner, client).changed) sync(context)
         val now = System.currentTimeMillis()
         val due = changes(context).filter { it.profileId == profileId && it.binding == binding && now >= it.nextTryMillis }
         if (due.isEmpty()) return
