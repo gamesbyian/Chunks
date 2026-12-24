@@ -159,6 +159,21 @@ internal suspend fun runProtocolPolicyLoop(
                                 } catch (_: Exception) {
                                     // The override stays for a later try.
                                 }
+                                // O153: one saved permission per magnet, for one stopped job copy to this exact saved client.
+                                try {
+                                    LateRouteGrants.tick(context, ProtocolMoveTarget(profile.id, profile.label, profile.aliasScope,
+                                        connectionWitness = profile.identityWitness, ownerCurrent = ownerCurrent,
+                                        createOperations = { intakeClients.getOrPut(profile.id) { factory() } }),
+                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected),
+                                        localAllowed = {
+                                            privacyStore.loadInto(privacySession, TransferCollectionStore.LOCAL_ENGINE_SCOPE) &&
+                                                privacySession.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+                                        }, ownerCurrent = ownerCurrent)
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    // A permission that was not claimed waits; a claimed one is never used again.
+                                }
                             } finally {
                                 gate.unlock()
                             }

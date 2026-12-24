@@ -402,6 +402,18 @@ internal object RemoteBackgroundMonitor {
         } catch (_: Exception) {
             // The handoff still runs.
         }
+        // O153: only while this device's own engine is already running and its transfers have no lock.
+        if (automatable(profile)) try {
+            val privacy = TransferPrivacyPolicyStore(context)
+            LateRouteGrants.tick(context, ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id),
+                ownerCurrent = owner) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) },
+                CompletionHandoff.clientBinding(profile),
+                localAllowed = { privacy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER }, ownerCurrent = owner)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // The handoff still runs.
+        }
         CompletionHandoff.runner(context).tick(profile.id, CompletionHandoff.clientBinding(profile), owner) { client }
     }
 

@@ -1,0 +1,176 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
+import io.github.gamesbyian.chunks.model.SmartRoutingPreview
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import java.io.File
+import java.net.InetSocketAddress
+import java.security.MessageDigest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** O153: a saved permission copies one resolved magnet once, with no Details screen open, using real torrent engines. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w320dp-h1600dp-xxhdpi")
+class LateRouteGrantsTest {
+    @get:Rule val temp = TemporaryFolder()
+    @get:Rule val rule = createComposeRule()
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val engines = ArrayList<LocalTorrentEngine>()
+    private val targetId = "a".repeat(64)
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engines.forEach { it.close() } }
+
+    private class Device(val engine: LocalTorrentEngine, val place: File, val ops: ClientOperations,
+                         private val fence: LocalScreenObservationRevision) {
+        fun observe() { fence.acceptObservation(fence.snapshot(), engine.list()) }
+    }
+
+    private fun device(name: String): Device {
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true))
+            .also { it.start(); engines += it }
+        val place = temp.newFolder(name).canonicalFile
+        val fence = LocalScreenObservationRevision()
+        val places = object : LocalClientPlaces {
+            override fun defaultDirectory() = place.path
+            override fun resolve(directory: String?) = if (directory == null) place else LocalClientPlaces.within(listOf(place), directory)
+        }
+        return Device(engine, place, ClientOperations(LocalTorrentClient({ engine }, places = places,
+            fence = LocalWriteFence.of(fence)), readbackAttempts = 40, readbackDelayMillis = 100), fence)
+    }
+
+    private suspend fun waitFor(condition: suspend () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 60_000
+        while (!condition()) { check(System.currentTimeMillis() < deadline) { "Timed out" }; delay(50) }
+    }
+
+    private fun policies(): SmartRoutingPolicyStore {
+        val store = SmartRoutingPolicyStore(context)
+        val ready = store.read() as SmartRoutingPolicyStore.Read.Ready
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, store.save(ready.revision, SmartRoutingPolicyStore.Policy(true,
+            rules = listOf(SmartRoutingPreview.Rule("music", 0, SmartRoutingPreview.Kind.MUSIC, 90, targetId)))))
+        return store
+    }
+
+    private fun song(): ByteArray {
+        val payload = ByteArray(1024) { it.toByte() }
+        return "d4:infod6:lengthi1024e4:name8:song.mp312:piece lengthi16384e6:pieces20:".toByteArray() +
+            MessageDigest.getInstance("SHA-1").digest(payload) + "ee".toByteArray()
+    }
+
+    @Test fun aSavedPermissionCopiesTheResolvedMagnetOnceWithoutTheScreen() = runBlocking {
+        val source = device("source")
+        val target = device("target")
+        val seeder = device("seeder")
+        File(seeder.place, "song.mp3").writeBytes(ByteArray(1024) { it.toByte() })
+        val hash = (seeder.engine.addStopped(song(), seeder.place) as LocalAddResult.AddedStopped).status.infoHash
+        val policies = policies()
+        val revision = (policies.read() as SmartRoutingPolicyStore.Read.Ready).revision
+        val store = LateRouteGrantStore(context)
+        val receipts = ProtocolOperationReceiptOwner()
+        val magnet = "magnet:?xt=urn:btih:$hash&tr=http%3A%2F%2F127.0.0.1%3A1%2Fannounce"
+        val pending = source.engine.addMagnet(magnet, source.place,
+            listOf(InetSocketAddress("127.0.0.1", seeder.engine.listenPort()))) as LocalAddResult.FetchingMetadata
+        val added = requireNotNull(pending.status.addedAtEpochMillis)
+        val grant = LateRouteGrants.grant(hash, pending.status.savePath, added, targetId, "account", target.place.path, revision, "music")
+        assertTrue(store.add(grant))
+        assertFalse("one waiting permission per magnet", store.add(grant.copy(id = "second")))
+        val move = ProtocolMoveTarget(targetId, "Studio", "scope") { target.ops }
+        suspend fun tick(local: Boolean = true, owner: Boolean = true) = LateRouteGrants.tick(context, move, "account", { local }, { owner },
+            engine = { source.engine }, source = { source.ops }, store = store, policies = policies, receipts = receipts)
+        assertEquals("metadata has not arrived", 0, tick())
+        assertEquals(LateRouteGrant.State.WAITING, store.read()?.single()?.state)
+        seeder.engine.resume(hash)
+        waitFor { source.engine.status(hash)?.let { it.metadataKnown && it.stopped } == true }
+        source.observe(); target.observe()
+        assertEquals("this device's transfers are locked", 0, tick(local = false))
+        assertEquals("the client disconnected", 0, tick(owner = false))
+        assertNull(target.ops.client.torrent(hash))
+        assertEquals(1, tick())
+        assertEquals(LateRouteGrant.State.COPIED, store.read()?.single()?.state)
+        assertEquals(ClientRunState.STOPPED, target.ops.client.torrent(hash)?.runState)
+        assertNotNull("the job here stays", source.engine.status(hash))
+        assertEquals(0L, source.engine.status(hash)?.payloadDownloadedBytes)
+        // Removed there again: the used permission never copies it a second time, even if it is granted anew.
+        assertTrue(target.engine.removeKeepingData(hash))
+        assertEquals(0, tick())
+        assertTrue(store.add(grant.copy(id = "again")))
+        assertEquals(0, tick())
+        assertEquals(LateRouteGrant.State.REFUSED, store.read()?.single()?.state)
+        assertNull(target.ops.client.torrent(hash))
+    }
+
+    @Test fun anythingThatChangedEndsThePermissionBeforeAnythingIsSent() = runBlocking {
+        val source = device("source")
+        val policies = policies()
+        val revision = (policies.read() as SmartRoutingPolicyStore.Read.Ready).revision
+        val store = LateRouteGrantStore(context)
+        val hash = (source.engine.addStopped(song(), source.place) as LocalAddResult.AddedStopped).status.infoHash
+        val row = requireNotNull(source.engine.status(hash))
+        val now = System.currentTimeMillis()
+        val good = LateRouteGrants.grant(hash, row.savePath, requireNotNull(row.addedAtEpochMillis), targetId, "account", "/media", revision, "music", now)
+        val move = ProtocolMoveTarget(targetId, "Studio", "scope") { error("nothing may open the client") }
+        for ((wanted, changed) in listOf(
+            LateRouteGrant.State.ENDED to good.copy(targetBinding = "another account"),
+            LateRouteGrant.State.ENDED to good.copy(policyRevision = revision + 1),
+            LateRouteGrant.State.ENDED to good.copy(ruleId = "gone"),
+            LateRouteGrant.State.ENDED to good.copy(place = "/elsewhere"),
+            LateRouteGrant.State.ENDED to good.copy(addedAt = good.addedAt + 1_000),
+            LateRouteGrant.State.EXPIRED to good.copy(grantedAt = now - 2_000, expiresAt = now - 1_000))) {
+            assertTrue(store.add(changed))
+            assertEquals(0, LateRouteGrants.tick(context, move, "account", { true }, { true }, engine = { source.engine },
+                source = { error("nothing may read the source job") }, store = store, policies = policies,
+                receipts = ProtocolOperationReceiptOwner()))
+            assertEquals(wanted, store.read()?.single()?.state)
+            assertTrue(store.remove(changed.id))
+        }
+    }
+
+    @Test fun aClaimedOrUnreadablePermissionNeverActsAndIsNotReplaced() {
+        val store = LateRouteGrantStore(context)
+        val grant = LateRouteGrants.grant("b".repeat(40), "/downloads", 1_000, targetId, "account", "/media", 1, "music")
+        assertTrue(store.add(grant))
+        assertTrue(store.claim(grant))
+        assertFalse("claimed once", store.claim(grant))
+        assertFalse(store.add(grant.copy(id = "again")))
+        assertEquals(LateRouteGrant.State.SENT, LateRouteGrantStore(context).read()?.single()?.state)
+        context.getSharedPreferences("chunks_late_routes_v1", Context.MODE_PRIVATE).edit().putString("grants", "[{}]").commit()
+        assertNull(store.read())
+        assertFalse(store.add(grant))
+    }
+
+    @Test fun smartRoutingListsAndCancelsAWaitingPermission() {
+        val store = LateRouteGrantStore(context)
+        assertTrue(store.add(LateRouteGrants.grant("c".repeat(40), "/downloads", 1_000, targetId, "account", "/media", 1, "music")))
+        rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column { LateRouteGrantList(mapOf(targetId to "Studio")) } } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Magnet cccccccc…").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Cancel automatic copy to Studio").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Magnet cccccccc…").fetchSemanticsNodes().isEmpty() }
+        assertEquals(emptyList<LateRouteGrant>(), store.read())
+    }
+}

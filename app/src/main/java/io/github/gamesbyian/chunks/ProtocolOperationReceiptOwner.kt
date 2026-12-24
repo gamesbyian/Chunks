@@ -97,6 +97,8 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         val kind: ProtocolOperationKind, internal val sequence: Long) {
         /** The action history's row for this command. Information only; null for a restored receipt. */
         internal var action: TransferActionLog.Pending? = null
+        /** The rule that asked, when it was not the person's own command. Information only. */
+        internal var rule: io.github.gamesbyian.chunks.model.TransferActionOrigin? = null
     }
 
     enum class Phase { POLICY_RUNNING, PREFLIGHT, POSSIBLE_WRITE, UNKNOWN, ACK_PENDING, REGISTRATION_ABSENT,
@@ -274,7 +276,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
             entries[ticket.key] = current
             return false
         }
-        ticket.action = TransferActionLog.begin(ticket.key.profileId, ticket.key.hash, ticket.kind.action)
+        ticket.action = TransferActionLog.begin(ticket.key.profileId, ticket.key.hash, ticket.kind.action, ticket.rule)
         return true
     }
 
