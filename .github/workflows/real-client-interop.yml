@@ -360,6 +360,9 @@ jobs:
           path: ${{ runner.temp }}/chunks-deluge-real-interop-*.json
           retention-days: 14
           if-no-files-found: ignore
+      - name: Failing test lines
+        if: failure()
+        run: python3 tools/interop/failing_test_lines.py app/build/test-results/testDebugUnitTest || true
       - name: Daemon logs on failure
         if: failure()
         run: tail -n 40 "$RUNNER_TEMP"/interop/*.log || true
