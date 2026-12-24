@@ -19,9 +19,20 @@ internal data class RTorrentDailyLimits(val stored: Boolean, val window: Window?
         fun record() = "$VERSION $from $to ${during.downKiB} ${during.upKiB} ${after.downKiB} ${after.upKiB}"
 
         /** The two named tasks and the record, in that order, for one request. */
-        fun calls(stored: Boolean): List<Pair<String, List<Any>>> = listOf(
-            "schedule2" to listOf("", TASK_START, clock(from), "24:00:00", command(during)),
-            "schedule2" to listOf("", TASK_END, clock(to), "24:00:00", command(after)), record(stored, record()))
+        fun calls(stored: Boolean, commands: Commands): List<Pair<String, List<Any>>> = listOf(
+            commands.set to listOf("", TASK_START, clock(from), "24:00:00", command(during)),
+            commands.set to listOf("", TASK_END, clock(to), "24:00:00", command(after)), record(stored, record()))
+    }
+
+    /** rTorrent 0.16 renamed its scheduler commands and later stopped listing the old names. */
+    enum class Commands(val set: String, val remove: String) {
+        NUMBERED("schedule2", "schedule_remove2"), DOTTED("schedule", "schedule.remove");
+
+        companion object {
+            /** Null when this rTorrent lists no complete set, so nothing is offered. */
+            fun of(methods: Collection<*>): Commands? = if (!methods.containsAll(METHODS)) null
+                else entries.firstOrNull { it.set in methods && it.remove in methods }
+        }
     }
 
     companion object {
@@ -32,8 +43,8 @@ internal data class RTorrentDailyLimits(val stored: Boolean, val window: Window?
         const val DAY = 24 * 60
         const val MAX_KIB = Int.MAX_VALUE / 1024L
         private const val VERSION = "v1"
-        /** Without all of these nothing is offered. */
-        val METHODS = setOf("schedule2", "schedule_remove2", "method.insert", "throttle.global_down.max_rate.set_kb",
+        /** Without all of these, and one pair of [Commands], nothing is offered. */
+        val METHODS = setOf("method.insert", "throttle.global_down.max_rate.set_kb",
             "throttle.global_up.max_rate.set_kb")
 
         fun parse(record: String): RTorrentDailyLimits? {
@@ -45,8 +56,8 @@ internal data class RTorrentDailyLimits(val stored: Boolean, val window: Window?
             return RTorrentDailyLimits(true, window).takeIf { window.valid && window.record() == record }
         }
 
-        fun offCalls(stored: Boolean): List<Pair<String, List<Any>>> = listOf(
-            "schedule_remove2" to listOf("", TASK_START), "schedule_remove2" to listOf("", TASK_END), record(stored, OFF))
+        fun offCalls(stored: Boolean, commands: Commands): List<Pair<String, List<Any>>> = listOf(
+            commands.remove to listOf("", TASK_START), commands.remove to listOf("", TASK_END), record(stored, OFF))
 
         private fun record(stored: Boolean, value: String): Pair<String, List<Any>> =
             if (stored) "$RECORD.set" to listOf("", value) else "method.insert" to listOf("", RECORD, "string", value)

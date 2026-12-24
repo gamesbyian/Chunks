@@ -333,22 +333,26 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 
     /** The daily limits Chunks set in this rTorrent, or null when it lacks what they need. */
     internal suspend fun dailyLimits(): RTorrentDailyLimits? {
-        val methods = try {
-            call("system.listMethods") as? List<*>
-        } catch (fault: RpcFault) {
-            if (!fault.isUnsupportedOptionalGetter()) throw fault
-            null
-        } ?: return null
-        if (!methods.containsAll(RTorrentDailyLimits.METHODS)) return null
+        val methods = listedMethods() ?: return null
+        if (RTorrentDailyLimits.Commands.of(methods) == null) return null
         // rTorrent lists the private record once it has one.
         if (RTorrentDailyLimits.RECORD !in methods) return RTorrentDailyLimits(false, null)
         return (call(RTorrentDailyLimits.RECORD) as? String)?.let(RTorrentDailyLimits::parse)
             ?: throw IOException("Unreadable daily limits")
     }
 
+    private suspend fun listedMethods(): List<*>? = try {
+        call("system.listMethods") as? List<*>
+    } catch (fault: RpcFault) {
+        if (!fault.isUnsupportedOptionalGetter()) throw fault
+        null
+    }
+
     /** ONE request with both named tasks and their record; never replayed. */
     internal suspend fun setDailyLimits(stored: Boolean, window: RTorrentDailyLimits.Window?) {
-        val calls = window?.calls(stored) ?: RTorrentDailyLimits.offCalls(stored)
+        val commands = listedMethods()?.let(RTorrentDailyLimits.Commands::of)
+            ?: throw ClientRefusedException("This rTorrent no longer offers its scheduler")
+        val calls = window?.calls(stored, commands) ?: RTorrentDailyLimits.offCalls(stored, commands)
         val reply = try {
             call("system.multicall", listOf(calls.map { (method, params) -> mapOf("methodName" to method, "params" to params) })) as? List<*>
         } catch (fault: RpcFault) {

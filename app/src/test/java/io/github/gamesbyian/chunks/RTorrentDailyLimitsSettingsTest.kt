@@ -36,7 +36,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w411dp-h2400dp")
 class RTorrentDailyLimitsSettingsTest {
     @get:Rule val rule = createComposeRule()
-    private var methods = RTorrentDailyLimits.METHODS
+    private var methods = RTorrentDailyLimits.METHODS + setOf("schedule2", "schedule_remove2")
     @Volatile private var record: String? = null
     /** How many of the three entries of a change fail, from the last. */
     private var failing = 0
@@ -111,6 +111,12 @@ class RTorrentDailyLimitsSettingsTest {
         assertTrue("chunks.daily_limits.set" in writes.last())
         methods = methods - "schedule_remove2"
         assertNull("nothing is offered that could not be removed again", editor.read())
+        methods = RTorrentDailyLimits.METHODS + setOf("schedule", "schedule.remove")
+        assertEquals(SettingEditOutcome.Verified(RTorrentDailyLimits(true, night)),
+            editor.apply(RTorrentDailyLimits(true, null), RTorrentDailyLimitsTarget(night)))
+        assertTrue("later 0.16 lists only the new names", "schedule" in writes.last() && "schedule2" !in writes.last())
+        editor.apply(RTorrentDailyLimits(true, night), RTorrentDailyLimitsTarget(null))
+        assertTrue("schedule.remove" in writes.last() && "schedule_remove2" !in writes.last())
     }
 
     @Test fun reviewedTimesAreShownBeforeTheOneWrite() {
