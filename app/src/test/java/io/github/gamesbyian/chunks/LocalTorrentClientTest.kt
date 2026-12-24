@@ -328,6 +328,7 @@ class LocalTorrentClientTest {
             try { waitFor(20_000) { tracker.announces.get() >= 1 } } catch (_: IllegalStateException) {
                 println("CHUNKS_DIAGNOSTIC: no announce in 20 s; trackers=${seeder.engine.trackerEntries(p.hash)} state=${seeder.engine.status(p.hash)?.state}")
                 println("CHUNKS_DIAGNOSTIC: tracker connections=${tracker.connections()}")
+                println("CHUNKS_DIAGNOSTIC: tracker received=${tracker.received()}")
                 // Which end hangs: does the tracker answer this JVM, and what is its thread doing?
                 val answers = runCatching {
                     (java.net.URL(tracker.announceUrl).openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection).run {
