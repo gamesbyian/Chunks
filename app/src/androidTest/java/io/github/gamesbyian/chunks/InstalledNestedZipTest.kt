@@ -110,4 +110,98 @@ class InstalledNestedZipTest {
             state.deleteRecursively()
         }
     }
+
+    private fun sevenZip(target: File, vararg files: Pair<String, ByteArray>): ByteArray {
+        org.apache.commons.compress.archivers.sevenz.SevenZOutputFile(target).use { out ->
+            files.forEach { (name, data) ->
+                out.putArchiveEntry(out.createArchiveEntry(target, name).apply { size = data.size.toLong() })
+                out.write(data)
+                out.closeArchiveEntry()
+            }
+        }
+        return target.readBytes()
+    }
+
+    /** RAR and 7z sets inside the ZIP go through the app's own isolated workers. RAR needs a build that packages its worker. */
+    @Test fun filesInsideRarAndSevenZipSetsInAZipAreSavedAndCountTowardsCleanup() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val place = Files.createTempDirectory(context.filesDir.toPath(), "set-zip-").toFile()
+        val state = Files.createTempDirectory(context.cacheDir.toPath(), "set-zip-state-").toFile()
+        val payload = File(place, "Pack").apply { assertTrue(mkdir()) }
+        val video = Random(81).nextBytes(300_007)
+        val subtitle = Random(82).nextBytes(7_001)
+        val seven = sevenZip(File(state, "made.7z"), "Seven.mkv" to video, "Seven.srt" to subtitle)
+        val half = seven.size / 2 + 1
+        val rar = LocalRarAndroidWorker.packaged(context)
+        val volumes = RarStoreVolumeFixture.writeRar5(Files.createTempDirectory(state.toPath(), "rar").toFile(), "Film",
+            listOf("Rar.mkv" to 90_001L, "Rar.srt" to 5_003L), 40_000, 83L).first().volumes
+        assertTrue(volumes.size > 1)
+        val entries = listOf("Show.7z.001" to seven.copyOf(half), "Show.7z.002" to seven.copyOfRange(half, seven.size)) +
+            if (rar) volumes.map { it.name to it.readBytes() } else emptyList()
+        val outer = File(payload, "Sets.zip").apply { writeBytes(zip(*entries.toTypedArray())) }
+        val original = outer.readBytes()
+        val definition = TorrentBuilder().path(payload).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val published = mutableListOf<android.net.Uri>()
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(state, "engine").apply { mkdir() }))
+        try {
+            engine.start()
+            fun wait(condition: () -> Boolean) {
+                val end = System.currentTimeMillis() + 30_000
+                while (!condition()) { assertTrue("timed out", System.currentTimeMillis() < end); Thread.sleep(100) }
+            }
+            val added = (engine.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped).status
+            val hash = added.infoHash
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.setRegisteredStarted(added, true).outcome)
+            wait { engine.status(hash)?.state == LocalTransferState.SEEDING }
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.setRegisteredStarted(added, false).outcome)
+            wait { engine.readStoppedFilePriorities(hash) != null }
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            val review = requireNotNull(LocalZipTransferExtraction.review(engine, hash))
+            val file = review.zips.single()
+            val verified = port.inspectZip(context, review, file) { true } as Inspection.Verified
+            val inside = listOf("Show.7z.001 › Seven.mkv", "Show.7z.001 › Seven.srt") +
+                if (rar) listOf("Film.part1.rar › Rar.mkv", "Film.part1.rar › Rar.srt") else emptyList()
+            assertEquals("${verified.members.mapNotNull { it.inner }}", inside,
+                verified.members.filter { it.archives.isNotEmpty() }.map { it.shownPath })
+            fun member(shown: String) = verified.members.single { it.shownPath == shown }
+            fun key(shown: String) = LocalZipTransferExtraction.operationId(context, review, verified, member(shown))
+            fun saved(shown: String): ByteArray {
+                assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
+                    OwnedMediaStorePublicationJournal.assess(context, key(shown)).verdict)
+                val uri = android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, key(shown))?.rowUri))
+                if (uri !in published) published += uri
+                return requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+            }
+
+            // The second file alone: the first is decoded and passed over, not saved.
+            assertEquals(Outcome.Saved(1, 0, 0, 1),
+                port.saveZipMembers(context, review, verified, setOf(member("Show.7z.001 › Seven.srt").key)) { true })
+            assertArrayEquals(subtitle, saved("Show.7z.001 › Seven.srt"))
+            assertFalse("only the chosen file is saved", Files.exists(
+                OwnedMediaStorePublicationJournal.journalRoot(context).resolve(key("Show.7z.001 › Seven.mkv") + ".log")))
+            assertTrue("a file is still unsaved",
+                port.checkZipCleanup(context, review, file) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
+
+            assertEquals(Outcome.Saved(inside.size - 1, 1, 0, inside.size, wholeArchive = true),
+                LocalZipTransferExtraction.extractAutomatically(context, engine, review, file, nested = true) { true })
+            assertArrayEquals(video, saved("Show.7z.001 › Seven.mkv"))
+            if (rar) for (name in listOf("Rar.mkv", "Rar.srt")) assertEquals(member("Film.part1.rar › $name").size,
+                saved("Film.part1.rar › $name").size.toLong())
+            // Everything is recorded, so nothing is saved twice.
+            assertEquals(Outcome.Saved(0, inside.size, 0, inside.size, wholeArchive = true),
+                port.saveZipMembers(context, review, verified, inside.map { member(it).key }.toSet()) { true })
+
+            assertArrayEquals("the source ZIP is untouched", original, outer.readBytes())
+            val eligible = port.checkZipCleanup(context, review, file) { false }
+            assertTrue("$eligible", eligible is LocalArchiveSourceCleanup.Check.Eligible)
+            println("CHUNKS_ZIP_SETS: sevenZip=true rar=$rar")
+        } finally {
+            engine.close()
+            // Remove only this test's own extracted Downloads rows.
+            published.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
+            place.deleteRecursively()
+            state.deleteRecursively()
+        }
+    }
 }

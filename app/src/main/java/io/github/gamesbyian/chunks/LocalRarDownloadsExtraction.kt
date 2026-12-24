@@ -272,8 +272,10 @@ internal object LocalRarDownloadsExtraction {
         return true
     }
 
-    internal fun bounded(bytes: java.io.InputStream, size: Long) = object : java.io.InputStream() {
-        private var left = size
+    internal fun bounded(bytes: java.io.InputStream, size: Long): java.io.InputStream = Slice(bytes, size)
+
+    /** The next [left] bytes of an ordered stream. Closing it leaves the stream open for the next file. */
+    internal class Slice(private val bytes: java.io.InputStream, private var left: Long) : java.io.InputStream() {
         override fun read(): Int {
             if (left == 0L) return -1
             return bytes.read().also { if (it >= 0) left-- }
@@ -284,6 +286,8 @@ internal object LocalRarDownloadsExtraction {
             if (left == 0L) return -1
             return bytes.read(b, off, minOf(left, len.toLong()).toInt()).also { if (it > 0) left -= it }
         }
+        /** Passes over whatever was not read. */
+        fun finish(stopped: () -> Boolean): Boolean = skip(bytes, left, stopped).also { if (it) left = 0L }
     }
 
     private const val MIN_RESERVE = 64L * 1024 * 1024

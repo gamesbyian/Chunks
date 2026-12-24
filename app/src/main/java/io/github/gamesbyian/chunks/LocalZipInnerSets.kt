@@ -1,0 +1,95 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.os.ParcelFileDescriptor
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.model.RarVolumeCandidates
+import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
+import java.io.File
+import java.io.InputStream
+
+/**
+ * RAR and 7z archives held by a transfer's ZIP, each one file or a complete run of volumes in one folder.
+ * They are recognised and decoded exactly as the transfer's own RAR and 7z archives are.
+ */
+internal object LocalZipInnerSets {
+    enum class Kind(val label: String) { RAR("RAR"), SEVEN_ZIP("7z") }
+
+    /** [volumes] are paths in decoding order; the first one stands for the archive. */
+    data class Set(val kind: Kind, val volumes: List<String>, val legacyNumbering: Boolean = false) {
+        val lead get() = volumes.first()
+    }
+
+    /** Only complete, unambiguous sets; every other file stays an ordinary file of the ZIP. */
+    fun find(files: List<Pair<String, Long>>): List<Set> {
+        val listed = files.mapIndexed { index, (path, size) -> LocalTransferFile(index, path, size, size, true) }
+        val rar = RarVolumeCandidates.identify(listed).orEmpty().filter {
+            !it.ambiguous && it.form != RarVolumeCandidates.Form.MIXED && it.missingCount == 0 &&
+                it.volumes.size in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES && it.volumes.first().ordinal == 1 &&
+                it.volumes.all { volume -> volume.file.sizeBytes > 0 }
+        }.map { set ->
+            Set(Kind.RAR, set.volumes.map { it.file.path }, set.form == RarVolumeCandidates.Form.LEGACY_OR_SINGLE)
+        }
+        val seven = SevenZipVolumeReview.groups(listed).orEmpty().filter { it.canExtract }
+            .map { group -> Set(Kind.SEVEN_ZIP, group.files.map { it.path }) }
+        return rar + seven
+    }
+
+    /** Decodes read-only copies of one set. Null whenever the bytes or the worker's retirement are not certain. */
+    interface Decoder {
+        /** Why this kind cannot be decoded here at all. */
+        fun unavailable(kind: Kind): String?
+        fun review(set: Set, volumes: List<Copy>, password: CharArray?, budget: Long, cancelled: () -> Boolean): List<LocalArchiveOutputManifest.Member>?
+        /** Every file of the set in one ordered stream, already verified against the manifest. */
+        fun <T : Any> extract(set: Set, volumes: List<Copy>, password: CharArray?, budget: Long, cancelled: () -> Boolean,
+                              consume: (LocalArchiveOutputManifest.Manifest, InputStream) -> T?): T?
+    }
+
+    /** One private copy of a volume. */
+    class Copy(val file: File, val size: Long, val sha256: String)
+
+    /** The isolated one-attempt workers of the transfer's own archives, behind the same private output stage. */
+    class AndroidDecoder(private val context: Context) : Decoder {
+        override fun unavailable(kind: Kind) =
+            if (kind == Kind.RAR && !LocalRarAndroidWorker.packaged(context)) "This build does not include the RAR worker." else null
+
+        override fun review(set: Set, volumes: List<Copy>, password: CharArray?, budget: Long,
+                            cancelled: () -> Boolean): List<LocalArchiveOutputManifest.Member>? = when (set.kind) {
+            Kind.RAR -> extract(set, volumes, password, budget, cancelled) { manifest, _ -> manifest.members }
+            Kind.SEVEN_ZIP -> lend(volumes) { lent ->
+                LocalSevenZipAndroidWorker.verify(context, lent, password ?: CharArray(0), cancelled)
+            }?.takeIf { members -> members.sumOf { it.size } <= budget }
+        }
+
+        override fun <T : Any> extract(set: Set, volumes: List<Copy>, password: CharArray?, budget: Long, cancelled: () -> Boolean,
+                                       consume: (LocalArchiveOutputManifest.Manifest, InputStream) -> T?): T? {
+            val room = LocalRarDownloadsExtraction.outputBudget(context.cacheDir) ?: return null
+            val secret = if (set.kind == Kind.RAR) rarPassword(password) else null
+            return try {
+                lend(volumes) { lent ->
+                    LocalArchiveOutputStage.withVerifiedOutput(context.cacheDir, minOf(budget, room), cancelled, { output, limit ->
+                        when (set.kind) {
+                            Kind.RAR -> LocalRarAndroidWorker(context, secret, cancelled).decodeAndRetire(set.legacyNumbering, lent, output, limit)
+                            Kind.SEVEN_ZIP -> LocalSevenZipAndroidWorker.decodeAllAndRetire(context, lent, password ?: CharArray(0),
+                                cancelled, output, limit)
+                        }
+                    }, consume)
+                }
+            } finally { secret?.fill(0) }
+        }
+
+        private fun <T : Any> lend(volumes: List<Copy>, use: (List<LocalArchiveDiskStage.ReadOnlyVolume>) -> T?): T? {
+            val opened = mutableListOf<LocalArchiveDiskStage.ReadOnlyVolume>()
+            try {
+                for (volume in volumes) opened += LocalArchiveDiskStage.ReadOnlyVolume(
+                    ParcelFileDescriptor.open(volume.file, ParcelFileDescriptor.MODE_READ_ONLY), volume.size, volume.sha256)
+                return use(opened.toList())
+            } finally { opened.asReversed().forEach { runCatching { it.descriptor.close() } } }
+        }
+    }
+
+    /** The RAR worker accepts printable ASCII only; any other password cannot be this archive's. */
+    internal fun rarPassword(password: CharArray?): ByteArray? =
+        password?.takeIf { it.size in 1..64 && it.all { char -> char.code in 32..126 } }
+            ?.let { typed -> ByteArray(typed.size) { typed[it].code.toByte() } }
+}
