@@ -38,8 +38,8 @@ internal object SnapshotManifestV1 {
 
         val inventoryOnly get() = this == ARIA2 || this == BIGLYBT
 
-        /** Besides one public magnet, these can record names and proven v1 hashes of many transfers. */
-        val listsInventory get() = this == TRANSMISSION || this == DELUGE
+        /** These can record names and proven v1 hashes of many transfers. */
+        val listsInventory get() = this == TRANSMISSION || this == DELUGE || inventoryOnly
     }
 
     enum class Recovery(val wire: String) {
@@ -296,7 +296,7 @@ internal object SnapshotManifestV1 {
         val listed = manifest.source.listsInventory && manifest.items.none { it.recovery == Recovery.MAGNET }
         if (manifest.source.inventoryOnly || listed) {
             require(metainfo.isEmpty() && manifest.bep52.isEmpty() &&
-                (if (listed) manifest.items.isNotEmpty() else manifest.items.size == 1) &&
+                manifest.items.isNotEmpty() &&
                 manifest.items.all { it.infoHashV1 != "0".repeat(40) &&
                     it.recovery == Recovery.INVENTORY && it.settings == null &&
                     it.magnet == null && it.sourceDirectoryHint == null }) {

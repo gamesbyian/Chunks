@@ -127,6 +127,8 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                     val host = java.net.URI(account.credentials.endpoint).host?.removePrefix("[")?.removeSuffix("]")
                     if (host == null) null else read.listenPort?.let { RemotePeerSource.listener(host, it, "BiglyBT") }
                 }
+                io.github.gamesbyian.chunks.snapshots.ListedClientInventory(
+                    remember(rpc) { io.github.gamesbyian.chunks.snapshots.InventoryRoster.of(rpc) }, "BiglyBT", ::current)
             }
             OutlinedButton(enabled = !busy && current(), onClick = {
                 busy = true

@@ -126,6 +126,24 @@ internal class BiglyBtRpc(
         if (down == null || up == null) null else ClientTrafficTotals(down, up, ClientTrafficTotals.Scope.ALL_TIME)
     }
 
+    /**
+     * O209: which of [hashes] BiglyBT's own magnet shows to be a job's only identity. Private jobs count too, since only the
+     * hash is kept; the magnets, which carry trackers, are not.
+     */
+    suspend fun provenV1(hashes: List<String>): Set<String> = withContext(Dispatchers.IO) {
+        val session = authenticate()
+        val rows = arguments(exchange(accessor("torrent-get", listOf("hashString", "metadataPercentComplete", "magnetLink"), IDENTITY_TAG),
+            session.authorization, session.csrf), IDENTITY_TAG).opt("torrents") as? JSONArray
+            ?: throw IOException("Incomplete BiglyBT inventory")
+        if (rows.length() > MAX_ROWS) throw IOException("BiglyBT inventory exceeds the inspection limit")
+        (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: throw IOException("Invalid BiglyBT inventory row")
+            val hash = (row.opt("hashString") as? String)?.takeIf(REPORTED_HASH::matches) ?: throw IOException("Invalid BiglyBT reported hash")
+            if (exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0) null
+            else try { publicV1(hash, row.opt("magnetLink")).v1 } catch (_: IOException) { null }
+        }.toSet().intersect(hashes.toSet())
+    }
+
     /** An inspection alone does not authorize even a read-only catalog. Do not retain magnet links. */
     suspend fun transfers(): Snapshot = withContext(Dispatchers.IO) {
         transfers(authenticate())
@@ -901,6 +919,7 @@ internal class BiglyBtRpc(
         const val DEFAULT_FOLDER_TAG = 32L
         const val FOLDERS_TAG = 33L
         const val TRAFFIC_TAG = 34L
+        const val IDENTITY_TAG = 35L
         const val MAX_ROWS = 2048
         const val MAX_FILES = 512
         const val MAX_PIECES = 65_536L

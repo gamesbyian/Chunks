@@ -64,14 +64,14 @@ internal object SnapshotInventoryCaptureV1 {
     )
 
     /**
-     * Transmission and Deluge list one hash per job, which can be a shortened v2 digest. Only the hashes in
-     * [provenV1], shown by the client's own magnet to be the job's whole identity, are recorded.
+     * A client that gives no original definitions lists one hash per job, which can be a shortened v2 digest. Only the
+     * hashes in [provenV1], which the client itself shows to be v1, are recorded.
      */
-    fun listed(source: SnapshotManifestV1.Source, transfers: List<io.github.gamesbyian.chunks.rpc.ClientTorrent>,
+    fun listed(source: SnapshotManifestV1.Source, transfers: List<InventoryEntry>,
                provenV1: Set<String>, createdAt: Instant): Capture {
         require(source.listsInventory)
         return capture(source, transfers.map { Row(it.hash, it.name, "",
-            unresolved = it.reportedBep52 != null || it.hash !in provenV1 || it.hash == "0".repeat(40)) }, createdAt, false)
+            unresolved = it.unresolved || it.hash !in provenV1 || it.hash == "0".repeat(40)) }, createdAt, false)
     }
 
     /** Restrict before reading any originals. Never silently widen a stale or empty selection. */

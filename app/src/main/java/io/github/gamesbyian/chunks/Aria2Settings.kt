@@ -107,6 +107,10 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
         if (bound != null && !busy && current()) ClientPortFromHere(profile.label, bound, { current() && bound === registration }) {
             profile.host?.let { host -> bound.exactListenPort()?.let { RemotePeerSource.listener(host, it, profile.label) } }
         }
+        if (bound != null && !busy && current()) io.github.gamesbyian.chunks.snapshots.ListedClientInventory(
+            remember(bound) { io.github.gamesbyian.chunks.snapshots.InventoryRoster.of(bound.rpc) }, "aria2") {
+            current() && bound === registration
+        }
         if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         OutlinedButton(onClick = {
             busy = true

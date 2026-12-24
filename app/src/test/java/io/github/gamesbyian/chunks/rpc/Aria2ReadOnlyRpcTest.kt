@@ -304,6 +304,23 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun aWholeInventoryHoldsTorrentsButNotAMagnetWaitingForItsMetadata() = runBlocking {
+        val other = job("b123000000000001", "paused", false)
+        val fixture = Fixture(job(gid, "paused", true), other)
+        val source = io.github.gamesbyian.chunks.snapshots.InventoryRoster.of(Aria2Rpc(endpoint, secret, fixture.wire))
+        suspend fun take() = io.github.gamesbyian.chunks.snapshots.captureListedInventory(source, null, java.time.Instant.EPOCH, { true })
+        val capture = take()
+        assertEquals(listOf(hash to "Fixture café"), capture.manifest.items.map { it.infoHashV1 to it.originalName })
+        assertEquals(capture.manifest, io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1.decode(capture.toArchive()).manifest)
+        val pending = job("d123000000000001", "active", true).put("infoHash", "f".repeat(40)).put("numPieces", "0").put("totalLength", "0")
+        pending.getJSONObject("bittorrent").remove("info")
+        fixture.active.put(pending)
+        val pair = runCatching { take() }
+        assertEquals(pair.toString(), listOf("f".repeat(40)), pair.getOrThrow().omitted.map { it.identity })
+        assertEquals(listOf(hash), pair.getOrThrow().manifest.items.map { it.infoHashV1 })
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     @Test fun metadataHandoffIsDiagnosticOnlyAndRequiresReciprocalLinksAndExactHash() = runBlocking {
         for (scenario in listOf("paused", "different hash", "different parent", "ambiguous", "pending")) {
             val parentId = "c123000000000001"

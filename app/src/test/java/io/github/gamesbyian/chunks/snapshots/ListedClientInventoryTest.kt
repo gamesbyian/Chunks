@@ -59,7 +59,7 @@ class ListedClientInventoryTest {
     private val source = SnapshotManifestV1.Source.TRANSMISSION
 
     @Test fun onlyProvenV1JobsAreRecordedAndNothingPrivateIs() = runBlocking<Unit> {
-        val capture = captureListedInventory(source, client, null, Instant.EPOCH, { true })
+        val capture = captureListedInventory(InventoryRoster.of(source, client), null, Instant.EPOCH, { true })
         assertEquals(4, capture.sourceCount)
         assertEquals(setOf(plain, other), capture.manifest.items.map { it.infoHashV1 }.toSet())
         assertEquals(setOf(hybrid, shortened), capture.omitted.map { it.identity }.toSet())
@@ -73,9 +73,9 @@ class ListedClientInventoryTest {
         // The client listing the same jobs in another order is not a change.
         val moved = names.remove(other)!!
         names[other] = moved
-        assertEquals(capture, captureListedInventory(source, client, null, Instant.EPOCH, { true }))
+        assertEquals(capture, captureListedInventory(InventoryRoster.of(source, client), null, Instant.EPOCH, { true }))
         waiting += other
-        assertEquals(listOf(plain), captureListedInventory(source, client, null, Instant.EPOCH, { true }).manifest.items.map { it.infoHashV1 })
+        assertEquals(listOf(plain), captureListedInventory(InventoryRoster.of(source, client), null, Instant.EPOCH, { true }).manifest.items.map { it.infoHashV1 })
         // An inventory cannot carry a magnet, and a magnet snapshot cannot carry an inventory.
         val mixed = listOf(checked.manifest.items.first(), SnapshotManifestV1.Item(other, "Other",
             SnapshotManifestV1.Recovery.MAGNET, magnet(other)))
@@ -85,14 +85,11 @@ class ListedClientInventoryTest {
         assertThrows(IllegalArgumentException::class.java) {
             SnapshotManifestV1.encode(checked.manifest.copy(items = emptyList()), emptyMap())
         }
-        assertThrows("aria2 still exports one record at a time", IllegalArgumentException::class.java) {
-            SnapshotManifestV1.encode(checked.manifest.copy(source = SnapshotManifestV1.Source.ARIA2), emptyMap())
-        }
     }
 
     @Test fun aSelectionIsExactAndAChangeDuringTheReadStopsIt() = runBlocking<Unit> {
         suspend fun take(chosen: Map<String, String>?, during: () -> Unit = {}) = runCatching {
-            captureListedInventory(source, client, chosen, Instant.EPOCH, { true }) { _, _ -> during() }
+            captureListedInventory(InventoryRoster.of(source, client), chosen, Instant.EPOCH, { true }) { _, _ -> during() }
         }
         assertEquals(listOf(plain), take(mapOf(plain to "Plain")).getOrThrow().manifest.items.map { it.infoHashV1 })
         assertTrue(take(mapOf(plain to "Renamed")).isFailure)
