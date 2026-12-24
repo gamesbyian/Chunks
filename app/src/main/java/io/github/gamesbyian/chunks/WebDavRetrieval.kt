@@ -12,7 +12,7 @@ import io.github.gamesbyian.chunks.storage.sha256
 internal object WebDavRetrieval {
     data class Copy(val name: String, val uri: android.net.Uri, val recovered: Boolean, val priorBytes: Long = 0)
 
-    private const val MIN_FREE_AFTER_FAILURE = 256L * 1024 * 1024
+    internal const val MIN_FREE_AFTER_FAILURE = 256L * 1024 * 1024
 
     @Synchronized fun copy(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
              record: LocalWebDavReceiptJournal.Pending, checkpoint: (Long) -> Unit = {}, current: () -> Boolean): Copy? {
@@ -94,6 +94,15 @@ internal object WebDavRetrieval {
         val (bytes, _) = receive(context, source, place, record, stage, checkpoint, current) ?: return null
         stage.delete()
         return bytes.takeIf { current() }
+    }
+
+    /** A relay too large to hold. The caller sends the verified private file and then deletes it. */
+    @Synchronized internal fun relayFile(context: Context, source: LocalWebDavDelivery.Source,
+        place: WebDavDelivery.ReviewedPlace, record: LocalWebDavReceiptJournal.Pending, target: String,
+        current: () -> Boolean): File? {
+        val key = "relay-v1:$target:${record.place}:${record.source}:${record.id}:${record.digest}"
+        val stage = File(context.cacheDir, "dav-${sha256(key.toByteArray())}.part")
+        return stage.takeIf { download(context, source, place, record, it, {}, current) }
     }
 
     private fun receive(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,

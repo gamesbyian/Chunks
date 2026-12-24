@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
+import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import io.github.gamesbyian.chunks.storage.sha256
@@ -199,6 +200,19 @@ internal object LocalWebDavDelivery {
         }
     }
 
+    /** The current file, only once its pieces match the torrent, as one forward read. Any size. */
+    internal fun <T : Any> withVerified(source: Source, current: () -> Boolean, use: (SftpDelivery.Payload) -> T?): T? {
+        if (source.size <= MAX_DAV_UPLOAD_BYTES) {
+            val held = read(source, current) ?: return null
+            return use(SftpDelivery.Payload(held.captured.inputStream(), source.size, held.sha256))
+        }
+        val digest = verifiedDigest(source, current) ?: return null
+        return LocalPinnedPayloadRead.withVerifiedStream(source.root, source.file.source, source.size, { !current() },
+            source.pieces) { input, again ->
+            if (again == digest) use(SftpDelivery.Payload(input, source.size, digest)) else null
+        }
+    }
+
     /** SHA-256 of the current file, only once its pieces match the torrent. Any size. */
     internal fun localDigest(source: Source, current: () -> Boolean): String? =
         if (source.size <= MAX_DAV_UPLOAD_BYTES) read(source, current)?.sha256 else verifiedDigest(source, current)
@@ -268,11 +282,21 @@ internal object LocalWebDavDelivery {
     }
 
     internal fun publishVerifiedRelay(journal: LocalWebDavReceiptJournal, source: Source,
-                                      to: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String,
-                                      current: () -> Boolean): Outcome {
-        if (!to.place.relayDestination() || bytes.size.toLong() != source.size || io.github.gamesbyian.chunks.storage.sha256(bytes) != digest)
-            return Outcome.Refused("Could not verify the received copy.")
-        return publish(journal, source, to.owner, to, held(to.owner, to, bytes), digest, false, current, true) {}
+                                      to: WebDavDelivery.ReviewedPlace, stage: File, digest: String,
+                                      permitted: () -> Boolean, current: () -> Boolean): Outcome {
+        val unverified = Outcome.Refused("Could not verify the received copy.")
+        if (!to.place.relayDestination() || stage.length() != source.size) return unverified
+        if (source.size <= MAX_DAV_UPLOAD_BYTES) {
+            val bytes = stage.readBytes()
+            if (bytes.size.toLong() != source.size || sha256(bytes) != digest) return unverified
+            return publish(journal, source, to.owner, to, held(to.owner, to, bytes), digest, false, current, true) {}
+        }
+        // The caller matched this private file with [digest]; the copy is read back against the same digest.
+        return stage.inputStream().use { input ->
+            publish(journal, source, to.owner, to, { name, sent, allowed ->
+                to.owner.create(to, name, input, source.size, sent, periodically(permitted, allowed))
+            }, digest, false, current, true, readback = periodically(permitted, current)) {}
+        }
     }
 
     /**

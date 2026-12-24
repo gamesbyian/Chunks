@@ -94,6 +94,8 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
         lifecycle.addObserver(observer)
         onDispose { revoked.set(true); lifecycle.removeObserver(observer) }
     }
+    // A large copy takes long enough for the screen to time out, which would end it.
+    KeepScreenOnWhile(busy)
     AlertDialog(onDismissRequest = close, title = { Text("SFTP delivery") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (dav != null) {
@@ -137,7 +139,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                     if (owner == null || !current()) emptyList()
                                     else if (dav != null) dav.map { LocalSftpDelivery.review(context, it.source, place) }
                                     else if (from != null) listOf(LocalSftpDelivery.review(context, from.source, place))
-                                    else LocalWebDavDelivery.reviewSources(owner, transfer).map {
+                                    else LocalWebDavDelivery.reviewSources(owner, transfer, MAX_DAV_STREAM_BYTES).map {
                                         LocalSftpDelivery.review(context, it, place)
                                     }
                                 }
@@ -211,7 +213,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                         }
                     }
                 }) { Text("Review folder sync…") }
-                Text("Choose one completed file up to 8 MiB. The local copy stays in place.")
+                Text("Choose one completed file. The local copy stays in place.")
                 DeliverySelection(members.orEmpty().map { it.source }, !busy) {
                     current() && !busy && selected == null && choices === members && engine() === members?.firstOrNull()?.source?.engine
                 }
@@ -290,7 +292,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                         copy != null
                                     } else if (finalOnly) LocalSftpDelivery.confirmFinal(context, review, credential, ::active)
                                     else if (record == null) {
-                                        var prefix = 0
+                                        var prefix = 0L
                                         LocalSftpDelivery.deliver(context, review, credential, soleWriter, from, { phase, count ->
                                             if (phase == SftpDelivery.Phase.PREFIX) prefix = count
                                             if (job.isActive) status = sftpProgress(phase, count, prefix, review.source.size)
@@ -338,7 +340,8 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                         !busy && !finished && current() && selected === review && checking === record &&
                             engine() === review.source.engine
                     }) { RetrievalCheckpoint.sftp(context, review, record) }
-                    DeliveryMediaReview(review.source, record, "$user · $address\n$pin", WebTraffic.SFTP, ready,
+                    if (record.size > MAX_DAV_UPLOAD_BYTES) Text("Copying this file to Downloads needs twice its size free. Media review stops at 8 MiB.")
+                    else DeliveryMediaReview(review.source, record, "$user · $address\n$pin", WebTraffic.SFTP, ready,
                         current = { !busy && !finished && current() && selected === review && checking === record &&
                             engine() === review.source.engine },
                         consume = { password.also { password = "" } }) { secret, active ->
@@ -491,7 +494,7 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
     OutlinedButton(enabled = !busy, onClick = back) { Text(if (dav == null) "Back to individual files" else "Change SFTP destination") }
 }
 
-internal fun sftpProgress(phase: SftpDelivery.Phase, count: Int, prefix: Int, total: Long): String =
+internal fun sftpProgress(phase: SftpDelivery.Phase, count: Long, prefix: Long, total: Long): String =
     when (phase) {
         SftpDelivery.Phase.PREFIX -> "Reused and checked $count of $total bytes on the server"
         SftpDelivery.Phase.WRITE -> "Server acknowledged $count new bytes · $prefix reused · $total total. Verification pending."
