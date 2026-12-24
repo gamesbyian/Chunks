@@ -190,13 +190,20 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var binding by remember(target.id) { mutableStateOf<String?>(null) }
+    // rTorrent copies need its live connection.
+    var background by remember(target.id) { mutableStateOf(false) }
     var saving by remember(proposed) { mutableStateOf(false) }
     LaunchedEffect(target.id) {
-        binding = withContext(Dispatchers.IO) { runCatching { TimedSwitchTarget.saved(app, target.id)?.binding }.getOrNull() }
+        val found = withContext(Dispatchers.IO) { runCatching {
+            TimedSwitchTarget.saved(app, target.id)?.let { it to true } ?: RTorrentStallClient.saved(app, target.id)?.let { it to false }
+        }.getOrNull() }
+        background = found?.second == true
+        binding = found?.first?.binding
     }
     val saved = binding ?: return
     Text("You can also leave this view. Chunks then copies the job once when metadata arrives in the next 7 days, from any " +
-        "screen, or in a background check if you allowed automation for ${target.label} there. Changing Smart Routing rules ends it.")
+        "screen while it is open and connected to ${target.label}" +
+        (if (background) ", or in a background check if you allowed automation there" else "") + ". Changing Smart Routing rules ends it.")
     OutlinedButton(onClick = {
         if (saving || !enabled || pending != true || !proposed.current()) return@OutlinedButton
         saving = true

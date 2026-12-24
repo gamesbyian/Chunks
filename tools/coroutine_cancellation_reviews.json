@@ -330,7 +330,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "ae1e21d6e80e311eed8bc0ca",
+  "fingerprint": "e36a95349cbf7c0252435720",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "A preceding catch (cancel: CancellationException) { if (parentJob?.isActive != true || ownerCurrent()) throw cancel } handles cancellation from the stall watch; the broad catch only keeps a possible write's readback fence."
@@ -746,7 +746,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LateRouteControl.kt",
   "kind": "runCatching",
-  "fingerprint": "57ddb41ffc093600e877f51a",
+  "fingerprint": "f6f1b7a8cb891c86ccbfd5f9",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "TimedSwitchTarget.saved is a blocking read of the saved client list and cannot suspend. A failure only hides the offer to save the permission."

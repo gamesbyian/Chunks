@@ -20,6 +20,7 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/LateRouteRTorrentInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RemotePeerAddInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RunningQueueInteropTest.kt"
@@ -176,6 +177,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
+            --tests io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest \
             --tests io.github.gamesbyian.chunks.media.CompletionHandoffTest \
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
@@ -266,6 +268,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest.xml", 3, "CHUNKS_REMOTE_SWARM:"),
                   # F08.07: real rTorrent reports the Local leecher as one incoming private peer (p.is_incoming).
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
+                  # O153: a saved permission copies one resolved magnet to real rTorrent once, stopped.
+                  ("TEST-io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest.xml", 1, "CHUNKS_LATE_ROUTE:"),
                   # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
                   ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
                   # F04.11: each daemon connects to the one exact peer Chunks names; rTorrent drops one and keeps the other.

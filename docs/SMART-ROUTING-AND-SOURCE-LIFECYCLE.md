@@ -93,7 +93,7 @@ In Details, open **Copy or move job to another client…** while the magnet is p
 
 Every part is checked again when metadata arrives. A saved permission is marked as used on disk before anything is sent, so it copies at most once, even after a crash. It ends if the job, account or any routing rule changed, or if the job started downloading here. **Options > Smart Routing** lists every saved permission and its result. You can cancel one while it waits. **Leave existing jobs where they are** disables this route.
 
-rTorrent destinations and clients that are not saved offer only the 30-minute permission.
+A saved rTorrent client also offers both, but uses the 7-day permission only while Chunks is open and connected to it. Clients that are not saved offer only the 30-minute permission.
 
 The selected rule must match first at 90% confidence or higher and meet its own minimum. Only stopped, public v1 definitions qualify, with one file or a folder of up to 2,000 files. Payload size is not limited, because no payload is sent. Every file must be wanted. Each must match the category, except subtitles, playlists, checksums and release notes by extension. Any other file refuses the whole job. A video counts as a film at 92% only when a name has both a year and a release quality; other videos stay at 65%. Rules for archives, documents and pictures are not offered, because names alone never reach 90% for them. The destination receives an info-only definition and can check existing data. The Local job remains in place. Retirement requires separate approval.
 
