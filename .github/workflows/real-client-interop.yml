@@ -273,7 +273,8 @@ jobs:
                   # O153: a saved permission copies one resolved magnet to real rTorrent once, stopped.
                   ("TEST-io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest.xml", 1, "CHUNKS_LATE_ROUTE:"),
                   # O122: each protocol daemon takes back two snapshot definitions, stopped, one with its file choices.
-                  ("TEST-io.github.gamesbyian.chunks.snapshots.ClientBackupRestoreInteropTest.xml", 3, "CHUNKS_BACKUP_RESTORE:"),
+                  # O177: qBittorrent also takes a v2 and a hybrid job back and runs every command on their complete identity.
+                  ("TEST-io.github.gamesbyian.chunks.snapshots.ClientBackupRestoreInteropTest.xml", 4, "CHUNKS_BACKUP_RESTORE:"),
                   # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
                   ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
                   # F04.11: each daemon connects to the one exact peer Chunks names; rTorrent drops one and keeps the other.

@@ -522,6 +522,22 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/ClientBackupRestore.kt",
   "kind": "runCatching",
+  "fingerprint": "665c1daaf68578a70c5ad722",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Rechecking the archived definition is not suspending. A failure reports this one definition as unusable before any request."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/ClientBackupRestore.kt",
+  "kind": "runCatching",
+  "fingerprint": "8ede58ba7986a9b6030f58a9",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Matching the saved choices to the definition is not suspending. A failure leaves the verified stopped job without its choices."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/ClientBackupRestore.kt",
+  "kind": "runCatching",
   "fingerprint": "9dabe522a0999ac9879d5e86",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",

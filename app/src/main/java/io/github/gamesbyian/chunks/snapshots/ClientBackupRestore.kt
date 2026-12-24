@@ -29,6 +29,7 @@ import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
 import io.github.gamesbyian.chunks.ProtocolOperationReceipts
 import io.github.gamesbyian.chunks.RemoteCredentialLock
 import io.github.gamesbyian.chunks.TransferAliasStore
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rememberGuardedSettingApply
@@ -40,6 +41,8 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.ReviewedFilePriority
 import io.github.gamesbyian.chunks.rpc.TorrentClient
@@ -51,29 +54,43 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * O122: the v1 definitions of one snapshot that a client does not hold, registered there stopped.
- * [missing] is hash to name. No payload, start, historic folder or removal is involved.
+ * O122: the definitions of one snapshot that a client does not hold, registered there stopped.
+ * [missing] is the job's stored identity to its name. No payload, start, historic folder or removal is involved.
  */
 internal class ClientBackupPlan(
     val archive: SnapshotManifestV1.Verified, val missing: List<Pair<String, String>>, val present: Int,
-    val defaultDirectory: String?, val priorities: Collection<ClientFilePriority>
+    val defaultDirectory: String?, val priorities: Collection<ClientFilePriority>,
+    /** v2 and hybrid definitions this client cannot take. */
+    val unsupported: Int = 0
 ) {
+    private val full = archive.manifest.bep52.filter { it.hasDefinition }.associateBy { it.identity.storedIdentity() }
+    fun full(key: String): SnapshotManifestV1.Bep52Inventory? = full[key]
+
     companion object {
         const val MAX_ITEMS = 32
 
         /** The complete list is read now. A hybrid the client lists under its v1 hash counts as present. */
-        suspend fun read(archive: SnapshotManifestV1.Verified, operations: ClientOperations): ClientBackupPlan {
+        suspend fun read(archive: SnapshotManifestV1.Verified, operations: ClientOperations,
+                         port: FullBackupPort? = (operations.client as? QBittorrentClient)?.let(::QBittorrentBackupPort)): ClientBackupPlan {
             val session = operations.session(refresh = true)
-            val held = operations.client.torrents().flatMap { listOfNotNull(it.hash, it.reportedBep52?.identity?.v1) }
-                .mapTo(HashSet()) { it.lowercase() }
+            val rows = operations.client.torrents()
+            val held = rows.flatMap { listOfNotNull(it.hash, it.reportedBep52?.identity?.v1) }.mapTo(HashSet()) { it.lowercase() }
+            val full = archive.manifest.bep52.filter { it.hasDefinition }
+            val offered = if (port?.accepts(session.version) == true) full else emptyList()
+            // A client can also list the job by a prefix of its v2 digest or by a hybrid's v1 hash.
+            val (fullThere, fullMissing) = offered.partition { row ->
+                rows.any { it.reportedBep52?.identity?.v2 == row.identity.v2 } || requireNotNull(row.identity.v2).take(40) in held ||
+                    row.identity.v1?.let { it in held } == true
+            }
             val (there, missing) = archive.manifest.items.filter { it.recovery == SnapshotManifestV1.Recovery.METAINFO }
                 .partition { it.infoHashV1 in held }
-            return ClientBackupPlan(archive, missing.map { it.infoHashV1 to it.originalName }, there.size,
-                session.defaultDownloadDirectory, session.filePriorities)
+            return ClientBackupPlan(archive, missing.map { it.infoHashV1 to it.originalName } +
+                fullMissing.map { it.identity.storedIdentity() to it.originalName }, there.size + fullThere.size,
+                session.defaultDownloadDirectory, session.filePriorities, full.size - offered.size)
         }
     }
 
-    fun alias(hash: String): String? = archive.manifest.items.singleOrNull { it.infoHashV1 == hash }?.settings?.displayAlias
+    fun alias(hash: String): String? = if (hash in full) full[hash]?.displayAlias else archive.manifest.items.singleOrNull { it.infoHashV1 == hash }?.settings?.displayAlias
 
     /** Null when the snapshot has no file choices for this job or the client cannot store all of them. */
     fun choices(source: ClientAddSource.TorrentFile): SnapshotAddChoices.Choice? {
@@ -86,6 +103,38 @@ internal class ClientBackupPlan(
     }
 }
 
+/** The v2 and hybrid registrations of a client that addresses a job by its complete identity. */
+internal interface FullBackupPort {
+    fun accepts(version: String?): Boolean
+    suspend fun add(row: SnapshotManifestV1.Bep52Inventory, definition: ByteArray, folder: String, beforeWrite: () -> Unit): ClientOperationOutcome
+    /** Sets the saved choices on the stopped job just registered. False when any of them was not confirmed. */
+    suspend fun choose(job: ClientTorrent, saved: SnapshotAddChoices): Boolean
+}
+
+internal class QBittorrentBackupPort(private val client: QBittorrentClient) : FullBackupPort {
+    override fun accepts(version: String?) = version in QBittorrentClient.fullIdentityVersions
+    override suspend fun add(row: SnapshotManifestV1.Bep52Inventory, definition: ByteArray, folder: String, beforeWrite: () -> Unit) =
+        client.registerStoppedDefinition(null, definition, row.identity, folder, prepare = { true }, beforeWrite = beforeWrite)
+
+    override suspend fun choose(job: ClientTorrent, saved: SnapshotAddChoices): Boolean {
+        val registration = job.reportedBep52 ?: return false
+        var review = client.reviewReportedPriorities(registration) ?: return false
+        val choice = saved.match(review.files.map { DeclaredAddFile(it.index, it.path, it.sizeBytes) },
+            setOf(ClientFilePriority.NORMAL, ClientFilePriority.HIGH)) ?: return false
+        val levels = choice.priorities.keys.associateWith { QBittorrentClient.WantedPriority.HIGH } +
+            choice.skipped.associateWith { QBittorrentClient.WantedPriority.SKIP }
+        // Each write is one file, checked against the whole file list before and after.
+        if (levels.size > MAX_CHOICES) return false
+        for ((index, level) in levels) {
+            if (review.set(index, level) !is ClientOperationOutcome.Verified) return false
+            review = client.reviewReportedPriorities(registration) ?: return false
+        }
+        return true
+    }
+
+    private companion object { const val MAX_CHOICES = 64 }
+}
+
 /**
  * Registers each chosen definition stopped, one at a time, through the same receipt and readback as a Copy to this
  * client. The first result that cannot be confirmed ends the run. Nothing is repeated.
@@ -93,13 +142,21 @@ internal class ClientBackupPlan(
 internal suspend fun restoreBackupTo(
     receipts: ProtocolOperationReceiptOwner, operations: ClientOperations, clientId: String,
     plan: ClientBackupPlan, chosen: List<String>, directory: String, saveName: suspend (hash: String, alias: String) -> Boolean,
-    ownerCurrent: () -> Boolean, onResult: (ClientBatchResult) -> Unit
+    ownerCurrent: () -> Boolean, port: FullBackupPort? = (operations.client as? QBittorrentClient)?.let(::QBittorrentBackupPort),
+    onResult: (ClientBatchResult) -> Unit
 ) {
     require(chosen.size in 1..ClientBackupPlan.MAX_ITEMS && chosen.distinct().size == chosen.size)
     ClientHashes.requireDirectory(directory)
     val names = plan.missing.toMap()
     for ((index, hash) in chosen.withIndex()) {
         val name = names.getValue(hash)
+        val row = plan.full(hash)
+        if (row != null) {
+            val line = restoreFull(receipts, clientId, plan, row, name, directory, chosen.size - index, port, saveName, ownerCurrent)
+            onResult(line)
+            if (line.stopped) return
+            continue
+        }
         val source = plan.archive.verifiedMetainfo(hash)?.let { runCatching { ClientAddSource.TorrentFile(it) }.getOrNull() }
         if (source == null || source.infoHash != hash) {
             onResult(ClientBatchResult(name, "Not changed. Its definition no longer matches", done = false))
@@ -112,10 +169,8 @@ internal suspend fun restoreBackupTo(
             filePriorities = choices?.priorities.orEmpty().mapValues { (file, level) -> ReviewedFilePriority(paths[file], level) })
         val ticket = if (!ownerCurrent()) null else receipts.begin(ProtocolOperationReceiptOwner.Key(clientId, hash),
             RemoteCredentialLock.capture().toString(), ProtocolOperationKind.COPY_TARGET)
-        val left = chosen.size - index
         if (ticket == null) {
-            onResult(ClientBatchResult(name, "Not attempted" + (if (left > 1) ", with ${left - 1} more" else "") +
-                ". The connection changed or an earlier request needs checking", done = false, stopped = true))
+            onResult(notAttempted(name, chosen.size - index))
             return
         }
         val line = try {
@@ -126,12 +181,7 @@ internal suspend fun restoreBackupTo(
             }) { operations.add(request, reviewedDefaultDirectory = directory) }
             receipts.complete(ticket, outcome)
             when (outcome) {
-                is ClientOperationOutcome.Verified -> {
-                    val alias = plan.alias(hash)
-                    val named = alias == null || ownerCurrent() && saveName(hash, alias)
-                    ClientBatchResult(name, "Added stopped" + (if (choices != null) " with its file choices" else "") +
-                        (if (named) "" else ". Its display name was not restored"), done = true, attention = !named)
-                }
+                is ClientOperationOutcome.Verified -> added(plan, hash, name, choices?.let { true }, saveName, ownerCurrent)
                 is ClientOperationOutcome.Refused -> ClientBatchResult(name, "Not changed. ${outcome.reason}", done = false)
                 is ClientOperationOutcome.Pending, is ClientOperationOutcome.Uncertain -> ClientBatchResult(name,
                     "Not confirmed. The restore stopped here and nothing is repeated. Check this transfer in Details",
@@ -141,12 +191,71 @@ internal suspend fun restoreBackupTo(
             // The write fence cancels when the connection changes. This run itself may still be active.
             currentCoroutineContext().ensureActive()
             receipts.cancel(ticket)
-            ClientBatchResult(name, "Not confirmed. The connection changed. Nothing is repeated. Check this transfer in Details",
-                done = false, stopped = true)
+            interrupted(name)
         } finally { receipts.cancel(ticket) }
         onResult(line)
         if (line.stopped) return
     }
+}
+
+private fun notAttempted(name: String, left: Int) = ClientBatchResult(name, "Not attempted" + (if (left > 1) ", with ${left - 1} more" else "") +
+    ". The connection changed or an earlier request needs checking", done = false, stopped = true)
+
+private fun interrupted(name: String) = ClientBatchResult(name,
+    "Not confirmed. The connection changed. Nothing is repeated. Check this transfer in Details", done = false, stopped = true)
+
+/** [chosen] is null when the snapshot has no file choices for the job. */
+private suspend fun added(plan: ClientBackupPlan, key: String, name: String, chosen: Boolean?,
+                          saveName: suspend (String, String) -> Boolean, ownerCurrent: () -> Boolean): ClientBatchResult {
+    val alias = plan.alias(key)
+    val named = alias == null || ownerCurrent() && saveName(key, alias)
+    return ClientBatchResult(name, "Added stopped" + (if (chosen == true) " with its file choices" else "") +
+        (if (chosen == false) ". Its file choices were not confirmed. Check them before starting it" else "") +
+        (if (named) "" else ". Its display name was not restored"), done = true, attention = !named || chosen == false)
+}
+
+private suspend fun restoreFull(
+    receipts: ProtocolOperationReceiptOwner, clientId: String, plan: ClientBackupPlan, row: SnapshotManifestV1.Bep52Inventory,
+    name: String, directory: String, left: Int, port: FullBackupPort?, saveName: suspend (String, String) -> Boolean,
+    ownerCurrent: () -> Boolean
+): ClientBatchResult {
+    val stored = row.identity.storedIdentity()
+    val definition = withContext(Dispatchers.Default) { runCatching { plan.archive.originalDefinition(row) }.getOrNull() }
+    if (definition == null || port == null) return ClientBatchResult(name, "Not changed. Its definition cannot be used here", done = false)
+    val ticket = (if (!ownerCurrent()) null else receipts.begin(ProtocolOperationReceiptOwner.Key(clientId, stored),
+        RemoteCredentialLock.capture().toString(), ProtocolOperationKind.FULL_COPY_TARGET)) ?: return notAttempted(name, left)
+    return try {
+        var sent = false
+        val beforeWrite = {
+            if (!ownerCurrent() || !sent && !receipts.possibleWrite(ticket).also { sent = it })
+                throw ClientRefusedException("The selected connection changed")
+        }
+        withContext(RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary { beforeWrite() }) {
+            val outcome = when (val result = port.add(row, definition, directory, beforeWrite)) {
+                is ClientOperationOutcome.Verified -> result.copy(hash = stored)
+                is ClientOperationOutcome.Pending -> result.copy(hash = stored)
+                is ClientOperationOutcome.Refused -> result.copy(hash = stored)
+                is ClientOperationOutcome.Uncertain -> result.copy(hash = stored)
+            }
+            val job = (outcome as? ClientOperationOutcome.Verified)?.observed
+            val saved = if (job == null) null else withContext(Dispatchers.Default) {
+                runCatching { SnapshotAddChoices.from(plan.archive, stored, row, definition) }.getOrNull()
+            }
+            val chosen = saved?.let { port.choose(requireNotNull(job), it) }
+            receipts.complete(ticket, outcome)
+            when (outcome) {
+                is ClientOperationOutcome.Verified -> added(plan, stored, name, chosen, saveName, ownerCurrent)
+                is ClientOperationOutcome.Refused -> ClientBatchResult(name, "Not changed. ${outcome.reason}", done = false)
+                is ClientOperationOutcome.Pending, is ClientOperationOutcome.Uncertain -> ClientBatchResult(name,
+                    "Not confirmed. The restore stopped here and nothing is repeated. Check this transfer in Details",
+                    done = false, stopped = true)
+            }
+        }
+    } catch (_: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        receipts.cancel(ticket)
+        interrupted(name)
+    } finally { receipts.cancel(ticket) }
 }
 
 /** Client settings: choose a snapshot, then which of its missing transfers this client should hold, stopped. */
@@ -161,9 +270,13 @@ internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, clien
             ClientBackupPlan.read(withContext(Dispatchers.IO) { SnapshotDocumentReaderV1.inspect(app.contentResolver, uri) }, operations)
         }) { plan, chosen, directory, onResult ->
             ProtocolOperationReceipts.install(app)
-            restoreBackupTo(ProtocolOperationReceipts.owner, operations, profile.id, plan, chosen, directory, { hash, alias ->
-                withContext(Dispatchers.IO) { TransferAliasStore(app).saveVerifiedNewAddAlias(profile.aliasScope, hash, alias) }
-            }, owner::current, onResult)
+            restoreBackupTo(ProtocolOperationReceipts.owner, operations, profile.id, plan, chosen, directory, { key, alias ->
+                withContext(Dispatchers.IO) {
+                    val names = TransferAliasStore(app)
+                    plan.full(key)?.let { names.saveVerifiedRestoredAlias(EnvironmentId(profile.id), it.identity, alias) }
+                        ?: names.saveVerifiedNewAddAlias(profile.aliasScope, key, alias)
+                }
+            }, owner::current, onResult = onResult)
         }
     }
 }
@@ -195,11 +308,12 @@ internal fun ClientBackupRestorePanel(
                 if (!current()) return@launch
                 plan = found
                 folder = found.defaultDirectory.orEmpty()
+                val left = if (found.unsupported == 0) "" else " ${found.unsupported} v2 or hybrid transfers cannot be restored here."
                 notice = when {
-                    found.missing.isEmpty() && found.present == 0 -> "This snapshot has no original v1 .torrent definitions to restore."
+                    found.missing.isEmpty() && found.present == 0 -> "This snapshot has no .torrent definitions to restore here."
                     found.missing.isEmpty() -> "$label already has all ${found.present} transfers with definitions in this snapshot."
                     else -> "${found.missing.size} missing on $label · ${found.present} already there"
-                }
+                } + left
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {

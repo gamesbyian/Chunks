@@ -64,7 +64,7 @@ internal fun QBittorrentRunControl(
             stop -> ProtocolOperationKind.QBITTORRENT_STOP
             else -> ProtocolOperationKind.QBITTORRENT_START
         }
-        Text("${kind.label} on ${profile.label} requires qBittorrent 5.1.0 or 5.3.1 with queueing off.")
+        Text("${kind.label} on ${profile.label} requires qBittorrent 5.1.0, 5.1.4 or 5.3.1 with queueing off.")
         if (stopLookup) Text("Only an active metadata lookup with no payload is eligible. If metadata arrives during Stop, the same job may be paused. Check it in qBittorrent before resuming.")
         else if (stop) Text("Chunks reads the private definition to verify this job. Files are kept.")
         else Text("Chunks reads two private definitions and checks that every file is wanted. Start can allocate files, download and share data on this client.")

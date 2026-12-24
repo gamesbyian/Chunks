@@ -108,7 +108,7 @@ The destination, Place and start decision remain separate.
 ## Restore to Transmission, qBittorrent or Deluge
 
 In a connected client's **Client settings**, **Choose a snapshot to restore from**
-compares the snapshot with a fresh complete list from that client. Only v1
+compares the snapshot with a fresh complete list from that client. Only
 transfers with a verified original definition that the client does not hold are
 offered. Choose up to 32 and the folder on the client. The snapshot's own folder
 hint is never used.
@@ -118,8 +118,11 @@ same receipt and readback as a job Copy. Saved file choices are applied while it
 is stopped, if the client can store every one of them. A saved display name is
 restored only where none exists. The first result that cannot be confirmed ends
 the run, nothing is repeated, and Details offers the read-only check. No payload
-is copied and nothing starts. Magnet records, v2 and hybrid definitions, aria2 and
-BiglyBT are not covered here; review those one at a time in Add where supported.
+is copied and nothing starts. qBittorrent 5.1.0, 5.1.4 and 5.3.1 also take
+v2 and hybrid definitions, under their complete identity. Their saved Skip and
+High choices are set one file at a time, up to 64, and a choice that cannot be
+confirmed is named in the result. Magnet records, aria2 and BiglyBT are not
+covered here; review those one at a time in Add where supported.
 
 ## Portable settings
 

@@ -45,6 +45,7 @@ class ClientBackupRestoreTest {
                 settings = SnapshotManifestV1.Settings("Named one", listOf(SnapshotFilePriorities.Level.SKIP, SnapshotFilePriorities.Level.HIGH))
                     .takeIf { name == "one" })
         }.sortedBy { it.infoHashV1 }), hashes.entries.associate { it.value to definitions.getValue(it.key) }))
+    private val me = "c".repeat(64)
     private val client = Fake()
     private val names = mutableListOf<Pair<String, String>>()
 
@@ -78,7 +79,7 @@ class ClientBackupRestoreTest {
     private fun plan() = runBlocking { ClientBackupPlan.read(archive, ClientOperations(client, 2, 1)) }
     private fun restore(plan: ClientBackupPlan, chosen: List<String>, directory: String = "/d", current: () -> Boolean = { true }) =
         mutableListOf<ClientBatchResult>().also { lines -> runBlocking {
-            restoreBackupTo(receipts, ClientOperations(client, 2, 1), "me", plan, chosen, directory,
+            restoreBackupTo(receipts, ClientOperations(client, 2, 1), me, plan, chosen, directory,
                 { hash, alias -> names += hash to alias; true }, current) { lines += it }
         } }
 
@@ -93,7 +94,7 @@ class ClientBackupRestoreTest {
         assertTrue(client.adds.all { !it.startNow && it.directory == null })
         assertEquals(mapOf(0 to ClientFilePriority.SKIP, 1 to ClientFilePriority.HIGH), client.levels[hashes.getValue("one")])
         assertEquals(listOf(hashes.getValue("one") to "Named one"), names)
-        assertFalse(receipts.blocksWrite(ProtocolOperationReceiptOwner.Key("me", hashes.getValue("one"))))
+        assertFalse(receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(me, hashes.getValue("one"))))
         assertTrue(plan().missing.isEmpty())
     }
 
@@ -103,7 +104,7 @@ class ClientBackupRestoreTest {
         assertEquals(listOf(true, false), lines.map { it.done })
         assertTrue(lines.last().stopped)
         assertEquals(listOf("/other", "/other"), client.adds.map { it.directory })
-        assertTrue(receipts.blocksWrite(ProtocolOperationReceiptOwner.Key("me", hashes.getValue("two"))))
+        assertTrue(receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(me, hashes.getValue("two"))))
         assertTrue("an unsettled request is not sent again", restore(plan(), listOf(hashes.getValue("two"))).single().stopped)
         assertEquals(2, client.adds.size)
     }
@@ -132,7 +133,7 @@ class ClientBackupRestoreTest {
         rule.setContent { CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 ClientBackupRestorePanel("Studio", { true }, { plan() }) { plan, chosen, directory, onResult ->
-                    restoreBackupTo(receipts, ClientOperations(client, 2, 1), "me", plan, chosen, directory, { _, _ -> true }, { true }, onResult)
+                    restoreBackupTo(receipts, ClientOperations(client, 2, 1), me, plan, chosen, directory, { _, _ -> true }, { true }, onResult = onResult)
                 }
             }
         } }
@@ -145,5 +146,52 @@ class ClientBackupRestoreTest {
         rule.onNodeWithText("Restore stopped").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("1 of 1 restored to Studio.").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf(hashes.getValue("one")), client.adds.map { it.source.infoHash })
+    }
+
+    @Test fun fullDefinitionsUseTheirCompleteIdentityAndOwnReceipt() {
+        val shared = listOf(true, false).map { v2Only ->
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.buildForShare(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(
+                if (v2Only) "pure" else "both", listOf("a.bin", "b.bin").map { file ->
+                    io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf(file), 20_000) { ByteArray(20_000) { it.toByte() }.inputStream() }
+                }, pieceLength = 16 * 1024, hybrid = !v2Only), v2Only).torrent
+        }
+        val rows = shared.map { bytes ->
+            val identity = TorrentMetainfoReader.inspectV2(bytes).identity
+            SnapshotManifestV1.Bep52Inventory(identity, if (identity.v1 == null) "pure" else "both", hasDefinition = true,
+                displayAlias = "Named both".takeIf { identity.v1 != null },
+                filePriorities = listOf(SnapshotFilePriorities.Level.SKIP, SnapshotFilePriorities.Level.HIGH))
+        }
+        val (pure, both) = rows
+        val full = SnapshotManifestV1.decode(SnapshotManifestV1.encode(SnapshotManifestV1.Manifest("chunks-android",
+            "2026-12-24T00:00:00Z", SnapshotManifestV1.Source.QBITTORRENT, emptyList(), rows.sortedBy { it.identity.v2 }),
+            rows.zip(shared).associate { (row, bytes) -> requireNotNull(row.identity.v2) to bytes }))
+        val sent = mutableListOf<String>()
+        val port = object : FullBackupPort {
+            override fun accepts(version: String?) = version == "5"
+            override suspend fun add(row: SnapshotManifestV1.Bep52Inventory, definition: ByteArray, folder: String, beforeWrite: () -> Unit): ClientOperationOutcome {
+                beforeWrite()
+                sent += "${row.originalName} $folder"
+                return ClientOperationOutcome.Verified(requireNotNull(row.identity.v2),
+                    ClientTorrent(requireNotNull(row.identity.v2).take(40), row.originalName, ClientRunState.STOPPED, 40_000, 0, 0, 0, folder))
+            }
+            override suspend fun choose(job: ClientTorrent, saved: SnapshotAddChoices) = job.name == "pure"
+        }
+        fun read(port: FullBackupPort?) = runBlocking { ClientBackupPlan.read(full, ClientOperations(client, 2, 1), port) }
+        assertEquals("this client cannot take them", 2, read(null).unsupported)
+        val plan = read(port)
+        assertEquals(setOf(pure, both).map { it.identity.storedIdentity() }.toSet(), plan.missing.map { it.first }.toSet())
+        val lines = mutableListOf<ClientBatchResult>()
+        fun run(vararg keys: String) = runBlocking { restoreBackupTo(receipts, ClientOperations(client, 2, 1), me, plan, keys.toList(), "/other",
+            { key, alias -> names += key to alias; true }, { true }, port) { lines += it } }
+        run(pure.identity.storedIdentity(), both.identity.storedIdentity())
+        assertEquals(listOf("Added stopped with its file choices",
+            "Added stopped. Its file choices were not confirmed. Check them before starting it"), lines.map { it.text })
+        assertEquals(listOf("pure /other", "both /other"), sent)
+        assertEquals(listOf(both.identity.storedIdentity() to "Named both"), names)
+        assertFalse(receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(me, pure.identity.storedIdentity())))
+        // A hybrid already registered under its v1 hash is present.
+        val v1 = requireNotNull(both.identity.v1)
+        client.jobs[v1] = ClientTorrent(v1, "both", ClientRunState.STOPPED, 4, 0, 0, 0, "/d")
+        assertEquals(listOf(pure.identity.storedIdentity()), read(port).missing.map { it.first })
     }
 }
