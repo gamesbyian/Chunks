@@ -143,6 +143,7 @@ if [[ "$scope" == storage ]]; then
         'InstalledArchiveSourceCleanupTest#aHybridTransferInSharedDownloadsDeletesOnlyItsOwnExtractedVolumes'
         'InstalledNestedZipTest#filesInsideInnerZipsAreSavedAutomatedAndCountTowardsCleanup'
         'InstalledNestedZipTest#filesInsideRarAndSevenZipSetsInAZipAreSavedAndCountTowardsCleanup'
+        'InstalledNestedZipTest#archivesInsideATransfersOwnArchiveOpenAndShareItsReceipts'
         'storage.OwnedDownloadsMediaTypesInstrumentedTest#everyExtractableTypeIsPublishedAndReadBackWithTheMimeMediaStoreKeeps'
         'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
         'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'

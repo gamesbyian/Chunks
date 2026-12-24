@@ -731,6 +731,43 @@ class CompletionHandoffTest {
         assertEquals(setOf(hash(1), hash(3)), store.journal().filter { it.state == State.CONDITIONS }.map { it.hash }.toSet())
     }
 
+    @Test fun aChangedHandoffKeepsWhatItHandledAndItsKeyAndGoesToTheNewFolder() {
+        val client = Client()
+        client.put(1)
+        tick(client)
+        client.put(2)
+        assertEquals(1, tick(client))
+        val reviewed = store.rules().single()
+        val moved = reviewed.copy(managerRoot = "/data/new", conditions = null)
+        // A new address needs its key typed again, and the client and event cannot change.
+        assertFalse(store.change(reviewed, moved.copy(address = "https://other.example/"), null))
+        assertFalse(store.change(reviewed, moved.copy(profileId = "client-2"), apiKey))
+        assertFalse(store.change(reviewed.copy(managerRoot = "/elsewhere"), moved, null))
+        assertTrue(store.change(reviewed, moved, null))
+        store = CompletionHandoff.Store(context, keys)
+        assertEquals(moved.managerRoot to reviewed.known, store.rules().single().let { it.managerRoot to it.known })
+        assertEquals(apiKey, store.apiKey(reviewed.id))
+        assertEquals("nothing earlier is sent again", 0, tick(client))
+        client.put(3)
+        assertEquals(1, tick(client))
+        assertEquals(listOf("/data/complete/Show 2", "/data/new/Show 3"), manager.scans)
+        // A new key replaces the sealed one.
+        assertTrue(store.change(store.rules().single(), moved, "b".repeat(32)))
+        assertEquals("b".repeat(32), CompletionHandoff.Store(context, keys).apiKey(reviewed.id))
+        // Confirming another account first records that account as it is.
+        assertTrue(store.change(store.rules().single(), moved.copy(clientBinding = "binding-2"), null))
+        assertEquals(null, store.rules().single().known)
+        // Without a way to seal the new key nothing changes.
+        val broken = CompletionHandoff.Store(context, object : io.github.gamesbyian.chunks.SealingKeys {
+            override fun encryptionKey(): SecretKey = error("none")
+            override fun decryptionKey(): SecretKey? = null
+            override fun erase() = Unit
+        })
+        val before = store.rules()
+        assertFalse(broken.change(before.single(), moved.copy(address = "https://other.example/"), "c".repeat(32)))
+        assertEquals(before, store.rules())
+    }
+
     @Test fun aDeviceWebhookUsesTheSelectedSizeForItsConditions() {
         val receiver = Receiver()
         val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ listOf(java.net.InetAddress.getByName("93.184.216.34")) }, receiver)

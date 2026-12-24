@@ -231,6 +231,42 @@ class LocalFolderDeliveryTest {
             val saved = File(app.noBackupFilesDir, "standing-folder-deliveries.json").readText()
             assertFalse(saved, "secret" in saved || "one.bin" in saved)
 
+            // A file chosen after its delivery is added to the same folder, and what was there stays.
+            File(seeds, "set").mkdirs()
+            val parts = mapOf("a.bin" to 13, "b.bin" to 14)
+            parts.forEach { (name, seed) -> File(seeds, "set/$name").writeBytes(bytes(seed, 200_000)) }
+            val set = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("set", parts.map { (name, seed) ->
+                TorrentMetainfoBuilder.Entry(listOf(name), 200_000) { bytes(seed, 200_000).inputStream() } }, pieceLength = 16384)).torrent
+            val source = (seeder.addStoppedChecked(set, seeds) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, seeder.recheckRegistration(source).outcome)
+            seeder.resume(source.infoHash)
+            val third = (engine!!.addStopped(set, temp.newFolder("third"),
+                listOf(java.net.InetSocketAddress("127.0.0.1", seeder.listenPort()))) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, engine!!.setFileWanted(third.infoHash, 1, false))
+            engine!!.resume(third.infoHash)
+            until("the first file") { phase(third) == LocalFolderDeliveries.Phase.DONE }
+            val delivered = LocalFolderDeliveries.rules.getValue(third.seedingIdentity()!!)
+            assertEquals(delivered, LocalFolderDeliveries.decode(LocalFolderDeliveries.encode(delivered)))
+            assertEquals(listOf("a.bin"), File(disk, "set").list().orEmpty().toList())
+            val written = File(disk, "set/a.bin").lastModified()
+            // The first seeder's connection has closed, and its address may not be tried again for a minute.
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.2:0", stateDirectory = temp.newFolder("seed-again"),
+                allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).use { fresh ->
+                fresh.start()
+                val again = (fresh.addStoppedChecked(set, seeds) as LocalAddResult.AddedStopped).status
+                assertEquals(LocalCommandOutcome.VERIFIED, fresh.recheckRegistration(again).outcome)
+                fresh.resume(again.infoHash)
+                until("a fresh port") { fresh.listenPort() > 0 }
+                assertEquals(LocalCommandOutcome.VERIFIED, engine!!.setFileWanted(third.infoHash, 1, true))
+                engine!!.connectPeer(third.infoHash, java.net.InetSocketAddress("127.0.0.2", fresh.listenPort()))
+                until("the added file") { File(disk, "set/b.bin").isFile && phase(third) == LocalFolderDeliveries.Phase.DONE }
+            }
+            parts.forEach { (name, seed) -> assertArrayEquals(bytes(seed, 200_000), File(disk, "set/$name").readBytes()) }
+            assertEquals(written, File(disk, "set/a.bin").lastModified())
+            val again = LocalFolderDeliveries.rules.getValue(third.seedingIdentity()!!).id
+            repeat(70) { observe(); Thread.sleep(50) }
+            assertEquals("delivered once", again, LocalFolderDeliveries.rules.getValue(third.seedingIdentity()!!).id)
+
             // Clearing one result is final, and removing the transfer clears the other.
             LocalFolderDeliveries.forget(app, first.seedingIdentity()!!)
             engine!!.removeKeepingData(second.infoHash)

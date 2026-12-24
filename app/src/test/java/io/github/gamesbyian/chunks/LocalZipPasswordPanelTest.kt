@@ -97,4 +97,38 @@ class LocalZipPasswordPanelTest {
         settle("protected by a password")
         assertEquals("inspect:", calls.last())
     }
+
+    /** A RAR that holds another one is reviewed as its own root: the panel names it once and offers what is inside. */
+    @Test fun aRarThatHoldsArchivesOffersToOpenThem() {
+        val volume = LocalTransferFile(3, "Release/subs.rar", 5000, 5000, true)
+        val candidate = requireNotNull(io.github.gamesbyian.chunks.model.RarVolumeCandidates.identify(listOf(volume))).single()
+        val root = LocalArchiveRoot.Rar(LocalArchiveInventory.Review(hash, "token", "/storage/emulated/0/Download",
+            1_000_000, true, candidates = listOf(candidate)), candidate)
+        val lead = LocalZipTransferExtraction.Member(volume.path, 5000, "0".repeat(64), source = true,
+            inner = LocalZipTransferExtraction.Inner(1, null, set = root.set))
+        val inner = LocalZipTransferExtraction.Member("en.rar", 400, "1".repeat(64), listOf(volume.path),
+            inner = LocalZipTransferExtraction.Inner(1, null, set = LocalZipInnerSets.Set(LocalZipInnerSets.Kind.RAR, listOf("en.rar"), true)))
+        val text = LocalZipTransferExtraction.Member("en.txt", 310, "2".repeat(64), listOf(volume.path, "en.rar"))
+        val nested = object : LocalDetailsPort by port {
+            override fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
+                file: LocalTransferFile, password: CharArray?, authorized: () -> Boolean): Inspection {
+                assertEquals(root, review.root)
+                calls += "inspect:${file.path}:${authorized()}"
+                return Inspection.Verified(file, "0".repeat(64), listOf(lead, inner, text))
+            }
+        }
+        val contents = androidx.compose.runtime.mutableStateOf(listOf(LocalArchiveOutputManifest.Member("en.txt", 310, "2".repeat(64))))
+        rule.setContent { Column(Modifier.verticalScroll(rememberScrollState())) { LocalArchivesInside(root, contents.value, true, { nested }) } }
+        assertTrue("nothing to open", rule.onAllNodesWithText("Open the archives inside…").fetchSemanticsNodes().isEmpty())
+        contents.value = listOf(LocalArchiveOutputManifest.Member("en.rar", 400, "1".repeat(64)))
+        settle("Open the archives inside…")
+        rule.onNodeWithText("Open the archives inside…").performClick()
+        rule.onNodeWithText("Review files at every level").performScrollTo().performClick()
+        settle("en.rar › en.txt")
+        assertEquals(listOf("inspect:Release/subs.rar:true"), calls)
+        assertTrue("its own volumes are not listed", rule.onAllNodesWithText("Release/subs.rar", substring = true).fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithText("Extract all 1 files").performScrollTo().performClick()
+        settle("new file(s) saved")
+        assertEquals("save::${setOf(text.key)}", calls.last())
+    }
 }

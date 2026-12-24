@@ -95,6 +95,21 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
     }
 }
 
+/** Offers to open the archives found inside a reviewed RAR or 7z archive, with the same review and saving as for a ZIP. */
+@Composable
+internal fun LocalArchivesInside(root: LocalArchiveRoot, contents: List<LocalArchiveOutputManifest.Member>, enabled: Boolean,
+                                 engine: () -> LocalDetailsPort?, authorized: () -> Boolean = { true }) {
+    var open by remember(root) { mutableStateOf(false) }
+    var working by remember(root) { mutableStateOf(false) }
+    if (!open && !LocalZipInnerSets.holds(contents.map { it.path to it.size })) return
+    Text("This archive holds other archives.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(enabled = enabled && !working, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.archive.inside"),
+        onClick = { open = !open }) { Text(if (open) "Close the archives inside" else "Open the archives inside…") }
+    if (open) androidx.compose.runtime.key(root) {
+        LocalZipArchiveCard(root.review, root.files.first(), engine, { working = it }) { open && authorized() }
+    }
+}
+
 @Composable
 private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file: LocalTransferFile,
                                 engine: () -> LocalDetailsPort?, onWorking: (Boolean) -> Unit, authorized: () -> Boolean) {
@@ -107,13 +122,17 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
     var outcome by remember { mutableStateOf<LocalZipTransferExtraction.Outcome?>(null) }
     // Typed only when the ZIP asks for it, held only by this open card, and gone when it closes.
     var password by remember { mutableStateOf("") }
-    val asksPassword = inspection.let { it is LocalZipTransferExtraction.Inspection.NeedsPassword ||
+    val root = review.root
+    val asksPassword = root != null || inspection.let { it is LocalZipTransferExtraction.Inspection.NeedsPassword ||
         it is LocalZipTransferExtraction.Inspection.Verified &&
             (it.encrypted || it.members.any { member -> member.locked || member.inner?.password == true }) }
-    Text(file.path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
-    Text(Units.bytes(file.sizeBytes) + if (LocalZipTransferExtraction.complete(file)) " · verified complete"
-        else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(enabled = !running && LocalZipTransferExtraction.complete(file), modifier = Modifier.heightIn(min = 48.dp), onClick = {
+    if (root == null) {
+        Text(file.path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
+        Text(Units.bytes(file.sizeBytes) + if (review.ready(file)) " · verified complete"
+            else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall)
+    } else Text("The whole archive is decoded again, privately, along with up to two levels of archives inside it. " +
+        "One password is tried for all of them.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(enabled = !running && review.ready(file), modifier = Modifier.heightIn(min = 48.dp), onClick = {
         working(true)
         checking = true
         inspection = null
@@ -126,15 +145,19 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
                 } ?: LocalZipTransferExtraction.Inspection.Refused("This transfer is no longer available.")
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                inspection = LocalZipTransferExtraction.Inspection.Refused("The ZIP could not be reviewed.")
+                inspection = LocalZipTransferExtraction.Inspection.Refused("The archive could not be reviewed.")
             } finally {
                 secret.fill('\u0000')
                 working(false)
                 checking = false
             }
         }
-    }) { Text(if (checking) "Checking every file in the ZIP…" else "Review files inside this ZIP") }
-    if (asksPassword) LocalZipPassword(password, running) { password = it }
+    }) { Text(when {
+        checking -> if (root == null) "Checking every file in the ZIP…" else "Checking every file, inside and out…"
+        root == null -> "Review files inside this ZIP"
+        else -> "Review files at every level"
+    }) }
+    if (asksPassword) LocalZipPassword(password, running, if (root == null) "ZIP password" else "Archive password if needed") { password = it }
     when (val checked = inspection) {
         null -> Unit
         is LocalZipTransferExtraction.Inspection.NeedsPassword ->
@@ -143,7 +166,7 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         is LocalZipTransferExtraction.Inspection.Refused ->
             Text(checked.reason, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        is LocalZipTransferExtraction.Inspection.Verified -> LocalZipMembers(checked, running, outcome) { chosen ->
+        is LocalZipTransferExtraction.Inspection.Verified -> LocalZipMembers(checked, review.root, running, outcome) { chosen ->
             working(true)
             outcome = null
             val secret = password.toCharArray()
@@ -162,33 +185,34 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
             }
         }
     }
-    if (LocalZipTransferExtraction.complete(file))
+    if (root == null && review.ready(file))
         LocalArchiveSourceCleanupAction(LocalArchiveSourceCleanup.Origin.Zip(review, file), engine)
 }
 
 @Composable
-private fun LocalZipPassword(value: String, busy: Boolean, change: (String) -> Unit) = SecurePasswordInput(
-    value = value, enabled = !busy, label = "ZIP password", modifier = Modifier.testTag("chunks.local.zip.password"),
+private fun LocalZipPassword(value: String, busy: Boolean, label: String, change: (String) -> Unit) = SecurePasswordInput(
+    value = value, enabled = !busy, label = label, modifier = Modifier.testTag("chunks.local.zip.password"),
     onValueChange = { if (it.length <= LocalZipMemberSource.MAX_PASSWORD) change(it) })
 
 @Composable
-private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Verified, busy: Boolean,
+private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Verified, root: LocalArchiveRoot?, busy: Boolean,
                             outcome: LocalZipTransferExtraction.Outcome?, save: (Set<String>) -> Unit) {
-    val members = verified.members
-    val supported = LocalZipTransferExtraction.outputs(members) { it.supported }
+    val members = verified.members.filterNot { it.source }
+    val supported = LocalZipTransferExtraction.outputs(verified.members) { it.supported }
+    val level = if (root == null) 0 else 1
     // Everything the button saves is all there is: nothing else is unsupported, unopened or left inside an inner archive.
-    val everything = LocalZipTransferExtraction.outputs(members) { true } == supported
+    val everything = LocalZipTransferExtraction.outputs(verified.members) { true } == supported
     Text("${members.size} file" + (if (members.size == 1) "" else "s") + " checked against their sizes and " +
         (if (verified.encrypted) "integrity codes, " else "CRCs, ") +
-        Units.bytes(members.filter { it.archives.isEmpty() }.sumOf { it.size }) + " in total" +
-        (if (members.any { it.archives.isNotEmpty() }) ", not counting what inner archives unpack to." else ".") + " Saving creates new files in Downloads/Chunks Exports " +
-        "under each file's own name; folders inside the ZIP are not recreated and the ZIP is kept.",
+        Units.bytes(members.filter { it.archives.size == level }.sumOf { it.size }) + " in total" +
+        (if (members.any { it.archives.size > level }) ", not counting what inner archives unpack to." else ".") + " Saving creates new files in Downloads/Chunks Exports " +
+        "under each file's own name; folders inside the archive are not recreated and the archive is kept.",
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (supported.isNotEmpty()) {
         val forecast by androidx.compose.runtime.produceState<String?>(null, verified, outcome) {
             val room = kotlinx.coroutines.withContext(Dispatchers.IO) { LocalZipTransferExtraction.downloadsSpace() }
-            value = LocalZipTransferExtraction.forecast(verified.file.sizeBytes, supported.sumOf { it.size }, room,
-                LocalZipTransferExtraction.innerStaging(members, supported))
+            value = LocalZipTransferExtraction.forecast(root?.files?.sumOf { it.sizeBytes } ?: verified.file.sizeBytes, supported.sumOf { it.size }, room,
+                LocalZipTransferExtraction.innerStaging(verified.members, supported))
         }
         Text(forecast ?: "Checking Downloads space…", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.zip.save-all"),
@@ -198,7 +222,7 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
         }
     } else Text("None of these files is a supported document, video or subtitle.")
     members.take(SHOWN_MEMBERS).forEachIndexed { position, member ->
-        Text(member.shownPath + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall)
+        Text((member.archives.drop(level) + member.path).joinToString(" › ") + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall)
         member.inner?.let { Text(zipInsideText(it), style = MaterialTheme.typography.bodySmall) }
         member.partOf?.let { Text("Another volume of ${it.substringAfterLast('/')}.", style = MaterialTheme.typography.bodySmall) }
         if (member.supported) {
@@ -217,9 +241,9 @@ internal fun zipInsideText(inner: LocalZipTransferExtraction.Inner): String {
         if (set.volumes.size > 1) " in ${set.volumes.size} volumes" else ""
     return when {
         set == null && inner.password -> "A ZIP protected by a password. Enter it above and review again to see its files."
-        inner.problem != null -> "$kind inside this ZIP. ${inner.problem}" +
+        inner.problem != null -> "$kind inside this one. ${inner.problem}" +
             if (inner.password) " Enter its password above and review again to try it." else ""
-        else -> "$kind inside this ZIP · ${inner.files} file${if (inner.files == 1) "" else "s"}, listed next."
+        else -> "$kind inside this one · ${inner.files} file${if (inner.files == 1) "" else "s"}, listed next."
     }
 }
 

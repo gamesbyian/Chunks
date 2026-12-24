@@ -45,16 +45,18 @@ internal object LocalRarDownloadsExtraction {
                                 val unverified: Int = 0) : Outcome
         data class NeedsAttention(val operationId: String) : Outcome
         data object Refused : Outcome
+        /** Nothing was saved: this archive holds others that automatic extraction should open too. */
+        data object HoldsArchives : Outcome
     }
 
     fun extractAutomatically(
         context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, privateCache: File,
-        worker: Worker, approvalIsCurrent: () -> Boolean
+        worker: Worker, defer: (List<LocalArchiveOutputManifest.Member>) -> Boolean = { false }, approvalIsCurrent: () -> Boolean
     ): Outcome {
         val settings = LocalArchiveAutomaticSettings(context)
         return execute(context, engine, reviewed, candidate, privateCache, worker,
-            { current -> settings.read().allows(current) }, approvalIsCurrent)
+            { current -> settings.read().allows(current) }, approvalIsCurrent, defer = defer)
     }
 
     fun extract(
@@ -82,8 +84,8 @@ internal object LocalRarDownloadsExtraction {
         context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, privateCache: File, worker: Worker,
         reviewIsAllowed: (LocalArchiveInventory.Review) -> Boolean, approvalIsCurrent: () -> Boolean,
-        request: Manual? = null
-    ): Outcome = run(context, engine, reviewed, candidate, privateCache, worker, reviewIsAllowed, approvalIsCurrent, request).also {
+        request: Manual? = null, defer: (List<LocalArchiveOutputManifest.Member>) -> Boolean = { false }
+    ): Outcome = run(context, engine, reviewed, candidate, privateCache, worker, reviewIsAllowed, approvalIsCurrent, request, defer).also {
         val saved = when (it) {
             is Outcome.Published -> 1
             is Outcome.PublishedAll -> it.saved
@@ -97,7 +99,7 @@ internal object LocalRarDownloadsExtraction {
         context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, privateCache: File, worker: Worker,
         reviewIsAllowed: (LocalArchiveInventory.Review) -> Boolean, approvalIsCurrent: () -> Boolean,
-        request: Manual?
+        request: Manual?, defer: (List<LocalArchiveOutputManifest.Member>) -> Boolean
     ): Outcome {
         fun stopped() = Thread.currentThread().isInterrupted || !reviewIsAllowed(reviewed) || !approvalIsCurrent()
         if (candidate.form == RarVolumeCandidates.Form.MIXED ||
@@ -152,6 +154,10 @@ internal object LocalRarDownloadsExtraction {
                     if (all != null) {
                         if (all.any { !it.matches(reviewed.nativeToken, group, manifest) }) return@withVerifiedOutput null
                         outcome = saveAll(context, group, manifest, all, bytes, ::stopped)
+                        return@withVerifiedOutput true
+                    }
+                    if (request == null && defer(manifest.members)) {
+                        outcome = Outcome.HoldsArchives
                         return@withVerifiedOutput true
                     }
                     if (request == null && manifest.members.size > 1) {
@@ -211,7 +217,7 @@ internal object LocalRarDownloadsExtraction {
     }
 
     /** Distinct from every group and member ID, so it never stands for a whole-group record. */
-    private fun automaticId(group: String) = MessageDigest.getInstance("SHA-256")
+    internal fun automaticId(group: String) = MessageDigest.getInstance("SHA-256")
         .digest("rar-automatic-subset-v1:$group".toByteArray())
         .take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
 

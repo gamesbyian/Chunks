@@ -191,6 +191,8 @@ internal fun LocalSevenZipContentsPanel(
             } else Text("This verified file type is unavailable for saving to Downloads.")
         }
     }
+    if (reviewedMember == null && !reviewingAll)
+        LocalArchivesInside(LocalArchiveRoot.SevenZip(review, candidate), verified, attempt == null, engine, owner.current)
     val receipt = when (val saved = publication) {
         is LocalSevenZipDownloadsPublication.Outcome.Published ->
             "Saved to Downloads / Chunks Exports: " + saved.receipt.publishedName

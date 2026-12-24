@@ -268,6 +268,35 @@ internal object CompletionHandoff {
             false
         }
 
+        /**
+         * Changes where and when [reviewed] sends, keeping what it already handled, so nothing is sent twice. Its client
+         * and event stay. [apiKey] replaces the sealed key, and null keeps it. Refused when the rule changed meanwhile.
+         */
+        fun change(reviewed: Rule, next: Rule, apiKey: String?): Boolean = synchronized(LOCK) {
+            if (!readable()) return@synchronized false
+            val all = rules()
+            val saved = all.singleOrNull { it.id == reviewed.id } ?: return@synchronized false
+            fun setup(rule: Rule) = rule.copy(known = null, nextDueMillis = 0, failures = 0, lastIssue = null)
+            if (setup(saved) != setup(reviewed) || next.id != saved.id || next.profileId != saved.profileId ||
+                next.kind != saved.kind || (next.plexSection == null) != (saved.plexSection == null) ||
+                next.onError != saved.onError) return@synchronized false
+            // A saved key goes only to the address it was entered for.
+            if (apiKey == null && next.address != saved.address) return@synchronized false
+            // Another account's transfers, or failures in another folder, are first recorded as they are.
+            val restart = next.clientBinding != saved.clientBinding || next.onError && next.clientRoot != saved.clientRoot
+            val changed = setup(next).copy(known = if (restart) null else saved.known)
+            val wanted = all.map { if (it == saved) changed else it }
+            val packed = prefs.getString(K_KEY + saved.id, null)
+            val sealed = if (apiKey == null) packed else try {
+                Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), apiKey.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            } catch (_: Exception) { return@synchronized false }
+            if (write { putString(K_KEY + saved.id, sealed).putString(K_RULES, encodeRules(wanted)) } && rulesOrNull() == wanted)
+                return@synchronized true
+            // As in [add]: a failed commit can already be in the process cache.
+            write { putString(K_KEY + saved.id, packed).putString(K_RULES, encodeRules(all)) }
+            false
+        }
+
         fun remove(ruleId: String): Boolean = synchronized(LOCK) {
             val all = rulesOrNull() ?: return@synchronized false
             write { remove(K_KEY + ruleId).putString(K_RULES, encodeRules(all.filter { it.id != ruleId })) }
@@ -512,7 +541,7 @@ internal object CompletionHandoff {
                         continue
                     }
                     val apiKey = store.apiKey(rule.id)
-                    if (apiKey == null) { issue = "The saved API key cannot be opened. Remove and add this handoff again."; break }
+                    if (apiKey == null) { issue = "The saved API key cannot be opened. Change this handoff and enter it again."; break }
                     // Zero is outside the command ID space. This only permits comparing an unacknowledged path.
                     val record = if (rule.kind == null) initial else initial.copy(
                         scanBinding = scanBinding(rule, initial.key, 0, path))
@@ -592,7 +621,7 @@ internal object CompletionHandoff {
                 val secret = store.apiKey(rule.id)
                 if (secret == null) {
                     known -= row.hash
-                    save(known, "The saved signing secret cannot be opened. Remove and add this webhook again.")
+                    save(known, "The saved signing secret cannot be opened. Change this webhook and enter it again.")
                     return attempted
                 }
                 if (!save(known)) return attempted
@@ -653,7 +682,7 @@ internal object CompletionHandoff {
                         continue
                     }
                     val secret = store.apiKey(rule.id)
-                    if (secret == null) { issue = "The saved signing secret cannot be opened. Remove and add this webhook again."; break }
+                    if (secret == null) { issue = "The saved signing secret cannot be opened. Change this webhook and enter it again."; break }
                     if (!inFlight.add(record.key)) continue
                     try {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
@@ -839,7 +868,7 @@ internal object CompletionHandoff {
     private const val BLOCKED = "The request was blocked before sending. Chunks tries again later."
     private val IPV4 = Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")
     private const val ADDRESS_CHANGED = "The receiver's address changed or is no longer public. Remove and set up this webhook again."
-    private const val CLIENT_CHANGED = "The saved client now points at a different server or account. Remove and set up this handoff again."
+    private const val CLIENT_CHANGED = "The saved client now points at a different server or account. Change this handoff to confirm it, or remove it."
     private const val OPEN_LIMIT = "Could not reserve a handoff. Check unconfirmed records and the history limit."
 
     fun runner(context: Context) = Runner(Store(context), { kind ->

@@ -14,9 +14,12 @@ import net.lingala.zip4j.model.enums.EncryptionMethod
 internal class LocalZipMemberSource private constructor(
     val entries: List<Entry>, private val source: Closeable
 ) : Closeable by source {
-    /** [crc] is null only for AES members that omit it; their authentication code is checked at the end instead. */
+    /**
+     * [crc] is null only for AES members that omit it; their authentication code is checked at the end instead.
+     * [copy] when the whole entry is already a private checked copy, as for the files of a RAR or 7z archive.
+     */
     class Entry(val name: String, val directory: Boolean, val size: Long, val compressedSize: Long, val crc: Long?,
-                val encrypted: Boolean, val open: () -> InputStream)
+                val encrypted: Boolean, val copy: LocalZipInnerSets.Copy? = null, val open: () -> InputStream)
 
     companion object {
         const val MAX_PASSWORD = 128

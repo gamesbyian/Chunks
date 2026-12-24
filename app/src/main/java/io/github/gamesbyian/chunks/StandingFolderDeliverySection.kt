@@ -100,8 +100,76 @@ private fun StandingDeliveryRow(rule: StandingFolderDeliveries.Standing, act: (S
             act("The password could not be saved.") { StandingFolderDeliveries.signIn(app, rule.id, typed) }
         }, button, enabled = password.isNotEmpty()) { Text("Continue delivering") }
     }
+    var changing by remember(rule.id) { mutableStateOf(false) }
+    if (changing) StandingDeliveryEdit(rule) { changing = false }
+    else OutlinedButton({ changing = true }, button.testTag("$STANDING_DELIVERY_TAG.change")) { Text("Change…") }
     OutlinedButton({ act("The rule could not be removed.") { StandingFolderDeliveries.remove(app, rule.id) } }, button) {
         Text("Stop delivering these")
+    }
+}
+
+/** Changes a saved rule. Another server or account needs a new rule, because it needs another sign-in. */
+@Composable
+private fun StandingDeliveryEdit(rule: StandingFolderDeliveries.Standing, close: () -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    // What was on screen when the change began, so a rule that changed meanwhile is not overwritten.
+    val reviewed = remember(rule.id) { rule }
+    val here = remember(rule.id) { SafRoute.of(reviewed.route) }
+    val start = remember(rule.id) { SftpReadRoutes.place(reviewed.route)?.root ?: LocalFolderDeliveries.DavRoute.of(reviewed.route)?.folder.orEmpty() }
+    var next by remember(rule.id) { mutableStateOf(reviewed) }
+    var chosen by remember(rule.id) { mutableStateOf(here) }
+    var root by remember(rule.id) { mutableStateOf(start) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    StandingScope(next.scope) { next = next.copy(scope = it) }
+    if (here != null) ChooseDeliveryFolder(chosen, "$STANDING_DELIVERY_TAG.change_choose") { chosen = it }
+    else DeliveryField("Existing folder on the same server", "standing_change_root", root) { root = it.take(2048) }
+    DeliveryFiles(next.files) { next = next.copy(files = it) }
+    FilterChip(next.unmetered, { next = next.copy(unmetered = !next.unmetered) }, { Text("Only on an unmetered network") },
+        modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.change_unmetered"))
+    FilterChip(next.charging, { next = next.copy(charging = !next.charging) }, { Text("Only while charging") })
+    Text("Downloads already set up keep their folder and files, and only the network and charging choices change for them. " +
+        "A download that already finished is not added.", style = MaterialTheme.typography.bodySmall)
+    val route = if (here != null) chosen?.encode() else if (root == start) reviewed.route
+        else StandingFolderDeliveries.sameServer(reviewed.route, root)
+    Button({
+        val wanted = next.copy(route = requireNotNull(route))
+        val place = chosen.takeIf { here != null && route != reviewed.route }
+        busy = true
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                (place == null || keepDeliveryFolder(app, place)) && StandingFolderDeliveries.edit(app, reviewed, wanted).also {
+                    if (!it && place != null) LocalFolderDeliveries.releaseTree(app, wanted.route)
+                }
+            }
+            busy = false
+            if (saved) close() else message = "The rule could not be changed. One like it may already exist. The earlier rule still applies."
+        }
+    }, button.testTag("$STANDING_DELIVERY_TAG.change_confirm"), enabled = !busy && route != null && next.copy(route = route) != reviewed) {
+        Text("Save changes")
+    }
+    message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    OutlinedButton(close, button) { Text("Keep it as it is") }
+}
+
+@Composable
+private fun StandingScope(covered: LocalArchiveRule?, choose: (LocalArchiveRule?) -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val first = remember { covered }
+    val scopes by produceState(emptyList<LocalArchiveRule>()) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { LocalArchiveRuleChoices.scopes(app) }.getOrDefault(emptyList())
+        }
+    }
+    Text("Which downloads", style = MaterialTheme.typography.titleSmall)
+    (listOf(null, first) + scopes).distinct().forEach { option ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(covered == option, role = Role.RadioButton) { choose(option) },
+            verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(covered == option, onClick = null)
+            Text(scopeTitle(option))
+        }
     }
 }
 
@@ -109,11 +177,6 @@ private fun StandingDeliveryRow(rule: StandingFolderDeliveries.Standing, act: (S
 private fun StandingDeliveryForm(close: () -> Unit) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    val scopes by produceState(emptyList<LocalArchiveRule>()) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { LocalArchiveRuleChoices.scopes(app) }.getOrDefault(emptyList())
-        }
-    }
     var covered by remember { mutableStateOf<LocalArchiveRule?>(null) }
     var webDav by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
@@ -128,14 +191,7 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    Text("Which downloads", style = MaterialTheme.typography.titleSmall)
-    (listOf<LocalArchiveRule?>(null) + scopes).forEach { option ->
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(covered == option, role = Role.RadioButton) { covered = option },
-            verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(covered == option, onClick = null)
-            Text(scopeTitle(option))
-        }
-    }
+    StandingScope(covered) { covered = it }
     FilterChip(!webDav && !picking, { webDav = false; picking = false }, { Text("SFTP") })
     FilterChip(webDav && !picking, { webDav = true; picking = false }, { Text("WebDAV") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.webdav"))
     FilterChip(picking, { picking = true }, { Text("Folder or storage app") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.chosen"))

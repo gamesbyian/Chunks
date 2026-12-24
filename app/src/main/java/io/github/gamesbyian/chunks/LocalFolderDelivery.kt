@@ -61,7 +61,9 @@ internal object LocalFolderDeliveries {
         val id: String = java.util.UUID.randomUUID().toString(),
         /** The [StandingFolderDeliveries] rule that set this up, if any. */
         val standing: String? = null,
-        val files: Files = Files.ALL
+        val files: Files = Files.ALL,
+        /** The transfer's wanted bytes when it was last delivered. */
+        val wanted: Long? = null
     ) {
         val unfinished get() = phase != Phase.DONE && phase != Phase.REVIEW && phase != Phase.ENDING
         /** The same native Add, wherever its files have been moved since. */
@@ -185,6 +187,15 @@ internal object LocalFolderDeliveries {
         }
     }
 
+    /** A changed standing rule's phone conditions also hold for the downloads it already set up. */
+    @Synchronized internal fun standingConditions(context: Context, standing: StandingFolderDeliveries.Standing) {
+        rules.values.filter { it.standing == standing.id && it.unfinished &&
+            (it.unmetered != standing.unmetered || it.charging != standing.charging) }.forEach {
+            save(context, it.copy(unmetered = standing.unmetered, charging = standing.charging,
+                note = if (it.phase == Phase.WAITING) null else it.note))
+        }
+    }
+
     /** Ends what a removed standing rule set up but did not begin. One already on the server finishes. */
     @Synchronized internal fun endStanding(context: Context, id: String) {
         SavedPassword(context).forget(standingOwner(id))
@@ -229,6 +240,13 @@ internal object LocalFolderDeliveries {
         val rule = rules[owner]?.takeIf { it.phase == Phase.DONE } ?: return false
         return confirm(context, rule.copy(phase = Phase.WAITING, state = rule.state.copy(verified = emptySet()),
             note = null, attempts = 0, id = java.util.UUID.randomUUID().toString()), password, keepPassword)
+    }
+
+    /** The same for a standing rule, whose saved password it uses. Nothing connects until the files are complete. */
+    @Synchronized internal fun rearm(context: Context, owner: String, password: String): Boolean {
+        val rule = rules[owner]?.takeIf { it.phase == Phase.DONE && it.standing != null } ?: return false
+        return arm(context, rule.copy(phase = Phase.WAITING, state = rule.state.copy(verified = emptySet()),
+            note = null, attempts = 0, id = java.util.UUID.randomUUID().toString()), password)
     }
 
     /** Ends the rule and its password. Files already on the server stay there. */
@@ -281,8 +299,9 @@ internal object LocalFolderDeliveries {
     @Synchronized fun forgetPasswords(context: Context): Boolean = SavedPassword(context).clear()
 
     @Synchronized internal fun update(context: Context, rule: Rule): Boolean {
-        if (rules[rule.owner]?.id != rule.id) return false
-        save(context, rule)
+        val saved = rules[rule.owner]?.takeIf { it.id == rule.id } ?: return false
+        // Phone conditions change only in [standingConditions], never back through a step that began earlier.
+        save(context, rule.copy(unmetered = saved.unmetered, charging = saved.charging))
         return true
     }
 
@@ -339,6 +358,7 @@ internal object LocalFolderDeliveries {
         .put("replace", JSONArray(rule.state.replace)).put("aside", rule.state.aside ?: JSONObject.NULL)
         .put("asideOf", rule.state.asideOf ?: JSONObject.NULL)
         .put("sent", JSONObject(rule.state.sent as Map<*, *>)).put("verified", JSONArray(rule.state.verified))
+        .put("wanted", rule.wanted ?: JSONObject.NULL)
 
     internal fun decode(json: JSONObject): Rule {
         require(json.getInt("v") == 1)
@@ -358,7 +378,7 @@ internal object LocalFolderDeliveries {
                 (0 until replace.length()).map(replace::getString).toSet(),
                 if (json.has("aside")) text("aside") else null, if (json.has("asideOf")) text("asideOf") else null),
             text("note"), json.getInt("attempts"), json.getString("id"), if (json.has("standing")) text("standing") else null,
-            Files.valueOf(json.optString("files", Files.ALL.name)))
+            Files.valueOf(json.optString("files", Files.ALL.name)), if (json.isNull("wanted")) null else json.getLong("wanted"))
     }
 
     /** Kept only when asked, only until its delivery ends, and only readable for the exact confirmed rule. */
@@ -502,7 +522,9 @@ internal object LocalFolderDeliveryRunner {
         }
         fun live() = session?.live() != false
         val guard = FolderRequirements(reviewed.unmetered, reviewed.charging).guard(app)
-        fun current() = running() && live() && LocalFolderDeliveries.rules[reviewed.owner]?.id == reviewed.id &&
+        fun mine() = LocalFolderDeliveries.rules[reviewed.owner]?.let {
+            it.id == reviewed.id && it.unmetered == reviewed.unmetered && it.charging == reviewed.charging } == true
+        fun current() = running() && live() && mine() &&
             engine.registrationCurrent(row) && guard.permits()
         var rule = reviewed.copy(phase = LocalFolderDeliveries.Phase.SENDING, note = null)
         if (!LocalFolderDeliveries.update(app, rule)) return
@@ -528,7 +550,7 @@ internal object LocalFolderDeliveryRunner {
                 val shown = LocalFolderDeliveries.sent[rule.owner] ?: -1L
                 if (bytes - shown !in 0L until PROGRESS_STEP) LocalFolderDeliveries.sent[rule.owner] = bytes
             }
-            fun throttled() = throttled({ running() && LocalFolderDeliveries.rules[reviewed.owner]?.id == reviewed.id }, ::current)
+            fun throttled() = throttled({ running() && mine() }, ::current)
             if (chosen != null) SafFolderDelivery(app.contentResolver, android.net.Uri.parse(chosen.tree), rule.folder, throttled(), record)
                 .run(members, rule.state, progress)
             else if (place != null && session != null)
@@ -536,6 +558,7 @@ internal object LocalFolderDeliveryRunner {
                     .run(members, rule.state, progress)
             else WebDavFolderDelivery(LocalFolderDeliveries.dav(), requireNotNull(davPlace), rule.folder,
                 throttled(), record).run(members, rule.state, progress)
+            rule = rule.copy(wanted = row.wantedBytes)
             settle(LocalFolderDeliveries.Phase.DONE, "${members.size} files, ${members.sumOf { it.size }} bytes.")
             // This result means every wanted file was delivered, and a saved task may rely on it.
             if (rule.files == LocalFolderDeliveries.Files.ALL) TransferActionLog.finished(EnvironmentSnapshots.LOCAL.value,
@@ -555,7 +578,7 @@ internal object LocalFolderDeliveryRunner {
             val attempts = rule.attempts + 1
             when {
                 guard.stopped -> settle(LocalFolderDeliveries.Phase.WAITING, "Paused until the phone conditions are met.")
-                !running() || !live() -> settle(LocalFolderDeliveries.Phase.RETRY, "Paused.")
+                !running() || !live() || !mine() -> settle(LocalFolderDeliveries.Phase.RETRY, "Paused.")
                 attempts >= MAX_ATTEMPTS -> settle(LocalFolderDeliveries.Phase.REVIEW,
                     "It failed $attempts times without finishing another file. " + if (chosen != null)
                         "Check that the storage is connected, has free space and can hold files this large."

@@ -96,5 +96,10 @@ if [[ "$variant" == debug ]]; then
   stage_case='io.github.gamesbyian.chunks.InstalledNestedZipTest#filesInsideRarAndSevenZipSetsInAZipAreSavedAndCountTowardsCleanup' \
     run_stage unrar-app-zip-sets
   markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
-  grep -F 'zip_inner_sets sevenzip=true rar=true saved=4 cleanup_eligible=true' <<<"$markers"
+  grep -F 'zip_inner_sets sevenzip=true rar=true nested=3 saved=7 cleanup_eligible=true' <<<"$markers"
+  adb logcat -c
+  stage_case='io.github.gamesbyian.chunks.InstalledNestedZipTest#archivesInsideATransfersOwnArchiveOpenAndShareItsReceipts' \
+    run_stage unrar-app-root-sets
+  markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
+  grep -F 'root_sets sevenzip=true rar=true shared_receipts=true cleanup_eligible=true' <<<"$markers"
 fi

@@ -96,7 +96,9 @@ internal object LocalSevenZipDownloadsPublication {
 
     /** [failed] names the first file whose save could not be confirmed; later files were not attempted. */
     data class AllOutcome(val saved: Int, val previously: Int, val failed: Outcome? = null,
-                          val failedPath: String? = null, val decodeRefused: Boolean = false)
+                          val failedPath: String? = null, val decodeRefused: Boolean = false,
+                          /** Nothing was saved: this archive holds others that automatic extraction should open too. */
+                          val holdsArchives: Boolean = false)
 
     /**
      * One decode for several files: the isolated worker writes every member in archive order, the
@@ -116,7 +118,8 @@ internal object LocalSevenZipDownloadsPublication {
     private fun publishChosen(
         context: Context, engine: LocalTorrentEngine, review: LocalSevenZipInventory.Review,
         candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean,
-        reviewed: List<LocalArchiveOutputManifest.Member>?, choose: (LocalArchiveOutputManifest.Member) -> Boolean
+        reviewed: List<LocalArchiveOutputManifest.Member>?, choose: (LocalArchiveOutputManifest.Member) -> Boolean,
+        defer: (List<LocalArchiveOutputManifest.Member>) -> Boolean = { false }
     ): AllOutcome? {
         val refused = AllOutcome(0, 0, Outcome.Refused)
         if (reviewed != null && (reviewed.isEmpty() || reviewed.toSet().size != reviewed.size ||
@@ -143,6 +146,9 @@ internal object LocalSevenZipDownloadsPublication {
                 }
                 return@use AllOutcome(0, previously)
             }
+            // An automatic save that also opened the archives inside, and completed, is not decoded again.
+            if (reviewed == null) LocalRarGroupOutputs.read(context, LocalRarDownloadsExtraction.automaticId(
+                groupId(context, review, candidate, input.sha256)))?.let { return@use AllOutcome(0, it.size) }
             var result: AllOutcome? = refused
             var decodeRan = false
             input.withReadOnlyVolumes { volumes ->
@@ -153,6 +159,10 @@ internal object LocalSevenZipDownloadsPublication {
                     }) { manifest, bytes ->
                     if (!current() || !input.intact() ||
                         reviewed != null && reviewed.any { it !in manifest.members }) return@withVerifiedOutput null
+                    if (reviewed == null && defer(manifest.members)) {
+                        result = AllOutcome(0, 0, holdsArchives = true)
+                        return@withVerifiedOutput true
+                    }
                     val chosen = manifest.members.filter {
                         choose(it) && OwnedMediaStoreDocumentPublication.zipMemberMime(requestedName(it.path)) != null
                     }
@@ -278,15 +288,16 @@ internal object LocalSevenZipDownloadsPublication {
      */
     fun extractAutomatically(
         context: Context, engine: LocalTorrentEngine, reviewed: LocalSevenZipInventory.Review,
-        candidate: SevenZipVolumeReview.Group, authorized: () -> Boolean
-    ): AllOutcome? = saveExactNames(context, engine, reviewed, candidate, authorized).recorded(engine, reviewed.hash)
+        candidate: SevenZipVolumeReview.Group, defer: (List<LocalArchiveOutputManifest.Member>) -> Boolean = { false },
+        authorized: () -> Boolean
+    ): AllOutcome? = saveExactNames(context, engine, reviewed, candidate, defer, authorized).recorded(engine, reviewed.hash)
 
     private fun saveExactNames(
         context: Context, engine: LocalTorrentEngine, reviewed: LocalSevenZipInventory.Review,
-        candidate: SevenZipVolumeReview.Group, authorized: () -> Boolean
+        candidate: SevenZipVolumeReview.Group, defer: (List<LocalArchiveOutputManifest.Member>) -> Boolean, authorized: () -> Boolean
     ): AllOutcome? {
         fun exact(member: LocalArchiveOutputManifest.Member) = requestedName(member.path) == member.path
-        val once = publishChosen(context, engine, reviewed, candidate, CharArray(0), authorized, null, ::exact)
+        val once = publishChosen(context, engine, reviewed, candidate, CharArray(0), authorized, null, ::exact, defer)
         if (once?.decodeRefused != true) return once
         // The whole set did not decode within the space budget (or at all): verify without output,
         // then save each chosen file on its own, as a single save would.
@@ -316,7 +327,7 @@ internal object LocalSevenZipDownloadsPublication {
             OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION -> Outcome.NeedsAttention(id, false)
         }
 
-    private fun operationId(
+    internal fun operationId(
         context: Context, review: LocalSevenZipInventory.Review, group: SevenZipVolumeReview.Group,
         member: LocalArchiveOutputManifest.Member, hashes: List<String>
     ): String {
