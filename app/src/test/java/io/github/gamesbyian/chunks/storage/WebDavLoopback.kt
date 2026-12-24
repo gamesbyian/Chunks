@@ -24,6 +24,24 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
     @Volatile var cutDownloadAfter: Int? = null
     /** Answers every ranged upload with this status, as a proxy might; 0 drops the connection. */
     var rangeAnswer: Int? = null
+    /** The upload of the piece with this name loses its connection halfway. */
+    @Volatile var cutPiece: String? = null
+    /** The next join of pieces happens, but its answer is lost. */
+    @Volatile var loseJoin = false
+    /** An earlier join finishes just before the next one is asked for. */
+    @Volatile var joinedBefore = false
+    /** Answers every request to join pieces, or to list them, with this. */
+    var joinAnswer: Int? = null
+    var listAnswer: Int? = null
+    /** Sends the next piece, but loses the answer until after the folder was listed: it is refused as already there. */
+    var pieceArrives = false
+    /** Opens the next folder for pieces, but a gateway in front of the server gives up waiting. */
+    var gatewayOnOpen = false
+    /** Refuses the folder that would collect pieces, as a server without them does. */
+    var refusePieces: Int? = null
+    /** Answers this many uploads of a piece with [pieceAnswer]. */
+    var failPieces = 0
+    var pieceAnswer = 412
     val ranges = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
 
@@ -83,28 +101,65 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
     override fun davCommand(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                             method: String, headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop {
         check(current())
+        refusePieces?.let { if ("/uploads/" in uri.rawPath) return answer(it) }
+        if (gatewayOnOpen && method == "MKCOL" && "/uploads/" in uri.rawPath) {
+            gatewayOnOpen = false
+            check(send(uri, method, mapOf("Authorization" to authorization) + headers, null).status == 201)
+            return answer(504)
+        }
+        if (method == "MOVE" && uri.rawPath.endsWith("/.file")) joinAnswer?.let { return answer(it) }
+        if (method == "PROPFIND" && "/uploads/" in uri.rawPath && headers["Depth"] == "1") listAnswer?.let { return answer(it) }
+        if (joinedBefore && method == "MOVE" && uri.rawPath.endsWith("/.file")) {
+            joinedBefore = false
+            check(send(uri, method, mapOf("Authorization" to authorization) + headers, null).status == 201)
+        }
+        if (loseJoin && method == "MOVE" && uri.rawPath.endsWith("/.file")) {
+            loseJoin = false
+            check(send(uri, method, mapOf("Authorization" to authorization) + headers, null).status == 201)
+            throw IOException("Connection lost")
+        }
         return send(uri, method, mapOf("Authorization" to authorization) + headers,
             PROPERTIES.takeIf { method == "PROPFIND" })
     }
 
+    private fun answer(code: Int) = object : TorrentLinkHop {
+        override val status = code
+        override val contentLength = 0L
+        override fun header(name: String): String? = null
+        override fun body() = InputStream.nullInputStream()
+        override fun close() = Unit
+    }
+
     override fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                                  size: Long, source: InputStream, progress: (Long) -> Unit,
-                                 range: io.github.gamesbyian.chunks.DavRange?, current: () -> Boolean): TorrentLinkHop {
+                                 range: io.github.gamesbyian.chunks.DavRange?, headers: Map<String, String>,
+                                 current: () -> Boolean): TorrentLinkHop {
         check(current())
+        if (failPieces > 0 && "/uploads/" in uri.rawPath) {
+            failPieces--
+            return answer(pieceAnswer)
+        }
+        if (pieceArrives && "/uploads/" in uri.rawPath) {
+            pieceArrives = false
+            createDavStream(uri, addresses, timeoutMs, authorization, size, source, {}, range, headers, current).close()
+            return answer(412)
+        }
+        if (cutPiece != null && uri.rawPath.endsWith("/$cutPiece")) {
+            cutPiece = null
+            source.readNBytes((size / 2).toInt())
+            throw IOException("Connection lost")
+        }
         verbs += if (range == null) "PUT" else "PUT-RANGE"
         if (range != null) rangeAnswer?.let { answer ->
             if (answer == 0) throw IOException("Connection reset")
-            return object : TorrentLinkHop {
-                override val status = answer
-                override val contentLength = 0L
-                override fun header(name: String): String? = null
-                override fun body() = InputStream.nullInputStream()
-                override fun close() = Unit
-            }
+            return answer(answer)
         }
         val connection = local(uri).toURL().openConnection() as HttpURLConnection
         connection.requestMethod = "PUT"
         connection.setRequestProperty("Authorization", authorization)
+        headers.forEach { (name, value) ->
+            connection.setRequestProperty(name, if (name == "Destination") local(URI(value)).toASCIIString() else value)
+        }
         if (range == null) connection.setRequestProperty("If-None-Match", "*")
         else connection.setRequestProperty("Content-Range", "bytes ${range.start}-${range.start + size - 1}/${range.total}")
         connection.doOutput = true

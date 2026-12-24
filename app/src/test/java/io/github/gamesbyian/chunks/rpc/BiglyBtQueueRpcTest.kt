@@ -772,6 +772,26 @@ class BiglyBtQueueRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
+    @Test fun addSuggestsTheReportedDefaultAndTheFoldersJobsWereAddedTo() = runBlocking {
+        val fixture = Fixture()
+        val rpc = fixture.client()
+        val client = rpc.AddClient(requireNotNull(rpc.transfers().instance)) { true }
+        assertEquals("/fixture/default", client.session().defaultDownloadDirectory)
+        // A has two files in its own root; B and C are single files.
+        fixture.folders = mapOf('A' to "/fixture/shows/Synthetic A")
+        assertEquals(listOf("/fixture/shows", "/fixture/payload", "/fixture/payload"), client.transferFolders())
+        // A renamed root, a single file in a folder of its own name and a folder Add refuses are all left out.
+        fixture.folders = mapOf('A' to "/fixture/shows/Renamed", 'B' to "/fixture/Synthetic B", 'C' to "/fixture/[tv]")
+        assertEquals(emptyList<String>(), client.transferFolders())
+        for (unusable in listOf(null, "", "relative", "/fixture/[tv]")) {
+            fixture.defaultFolder = unusable
+            assertEquals(null, client.session().defaultDownloadDirectory)
+        }
+        fixture.defaultFolderFails = true
+        assertTrue(ClientCapability.ADD_TO_DIRECTORY in client.session().capabilities)
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     @Test fun missingOrAmbiguousAcknowledgementCannotAdoptAnotherRegistrationOrRetry() = runBlocking {
         for (lost in listOf(false, true)) {
             val fixture = Fixture(lostAcknowledgement = lost)
@@ -869,6 +889,9 @@ class BiglyBtQueueRpcTest {
         var suffix = false
         var started = false
         var splitSeed: Char? = null
+        var defaultFolder: String? = "/fixture/default"
+        var defaultFolderFails = false
+        var folders = emptyMap<Char, String>()
         var seeds = false
         var startedStatus = 4
         var downCap: Any? = 0
@@ -892,11 +915,13 @@ class BiglyBtQueueRpcTest {
                         mapOf("WWW-Authenticate" to listOf("Basic realm=\"fixture\"")), "")
                     request.csrfSession == null -> TransmissionReadOnlyRpc.Response(409,
                         mapOf("X-Transmission-Session-Id" to listOf(challenge)), "")
+                    method == "session-get" && defaultFolderFails && args.getJSONArray("fields").toString() == "[\"download-dir\"]" ->
+                        throw IOException("Fixture read lost")
                     method == "session-get" && tag != 1 -> reply(tag, JSONObject(details.toString())
                         .put("download-queue-size", downloads).put("active-queue-size", active)
                         .put("download-queue-enabled", downloads > 0).put("seed-queue-size", downloads - active)
                         .put("start-added-torrents", autoStart).put("rename-partial-files", suffix)
-                        .put("peer-limit-global", 400).put("peer-limit-per-torrent", 80)
+                        .put("download-dir", defaultFolder).put("peer-limit-global", 400).put("peer-limit-per-torrent", 80)
                         .put("speed-limit-up", uploadRate).put("speed-limit-up-enabled", uploadRate > 0)
                         .put("speed-limit-down", if (downloadRate == 0L) 92L else downloadRate)
                         .apply { if (!missingRate) put("speed-limit-down-enabled", downloadRate > 0) })
@@ -1029,7 +1054,8 @@ class BiglyBtQueueRpcTest {
             put("name", "Synthetic $letter")
             put("metadataPercentComplete", if (firstActive && letter == 'A') 0.0 else 1.0)
             put("status", if (firstActive && letter == 'A') 4 else 0)
-            put("downloadDir", "/fixture/payload")
+            put("downloadDir", folders[letter] ?: "/fixture/payload")
+            put("wanted", JSONArray(if (letter == 'A') listOf(true, true) else listOf(true)))
             put("torrentFile", "/fixture/private/$letter.torrent")
             put("addedDate", registrationTime)
             put("magnetLink", "magnet:?xt=urn:btih:" + letter.lowercase().repeat(40) + "&dn=Fixture")

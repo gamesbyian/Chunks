@@ -108,7 +108,7 @@ private fun UnfinishedFile(rule: LocalFolderDeliveries.Rule) {
             }
         }
     }
-    Text("An unfinished file named $part is in ${rule.folder} on the server.", style = MaterialTheme.typography.bodySmall)
+    Text("An unfinished upload of a file in ${rule.folder}, named $part, may still be on the server.", style = MaterialTheme.typography.bodySmall)
     if (asking) {
         Text("Sign in so Chunks can remove it.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(rule.route) != null) { password = it }

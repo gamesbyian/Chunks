@@ -13,6 +13,10 @@ internal class BiglyBtAddPlan private constructor(
         private val component = Regex("[A-Za-z0-9_(-][A-Za-z0-9_ .()-]{0,119}")
         private fun safe(value: String) = component.matches(value) && value.last() !in " ."
 
+        /** The folders an Add here can name. Suggestions use the same check. */
+        fun usableFolder(folder: String) = folder.startsWith('/') && folder.length <= 1024 &&
+            folder.drop(1).split('/').all(::safe)
+
         fun review(file: ClientAddSource.TorrentFile, folder: String?) = document(file)?.invoke(folder)
 
         fun document(file: ClientAddSource.TorrentFile): ((String?) -> BiglyBtAddPlan?)? {
@@ -28,8 +32,7 @@ internal class BiglyBtAddPlan private constructor(
             if (files.any { file -> file.path.split('/').any { !safe(it) } } ||
                 files.distinctBy { it.path.lowercase() }.size != files.size) return null
             return { folder ->
-                if (folder == null || !folder.startsWith('/') || folder.length > 1024 ||
-                    folder.drop(1).split('/').any { !safe(it) }) null
+                if (folder == null || !usableFolder(folder)) null
                 else BiglyBtAddPlan(preview.name, preview.sizeBytes, folder,
                     if (multi) "$folder/${preview.name}" else folder, files)
             }

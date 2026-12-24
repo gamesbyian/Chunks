@@ -341,9 +341,46 @@ internal class BiglyBtRpc(
         }
 
         override suspend fun session() = withContext(Dispatchers.IO) {
-            inventoryForAdd(authorizedSession())
-            ClientSessionInfo(kind, ENGINE_VERSION, null, setOf(ClientCapability.ADD_TORRENT_FILE,
+            val session = authorizedSession()
+            inventoryForAdd(session)
+            val folder = defaultFolder(session)
+            ClientSessionInfo(kind, ENGINE_VERSION, folder, setOf(ClientCapability.ADD_TORRENT_FILE,
                 ClientCapability.ADD_STOPPED, ClientCapability.ADD_TO_DIRECTORY), emptySet())
+        }
+
+        /** Only a suggestion: this Add always names its folder, so a failed read must not block it. */
+        private suspend fun defaultFolder(session: Session): String? = try {
+            arguments(exchange(accessor("session-get", listOf("download-dir"), DEFAULT_FOLDER_TAG),
+                session.authorization, session.csrf), DEFAULT_FOLDER_TAG)
+                .text("download-dir", 1024)?.takeIf(BiglyBtAddPlan::usableFolder)
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (refused: RpcHttpStatusException) { throw refused }
+        catch (_: IOException) { null }
+
+        /**
+         * The folders jobs were added to. A multi-file job reports its own root inside that folder, so the
+         * outer one is given only when the root carries the job's exact name. Anything unclear is left out:
+         * a job's own root must never be offered as a destination.
+         */
+        override suspend fun transferFolders(): List<String?> = withContext(Dispatchers.IO) {
+            val session = authorizedSession()
+            val jobs = inventoryForAdd(session).jobs
+            val rows = arguments(exchange(accessor("torrent-get", listOf("id", "wanted"), FOLDERS_TAG),
+                session.authorization, session.csrf), FOLDERS_TAG).optJSONArray("torrents")
+                ?: throw IOException("Incomplete BiglyBT inventory")
+            val files = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.mapNotNull { row ->
+                row.exactFileInteger("id")?.let { id -> row.optJSONArray("wanted")?.let { id to it.length() } }
+            }.toMap()
+            jobs.mapNotNull { job ->
+                val reported = job.reportedDirectory ?: return@mapNotNull null
+                val ownRoot = reported.endsWith("/" + job.name)
+                val count = files[job.nativeId] ?: 0
+                when {
+                    count == 1 && !ownRoot -> reported
+                    count > 1 && ownRoot -> reported.removeSuffix("/" + job.name)
+                    else -> null
+                }?.takeIf(BiglyBtAddPlan::usableFolder)
+            }
         }
 
         private fun unchanged(rows: List<Job>) = rows.sortedBy { it.nativeId }.map {
@@ -823,6 +860,8 @@ internal class BiglyBtRpc(
         const val QUEUE_PREWRITE_TAG = 9L
         const val QUEUE_WRITE_TAG = 10L
         const val QUEUE_READBACK_TAG = 11L
+        const val DEFAULT_FOLDER_TAG = 32L
+        const val FOLDERS_TAG = 33L
         const val MAX_ROWS = 2048
         const val MAX_FILES = 512
         const val MAX_PIECES = 65_536L

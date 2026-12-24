@@ -18,6 +18,7 @@ class HeadlessBigly {
         COConfigurationManager.setParameter(prefix + "Pairing Enable", false);
         COConfigurationManager.setParameter(prefix + "Pairing Auto Auth", false);
         COConfigurationManager.setParameter("ui", "console");
+        COConfigurationManager.setParameter("Default save path", "/fixture/default");
         var core = CoreFactory.create();
         Runtime.getRuntime().addShutdownHook(new Thread(core::stop));
         core.start();

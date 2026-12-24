@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -248,7 +249,14 @@ class InstalledBiglyBtQueueTest {
                 if (rule.onAllNodes(hasTestTag(target)).fetchSemanticsNodes().isEmpty())
                     add.activate(ChunksSemantics.FOOTER_ADD)
                 add.activate(target)
-                LazyComposeActions.replaceText(rule, hasText("Absolute folder on " + saved.label), "/fixture/payloads")
+                // The real client reports its default folder, and the folder its jobs were added to.
+                rule.waitUntil(45_000) { count("Fill from the default folder") == 1 }
+                press("Find folders used by transfers")
+                rule.waitUntil(45_000) { count("Use /fixture/payloads") == 1 }
+                press("Use /fixture/payloads")
+                rule.waitUntil(5_000) {
+                    rule.onAllNodes(hasText("/fixture/payloads") and hasSetTextAction()).fetchSemanticsNodes().size == 1
+                }
                 add.chooseStartPreference(androidx.compose.ui.state.ToggleableState.On)
                 add.requireSubmitBlocked()
                 add.chooseStopped()

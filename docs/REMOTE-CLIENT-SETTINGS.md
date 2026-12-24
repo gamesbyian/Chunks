@@ -305,6 +305,8 @@ The editor also offers the following settings when XMWebUI reports them.
 | `rename-partial-files` | Boolean setting for the incomplete file suffix. |
 
 Upload speed and global and per-transfer peer counts are read-only.
+
+Universal Add reads `download-dir` as this client's default folder and offers the folders its jobs were added to. The person still chooses the folder: BiglyBT Add always sends an explicit one.
 The same review shows the incoming TCP port, port randomization at launch,
 encryption preference and DHT status when reported. These values
 are read-only and excluded from portable settings. DHT can still be starting.

@@ -46,6 +46,17 @@ internal class WebDavPlace private constructor(val collection: URI, val principa
             (if (other.collection.port == -1) 443 else other.collection.port) &&
             collection.path == other.collection.path
 
+    /**
+     * Nextcloud and ownCloud keep the pieces of an unfinished upload in the account's own upload area, beside its
+     * files at `remote.php/dav/files/ACCOUNT/`. Null for any other address.
+     */
+    internal fun uploadArea(): WebDavPlace? {
+        val match = Regex("(/(?:[^/]+/)*?remote\\.php/dav/)files/([^/]+)/.*").matchEntire(collection.rawPath) ?: return null
+        val (base, account) = match.destructured
+        val port = if (collection.port == -1) "" else ":${collection.port}"
+        return WebDavPlace(URI("https://${collection.host}$port${base}uploads/$account/"), principal, authorization)
+    }
+
     fun objectUri(name: String): URI {
         require(name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,180}")) && name != "." && name != "..")
         return collection.resolve(name)
@@ -165,6 +176,7 @@ internal class WebDavDelivery(
         }
     }
 
+    class Unlisted(val status: Int) : IOException("The server did not list the folder ($status).")
     class Listed(val name: String, val folder: Boolean, val size: Long?)
     class Listing(val rows: List<Listed>, val seen: Int, val truncated: Boolean)
 
@@ -173,7 +185,7 @@ internal class WebDavDelivery(
         require(rowLimit > 0)
         val uri = below(place, path, true)
         return command(place, uri, "PROPFIND", mapOf("Depth" to "1"), current).use { response ->
-            if (response.status != 207) throw IOException("The server did not list the folder (${response.status}).")
+            if (response.status != 207) throw Unlisted(response.status)
             children(uri, response.body().use { it.readNBytesBounded(MAX_LISTING) }, rowLimit)
         }
     }
@@ -291,6 +303,48 @@ internal class WebDavDelivery(
             mapOf("Destination" to below(place, to, false).toASCIIString(), "Overwrite" to "F"), current)
             .use { it.status == 201 || it.status == 204 }
 
+    /** Whether [area] holds the caller's private [folder]. An area the server refuses to show holds nothing of ours. */
+    fun holdsPieces(area: WebDavPlace, folder: String, current: () -> Boolean): Boolean =
+        plain(area, below(area, listOf(folder), true), "PROPFIND", mapOf("Depth" to "0"), TIMEOUT, current).let { status ->
+            if (status == 207) true else if (refused(status) || status in 300..399) false
+            else throw IOException("The server did not say what is there ($status).")
+        }
+
+    /** Makes the private folder in [area] that collects the pieces of the caller's file at [path]. Returns the status. */
+    fun openPieces(area: WebDavPlace, folder: String, place: WebDavPlace, path: List<String>, current: () -> Boolean): Int =
+        plain(area, below(area, listOf(folder), true), "MKCOL",
+            mapOf("Destination" to below(place, path, false).toASCIIString()), TIMEOUT, current)
+
+    /** The status alone: about this one address, a 403 does not say that the account may not write anywhere. */
+    private fun plain(area: WebDavPlace, uri: URI, method: String, headers: Map<String, String>, timeout: Int,
+                      current: () -> Boolean): Int =
+        transport.davCommand(uri, addresses(uri, current), timeout, area.authorization, method, headers, current).use {
+            if (it.status == 401) throw SignInRefused()
+            it.status
+        }
+
+    /** Sends one piece under a new name. Returns the status. */
+    fun putPiece(area: WebDavPlace, folder: String, piece: String, place: WebDavPlace, path: List<String>, source: InputStream,
+                 length: Long, total: Long, progress: (Long) -> Unit, current: () -> Boolean): Int {
+        val uri = below(area, listOf(folder, piece), false)
+        return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, area.authorization, length, source, progress,
+            headers = mapOf("Destination" to below(place, path, false).toASCIIString(), "OC-Total-Length" to "$total"),
+            current = current).use {
+            if (it.status == 401) throw SignInRefused()
+            it.status
+        }
+    }
+
+    /**
+     * Asks the server to join the pieces into [path], only if nothing has that name and they add up to [total].
+     * Returns its status: joining a large file can outlast the answer, so an error does not say it failed.
+     */
+    fun joinPieces(area: WebDavPlace, folder: String, place: WebDavPlace, path: List<String>, total: Long,
+                   current: () -> Boolean): Int =
+        plain(area, below(area, listOf(folder, ".file"), false), "MOVE",
+            mapOf("Destination" to below(place, path, false).toASCIIString(), "Overwrite" to "F",
+                "OC-Total-Length" to "$total"), JOIN_TIMEOUT, current)
+
     /** For the caller's own unfinished upload only. */
     fun delete(place: WebDavPlace, path: List<String>, current: () -> Boolean): Boolean =
         command(place, below(place, path, false), "DELETE", emptyMap(), current).use { it.status in setOf(200, 204) }
@@ -315,7 +369,7 @@ internal class WebDavDelivery(
                progress: (Long) -> Unit, current: () -> Boolean): Boolean {
         val uri = below(place, path, false)
         return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, length, source,
-            progress, io.github.gamesbyian.chunks.DavRange(start, total), current).use {
+            progress, io.github.gamesbyian.chunks.DavRange(start, total), current = current).use {
             // 403 can be a proxy refusing only the range. A whole upload shows whether the account may write.
             if (it.status == 401) throw SignInRefused()
             when (it.status) {
@@ -585,8 +639,12 @@ internal class WebDavDelivery(
 
     companion object {
         private const val TIMEOUT = 20_000
+        private const val JOIN_TIMEOUT = 180_000
         private const val MAX_PROPFIND = 64 * 1024
         private const val MAX_LISTING = 4 * 1024 * 1024
+
+        /** The server's own no, which asking again would not change, unlike a busy, locked or failing server. */
+        internal fun refused(status: Int) = status in 400..499 && status !in setOf(408, 423, 425, 429) || status == 501
 
         internal fun strongEtag(value: String?): String? = value?.takeIf {
             it.length in 3..128 && it.first() == '"' && it.last() == '"' &&
