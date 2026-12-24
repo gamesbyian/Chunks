@@ -469,7 +469,7 @@ jobs:
           assert 'CHUNKS_WEBDAV_RANGED:' in (ranged.findtext('system-out') or '')
           names = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.DeliveredNamesTest.xml')).getroot()
           assert not any(case.find(tag) is not None for case in names.iter('testcase') for tag in ('skipped', 'failure', 'error'))
-          assert (names.findtext('system-out') or '').count('CHUNKS_DELIVERY_REPLACE:') == 2
+          assert (names.findtext('system-out') or '').count('CHUNKS_DELIVERY_REPLACE:') == 3
           pieces = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest.xml')).getroot()
           assert len(list(pieces.iter('testcase'))) == 11
           assert not any(case.find(tag) is not None for case in pieces.iter('testcase') for tag in ('skipped', 'failure', 'error'))
