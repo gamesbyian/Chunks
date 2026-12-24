@@ -177,6 +177,48 @@ class LocalFolderDeliveryPanelTest {
         compose.waitUntil(5_000) { StandingFolderDeliveries.rules?.isEmpty() == true }
     }
 
+    @Test fun automaticCopiesFromAServerAreSetUpContinuedAndStopped() {
+        val tree = io.github.gamesbyian.chunks.storage.WritableTreeProvider.install(
+            java.nio.file.Files.createTempDirectory("chunks-card").toFile())
+        val registry = object : androidx.activity.result.ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+                input: I, options: androidx.core.app.ActivityOptionsCompat?) {
+                dispatchResult(requestCode, android.app.Activity.RESULT_OK, android.content.Intent().setData(tree))
+            }
+        }
+        val owner = object : androidx.activity.result.ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+        StandingFolderDeliveries.restart(); RemoteStandingCopies.restart()
+        val source = StandingCopySource("studio", "Studio", "binding", RemotePathRule("/data",
+            requireNotNull(WebDavReadRoutes.route("https://nas.example/media/", "me")), RemotePathRule.Proof(hash, 1, 1, 1)))
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.activity.compose.LocalActivityResultRegistryOwner provides owner) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { RemoteStandingCopySection { listOf(source) } }
+            }
+        }
+        fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("$STANDING_COPY_TAG.open").fetchSemanticsNodes().isNotEmpty() }
+        click("$STANDING_COPY_TAG.open")
+        click("$STANDING_COPY_TAG.choose")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Folder: My card").fetchSemanticsNodes().isNotEmpty() }
+        val confirm = compose.onNodeWithTag("$STANDING_COPY_TAG.confirm")
+        confirm.assertIsNotEnabled()
+        type("password", "secret")
+        click("$STANDING_COPY_TAG.plex")
+        confirm.performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { RemoteStandingCopies.rules?.size == 1 }
+        val rule = RemoteStandingCopies.rules!!.single()
+        assertEquals("secret", LocalFolderDeliveries.standingPassword(app, rule.id))
+        compose.onNodeWithText("Studio · /data → My card · Unmetered only · Named for Plex").assertExists()
+        // The saved client is another one now, so the rule stops. It can only be removed.
+        kotlinx.coroutines.runBlocking { RemoteStandingCopies.tick(app, "studio", "changed", { true }) { error("not read") } }
+        compose.waitForIdle()
+        compose.onNodeWithText(RemoteStandingCopies.CLIENT_CHANGED).assertExists()
+        compose.onNodeWithText("Continue copying").assertDoesNotExist()
+        compose.onNodeWithText("Stop copying these").performScrollTo().performClick()
+        compose.waitUntil(5_000) { RemoteStandingCopies.rules?.isEmpty() == true }
+        compose.waitUntil(5_000) { LocalFolderDeliveries.standingPassword(app, rule.id) == null }
+    }
+
     @Test fun aChosenFolderNeedsNoSignInAndIsGivenBackAfterItsLastUse() {
         val tree = io.github.gamesbyian.chunks.storage.WritableTreeProvider.install(
             java.nio.file.Files.createTempDirectory("chunks-card").toFile())

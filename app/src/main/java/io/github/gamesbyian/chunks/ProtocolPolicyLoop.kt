@@ -202,6 +202,17 @@ internal suspend fun runProtocolPolicyLoop(
                                 } catch (_: Exception) {
                                     // Unreachable client or manager: the next check tries again.
                                 }
+                                // O116: opt-in copies of finished transfers from this exact saved client to a folder here.
+                                try {
+                                    RemoteStandingCopies.tick(context, profile.id,
+                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                                        intakeClients.getOrPut(profile.id) { factory() }.client
+                                    }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    // Unreachable client or folder: a later check tries again.
+                                }
                                 // O043/O075: the end of timed limits and timed peer bans on this exact saved client.
                                 try {
                                     TemporarySpeedMode.tick(context, profile.id,

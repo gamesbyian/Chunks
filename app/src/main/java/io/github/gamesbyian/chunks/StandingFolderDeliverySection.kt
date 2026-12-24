@@ -47,7 +47,7 @@ internal fun StandingFolderDeliverySection() {
     var adding by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app) }
+        withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app); RemoteStandingCopies.load(app) }
         ready = true
     }
     fun act(failure: String, action: () -> Boolean) {
@@ -86,7 +86,7 @@ private fun StandingDeliveryRow(rule: StandingFolderDeliveries.Standing, act: (S
     var password by remember(rule.id) { mutableStateOf("") }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Text("${scopeTitle(rule.scope)} → $server" + (if (rule.unmetered) " · Unmetered only" else "") + (if (rule.charging) " · While charging" else "") +
-        if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " · ${rule.files.label}")
+        (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " · ${rule.files.label}") + if (rule.plex) " · Named for Plex" else "")
     val own = LocalFolderDeliveries.rules.values.filter { it.standing == rule.id }
     val review = own.count { it.phase == LocalFolderDeliveries.Phase.REVIEW }
     Text("${own.count { it.unfinished }} waiting or sending, ${own.count { it.phase == LocalFolderDeliveries.Phase.DONE }} delivered" +
@@ -127,6 +127,7 @@ private fun StandingDeliveryEdit(rule: StandingFolderDeliveries.Standing, close:
     if (here != null) ChooseDeliveryFolder(chosen, "$STANDING_DELIVERY_TAG.change_choose") { chosen = it }
     else DeliveryField("Existing folder on the same server", "standing_change_root", root) { root = it.take(2048) }
     DeliveryFiles(next.files) { next = next.copy(files = it) }
+    DeliveryNames(next.plex, "$STANDING_DELIVERY_TAG.change") { next = next.copy(plex = it) }
     FilterChip(next.unmetered, { next = next.copy(unmetered = !next.unmetered) }, { Text("Only on an unmetered network") },
         modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.change_unmetered"))
     FilterChip(next.charging, { next = next.copy(charging = !next.charging) }, { Text("Only while charging") })
@@ -188,6 +189,7 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var conditions by remember { mutableStateOf(FolderRequirements()) }
     var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
+    var plex by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -209,12 +211,13 @@ private fun StandingDeliveryForm(close: () -> Unit) {
             style = MaterialTheme.typography.bodySmall)
     }
     DeliveryFiles(files) { files = it }
+    DeliveryNames(plex, STANDING_DELIVERY_TAG) { plex = it }
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
     val route = if (picking) chosen?.encode() else if (webDav) WebDavReadRoutes.route(root, user)
         else SftpReadPlace.of(server, user.trim(), pin.trim(), root.trim())?.let(SftpReadRoutes::encode)
     Button({
-        val rule = StandingFolderDeliveries.Standing(requireNotNull(route), covered, conditions.unmetered, conditions.charging, files = files)
+        val rule = StandingFolderDeliveries.Standing(requireNotNull(route), covered, conditions.unmetered, conditions.charging, files = files, plex = plex)
         val typed = password
         val place = chosen.takeIf { picking }
         password = ""

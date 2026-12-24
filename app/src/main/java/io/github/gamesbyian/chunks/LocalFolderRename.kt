@@ -101,8 +101,10 @@ internal object LocalFolderRenamePlan {
     }
 
     /** "Season" for a season-folder word Plex does not document, only when every episode agrees with the folder. */
-    fun plexName(files: List<LocalTransferFile>): String? = files.mapNotNull { file ->
-        val finding = PlexNameAnalyzer.analyze(file.path)
+    fun plexName(files: List<LocalTransferFile>): String? = plexName(files) { it.path }
+
+    fun <T> plexName(files: List<T>, path: (T) -> String): String? = files.mapNotNull { file ->
+        val finding = PlexNameAnalyzer.analyze(path(file))
         if (finding.kind != PlexNameAnalyzer.Kind.TV_EPISODE) null
         else if (finding.reasons.any { it.code == "season-folder-mismatch" }) ""
         else if (finding.reasons.none { it.code == "season-folder-word" }) ""

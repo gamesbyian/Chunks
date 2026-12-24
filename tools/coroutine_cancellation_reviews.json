@@ -330,10 +330,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "6dfa563b815f391576d62910",
+  "fingerprint": "c83a123db1fafb07a9e13ddc",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. The stall watch tick rethrows cancellation and saves each run before sending, so skipping cannot repeat one. Saved late job copies run in the supervised intake job, rethrow cancellation and are claimed on disk before sending. Automatic feed intake runs in its own supervised job under the profile's write-owner fence; it rethrows cancellation and drops other failures until the rule is next due. Completion handoff follows in the same job with its own catch that also rethrows cancellation. A process-wide per-client gate skips the pass while a background check runs the same automation. The timed speed-mode switch-back in the same job also rethrows cancellation and keeps its override for a later try on other failures; aria2 handoffs run in their own job with the same handling."
+  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. The stall watch tick rethrows cancellation and saves each run before sending, so skipping cannot repeat one. Saved late job copies run in the supervised intake job, rethrow cancellation and are claimed on disk before sending. Automatic feed intake runs in its own supervised job under the profile's write-owner fence; it rethrows cancellation and drops other failures until the rule is next due. Completion handoff follows in the same job with its own catch that also rethrows cancellation. A process-wide per-client gate skips the pass while a background check runs the same automation. The timed speed-mode switch-back in the same job also rethrows cancellation and keeps its override for a later try on other failures; aria2 handoffs run in their own job with the same handling. Standing copies run in the supervised intake job; their own catch also rethrows cancellation, and other failures wait for the rule's next due check."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
@@ -790,5 +790,13 @@
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Setting the earlier limit rethrows every CancellationException after restoring the unsent row for a later try; only a write recorded at the boundary stays marked sent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/RemoteStandingCopySection.kt",
+  "kind": "broad-catch",
+  "fingerprint": "148aeec47a17593b6387a89e",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Body calls sources, a plain (Context) -> List function that reads saved profiles and folders; no suspension point inside the try."
  }
 ]

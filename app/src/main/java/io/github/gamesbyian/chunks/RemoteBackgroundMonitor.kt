@@ -491,7 +491,18 @@ internal object RemoteBackgroundMonitor {
         } catch (_: Exception) {
             // The handoff still runs.
         }
-        CompletionHandoff.runner(context).tick(profile.id, CompletionHandoff.clientBinding(profile), owner) { client }
+        try {
+            CompletionHandoff.runner(context).tick(profile.id, CompletionHandoff.clientBinding(profile), owner) { client }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // The copies still run.
+        }
+        // O116: copies of finished transfers to a folder here, only for a rule that also allows background checks.
+        if (takesFeeds(profile)) RemoteStandingCopies.tick(context, profile.id, CompletionHandoff.clientBinding(profile), owner,
+            metainfo = if (profile.backend != RemoteBackendKind.RTORRENT) null
+                else { hash -> io.github.gamesbyian.chunks.rpc.RTorrentRemote(profile.credentials).readOriginalMetainfo(hash) },
+            background = true) { client }
     }
 
     /**
@@ -600,6 +611,8 @@ class RemoteBackgroundMonitorJobService : JobService() {
         run = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 RemoteBackgroundMonitor.runOnce(applicationContext, cancelled = { current !== run })
+                // Copies that a rule began run on their own lane. They end when Android ends this job.
+                while (current === run && RemoteFolderCopies.active > 0) kotlinx.coroutines.delay(500)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {

@@ -36,8 +36,8 @@ class RemoteFolderCopyTest {
         .mapValues { ByteArray(it.value).also(random::nextBytes) }
 
     @Before @After fun clean() {
-        LocalFolderDeliveries.restart(); StandingFolderDeliveries.restart(); RemoteFolderCopies.restart()
-        LocalFolderDeliveries.load(app); StandingFolderDeliveries.load(app)
+        LocalFolderDeliveries.restart(); StandingFolderDeliveries.restart(); RemoteFolderCopies.restart(); RemoteStandingCopies.restart()
+        LocalFolderDeliveries.load(app); RemoteStandingCopies.load(app); StandingFolderDeliveries.load(app)
     }
 
     private fun until(owner: String, phase: LocalFolderDeliveries.Phase?) {
