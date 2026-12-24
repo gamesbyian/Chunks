@@ -101,11 +101,10 @@ class RemotePathMappingInteropTest {
                 val version = client.session().version
                 val copy = requireNotNull(client.addressedShareCopy(registration, version))
                 val addressed = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.shareAddresses(copy)
-                val expectedTrackers = listOf("http://127.0.0.1:9/$name/announce", "udp://127.0.0.1:9/announce")
-                // Fixture addresses only, so a hosted failure can say what the client really exported.
-                if (addressed?.trackers != expectedTrackers) println("CHUNKS_DIAGNOSTIC: v2Only=$v2Only client=$version " +
-                    "shared=${addressed?.trackers} exported=${io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.declaredAddresses(requireNotNull(client.metainfo(locator)))}")
-                assertEquals(expectedTrackers, addressed?.trackers)
+                // qBittorrent 5.1 exports the same trackers in its own order. The copy keeps that order and drops none.
+                val exported = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.declaredAddresses(requireNotNull(client.metainfo(locator)))
+                assertEquals(setOf("http://127.0.0.1:9/$name/announce", "udp://127.0.0.1:9/announce"), addressed?.trackers?.toSet())
+                assertEquals(exported?.distinct(), addressed?.trackers)
                 assertEquals(identity, io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(copy).identity)
                 assertTrue(client.trackerlessShareCopy(registration, version) != null)
                 val share = File(temp.root, "typed-on-device-$v2Only")
