@@ -13,20 +13,24 @@ import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 
 /**
  * A list-only view of a client that has no typed command client (aria2), built from the same authenticated, identity-checked
- * read-only inventory as Transfers. It can only list. Completion handoffs use it to notice finished transfers; every other
+ * read-only inventory as Transfers. It can only read. Completion handoffs use it to notice finished transfers; every other
  * call is refused.
  */
 internal class InventoryReadClient(
     override val kind: TorrentClientKind,
     private val traffic: suspend () -> io.github.gamesbyian.chunks.rpc.ClientTrafficTotals? = { null },
+    /** Exact reads for a client whose list does not say where each payload is (rTorrent). */
+    private val exact: (suspend (String) -> ClientTorrent?)? = null,
+    private val exactFiles: (suspend (String) -> List<ClientFile>)? = null,
     private val read: suspend () -> List<UnifiedTransferObservation>
 ) : TorrentClient {
     override suspend fun torrents(): List<ClientTorrent> = read().mapNotNull(::row)
 
-    override suspend fun torrent(hash: String): ClientTorrent? = torrents().firstOrNull { it.hash == hash }
+    override suspend fun torrent(hash: String): ClientTorrent? =
+        if (exact != null) exact.invoke(hash) else torrents().firstOrNull { it.hash == hash }
     override suspend fun trafficTotals() = traffic()
     override suspend fun session(): ClientSessionInfo = refuse()
-    override suspend fun files(hash: String): List<ClientFile> = refuse()
+    override suspend fun files(hash: String): List<ClientFile> = (exactFiles ?: refuse())(hash)
     override suspend fun add(request: ClientAddRequest): Unit = refuse()
     override suspend fun setStarted(hash: String, started: Boolean): Unit = refuse()
     override suspend fun remove(hash: String, deleteData: Boolean): Unit = refuse()

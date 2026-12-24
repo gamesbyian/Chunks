@@ -687,7 +687,7 @@ internal object LocalCompletionNotices {
                 try {
                     val byHash = rows.associateBy { it.infoHash }
                     CompletionHandoff.runner(context).tickDevice(rows.map {
-                        CompletionHandoff.Runner.DeviceTransfer(it.infoHash, LocalCompletionWatches.completed(it), LocalCompletionWatches.canWatch(it))
+                        CompletionHandoff.Runner.DeviceTransfer(it.infoHash, LocalCompletionWatches.completed(it), LocalCompletionWatches.canWatch(it), it.wantedBytes)
                     }, { engineCurrent() && activityVisible(context) }) { row ->
                         val key = LocalCompletionWatches.key(byHash.getValue(row.hash))
                         key.generation.isNotBlank() && readCompletion(key)?.let {

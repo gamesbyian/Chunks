@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.receiverEvent
 
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.DeviceTransferConditions
+import io.github.gamesbyian.chunks.LocalCompletionWatches
 import io.github.gamesbyian.chunks.SealingKeys
 import io.github.gamesbyian.chunks.discovery.ServiceHttp
 import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
@@ -231,6 +233,105 @@ class CompletionHandoffTest {
         assertTrue(runCatching { runBlocking { client.remove(hash(4), false) } }.isFailure)
     }
 
+    @Test fun rTorrentPayloadsAreFoundByAnExactReadOfEachNewCompletion() {
+        val listed = Client(io.github.gamesbyian.chunks.rpc.TorrentClientKind.RTORRENT)
+        val exact = mutableMapOf<String, ClientTorrent>()
+        val reads = mutableListOf<String>()
+        var down = false
+        val client = object : TorrentClient by listed {
+            override suspend fun torrent(hash: String): ClientTorrent? {
+                reads += hash
+                if (down) throw IOException("reset")
+                return exact[hash]
+            }
+        }
+        fun pass() = runBlocking { runner().tick("client-1", "binding-1", { true }) { client } }
+        fun job(n: Int, listedFolder: String, parent: String = listedFolder, files: List<String> = listOf("a", "b")) {
+            listed.put(n, dir = listedFolder)
+            exact[hash(n)] = listed.listed.getValue(hash(n)).copy(downloadDirectory = parent)
+            listed.fileLists[hash(n)] = files.mapIndexed { i, path -> io.github.gamesbyian.chunks.rpc.ClientFile(i, path, 1, null,
+                io.github.gamesbyian.chunks.rpc.ClientFilePriority.NORMAL) }
+        }
+        pass()
+        job(1, "/srv/dl/tv/Show 1", "/srv/dl/tv")
+        job(2, "/srv/dl", files = listOf("Show 2"))
+        job(3, "/srv/dl/renamed")
+        job(4, "/srv/dlx")
+        down = true
+        assertEquals("nothing is guessed while the client is silent", 0, pass())
+        assertTrue(manager.scans.isEmpty() && store.journal().isEmpty())
+        down = false; reads.clear()
+        assertEquals(2, pass())
+        assertEquals(listOf("/data/complete/tv/Show 1", "/data/complete/Show 2"), manager.scans)
+        assertEquals("two handoffs at a time", 0, pass())
+        assertEquals(setOf(hash(3), hash(4)), store.journal().filter { it.state == State.UNMAPPED }.map { it.hash }.toSet())
+        assertFalse("a folder outside the root needs no read", hash(4) in reads)
+        // Moved between the list and the exact read: the next check sees one consistent place.
+        job(5, "/srv/dl/old/Show 5", "/srv/dl/new")
+        assertEquals(0, pass())
+        job(5, "/srv/dl/new/Show 5", "/srv/dl/new")
+        assertEquals(1, pass())
+        assertEquals("/data/complete/new/Show 5", manager.scans.last())
+        assertEquals(0, pass())
+    }
+
+    /** rTorrent from CHUNKS_INTEROP_RTORRENT_URL/USER/PASS with its payload folder on this machine. */
+    @Test fun liveRTorrentCompletionsAreHandedOffOnce() = runBlocking {
+        fun env(name: String) = System.getenv("CHUNKS_INTEROP_RTORRENT_$name").orEmpty()
+        val save = env("PAYLOAD_DIR").takeIf { it.isNotEmpty() }?.let { java.io.File(it).canonicalPath }.orEmpty()
+        org.junit.Assume.assumeTrue(env("URL").isNotEmpty() && save.startsWith("/"))
+        val credentials = io.github.gamesbyian.chunks.rpc.RemoteCredentials(env("URL"), env("USER"), env("PASS"))
+        val adapter = io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(io.github.gamesbyian.chunks.rpc.RTorrentRemote(credentials))
+        val ops = io.github.gamesbyian.chunks.rpc.ClientOperations(adapter, 60, 500)
+        ops.session()
+        val profile = io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles.Profile(
+            io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverId(credentials.endpoint, credentials.username).value,
+            io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT, "Live", credentials, null, 1)
+        assertTrue(store.remove(rule.id) && store.add(rule.copy(id = "live", clientRoot = save), apiKey))
+        fun pass() = runBlocking { runner().tick("client-1", "binding-1", { true }) {
+            io.github.gamesbyian.chunks.RemoteBackgroundMonitor.reader(profile) } }
+        assertEquals(0, pass())
+        val stamp = "chunks-handoff-" + System.nanoTime().toString(36)
+        val made = mutableListOf<Pair<String, java.io.File>>()
+        try {
+            for (folder in listOf(true, false)) {
+                val name = if (folder) "$stamp-set" else "$stamp.bin"
+                val bytes = ByteArray(40_000).also(java.security.SecureRandom()::nextBytes)
+                val target = java.io.File(save, name)
+                (if (folder) java.io.File(target.apply { mkdirs() }, "x.bin") else target).writeBytes(bytes)
+                val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+                    io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(name,
+                        listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(
+                            listOf(if (folder) "x.bin" else name), bytes.size.toLong()) { bytes.inputStream() }),
+                        trackerTiers = listOf(listOf(System.getenv("CHUNKS_INTEROP_TRACKER") ?: "http://127.0.0.1:16969/announce")),
+                        pieceLength = 16 * 1024))
+                made += built.infoHashV1 to target
+                assertFalse(ops.add(io.github.gamesbyian.chunks.rpc.ClientAddRequest(
+                    io.github.gamesbyian.chunks.rpc.ClientAddSource.TorrentFile(built.torrent), save, startNow = true)) is io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Refused)
+                repeat(80) { if (adapter.torrent(built.infoHashV1)?.runState != ClientRunState.SEEDING) kotlinx.coroutines.delay(250) }
+            }
+            assertEquals(2, pass())
+            assertEquals(made.map { "/data/complete/" + it.second.name }.toSet(), manager.scans.toSet())
+            assertEquals(0, pass())
+            // The foreground loop finds the saved client that is this exact connection, and only that one.
+            val remote = io.github.gamesbyian.chunks.rpc.RTorrentRemote(credentials)
+            assertTrue(store.add(rule.copy(id = "loop", profileId = profile.id, clientRoot = save,
+                clientBinding = CompletionHandoff.clientBinding(profile)), apiKey))
+            fun loopKnown() = store.rules().single { it.id == "loop" }.known
+            io.github.gamesbyian.chunks.handOffCompletions(context, remote, { false }) { listOf(profile) }
+            io.github.gamesbyian.chunks.handOffCompletions(context, remote, { true }) { emptyList() }
+            assertNull(loopKnown())
+            io.github.gamesbyian.chunks.handOffCompletions(context, remote, { true }) { listOf(profile) }
+            assertTrue(requireNotNull(loopKnown()).containsAll(made.map { it.first }))
+            println("PROBE rTorrent handed off ${manager.scans.size}")
+        } finally {
+            for ((hash, file) in made) {
+                runCatching { adapter.remove(hash, deleteData = false) }
+                file.deleteRecursively()
+            }
+        }
+    }
+
     @Test fun aLostReplyIsNeverResentAndAnUnreachableManagerIsRetriedLater() {
         val client = Client()
         tick(client)
@@ -452,6 +553,51 @@ class CompletionHandoffTest {
         assertEquals(0, store.journal().size)
         assertEquals("Clearing receipts never resends", 0, pass(1 to true, 2 to true))
         assertEquals(2, receiver.bodies.size)
+    }
+
+    @Test fun savedConditionsHoldBackAHandoffForGoodAndSurviveReopening() {
+        val base = LocalCompletionWatches.Rule.DEFAULT
+        val only = base.copy(requireCharging = true, minimumSelectedMiB = 1)
+        for (bad in listOf(base, only.copy(offerHandoff = true), only.copy(name = "Mine")))
+            assertTrue(runCatching { rule.copy(conditions = bad) }.isFailure)
+        assertTrue(store.remove(rule.id))
+        assertTrue(store.add(rule.copy(conditions = only), apiKey))
+        store = CompletionHandoff.Store(context, keys)
+        assertEquals(only, store.rules().single().conditions)
+        var charging: Boolean? = true
+        fun pass(client: Client) = runBlocking { CompletionHandoff.Runner(store, { kind ->
+            MediaManagerImport(kind, manager, MediaManagerImport.Receipts(), pollDelayMs = 0, polls = 2) }, clock = { now },
+            device = { DeviceTransferConditions(null, null, charging, null) }).tick("client-1", "binding-1", { true }) { client } }
+        val client = Client()
+        pass(client)
+        fun big(n: Int) { client.put(n); client.listed[hash(n)] = client.listed.getValue(hash(n)).copy(totalBytes = 2L shl 20, completedBytes = 2L shl 20) }
+        client.put(1)
+        assertEquals("too small", 0, pass(client))
+        big(2)
+        assertEquals(1, pass(client))
+        charging = null
+        big(3)
+        assertEquals("unknown is not met", 0, pass(client))
+        charging = true
+        assertEquals("a missed event is not kept for later", 0, pass(client))
+        assertEquals(listOf("/data/complete/Show 2"), manager.scans)
+        assertEquals(setOf(hash(1), hash(3)), store.journal().filter { it.state == State.CONDITIONS }.map { it.hash }.toSet())
+    }
+
+    @Test fun aDeviceWebhookUsesTheSelectedSizeForItsConditions() {
+        val receiver = Receiver()
+        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ listOf(java.net.InetAddress.getByName("93.184.216.34")) }, receiver)
+        val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
+        assertTrue(store.add(CompletionHandoff.Rule("hook-1", CompletionHandoff.DEVICE, CompletionHandoff.DEVICE, null, review.uri.toString(),
+            "", "", label = review.label, pins = review.pins.map { it.hostAddress!! },
+            conditions = LocalCompletionWatches.Rule.DEFAULT.copy(minimumSelectedMiB = 5)), ""))
+        fun pass(vararg rows: Pair<Int, Long?>) = CompletionHandoff.Runner(store, { error("No manager") }, { now }, webhook)
+            .tickDevice(rows.map { (n, bytes) -> CompletionHandoff.Runner.DeviceTransfer(hash(n), true, false, bytes) }, { true }) { true }
+        pass()
+        assertEquals(1, pass(1 to 1L, 2 to (5L shl 20), 3 to null))
+        assertEquals(0, pass(1 to (9L shl 20), 2 to (5L shl 20), 3 to (9L shl 20)))
+        assertEquals(1, receiver.bodies.size)
+        assertEquals(2, store.journal().count { it.state == State.CONDITIONS })
     }
 
     /** Plex: the section list and one scan GET per request; nothing else is answered. */
