@@ -3,9 +3,13 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
+import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.io.RandomAccessFile
+import java.security.MessageDigest
 
 /** Only bytes received from the server enter the private checkpoint and Downloads. */
 internal object SftpRetrieval {
@@ -38,17 +42,26 @@ internal object SftpRetrieval {
         val stage = File(context.cacheDir, "sftp-$id.part")
         val prior = OwnedMediaStorePublicationJournal.readEvidence(context, id)
         if (prior != null) {
+            // A large staged copy cannot be published again, even when the earlier attempt was not confirmed.
+            if (record.size > MAX_DAV_UPLOAD_BYTES) stage.delete()
             if (prior.expectedSize != record.size || prior.expectedSha256 != record.digest) return null
             val result = OwnedMediaStorePublicationJournal.assess(context, id) { !active() }
             if (result.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED || !authorized()) return null
             stage.delete()
             return Copy(prior.requestedName, android.net.Uri.parse(requireNotNull(prior.rowUri)), 0, true)
         }
-        val (bytes, resumedAt) = receive(review, record, password, owner, stage, progress, ::active) ?: return null
+        val resumedAt = receive(review, record, password, owner, stage, progress, current) ?: return null
         if (!authorized()) return null
-        val result = OwnedMediaStoreDocumentPublication.publishVerified(context, "SFTP.bin",
-            "application/octet-stream", bytes.inputStream(), record.size, record.digest,
-            exactOperationId = id, cancelled = { !active() })
+        val live = LocalWebDavDelivery.whileUnchanged(source, current)
+        val large = record.size > MAX_DAV_UPLOAD_BYTES
+        val result = try {
+            stage.inputStream().use {
+                OwnedMediaStoreDocumentPublication.publishVerified(context, "SFTP.bin",
+                    "application/octet-stream", it, record.size, record.digest,
+                    exactOperationId = id, cancelled = { !live() },
+                    maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
+            }
+        } finally { if (large) stage.delete() }
         stage.delete()
         return Copy(result.publishedName, result.uri, resumedAt, false)
     }
@@ -107,15 +120,18 @@ internal object SftpRetrieval {
         val id = sha256("sftp-dav-v1:${record.place}:${record.source}:${record.id}:$owner:${record.digest}:${to.place.scope}"
             .encodeToByteArray())
         val stage = File(context.cacheDir, "sftp-$id.part")
-        val (bytes, _) = receive(review, record, password, owner, stage, progress, ::active) ?: return refused
+        receive(review, record, password, owner, stage, progress, current) ?: return refused
+        if (record.size > MAX_DAV_UPLOAD_BYTES)
+            return LocalWebDavDelivery.publishStaged(journal, source, to, stage, record.digest, current, ::authorized)
         if (!authorized()) return refused
+        val bytes = stage.readBytes()
         stage.delete()
         return LocalWebDavDelivery.publishVerifiedRelay(journal, source, to, bytes, record.digest, ::authorized)
     }
 
     // Serialized by LocalSftpDelivery.deliver. Keep this checkpoint separate from Downloads and WebDAV.
-    fun siblingBytes(context: Context, from: LocalSftpDelivery.FromSftp, password: String,
-                     place: String, current: () -> Boolean): ByteArray? {
+    fun <T : Any> withSibling(context: Context, from: LocalSftpDelivery.FromSftp, password: String, place: String,
+                              current: () -> Boolean, use: (SftpDelivery.Content) -> T?): T? {
         val record = from.receipt
         val owner = LocalSftpDelivery.owner(record) ?: return null
         fun active() = current() && LocalWebDavDelivery.matches(from.source) && current()
@@ -124,55 +140,137 @@ internal object SftpRetrieval {
         val id = sha256("sftp-sibling-v1:${record.place}:${record.source}:${record.id}:$owner:${record.digest}:$place"
             .encodeToByteArray())
         val stage = File(context.cacheDir, "sftp-$id.part")
-        val (bytes, _) = receive(from.review, record, password, owner, stage, {}, ::active) ?: return null
-        if (!authorized() || sha256(bytes) != record.digest) return null
-        stage.delete()
-        return bytes
+        receive(from.review, record, password, owner, stage, {}, current) ?: return null
+        if (!authorized()) return null
+        return try { SftpFileContent(stage).use { use(it) } } finally { stage.delete() }
     }
 
     fun inspect(context: Context, review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending,
                 password: String, current: () -> Boolean): ByteArray? {
         fun saved() = current() && LocalWebDavDelivery.matches(review.source) &&
             record in LocalSftpDelivery.history(context, review) && current()
-        if (!saved()) return null
+        if (record.size > MAX_DAV_UPLOAD_BYTES || !saved()) return null
         val owner = LocalSftpDelivery.owner(record) ?: return null
         val local = LocalWebDavDelivery.read(review.source, current) ?: return null
         if (local.sha256 != record.digest || local.captured.size.toLong() != record.size || !saved()) return null
         val bytes = ByteArray(local.captured.size)
         var received = 0
-        review.destination.forOwner(owner).retrieve(password, record.id, local.captured, 0, current) { offset, block, count ->
-            check(current() && offset == received)
-            block.copyInto(bytes, offset, 0, count)
+        review.destination.forOwner(owner).retrieve(password, record.id, SftpDelivery.Content.of(local.captured),
+            0, current) { offset, block, count ->
+            check(current() && offset == received.toLong())
+            block.copyInto(bytes, received, 0, count)
             received += count
         }
         return bytes.takeIf { received == it.size && saved() }
     }
 
+    /**
+     * Leaves the complete verified copy in [stage] and returns where an earlier read was continued. Every kept and
+     * every received block is compared with this device's verified file, so only the server's matching bytes stay.
+     */
     private fun receive(review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending, password: String,
-                        owner: Int, stage: File, progress: (Long) -> Unit, active: () -> Boolean): Pair<ByteArray, Long>? {
+                        owner: Int, stage: File, progress: (Long) -> Unit, current: () -> Boolean): Long? {
         val source = review.source
-        val payload = LocalWebDavDelivery.read(source, active) ?: return null
-        if (payload.sha256 != record.digest || payload.captured.size.toLong() != record.size || !active()) return null
+        val large = record.size > MAX_DAV_UPLOAD_BYTES
         if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return null
-        val bytes = ByteArray(payload.captured.size)
-        val resumedAt = RandomAccessFile(stage, "rw").use { cache ->
-            val prefix = cache.length()
-            if (prefix !in 0..record.size) return null
-            cache.readFully(bytes, 0, prefix.toInt())
-            for (index in 0 until prefix.toInt()) if (bytes[index] != payload.captured[index]) return null
-            review.destination.forOwner(owner).retrieve(password, record.id, payload.captured, prefix.toInt(), active) {
-                offset, data, length ->
-                check(cache.filePointer == offset.toLong() && active())
-                cache.write(data, 0, length)
-                cache.fd.sync()
-                progress(cache.filePointer)
+        // Room for the rest of this file and for the copy made from it.
+        if (large && stage.parentFile?.let { it.usableSpace > record.size - stage.length() + record.size } != true) return null
+        val active = LocalWebDavDelivery.whileUnchanged(source, current)
+        val resumedAt = LocalWebDavDelivery.withContent(source, current) { content, digest ->
+            if (digest != record.digest || content.size() != record.size || !active()) null
+            else try {
+                RandomAccessFile(stage, "rw").use { cache -> fill(cache, content, review.destination.forOwner(owner), record, password, large, progress, active) }
+            } catch (failure: IOException) {
+                // A partial that filled the device goes. One cut off by the network stays for the next attempt.
+                if (large && stage.parentFile?.let { it.usableSpace < MIN_FREE_AFTER_FAILURE } == true) stage.delete()
+                throw failure
             }
-            if (cache.length() != record.size || !active()) return null
-            cache.seek(0)
-            cache.readFully(bytes)
-            prefix
+        } ?: return null
+        val hash = MessageDigest.getInstance("SHA-256")
+        stage.inputStream().use { input ->
+            val block = ByteArray(64 * 1024)
+            while (true) {
+                if (!current()) return null
+                val count = input.read(block)
+                if (count < 0) break
+                hash.update(block, 0, count)
+            }
         }
-        if (sha256(bytes) != record.digest || !active()) return null
-        return bytes to resumedAt
+        if (hash.digest().toHexString() != record.digest) {
+            if (large) stage.delete()
+            return null
+        }
+        return resumedAt.takeIf { active() }
+    }
+
+    private fun fill(cache: RandomAccessFile, content: SftpDelivery.Content, from: SftpDelivery,
+                     record: LocalWebDavReceiptJournal.Pending, password: String, large: Boolean,
+                     progress: (Long) -> Unit, active: () -> Boolean): Long? {
+        var prefix = cache.length()
+        if (prefix > record.size || !samePrefix(cache, content, prefix, active)) {
+            if (!large || !active()) return null
+            // Kept bytes that differ can never verify. Start again rather than ask for a discard.
+            cache.setLength(0)
+            prefix = 0
+        }
+        cache.seek(prefix)
+        var synced = prefix
+        from.retrieve(password, record.id, content, prefix, active) { offset, data, length ->
+            check(cache.filePointer == offset && active())
+            cache.write(data, 0, length)
+            if (!large || cache.filePointer - synced >= SYNC_STEP) {
+                cache.fd.sync()
+                synced = cache.filePointer
+            }
+            progress(cache.filePointer)
+        }
+        cache.fd.sync()
+        return prefix.takeIf { cache.length() == record.size && active() }
+    }
+
+    private fun samePrefix(cache: RandomAccessFile, content: SftpDelivery.Content, length: Long, active: () -> Boolean): Boolean {
+        val kept = ByteArray(64 * 1024)
+        val expected = ByteArray(kept.size)
+        cache.seek(0)
+        var at = 0L
+        while (at < length) {
+            if (!active()) return false
+            val count = minOf(length - at, kept.size.toLong()).toInt()
+            cache.readFully(kept, 0, count)
+            content.read(at, expected, count)
+            for (index in 0 until count) if (kept[index] != expected[index]) return false
+            at += count
+        }
+        return true
+    }
+
+    private const val SYNC_STEP = 8L * 1024 * 1024
+    private const val MIN_FREE_AFTER_FAILURE = 256L * 1024 * 1024
+}
+
+/** A complete private file as re-readable content. */
+internal class SftpFileContent(file: File) : SftpDelivery.Content, java.io.Closeable {
+    private val input = RandomAccessFile(file, "r")
+    private val length = input.length()
+    override fun size() = length
+    override fun read(offset: Long, into: ByteArray, length: Int) {
+        input.seek(offset)
+        input.readFully(into, 0, length)
+    }
+    override fun close() = input.close()
+}
+
+/** One pass over re-readable content. */
+internal class SftpContentStream(private val content: SftpDelivery.Content) : InputStream() {
+    private var at = 0L
+    override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 255 }
+    override fun read(into: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        val count = minOf(length.toLong(), content.size() - at).toInt()
+        if (count <= 0) return -1
+        if (offset == 0) content.read(at, into, count)
+        else ByteArray(count).let { content.read(at, it, count); it.copyInto(into, offset) }
+        at += count
+        return count
     }
 }

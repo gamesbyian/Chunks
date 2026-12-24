@@ -15,12 +15,12 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDelivery.ReviewedPlace,
-                             receipt: LocalWebDavReceiptJournal.Pending, enabled: Boolean, sftp: Boolean,
+                             receipt: LocalWebDavReceiptJournal.Pending, enabled: Boolean,
                              current: () -> Boolean) {
     val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
     val visibility = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision
     var relay by remember(source, from, receipt, revision, visibility, enabled) { mutableStateOf<LocalSftpDelivery.FromDav?>(null) }
-    if (sftp) OutlinedButton({
+    OutlinedButton({
         if (enabled && current()) relay = LocalSftpDelivery.FromDav(source, from, receipt) {
             current() && visibility == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision
         }

@@ -21,8 +21,8 @@ BUILD
         ssh-keygen -q -N "" -t ecdsa -b 256 -f /run/host
         chown fixture /metered
         chmod 0700 /metered
-        mkdir -p /shared/child /delivery/unknown /published /reverse /batch /sibling /fromdav /finished
-        chown fixture /finished /delivery/unknown /published /reverse /batch /sibling /fromdav
+        mkdir -p /shared/child /delivery/unknown /published /reverse /batch /sibling /fromdav /finished /large /largecopy
+        chown fixture /finished /large /largecopy /delivery/unknown /published /reverse /batch /sibling /fromdav
         chown fixture /shared/child
         chmod 0700 /shared/child
         chmod 0777 /shared
@@ -81,6 +81,8 @@ elif [[ "$1" == verify ]]; then
     docker cp "$id:/fromdav" "$dir/fromdav"
     docker cp "$id:/batch" "$dir/batch"
     docker cp "$id:/finished" "$dir/finished"
+    docker cp "$id:/large" "$dir/large"
+    docker cp "$id:/largecopy" "$dir/largecopy"
     quota_id="$(cat "$dir/quota-id")"
     [[ "$quota_id" =~ ^[0-9a-f]{32}$ ]]
     docker exec "$id" cat "/metered/copy-$quota_id.bin" > "$dir/quota-final"
@@ -125,6 +127,14 @@ batch = sorted((root/"batch").iterdir(), key=lambda path: path.stat().st_size)
 assert all(obj.is_file() and not obj.is_symlink() for obj in batch)
 assert [obj.read_bytes() for obj in batch] == [first.read_bytes(), second.read_bytes()]
 assert dav.is_file() and not dav.is_symlink() and dav.read_bytes() == (root/'local-payload').read_bytes()
+large = bytes((i % 227 ^ i >> 12) & 255 for i in range(9 * 1024 * 1024 + 70001))
+final, = (root/'large').glob('copy-*.bin')
+partial, = (root/'large').glob('.chunks-*.part')
+copied, = (root/'largecopy').iterdir()
+assert not any(p.is_symlink() for p in (final, partial, copied))
+assert final.read_bytes() == large and copied.read_bytes() == large
+assert 0 < partial.stat().st_size < len(large) and large.startswith(partial.read_bytes())
+print('OpenSSH continued a file above 8 MiB from its interrupted upload and holds a second verified copy')
 finished = {str(p.relative_to(root/'finished')): p for p in (root/'finished').rglob('*') if not p.is_dir() or p.is_symlink()}
 assert set(finished) == {'Show/one.mkv', 'Show/Subs/en.srt'} and not any(p.is_symlink() for p in finished.values()), finished
 assert finished['Show/one.mkv'].read_bytes() == bytes(i % 233 for i in range(300000))

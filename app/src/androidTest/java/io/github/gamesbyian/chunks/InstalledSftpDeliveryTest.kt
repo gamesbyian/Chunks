@@ -456,6 +456,67 @@ class InstalledSftpDeliveryTest {
         }
     }
 
+    /** O094/O116: a file too large to hold goes to a server, to a second folder there, and back to Downloads. */
+    @Test fun aLargeFileIsContinuedCopiedOnAndRetrieved() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = File(context.dataDir, "sftp-fixture")
+        assumeTrue(fixture.isFile)
+        val (pin, password) = fixture.readLines()
+        val work = File(context.filesDir, "sftp-large-$process").apply { check(mkdir()) }
+        val dir = File(work, "source").apply { check(mkdir()) }
+        val bytes = ByteArray(9 * 1024 * 1024 + 70_001) { (it % 227 xor (it shr 12)).toByte() }
+        val file = File(dir, "Large.bin").apply { writeBytes(bytes) }
+        val torrent = TorrentBuilder().path(file).pieceSize(262144).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = File(work, "engine").apply { check(mkdir()) }))
+        try {
+            engine.start()
+            val added = (engine.addStopped(torrent, dir) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(added.infoHash).outcome)
+            ui.waitUntil(30000) { engine.status(added.infoHash)?.state == LocalTransferState.SEEDING }
+            val source = LocalWebDavDelivery.reviewSources(engine, requireNotNull(engine.status(added.infoHash)),
+                MAX_DAV_STREAM_BYTES).single()
+            fun review(folder: String) = LocalSftpDelivery.review(context, source,
+                SftpDelivery("sftp://127.0.0.1:42224/$folder", "fixture", pin))
+            var sent = 0L
+            assertThrows(IOException::class.java) {
+                LocalSftpDelivery.deliver(context, review("large"), password, true, null,
+                    { phase, count -> if (phase == SftpDelivery.Phase.WRITE) sent = count }) { sent < 4L * 1024 * 1024 }
+            }
+            val held = review("large")
+            val kept = requireNotNull(LocalSftpDelivery.progress(context, held, password) { true })
+            assertFalse(kept.published)
+            assertTrue(kept.matched > 0)
+            var reused = -1L
+            assertTrue(LocalSftpDelivery.deliver(context, held, password, true, null,
+                { phase, count -> if (phase == SftpDelivery.Phase.PREFIX) reused = count }) { true })
+            assertEquals(kept.matched, reused)
+            val delivered = review("large")
+            val record = LocalSftpDelivery.history(context, delivered).single()
+            assertEquals(sha256(bytes), record.digest)
+            assertTrue(LocalSftpDelivery.recheck(context, delivered, record, password) { true })
+            assertNull("media review never holds it", SftpRetrieval.inspect(context, delivered, record, password) { true })
+
+            val sibling = LocalSftpDelivery.FromSftp(delivered, record) { true }
+            assertTrue(LocalSftpDelivery.deliver(context, review("largecopy"), password, true, sibling) { true })
+            assertEquals(record.digest, LocalSftpDelivery.history(context, review("largecopy")).single().digest)
+
+            var received = 0L
+            assertThrows(IOException::class.java) {
+                SftpRetrieval.copy(context, delivered, record, password, { received = it }) { received < 3L * 1024 * 1024 }
+            }
+            val copy = requireNotNull(SftpRetrieval.copy(context, delivered, record, password) { true })
+            try {
+                assertEquals(received, copy.resumedAt)
+                assertArrayEquals(bytes, context.contentResolver.openInputStream(copy.uri)!!.use { it.readBytes() })
+            } finally { context.contentResolver.delete(copy.uri, null, null) }
+            assertTrue(context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("sftp-") && it.length() >= bytes.size })
+        } finally {
+            engine.close()
+            work.deleteRecursively()
+        }
+    }
+
     @Test fun interruptAfterTheLocalCreateReceipt() = hybrid(false)
     @Test fun resumeFromTheLocalJournalAndVerifiedHybridSource() = hybrid(true)
 
@@ -546,13 +607,13 @@ class InstalledSftpDeliveryTest {
                 assertNotNull(pending.etag)
                 val firstResume = LocalSftpDelivery.review(context, source(), destination)
                 assertEquals(emptyList<String>(), firstResume.attempts)
-                var afterAck = 0
+                var wrote = 0L
                 // Allow the server copy, prefix verification and first new block. Leave both partials.
                 assertThrows(IOException::class.java) {
-                    LocalSftpDelivery.send(context, firstResume, password, soleWriter = true) {
-                        LocalSftpDelivery.attempts(context, pending).isNullOrEmpty() || afterAck++ < 6
-                    }
+                    LocalSftpDelivery.deliver(context, firstResume, password, soleWriter = true, null,
+                        { phase, count -> if (phase == SftpDelivery.Phase.WRITE) wrote = count }) { wrote == 0L }
                 }
+                assertEquals(16384L, wrote)
                 assertEquals(1, requireNotNull(LocalSftpDelivery.attempts(context, pending)).size)
                 assertFalse(LocalSftpDelivery.send(context, firstResume, password, soleWriter = true) { true })
                 work.resolve("scope").writeText(original.source.scope)
@@ -561,14 +622,14 @@ class InstalledSftpDeliveryTest {
             }
             assertEquals(quotaId.readText(), requireNotNull(limited.prior).id)
             assertFalse(limited.blocked)
-            val readings = mutableMapOf<SftpDelivery.Phase, Int>()
+            val readings = mutableMapOf<SftpDelivery.Phase, Long>()
             assertTrue(LocalSftpDelivery.deliver(context, limited, password, true, null, { phase, count ->
-                assertTrue(count >= (readings[phase] ?: 0))
+                assertTrue(count >= (readings[phase] ?: 0L))
                 readings[phase] = count
             }) { true })
-            assertEquals(bytes.size, readings.getValue(SftpDelivery.Phase.PREFIX) + readings.getValue(SftpDelivery.Phase.WRITE))
-            assertEquals(bytes.size, readings.getValue(SftpDelivery.Phase.STAGE_CHECK))
-            assertEquals(bytes.size, readings.getValue(SftpDelivery.Phase.FINAL_CHECK))
+            assertEquals(bytes.size.toLong(), readings.getValue(SftpDelivery.Phase.PREFIX) + readings.getValue(SftpDelivery.Phase.WRITE))
+            assertEquals(bytes.size.toLong(), readings.getValue(SftpDelivery.Phase.STAGE_CHECK))
+            assertEquals(bytes.size.toLong(), readings.getValue(SftpDelivery.Phase.FINAL_CHECK))
             assertEquals(limited.id, LocalSftpDelivery.history(context, limited).single().id)
             assertNull(LocalSftpDelivery.review(context, source(), metered).prior)
             val killed = work.resolve("opened").readText()
