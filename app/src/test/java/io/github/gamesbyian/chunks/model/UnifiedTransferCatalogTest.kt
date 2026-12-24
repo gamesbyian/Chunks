@@ -15,7 +15,7 @@ class UnifiedTransferCatalogTest {
         UnifiedTransferObservation(
             UnifiedTransferKey.of(env, hash(h)), name, name, value,
             value?.toInt(), true, value, value, value?.toInt(),
-            addedAtEpochMillis = value, ratioThousandths = value,
+            addedAtEpochMillis = value, finishedAtEpochMillis = value, ratioThousandths = value,
             remainingWantedBytes = value,
             swarm = SwarmHealthFacts("Test", 100, value?.toInt(), null, null, null, value?.toInt())
         )

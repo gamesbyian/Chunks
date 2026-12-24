@@ -58,22 +58,28 @@ class TransmissionReadOnlyRpcTest {
                 else legacyTorrents(legacyRow(hashA).dropLast(1) + extra)
             val ratio = if (modern) "upload_ratio" else "uploadRatio"
             val added = if (modern) "added_date" else "addedDate"
+            val done = if (modern) "done_date" else "doneDate"
+            var finished: Long? = null
             suspend fun row(extra: String): io.github.gamesbyian.chunks.model.UnifiedTransferObservation {
                 val script = Scripted(legacySession(if (modern) 18 else 17), reply(extra))
                 val inventory = client(script).inspect()
+                finished = inventory.torrents.single().finishedAtEpochMillis
                 val fields = JSONObject(script.seen.last().body.decodeToString())
                     .getJSONObject(if (modern) "params" else "arguments").getJSONArray("fields").toString()
-                assertTrue(ratio in fields && added in fields)
+                assertTrue(ratio in fields && added in fields && done in fields)
                 return io.github.gamesbyian.chunks.model.RemoteProtocolObservations.transmission(io.github.gamesbyian.chunks.model.EnvironmentId("exact-profile"), inventory).single()
             }
-            val known = row(""","$ratio":1.25,"$added":1700000000}""")
+            val known = row(""","$ratio":1.25,"$added":1700000000,"$done":1700000600}""")
             assertEquals(1_250L, known.ratioThousandths)
             assertEquals(25L, known.remainingWantedBytes)
             assertEquals(1_700_000_000_000L, known.addedAtEpochMillis)
-            for (extra in listOf("}", ""","$ratio":-2,"$added":0}""", ""","$ratio":"x","$added":[]}""")) {
+            assertEquals(1_700_000_600_000L, finished)
+            assertEquals("an incomplete transfer is not finished", null, known.finishedAtEpochMillis)
+            for (extra in listOf("}", ""","$ratio":-2,"$added":0,"$done":0}""", ""","$ratio":"x","$added":[]}""")) {
                 val unknown = row(extra)
                 assertEquals(null, unknown.ratioThousandths)
                 assertEquals(null, unknown.addedAtEpochMillis)
+                assertEquals(null, finished)
             }
         }
     }

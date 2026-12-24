@@ -273,6 +273,7 @@ internal fun UnifiedTransferDetailPanel(
             }
             val dates = listOfNotNull(
                 observation?.addedAtEpochMillis?.let { "Added" to it },
+                observation?.finishedAtEpochMillis?.let { "Finished" to it },
                 detail.observedAtEpochMillis?.let { "Last observed" to it }
             )
             if (dates.isNotEmpty()) SelectableDetailText(copyOwner, dates) {

@@ -83,7 +83,7 @@ class RemoteAddProgressTest {
             fun array(v: String) = "<value><array><data>$v</data></array></value>"
             check(xml.contains("<string>d.is_meta=</string>"))
             val row = str(hash) + str("$hash.meta") + num(1) + num(1) + num(1) + str("/downloads") +
-                num(0) + num(0) + num(0) + num(1) + num(0) + str("")
+                num(0) + num(0) + num(0) + num(1) + num(0) + num(2) + num(1) + num(1_700_000_000) + str("") + str("")
             val response = "<methodResponse><params><param>${array(array(row))}</param></params></methodResponse>".toByteArray()
             exchange.sendResponseHeaders(200, response.size.toLong())
             exchange.responseBody.use { it.write(response) }
@@ -98,6 +98,8 @@ class RemoteAddProgressTest {
                 io.github.gamesbyian.chunks.model.EnvironmentId("test-server"), placeholder)
             assertNull(common.sizeBytes)
             assertNull(common.progressPpm)
+            assertEquals("connected peers are real while the finish time of a placeholder is not", listOf<Any?>(2, 1, null),
+                listOf(common.peers, common.swarm?.connectedSeeds, common.finishedAtEpochMillis))
             assertEquals(true, common.metadataPending)
             assertEquals(listOf("d.multicall2"), commands)
         } finally { server.stop(0) }

@@ -239,6 +239,8 @@ data class LocalTransferStatus(
     val uploadPayloadRateBytesPerSecond: Int = 0,
     /** When libtorrent first added this job (kept in resume data); null if unreported. */
     val addedAtEpochMillis: Long? = null,
+    /** When libtorrent last completed this job (kept in resume data); null if unreported. */
+    val finishedAtEpochMillis: Long? = null,
     /** Ephemeral exact native Add/restore generation; never persisted or reused for a new handle. */
     val nativeReviewToken: String = "",
     /**
@@ -9349,6 +9351,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             downloadPayloadRateBytesPerSecond = status.downloadPayloadRate().coerceAtLeast(0),
             uploadPayloadRateBytesPerSecond = status.uploadPayloadRate().coerceAtLeast(0),
             addedAtEpochMillis = status.addedTime().takeIf { it > 0 },
+            finishedAtEpochMillis = status.completedTime().takeIf { it > 0 },
             nativeReviewToken = nativeReviewTokens[hash].orEmpty(),
             stopsAfterCheck = !paused &&
                 status.flags().and_(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY).non_zero()

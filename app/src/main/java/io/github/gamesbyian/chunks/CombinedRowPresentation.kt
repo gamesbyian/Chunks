@@ -111,6 +111,7 @@ internal fun TransferRowField.reported(row: UnifiedTransferObservation): String?
     // An unresolved local magnet has only a local locator, which is not an info hash.
     TransferRowField.INFO_HASH -> if (row.localIdentityUnresolved) null
         else row.key.identity.v1 ?: row.key.identity.v2 ?: row.key.infoHash
+    TransferRowField.FINISHED_DATE -> row.finishedAtEpochMillis?.let { DateFormat.getDateInstance().format(Date(it)) }
     TransferRowField.CLIENT_LABELS -> row.clientLabels?.let { it.joinToString(", ").ifEmpty { "None" } }
 }
 
@@ -127,6 +128,7 @@ internal fun TransferRowField.label() = when (this) {
     TransferRowField.SAVE_FOLDER -> "Save folder"
     TransferRowField.INFO_HASH -> "Info hash"
     TransferRowField.CLIENT_LABELS -> "Client labels"
+    TransferRowField.FINISHED_DATE -> "Finished date"
 }
 
 internal fun UnifiedTransferFilter.label() = when (this) {

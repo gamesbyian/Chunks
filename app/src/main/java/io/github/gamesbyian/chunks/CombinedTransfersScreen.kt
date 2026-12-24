@@ -416,6 +416,7 @@ private fun Context.findActivity(): Activity? {
 /** Shared sort keys. A row whose client does not report the value sorts last in both directions. */
 internal val CombinedSortChoices = listOf(
     UnifiedSortKey.NAME to "Name", UnifiedSortKey.ADDED_AT to "Date added",
+    UnifiedSortKey.FINISHED_AT to "Date finished",
     UnifiedSortKey.PROGRESS to "Progress", UnifiedSortKey.SIZE to "Size",
     UnifiedSortKey.DOWNLOAD_SPEED to "Download speed", UnifiedSortKey.UPLOAD_SPEED to "Upload speed",
     UnifiedSortKey.PEERS to "Peers", UnifiedSortKey.RATIO to "Ratio",
@@ -424,7 +425,7 @@ internal val CombinedSortChoices = listOf(
 
 internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (this) {
     UnifiedSortKey.NAME -> TransferSortOrdering.Kind.NAME
-    UnifiedSortKey.ADDED_AT -> TransferSortOrdering.Kind.ADDED
+    UnifiedSortKey.ADDED_AT, UnifiedSortKey.FINISHED_AT -> TransferSortOrdering.Kind.ADDED
     UnifiedSortKey.SIZE -> TransferSortOrdering.Kind.SIZE
     UnifiedSortKey.PROGRESS -> TransferSortOrdering.Kind.PROGRESS
     UnifiedSortKey.DOWNLOAD_SPEED, UnifiedSortKey.UPLOAD_SPEED -> TransferSortOrdering.Kind.SPEED

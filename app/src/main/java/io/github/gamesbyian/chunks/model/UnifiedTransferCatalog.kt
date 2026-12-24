@@ -109,7 +109,9 @@ data class UnifiedTransferObservation(
     /** Bytes still to download for the chosen files only. Null when a client reports just the full size. */
     val remainingWantedBytes: Long? = null,
     /** The client's own labels, categories or tags. Empty when it has none; null when it does not say. */
-    val clientLabels: List<String>? = null
+    val clientLabels: List<String>? = null,
+    /** When a complete transfer finished, as its client recorded it. Null when it is not complete or not recorded. */
+    val finishedAtEpochMillis: Long? = null
 ) {
     internal val privateRecordKey: UnifiedTransferKey? get() = key.takeUnless { localIdentityUnresolved }
 
@@ -200,13 +202,13 @@ internal fun UnifiedTransferFilter.includes(item: UnifiedTransferObservation): B
     UnifiedTransferFilter.TRACKER_ERROR -> item.trackers?.let { it.failing > 0 } == true
 }
 enum class UnifiedSortKey {
-    NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS, RATIO, REMAINING, SEEDS, AVAILABILITY
+    NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS, RATIO, REMAINING, SEEDS, AVAILABILITY, FINISHED_AT
 }
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
 enum class TransferRowField {
     SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE, REMAINING_BYTES, CONNECTED_SEEDS,
-    SWARM_SEEDS, SWARM_LEECHERS, AVAILABILITY, TRACKERS, SAVE_FOLDER, INFO_HASH, CLIENT_LABELS
+    SWARM_SEEDS, SWARM_LEECHERS, AVAILABILITY, TRACKERS, SAVE_FOLDER, INFO_HASH, CLIENT_LABELS, FINISHED_DATE
 }
 enum class TransferRowDensity { COMPACT, STANDARD, ROOMY }
 
@@ -271,6 +273,8 @@ object UnifiedTransferObservations {
             uploadBytesPerSecond = item.uploadPayloadRateBytesPerSecond.toLong().takeIf { it >= 0 },
             peers = item.peers.takeIf { it >= 0 },
             addedAtEpochMillis = item.addedAtEpochMillis,
+            finishedAtEpochMillis = ReportedTransferFacts.finishedAt(item.finishedAtEpochMillis,
+                item.progressPpm.takeIf { item.metadataKnown && item.state != LocalTransferState.CHECKING }),
             hasError = !item.error.isNullOrBlank(),
             metadataPending = !item.metadataKnown,
             reportedSaveFolder = item.savePath.takeIf { it.isNotBlank() },
@@ -300,7 +304,12 @@ object UnifiedTransferObservations {
             started = item.started,
             downloadBytesPerSecond = item.downBytesPerSecond?.takeIf { it >= 0 },
             uploadBytesPerSecond = item.upBytesPerSecond?.takeIf { it >= 0 },
-            peers = null,
+            peers = item.connectedPeers,
+            swarm = SwarmHealthFacts.remote("rTorrent", item.connectedPeers, item.connectedSeeds, null, null, null),
+            addedAtEpochMillis = item.addedAtEpochMillis,
+            finishedAtEpochMillis = item.finishedAtEpochMillis?.takeIf {
+                item.metadataPending != true && item.sizeBytes > 0 && item.completedBytes == item.sizeBytes
+            },
             hasError = item.halted,
             metadataPending = item.metadataPending,
             clientLabels = item.label?.let { listOfNotNull(it.ifEmpty { null }) },
@@ -384,6 +393,7 @@ object UnifiedTransferCatalog {
     /** Null when the client did not report this value. Names are compared as text. */
     internal fun sortValue(item: UnifiedTransferObservation, key: UnifiedSortKey): Long? = when (key) {
         UnifiedSortKey.ADDED_AT -> item.addedAtEpochMillis
+        UnifiedSortKey.FINISHED_AT -> item.finishedAtEpochMillis
         UnifiedSortKey.SIZE -> item.sizeBytes
         UnifiedSortKey.PROGRESS -> item.progressPpm?.toLong()
         UnifiedSortKey.DOWNLOAD_SPEED -> item.downloadBytesPerSecond

@@ -71,6 +71,7 @@ internal class QBittorrentReadOnlyRpc(
         /** Optional display facts. Unknown when absent or odd, never an inventory failure. */
         val ratioThousandths: Long? = null,
         val addedAtEpochMillis: Long? = null,
+        val finishedAtEpochMillis: Long? = null,
         /** The client's own labels. Private text, never logged. */
         val labels: List<String>? = null
     )
@@ -121,6 +122,7 @@ internal class QBittorrentReadOnlyRpc(
                     else row.opt("has_metadata") as? Boolean,
                 ratioThousandths = io.github.gamesbyian.chunks.model.ReportedTransferFacts.ratioThousandths(row.opt("ratio")),
                 addedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(row.opt("added_on")),
+                finishedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(row.opt("completion_on")),
                 // One category and any number of tags, in one comma-separated text that no tag can contain.
                 labels = io.github.gamesbyian.chunks.model.ReportedTransferFacts.run {
                     val category = labels(row.opt("category"))

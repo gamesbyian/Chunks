@@ -48,7 +48,7 @@ class CombinedExpertFieldsTest {
             "Remaining bytes · 60 bytes", "Connected seeds · 3", "Tracker-reported seeds · 20",
             "Tracker-reported leechers · 9", "Available copies · 1.25",
             "Tracker status · 1 working, 0 updating, 1 failing, 1 not contacted", "Save folder · /data",
-            "Info hash · " + "a".repeat(40), "Client labels · tv, keep").joinToString("\n")).assertIsDisplayed()
+            "Info hash · " + "a".repeat(40), "Client labels · tv, keep", "Finished date · Not reported").joinToString("\n")).assertIsDisplayed()
         assertEquals(listOf(TransferRowField.INFO_HASH), TransferRowField.entries.filter { it.reported(row(server)) != null })
     }
 

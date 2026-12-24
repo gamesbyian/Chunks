@@ -42,7 +42,11 @@ data class RemoteTransfer(
     /** ruTorrent's label (d.custom1); empty when there is none, null when it was not read. */
     val label: String? = null,
     /** rTorrent d.hashing_failed: its file check could not finish, and it stays inactive until someone starts it again. */
-    val checkFailed: Boolean = false
+    val checkFailed: Boolean = false,
+    val connectedPeers: Int? = null, val connectedSeeds: Int? = null,
+    /** The `addtime` that ruTorrent and Flood record. rTorrent itself keeps no add time that survives a restart. */
+    val addedAtEpochMillis: Long? = null,
+    val finishedAtEpochMillis: Long? = null
 ) {
     /** Started, but halted by rTorrent itself. A stopped transfer is not an error. */
     val halted: Boolean get() = started && checkFailed
@@ -633,7 +637,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         require(failed in 0L..1L) { "Invalid file check flag" }
         val label = (row.last() as? String)?.takeIf { it.length <= 4_096 }
             ?.let { ClientLabelText.ruTorrent(it).filterNot(Char::isISOControl).trim() }
-        return transferFromRow(row.take(EXTENDED_FIELDS.size), true).copy(metadataPending = flag == 1L, label = label, checkFailed = failed == 1L)
+        val extra = EXTENDED_FIELDS.size + 2
+        fun count(value: Any?) = nonNegativeNumber(value, "peer count").takeIf { it <= 10_000_000L }?.toInt()
+        val facts = io.github.gamesbyian.chunks.model.ReportedTransferFacts
+        return transferFromRow(row.take(EXTENDED_FIELDS.size), true).copy(metadataPending = flag == 1L, label = label,
+            checkFailed = failed == 1L, connectedPeers = count(row[extra]), connectedSeeds = count(row[extra + 1]),
+            finishedAtEpochMillis = facts.addedAtMillis(row[extra + 2]),
+            addedAtEpochMillis = facts.addedAtMillis((row[extra + 3] as? String)?.trim()?.toLongOrNull()))
     }
 
     /**
@@ -778,7 +788,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private suspend fun pagedRows(hashes: List<String>, getters: List<String>): List<List<Any?>> {
-        val calls = hashes.flatMap { hash -> getters.map { mapOf("methodName" to it, "params" to listOf(hash)) } }
+        val calls = hashes.flatMap { hash -> getters.map {
+            // "d.custom=addtime" is the getter d.custom with one fixed argument.
+            mapOf("methodName" to it.substringBefore('='), "params" to listOf(hash) +
+                it.substringAfter('=', "").let { argument -> if (argument.isEmpty()) emptyList() else listOf(argument) })
+        } }
         val results = extractRows(call("system.multicall", listOf(calls)))
         require(results.size == calls.size) { "Incomplete rTorrent multicall reply" }
         return results.chunked(getters.size).map { row ->
@@ -3238,6 +3252,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                         val args = fields["params"] as? List<*> ?: return@all false
                         (name in DIRECT_READ_METHODS && name.startsWith("d.") &&
                             args.size == 1 && args.single() is String) ||
+                            (name == "d.custom" && args.size == 2 && args[0] is String && args[1] == ADD_TIME.substringAfter('=')) ||
                             (name == "f.multicall" && args.size == 3 &&
                                 args[0] is String && args[1] == "" && args[2] == "f.path=")
                     }
@@ -3249,8 +3264,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val MINIMUM_FIELDS = listOf("d.hash=", "d.name=", "d.size_bytes=", "d.completed_bytes=",
             "d.state=", "d.directory=")
         val EXTENDED_FIELDS = MINIMUM_FIELDS + listOf("d.down.rate=", "d.up.rate=", "d.ratio=")
-        /** The metadata flag, the failed-check flag, then ruTorrent's label. */
-        val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.hashing_failed=", "d.custom1=")
+        private const val ADD_TIME = "d.custom=addtime"
+        /** The metadata and failed-check flags, connected peers and seeds, finish and add times, then ruTorrent's label. */
+        val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.hashing_failed=", "d.peers_connected=",
+            "d.peers_complete=", "d.timestamp.finished=", ADD_TIME, "d.custom1=")
         val identityPattern = Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")
     }
 }
