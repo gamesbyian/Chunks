@@ -125,6 +125,50 @@ class LateRouteGrantsTest {
         assertNull(target.ops.client.torrent(hash))
     }
 
+    /** aria2 1.37.0 from CHUNKS_INTEROP_ARIA2_URL/SECRET, with the same factory a saved aria2 client uses. */
+    @Test fun aLiveAria2GetsTheJobPausedOnceAndItIsThenRemovedHere() = runBlocking {
+        val url = System.getenv("CHUNKS_INTEROP_ARIA2_URL").orEmpty()
+        org.junit.Assume.assumeTrue("Only with an explicitly configured real client", url.isNotBlank())
+        val secret = System.getenv("CHUNKS_INTEROP_ARIA2_SECRET").orEmpty()
+        val profile = AdditionalFeedRig.profile(io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2,
+            io.github.gamesbyian.chunks.rpc.RemoteCredentials(url, "", secret))
+        val rpc = io.github.gamesbyian.chunks.rpc.Aria2Rpc(url, secret)
+        suspend fun jobs() = rpc.inspectForCatalog().snapshot.torrents
+        val before = jobs().map { it.gid }.toSet()
+        val source = device("source")
+        val hash = (source.engine.addStopped(song(), source.place) as LocalAddResult.AddedStopped).status.infoHash
+        source.observe()
+        val policies = SmartRoutingPolicyStore(context)
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, policies.save((policies.read() as SmartRoutingPolicyStore.Read.Ready).revision,
+            SmartRoutingPolicyStore.Policy(true, rules = listOf(SmartRoutingPreview.Rule("music", 0, SmartRoutingPreview.Kind.MUSIC, 90, profile.id)))))
+        val store = LateRouteGrantStore(context)
+        val target = requireNotNull(AdditionalClientFeedIntake.copyTarget(profile) { true })
+        val row = requireNotNull(source.engine.status(hash))
+        val grant = LateRouteGrants.grant(hash, row.savePath, requireNotNull(row.addedAtEpochMillis), profile.id, "account",
+            requireNotNull(target.createOperations().session().defaultDownloadDirectory),
+            (policies.read() as SmartRoutingPolicyStore.Read.Ready).revision, "music", removeHere = true)
+        assertTrue(store.add(grant))
+        suspend fun tick() = LateRouteGrants.tick(context, target, "account", { true }, { true }, engine = { source.engine },
+            source = { source.ops }, store = store, policies = policies, receipts = ProtocolOperationReceiptOwner())
+        try {
+            assertEquals(1, tick())
+            assertEquals(LateRouteGrant.State.MOVED, store.read()?.single()?.state)
+            assertNull(source.engine.status(hash))
+            val added = jobs().single { it.gid !in before }
+            assertEquals(hash to io.github.gamesbyian.chunks.rpc.Aria2Rpc.State.PAUSED, added.infoHash to added.state)
+            assertEquals(0, tick())
+            println("CHUNKS_ARIA2_LATE_ROUTE: copied=paused removed_here=true repeated=false")
+        } finally {
+            jobs().filter { it.gid !in before }.forEach { job ->
+                (java.net.URL(url).openConnection() as java.net.HttpURLConnection).run {
+                    requestMethod = "POST"; doOutput = true
+                    outputStream.use { it.write("""{"jsonrpc":"2.0","id":"t","method":"aria2.forceRemove","params":["token:$secret","${job.gid}"]}""".toByteArray()) }
+                    responseCode
+                }
+            }
+        }
+    }
+
     @Test fun anythingThatChangedEndsThePermissionBeforeAnythingIsSent() = runBlocking {
         val source = device("source")
         val policies = policies()

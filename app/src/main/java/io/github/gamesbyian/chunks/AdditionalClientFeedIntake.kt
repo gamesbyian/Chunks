@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import java.io.IOException
 
@@ -29,6 +30,25 @@ internal object AdditionalClientFeedIntake {
         return runner().tick(profile.id, ownerCurrent, limits = FeedAutoIntake.Limits(stoppedOnly = true, documentsOnly = documentsOnly(profile)),
             observe = { hash -> observe(profile, hash, ownerCurrent, bigly) }) {
             ClientOperations(adder(profile, ownerCurrent, bigly))
+        }
+    }
+
+    /**
+     * O153: where a saved permission may copy a job on a saved aria2 client. Each set of operations is new and first reads
+     * the running aria2 process, so a removal here can confirm the copy again. BiglyBT is not a Smart Routing destination.
+     */
+    fun copyTarget(profile: RememberedRemoteProtocolProfiles.Profile, ownerCurrent: () -> Boolean): ProtocolMoveTarget? {
+        if (profile.backend != RemoteBackendKind.ARIA2 || !RemoteBackgroundMonitor.eligible(profile)) return null
+        return ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id), ownerCurrent = ownerCurrent) {
+            val client = Aria2Rpc(profile.credentials.endpoint, profile.credentials.password).AddClient(profile.id, ownerCurrent)
+            var read = false
+            ClientOperations(object : TorrentClient by client {
+                override suspend fun session() = client.session().also { read = true }
+                override suspend fun torrent(hash: String): ClientTorrent? {
+                    if (!read) session()
+                    return client.torrent(hash)
+                }
+            })
         }
     }
 

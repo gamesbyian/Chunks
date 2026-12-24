@@ -436,9 +436,12 @@ internal object RemoteBackgroundMonitor {
             RemoteTrafficHistory.Sample(now(), totals.downloadedBytes, totals.uploadedBytes, totals.scope))
     }
 
+    private fun feedsAllowedConsent(context: Context, profile: RememberedRemoteProtocolProfiles.Profile) =
+        Store(context).entriesOrNull()?.any { it.profileId == profile.id && it.automation && it.feeds } == true
+
     /** True only when background automation was allowed with feed intake named, and there is a rule to run. */
     private fun feedsAllowed(context: Context, profile: RememberedRemoteProtocolProfiles.Profile) =
-        Store(context).entriesOrNull()?.any { it.profileId == profile.id && it.automation && it.feeds } == true &&
+        feedsAllowedConsent(context, profile) &&
             io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Store(context).rules().values.any { it.profileId == profile.id && !it.paused }
 
     /** Feed intake, then completion handoff, for one client with its own records, exactly as in the foreground. */
@@ -475,6 +478,8 @@ internal object RemoteBackgroundMonitor {
                 ownerCurrent = owner) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) } to CompletionHandoff.clientBinding(profile)
             // An rTorrent ID already names its address and account, and the permission was saved with it.
             profile.backend == RemoteBackendKind.RTORRENT -> rTorrentCopyTarget(profile, owner)?.to(profile.id)
+            // The consent that names feed intake also names these copies.
+            feedsAllowedConsent(context, profile) -> AdditionalClientFeedIntake.copyTarget(profile, owner)?.to(CompletionHandoff.clientBinding(profile))
             else -> null
         }
         if (copies != null) try {

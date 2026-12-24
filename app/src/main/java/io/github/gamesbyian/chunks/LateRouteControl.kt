@@ -184,7 +184,7 @@ internal fun LateRouteAfterAdd(row: LocalTransferStatus, targets: List<ProtocolM
 /** The saved client a permission can find again later. */
 internal fun savedGrantClient(app: Context, id: String): TimedSwitchTarget? = runCatching {
     // rTorrent copies need its live connection.
-    TimedSwitchTarget.saved(app, id) ?: RTorrentStallClient.saved(app, id)
+    TimedSwitchTarget.saved(app, id) ?: RTorrentStallClient.saved(app, id) ?: AriaStallClient.saved(app, id)
 }.getOrNull()
 
 /** The saved permission for this magnet and client, with its state, Cancel and Clear. */

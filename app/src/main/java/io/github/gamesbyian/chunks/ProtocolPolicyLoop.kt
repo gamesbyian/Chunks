@@ -99,6 +99,19 @@ internal suspend fun runProtocolPolicyLoop(
                         } catch (_: Exception) {
                             // Unreachable or refused: the rule's next due time decides the retry.
                         }
+                        try {
+                            AdditionalClientFeedIntake.copyTarget(expected, ownerCurrent)?.let { target ->
+                                LateRouteGrants.tick(context, target, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected),
+                                    localAllowed = {
+                                        privacyStore.loadInto(privacySession, TransferCollectionStore.LOCAL_ENGINE_SCOPE) &&
+                                            privacySession.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+                                    }, ownerCurrent = ownerCurrent)
+                            }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            // A permission that was not claimed waits; a claimed one is never used again.
+                        }
                         io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
                             io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
                             if (bigly != null) RemoteBackgroundMonitor.reader(bigly)

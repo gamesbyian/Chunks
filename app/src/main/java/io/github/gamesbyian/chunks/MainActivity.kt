@@ -1560,12 +1560,13 @@ internal fun ChunksApp(
                         TransferMoveObservations.server(connectedRemote, hash)
                     },
                 lateCopyTargets = if (pane != LocalPane.ADD || routingPolicy?.enabled != true) emptyList() else
-                    combinedProtocolProfiles.filter { it.operations != null }.map { profile ->
+                    combinedProtocolProfiles.filter {
+                        it.operations != null || it.backend == RemoteBackendKind.ARIA2 && it.addOperations != null }.map { profile ->
                         val saved = profilesById(savedProtocolProfiles)[profile.id]
                         ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness, ownerCurrent = {
                             saved != null && saved.lastVerifiedAtMillis == profile.verifiedAtMillis &&
                                 savedProtocolProfiles.firstOrNull { it.id == profile.id } == saved
-                        }, createOperations = requireNotNull(profile.operations))
+                        }, createOperations = requireNotNull(profile.addOperations))
                     } + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
                     else ProtocolMoveTarget(connectedRTorrentId, "rTorrent", connectionWitness = connectedRemote,
                         ownerCurrent = { server === connectedRemote }) {
