@@ -598,9 +598,13 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
             file.payloadSha256?.let { digest ->
                 Text("SHA-256 of ${file.node.size} checked bytes · $digest", style = MaterialTheme.typography.bodySmall)
                 CopyDetailValue(copyOwner, "Copy SHA-256 for ${file.path}", digest)
-                if (inspect != null && (file.mediaEligible() || file.textEligible())) {
+                if (inspect != null && (file.mediaEligible() || file.textEligible() || file.pictureEligible())) {
                     OutlinedButton(modifier = button, onClick = { inspect(file) }) {
-                        Text(if (file.textEligible()) "Review text · ${file.path}" else "Review media · ${file.path}")
+                        Text(when {
+                            file.textEligible() -> "Review text · ${file.path}"
+                            file.pictureEligible() -> "Show picture · ${file.path}"
+                            else -> "Review media · ${file.path}"
+                        })
                     }
                 }
             }
