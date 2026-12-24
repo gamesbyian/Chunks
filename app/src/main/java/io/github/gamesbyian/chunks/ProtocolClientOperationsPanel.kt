@@ -76,6 +76,8 @@ internal data class ProtocolMoveTarget(
     /** Stable for the current authenticated connection, even across a label change. */
     val connectionWitness: Any = id,
     val ownerCurrent: () -> Boolean = { true },
+    /** Where this client is reached, offered as a peer address only. */
+    val host: String? = null,
     val createOperations: () -> ClientOperations
 )
 
