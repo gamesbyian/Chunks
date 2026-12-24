@@ -2467,8 +2467,9 @@ internal class QBittorrentClient(
         val reportVersions = pieceMapVersions + LEGACY_TRANSFER_VERSION
         const val MAX_PIECE_RESPONSE = 150_000
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
-        const val NON_REMOVAL_ADMISSION_VERSION = "v5.1.0"
-        val admissionVersions = setOf(REVIEWED_QUEUE_VERSION, NON_REMOVAL_ADMISSION_VERSION, LEGACY_TRANSFER_VERSION)
+        /** Full-queue Start can stop jobs here to make room, but never remove one. */
+        val stopOnlyAdmissionVersions = setOf("v5.1.0", "v5.1.2", "v5.1.4")
+        val admissionVersions = stopOnlyAdmissionVersions + REVIEWED_QUEUE_VERSION + LEGACY_TRANSFER_VERSION
         val queueOrderVersions = setOf(REVIEWED_QUEUE_VERSION, "v5.1.4", "v5.1.0", LEGACY_TRANSFER_VERSION)
         // The 5.3.1 daemon publishes the libtorrent queue through its 1500 ms default
         // refresh. Observe through that window after one ACK, without sending a second write.

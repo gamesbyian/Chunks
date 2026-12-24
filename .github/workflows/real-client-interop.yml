@@ -165,6 +165,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.DelugeWeekScheduleInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeVersionedJourneysInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredViewInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.QBittorrentFullQueueInteropTest \
             --tests io.github.gamesbyian.chunks.DelugeSameEndpointReceiptIsolationInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeConcurrentSessionInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.DelugeRoutingInteropTest \
@@ -289,6 +290,9 @@ jobs:
                   # Trackers, web seeds, peers and file names of real v2-only and hybrid qBittorrent jobs.
                   ("TEST-io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredViewInteropTest.xml", 1,
                    "CHUNKS_REGISTERED_VIEW: identity=hybrid trackers=true web_seeds=true renamed=true"),
+                  # A download waits, is forced and takes a place in a real full qBittorrent queue.
+                  ("TEST-io.github.gamesbyian.chunks.rpc.QBittorrentFullQueueInteropTest.xml", 1,
+                   "CHUNKS_QBITTORRENT_FULL_QUEUE:"),
                   # The Deluge features that open only on reviewed versions work on this one.
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeVersionedJourneysInteropTest.xml", 1,
                    "CHUNKS_DELUGE_VERSIONED:"),
