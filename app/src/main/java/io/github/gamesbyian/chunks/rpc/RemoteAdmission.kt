@@ -50,7 +50,7 @@ internal class RemoteAdmission private constructor(
     val legacyQB = version == QBittorrentClient.LEGACY_TRANSFER_VERSION
     val stopOnly = legacyQB || version == DELUGE_STOP_ONLY_VERSION ||
         version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ||
-        version == QBittorrentClient.NON_REMOVAL_ADMISSION_VERSION
+        version in QBittorrentClient.nonRemovalAdmissionVersions
     val ready = countsSlow && total > 0 && active.size <= total && downloads <= maxDownloads && seeds <= maxSeeds &&
         (if (target.seed) maxSeeds else maxDownloads) > 0 && (categoryFull || active.size.toLong() == total) &&
         jobs.all { it.state == State.STOPPED || it.state == State.ACTIVE } && target.state == State.STOPPED

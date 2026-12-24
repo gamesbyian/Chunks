@@ -140,4 +140,66 @@ class RunningQueueInteropTest {
             runCatching { post("torrents/delete", formType, form("hashes" to locators.joinToString("|"), "deleteFiles" to "true")) }
         }
     }
+
+    /** O030/O214: a reviewed Start into a full download queue waits, takes a stopped job's slot, or is forced. */
+    @Test fun qbittorrentStartsIntoAFullQueue(): Unit = runBlocking {
+        assumeTrue("Real qBittorrent not configured", env("QBITTORRENT", "URL").isNotBlank())
+        val client = QBittorrentClient(RemoteCredentials(env("QBITTORRENT", "URL"), env("QBITTORRENT", "USER"), env("QBITTORRENT", "PASS")))
+        assertTrue("version", client.session().version in QBittorrentClient.admissionVersions)
+        val original = requireNotNull(client.nativeQueue())
+        val hashes = ArrayList<String>()
+        suspend fun set(field: QueueField, target: QueueTarget) = client.setNativeQueue(original, field, target)
+        fun limit(saved: NativeQueue.Limit) = if (saved.limited) QueueTarget.Slots(saved.slots) else QueueTarget.Unlimited
+        try {
+            set(QueueField.QUEUEING, QueueTarget.Switch(true))
+            set(QueueField.EXEMPT_SLOW, QueueTarget.Switch(false))
+            set(QueueField.DOWNLOADS, QueueTarget.Slots(1))
+            repeat(2) { index ->
+                val name = "chunks-full-queue-" + java.lang.Long.toString(System.nanoTime(), 36)
+                val source = ClientAddSource.TorrentFile(TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+                    listOf(TorrentMetainfoBuilder.Entry(listOf(name), 65_536) { ByteArray(65_536) { (it + index).toByte() }.inputStream() }),
+                    trackerTiers = emptyList(), pieceLength = 16 * 1024, private = true)).torrent)
+                client.add(ClientAddRequest(source, null, startNow = index == 0))
+                hashes += source.infoHash
+                // The queue order follows the Adds.
+                delay(1_500)
+            }
+            val (first, second) = hashes
+            suspend fun until(hash: String, state: ClientRunState) {
+                repeat(40) { if (client.torrent(hash)?.runState == state) return; delay(250) }
+                throw AssertionError("$state expected, was ${client.torrent(hash)?.runState}")
+            }
+            suspend fun review(): RemoteAdmission {
+                repeat(20) { runCatching { client.reviewAdmission(second) }.getOrNull()?.takeIf { it.ready }?.let { return it }; delay(500) }
+                return requireNotNull(client.reviewAdmission(second))
+            }
+            until(first, ClientRunState.DOWNLOADING); until(second, ClientRunState.STOPPED)
+            withContext(ClientOperationWriteBoundary { }) {
+                val wait = client.applyAdmissionStep(review(), RemoteAdmission.Mode.WAIT, emptySet(), emptySet(), emptySet())
+                assertTrue("wait: $wait", wait is ClientOperationOutcome.Verified)
+                until(second, ClientRunState.QUEUED)
+                client.setStarted(second, false); until(second, ClientRunState.STOPPED)
+
+                val room = review()
+                assertFalse("no removal without evidence for this version", room.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(first), setOf(first)) && room.stopOnly)
+                for (stopped in listOf(emptySet(), setOf(first))) {
+                    val step = client.applyAdmissionStep(room, RemoteAdmission.Mode.MAKE_ROOM, setOf(first), stopped, emptySet())
+                    assertTrue("make room after ${stopped.size}: $step", step is ClientOperationOutcome.Verified)
+                }
+                until(first, ClientRunState.STOPPED); until(second, ClientRunState.DOWNLOADING)
+                client.setStarted(second, false); until(second, ClientRunState.STOPPED)
+                client.setStarted(first, true); until(first, ClientRunState.DOWNLOADING)
+
+                val force = client.applyAdmissionStep(review(), RemoteAdmission.Mode.FORCE, emptySet(), emptySet(), emptySet())
+                assertTrue("force: $force", force is ClientOperationOutcome.Verified)
+                until(first, ClientRunState.DOWNLOADING); until(second, ClientRunState.DOWNLOADING)
+            }
+            println("CHUNKS_RUNNING_QUEUE: qBittorrent started into a full queue by waiting, by one reviewed Stop and by force")
+        } finally {
+            hashes.forEach { runCatching { client.remove(it, deleteData = true) } }
+            set(QueueField.DOWNLOADS, limit(original.downloads))
+            original.exemptSlow?.let { set(QueueField.EXEMPT_SLOW, QueueTarget.Switch(it)) }
+            original.queueing?.let { set(QueueField.QUEUEING, QueueTarget.Switch(it)) }
+        }
+    }
 }
