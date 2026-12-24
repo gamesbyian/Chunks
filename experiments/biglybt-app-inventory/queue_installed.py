@@ -89,26 +89,33 @@ def exercise(container, secret, command):
     download, active = "download-queue-size", "active-queue-size"
     rate = "speed-limit-down"
     edits = [{active: 9}, {download: 2}, {download: 4}, {active: 4}, {rate: 125}, {rate: 0}]
+    upload, port, folder, encryption = "speed-limit-up", "peer-port", "download-dir", "encryption"
+    edits.extend([{upload: 40}, {upload: 0}, {port: 51515}, {folder: "/fixture/other"}, {folder: "/fixture/default"}])
     ratio = "seedRatioLimit"
     edits.extend([{ratio: 2.25}, {ratio: 0}])
     start, suffix = "start-added-torrents", "rename-partial-files"
     edits.extend([{start: False}, {start: True}, {suffix: True}, {suffix: False}])
+    edits.extend([{encryption: "required"}, {encryption: "preferred"}])
     applied = []
 
     def check_limits():
         status, _, body = exchange(container, body_for("session-get", fields=[
             download, active, "seed-queue-size", "download-queue-enabled",
-            start, suffix, ratio, "seedRatioLimited", rate, rate + "-enabled", "speed-limit-up", "speed-limit-up-enabled"]), auth, csrf)
+            start, suffix, ratio, "seedRatioLimited", rate, rate + "-enabled", upload, upload + "-enabled", port, folder, encryption]), auth, csrf)
         assert status == 200
         values = json.loads(body)["arguments"]
-        expected = {download: 4, active: 4, rate: 0, ratio: 0, start: True, suffix: False}
+        expected = {download: 4, active: 4, rate: 0, ratio: 0, start: True, suffix: False,
+                    upload: 0, folder: "/fixture/default", encryption: "preferred"}
         for edit in applied:
             expected.update(edit)
         assert values[ratio] == expected[ratio] and values["seedRatioLimited"] is (expected[ratio] > 0)
         assert values[start] is expected[start] and values[suffix] is expected[suffix]
         assert values[rate + "-enabled"] is (expected[rate] > 0)
         assert values[rate] == expected[rate]
-        assert values["speed-limit-up-enabled"] is False and values["speed-limit-up"] == 0
+        assert values[upload + "-enabled"] is (expected[upload] > 0) and values[upload] == expected[upload]
+        # The fixture starts on a port of its own choice, so only the reviewed port is exact.
+        assert values[port] == expected.get(port, values[port])
+        assert values[folder] == expected[folder] and values[encryption] == expected[encryption]
         assert values["download-queue-enabled"] is True
         assert values[active] == expected[active] and values[download] == expected[download]
         assert values["seed-queue-size"] == expected[download] - expected[active]
@@ -242,7 +249,7 @@ def exercise(container, secret, command):
     assert applied == edits
     check_limits()
     fields_changed = set().union(*applied)
-    print(f"CHUNKS_BIGLYBT_LIMITS fields={len(fields_changed)} exact_writes={len(applied)} restored=true derived_seed_field=true")
+    print(f"CHUNKS_BIGLYBT_LIMITS fields={len(fields_changed)} exact_writes={len(applied)} restored_except_port=true derived_seed_field=true")
     assert read_roster() == [before[0], before[2], before[1]]
     marker()
     assert files() == [b"Witness-0.bin:25600", b"queue-marker:27"]

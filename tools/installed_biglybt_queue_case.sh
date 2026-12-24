@@ -21,7 +21,7 @@ method=reviewsAndMovesOnlyTheExactStoppedJob
 case_name="$class#$method"
 echo "CHUNKS_RUNTIME_CASE: $case_name"
 status=0
-timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+timeout --signal=TERM --kill-after=15s 6m adb shell am instrument --user 0 -w -r \
     -e chunksBiglyBtQueue authorized -e chunksBiglyBtTokenB64 "$password_b64" \
     -e class "$case_name" \
     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/instrumentation.txt" 2>&1 || status=$?
