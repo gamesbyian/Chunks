@@ -91,6 +91,46 @@ internal object StandingFolderDeliveries {
         return save(context, now + rule).also { if (!it) LocalFolderDeliveries.endStanding(context, rule.id) }
     }
 
+    /** A folder reached with the sign-in [route] already has. Null for a folder on this device, or an address that is not valid. */
+    fun sameServer(route: String, folder: String): String? {
+        SftpReadRoutes.place(route)?.let { place ->
+            return RemotePaths.normalRoot(folder.trim())?.let { SftpReadRoutes.encode(place.copy(root = it)) }
+        }
+        val dav = LocalFolderDeliveries.DavRoute.of(route) ?: return null
+        val next = WebDavReadRoutes.route(folder, dav.user) ?: return null
+        fun origin(address: String) = runCatching { java.net.URI(address).let {
+            Triple(it.scheme.lowercase(), it.host.lowercase(), if (it.port == -1) 443 else it.port) } }.getOrNull()
+        return next.takeIf { origin(dav.folder) != null && origin(dav.folder) == origin(LocalFolderDeliveries.DavRoute.of(it)!!.folder) }
+    }
+
+    /**
+     * Changes what [reviewed] covers, sends and waits for, and its folder where the same sign-in reaches it. Downloads
+     * already set up keep their folder and are not sent twice. Nothing that finished earlier becomes covered.
+     */
+    @Synchronized fun edit(context: Context, reviewed: Standing, next: Standing): Boolean {
+        load(context)
+        LocalFolderDeliveries.load(context)
+        val now = rules ?: return false
+        val current = now.firstOrNull { it.id == reviewed.id } ?: return false
+        fun same(a: Standing, b: Standing) = a.route == b.route && a.scope == b.scope && a.files == b.files &&
+            a.unmetered == b.unmetered && a.charging == b.charging
+        if (!same(current, reviewed) || now.any { it.id != current.id && it.route == next.route && it.scope == next.scope }) return false
+        if (next.route != current.route) {
+            val from = SafRoute.of(current.route)
+            val folder = SftpReadRoutes.place(next.route)?.root ?: LocalFolderDeliveries.DavRoute.of(next.route)?.folder
+            if (from != null && SafRoute.of(next.route) == null ||
+                from == null && (folder == null || sameServer(current.route, folder) != next.route)) return false
+        }
+        val changed = current.copy(route = next.route, scope = next.scope, files = next.files, unmetered = next.unmetered,
+            charging = next.charging, since = if (next.scope == current.scope) current.since else System.currentTimeMillis() / 1000 * 1000)
+        // The rule goes first. Interrupted here, waiting downloads keep their earlier phone conditions.
+        if (!save(context, now.map { if (it.id == current.id) changed else it })) return false
+        LocalFolderDeliveries.standingConditions(context, changed)
+        if (changed.route != current.route) LocalFolderDeliveries.releaseTree(context, current.route)
+        nextCheck = 0L
+        return true
+    }
+
     @Synchronized fun signIn(context: Context, id: String, password: String): Boolean {
         LocalFolderDeliveries.load(context)
         if (rules?.none { it.id == id } != false || !LocalFolderDeliveries.keepStanding(context, id, password)) return false
@@ -136,7 +176,11 @@ internal object StandingFolderDeliveries {
         for (row in rows) {
             val owner = row.seedingIdentity() ?: continue
             val job = reference(row, owner)
-            if (order.any { job in it.seen }) continue
+            val before = order.firstOrNull { job in it.seen }
+            if (before != null) {
+                if (current()) more(context, before, owner, row)
+                continue
+            }
             val match = order.firstOrNull { fresh(row, it.since) &&
                 it.scope?.covers(context, row.savePath, row.localRecordIdentity()) != false } ?: continue
             if (match.problem != null) continue
@@ -155,6 +199,17 @@ internal object StandingFolderDeliveries {
             }
             change(context, match.id) { it.copy(seen = (it.seen + job).let { all -> if (all.size > MAX_SEEN) all.drop(1).toSet() else all }) }
         }
+    }
+
+    /** Files chosen after a delivery finished are downloading, or complete already: its folder is brought up to date once all are. */
+    private fun more(context: Context, rule: Standing, owner: String, row: LocalTransferStatus) {
+        val done = LocalFolderDeliveries.rules[owner] ?: return
+        if (done.phase != LocalFolderDeliveries.Phase.DONE || done.standing != rule.id || rule.problem != null ||
+            !done.owns(row) || !LocalCompletionWatches.canWatch(row) &&
+            !(LocalCompletionWatches.completed(row) && done.wanted != null && row.wantedBytes > done.wanted)) return
+        val password = if (SafRoute.of(done.route) != null) "" else LocalFolderDeliveries.standingPassword(context, rule.id)
+        if (password != null) LocalFolderDeliveries.rearm(context, owner, password)
+        else change(context, rule.id) { it.copy(problem = PASSWORD_NEEDED) }
     }
 
     /** Forgets transfers that are gone, only from a complete reading. */

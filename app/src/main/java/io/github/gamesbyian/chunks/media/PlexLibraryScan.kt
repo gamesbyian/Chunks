@@ -167,7 +167,7 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
         const val PRIVATE = "That Plex address is on this device or a private network. Chunks connects only to public HTTPS " +
             "addresses, such as Plex's plex.direct address with remote access."
         const val NOT_PLEX = "That address did not answer as Plex Media Server."
-        const val SECTION_GONE = "The Plex library for this handoff no longer exists. Remove and set up this handoff again."
+        const val SECTION_GONE = "The Plex library for this handoff no longer exists. Change this handoff to find it again, or remove it."
         const val OUTSIDE = "This folder is not inside the Plex library's folders."
         const val OTHER_LIBRARY = "Another Plex library also contains this folder, so no scan was requested."
 

@@ -22,7 +22,7 @@
 - Characters Android storage cannot hold are written as `_`. Files that would then share a name are refused.
 - An interrupted file starts again. Reading back proves what the storage app returns, not that a cloud drive has finished its own upload.
 
-**Deliver every finished download:** Options → Automation can hold up to eight standing rules. Each covers the downloads on this device, in one folder or in one collection, that are still running, and those added later. For each one it sets up the delivery above, once, into a new folder with the download's name under the chosen server folder.
+**Deliver every finished download:** Options → Automation can hold up to eight standing rules. Each covers the downloads on this device, in one folder or in one collection, that are still running, and those added later. For each one it sets up the delivery above, once, into a new folder with the download's name under the chosen server folder. Files chosen after that delivery finished are added to the same folder once they are complete.
 
 - If several rules cover a download, a collection rule comes before a folder rule, and that before the rule for everything. A download has one delivery. A second download with the same name gets part of its torrent's hash added to the folder name.
 - Downloads finished before the rule, and existing data that was only checked, are not sent. Files chosen after a delivery finished are not sent by the rule; use **Update the folder on the server…** in Details.

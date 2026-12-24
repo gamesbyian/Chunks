@@ -104,6 +104,59 @@ class LocalFolderDeliveryPanelTest {
         assertTrue(StandingFolderDeliveries.reset(app))
     }
 
+    @Test fun aChangedStandingRuleKeepsItsServerAndWhatItAlreadySetUp() {
+        StandingFolderDeliveries.restart()
+        fun route(folder: String) = requireNotNull(WebDavReadRoutes.route("https://nas.example/$folder/", "me"))
+        val rule = StandingFolderDeliveries.Standing(route("all"), null, unmetered = false, charging = false)
+        val other = StandingFolderDeliveries.Standing(route("music"), null, unmetered = false, charging = false)
+        assertTrue(StandingFolderDeliveries.add(app, rule, "secret") && StandingFolderDeliveries.add(app, other, "secret"))
+        val place = LocalArchiveRule.Place(LocalPlaceKind.APP_STORAGE, "/tmp")
+        StandingFolderDeliveries.arm(app, listOf(row(500_000))) { true }
+        val saved = StandingFolderDeliveries.rules!!.first()
+        assertEquals(1, saved.seen.size)
+        for (address in listOf("https://nas.example:444/new/", "https://evil.example/new/", "http://nas.example/new/"))
+            assertEquals(address, null, StandingFolderDeliveries.sameServer(rule.route, address))
+        assertEquals(route("new"), StandingFolderDeliveries.sameServer(rule.route, "https://NAS.example:443/new")?.let { route("new") })
+        // Another server, the same rule twice, or one that changed meanwhile.
+        assertFalse(StandingFolderDeliveries.edit(app, saved, saved.copy(route = requireNotNull(WebDavReadRoutes.route("https://evil.example/new/", "me")))))
+        assertFalse(StandingFolderDeliveries.edit(app, saved, saved.copy(route = requireNotNull(WebDavReadRoutes.route("https://nas.example/new/", "you")))))
+        assertFalse(StandingFolderDeliveries.edit(app, saved, saved.copy(route = other.route)))
+        assertFalse(StandingFolderDeliveries.edit(app, saved.copy(charging = true), saved.copy(unmetered = true)))
+        assertTrue(StandingFolderDeliveries.edit(app, saved, saved.copy(route = route("new"), scope = place, unmetered = true,
+            files = LocalFolderDeliveries.Files.MUSIC)))
+        val changed = StandingFolderDeliveries.rules!!.first()
+        assertEquals(saved.seen, changed.seen)
+        val kept = LocalFolderDeliveries.rules.getValue(hash)
+        assertEquals(listOf(rule.route, LocalFolderDeliveries.Files.ALL, true), listOf(kept.route, kept.files, kept.unmetered))
+        // A step that began under the earlier conditions cannot bring them back.
+        assertTrue(LocalFolderDeliveries.update(app, kept.copy(unmetered = false)))
+        assertTrue(LocalFolderDeliveries.rules.getValue(hash).unmetered)
+        val next = row(500_000).copy(infoHash = "b".repeat(40))
+        StandingFolderDeliveries.arm(app, listOf(row(500_000), next)) { true }
+        assertEquals(route("new") to LocalFolderDeliveries.Files.MUSIC,
+            LocalFolderDeliveries.rules.getValue(next.infoHash).let { it.route to it.files })
+    }
+
+    @Test fun aStandingRuleIsChangedOnScreen() {
+        StandingFolderDeliveries.restart()
+        assertTrue(StandingFolderDeliveries.add(app, StandingFolderDeliveries.Standing(
+            requireNotNull(WebDavReadRoutes.route("https://nas.example/media/", "me")), null, false, false), "secret"))
+        compose.setContent { Column(Modifier.verticalScroll(rememberScrollState())) { StandingFolderDeliverySection() } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("$STANDING_DELIVERY_TAG.change").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("$STANDING_DELIVERY_TAG.change").performScrollTo().performClick()
+        val confirm = compose.onNodeWithTag("$STANDING_DELIVERY_TAG.change_confirm")
+        confirm.performScrollTo().assertIsNotEnabled()
+        type("standing_change_root", "https://other.example/films")
+        confirm.assertIsNotEnabled()
+        type("standing_change_root", "https://nas.example/films")
+        compose.onNodeWithTag("$STANDING_DELIVERY_TAG.change_unmetered").performScrollTo().performClick()
+        confirm.performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { StandingFolderDeliveries.rules!!.single().unmetered }
+        compose.waitForIdle()
+        compose.onNodeWithText("Every download on this device → me · https://nas.example/films/ · Unmetered only").assertExists()
+        compose.onNodeWithTag("$STANDING_DELIVERY_TAG.change").assertExists()
+    }
+
     @Test fun aStandingRuleIsSetUpAndStoppedInAutomation() {
         StandingFolderDeliveries.restart()
         compose.setContent { Column(Modifier.verticalScroll(rememberScrollState())) { StandingFolderDeliverySection() } }
