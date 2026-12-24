@@ -34,6 +34,21 @@ internal interface FullIdentityJobPort {
     suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit): ClientOperationOutcome
 }
 
+/** What seeding an uploaded v2 or hybrid torrent needs of its client. Each write is one request, never repeated. */
+internal interface FullIdentitySeedPort {
+    /** Why this torrent cannot be registered, checked in place and started here now, or null. Throws when unsure. */
+    suspend fun seedRefusal(identity: TorrentIdentity): String?
+    /** One stopped registration in [folder]; a verified row carries its [QBittorrentReportedIdentity]. */
+    suspend fun addStoppedIn(folder: String, identity: TorrentIdentity, definition: ByteArray): ClientOperationOutcome
+    /** Checks the bytes already in place for a stopped registration that holds nothing yet. */
+    suspend fun checkExistingData(expected: QBittorrentReportedIdentity): ClientOperationOutcome
+    suspend fun reportedTransfer(expected: QBittorrentReportedIdentity): ClientTorrent?
+    /** Starts exactly this registration, its files proved against [definition] first. */
+    suspend fun startReported(expected: QBittorrentReportedIdentity, definition: ByteArray): ClientOperationOutcome
+    /** Where this running job takes peers, as the client itself reports it. */
+    suspend fun reportedPeerSource(identity: TorrentIdentity, label: String, host: String): RemotePeerSource
+}
+
 /**
  * The full-identity counterpart of [ClientJobTransfer]: a job-only Copy, then a
  * separately confirmed removal of the reviewed original. Payload bytes are never

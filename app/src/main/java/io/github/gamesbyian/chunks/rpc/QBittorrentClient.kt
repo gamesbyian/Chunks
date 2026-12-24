@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, FullIdentityJobPort {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, FullIdentityJobPort, FullIdentitySeedPort {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
     private val webRoot: URI = QBittorrentReadOnlyRpc.validateRoot(credentials.endpoint)
@@ -998,7 +998,7 @@ internal class QBittorrentClient(
     }
 
     /** A read of the one job still registered as [expected], whose v2 hash [torrent] cannot name. */
-    suspend fun reportedTransfer(expected: QBittorrentReportedIdentity): ClientTorrent? =
+    override suspend fun reportedTransfer(expected: QBittorrentReportedIdentity): ClientTorrent? =
         info(null).singleOrNull { it.reportedBep52 == expected }
 
     override suspend fun files(hash: String): List<ClientFile> =
@@ -1645,8 +1645,37 @@ internal class QBittorrentClient(
         }
     }
 
+    override suspend fun seedRefusal(identity: TorrentIdentity): String? {
+        val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+        return when {
+            version !in pieceMapVersions -> "Seeding a v2 or hybrid torrent from qBittorrent needs version 5.1.0 or 5.3.1."
+            !recoverySettingsSafe(version) -> "This qBittorrent has queueing, seeding limits, an incomplete folder, file backups or " +
+                "a finished action turned on, so an uploaded v2 or hybrid torrent cannot be checked safely there."
+            reportedMagnet(identity) != null -> "This torrent is already in that client."
+            else -> null
+        }
+    }
+
+    override suspend fun addStoppedIn(folder: String, identity: TorrentIdentity, definition: ByteArray): ClientOperationOutcome =
+        registerStoppedDefinition(null, definition, identity, folder, prepare = { true }, beforeWrite = {})
+
+    override suspend fun startReported(expected: QBittorrentReportedIdentity, definition: ByteArray): ClientOperationOutcome {
+        val document = withContext(Dispatchers.Default) { RunDocument.check(expected, definition) }
+        return setReportedStarted(expected, start = true, document = document)
+    }
+
+    override suspend fun reportedPeerSource(identity: TorrentIdentity, label: String, host: String): RemotePeerSource {
+        val job = reportedMagnet(identity) ?: throw ClientRefusedException("$label no longer lists this transfer.")
+        val private = reportedSeedingFacts(requireNotNull(job.reportedBep52))?.isPrivate
+            ?: throw ClientRefusedException("$label did not say whether this torrent is private.")
+        val port = nativeNetwork()?.listenPort?.takeIf { it in 1L..65_535L }
+            ?: throw ClientRefusedException("$label did not report one exact BitTorrent listening port.")
+        return RemotePeerSource(host, null, port, private,
+            isActive = job.runState == ClientRunState.DOWNLOADING || job.runState == ClientRunState.SEEDING, client = label)
+    }
+
     /** Reuse existing data only from a stopped, empty registration. forceRecheck temporarily starts it. */
-    suspend fun checkExistingData(expected: QBittorrentReportedIdentity): ClientOperationOutcome {
+    override suspend fun checkExistingData(expected: QBittorrentReportedIdentity): ClientOperationOutcome {
         val key = expected.receiptHash
         fun refused() = ClientOperationOutcome.Refused(key, "Check the empty stopped registration, file paths and automation settings")
         val context = kotlinx.coroutines.currentCoroutineContext()
