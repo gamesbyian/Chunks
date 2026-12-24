@@ -87,6 +87,10 @@ The [two-provider installed test](https://github.com/gamesbyian/Chunks/actions/r
 
 Preconditions: native collision and owned-file safety; reliable Add/Start/Stop/resume; verified stable local source; existing independent SAF publication provenance; clear local/remote environment identity; remote credential security; journal/retry infrastructure. These outrank optional provider expansion. Related: [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [EXISTING-SERVICE-INTEGRATIONS](EXISTING-SERVICE-INTEGRATIONS.md), [EXTERNAL-FILE-ACCESS](EXTERNAL-FILE-ACCESS.md), [SPEC-COVERAGE](SPEC-COVERAGE.md), [WORK-QUEUE](WORK-QUEUE.md).
 
+## Choosing which files are delivered
+
+Every folder delivery and every standing rule can send all wanted files, only videos and subtitles, or only music. The choice goes by file name ending and stays with the delivery. A delivery with none of the chosen files sends nothing and says so; a standing rule skips such a download for good. Only a delivery of all wanted files counts as **Files delivered** in a saved task.
+
 ## Copying a server transfer's files to a folder on this device
 
 After **Find on this device** in the Details of a transfer on a connected client, **Copy these files to a folder here** writes the found files to one new folder in a place picked with Android's folder picker. The source is the mapped folder, SFTP or WebDAV place that found them.

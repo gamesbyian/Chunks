@@ -85,7 +85,8 @@ private fun StandingDeliveryRow(rule: StandingFolderDeliveries.Standing, act: (S
     }
     var password by remember(rule.id) { mutableStateOf("") }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    Text("${scopeTitle(rule.scope)} → $server" + (if (rule.unmetered) " · Unmetered only" else "") + if (rule.charging) " · While charging" else "")
+    Text("${scopeTitle(rule.scope)} → $server" + (if (rule.unmetered) " · Unmetered only" else "") + (if (rule.charging) " · While charging" else "") +
+        if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " · ${rule.files.label}")
     val own = LocalFolderDeliveries.rules.values.filter { it.standing == rule.id }
     val review = own.count { it.phase == LocalFolderDeliveries.Phase.REVIEW }
     Text("${own.count { it.unfinished }} waiting or sending, ${own.count { it.phase == LocalFolderDeliveries.Phase.DONE }} delivered" +
@@ -123,6 +124,7 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     var root by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var conditions by remember { mutableStateOf(FolderRequirements()) }
+    var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -150,12 +152,13 @@ private fun StandingDeliveryForm(close: () -> Unit) {
         Text("The password is encrypted on this device and kept until you stop these deliveries or turn off remembered sign-ins.",
             style = MaterialTheme.typography.bodySmall)
     }
+    DeliveryFiles(files) { files = it }
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
     val route = if (picking) chosen?.encode() else if (webDav) WebDavReadRoutes.route(root, user)
         else SftpReadPlace.of(server, user.trim(), pin.trim(), root.trim())?.let(SftpReadRoutes::encode)
     Button({
-        val rule = StandingFolderDeliveries.Standing(requireNotNull(route), covered, conditions.unmetered, conditions.charging)
+        val rule = StandingFolderDeliveries.Standing(requireNotNull(route), covered, conditions.unmetered, conditions.charging, files = files)
         val typed = password
         val place = chosen.takeIf { picking }
         password = ""
