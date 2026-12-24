@@ -883,16 +883,28 @@ internal object LocalCrossSeedComparison {
             .distinctBy { it.cuts(sizes.first, sizes.second) }.filter { it.cuts(sizes.first, sizes.second) != refused }
     }
 
-    /** With one piece length, paired files that both start a piece must share the hashes of every piece they fill. */
+    /**
+     * With one piece length, paired files that both start a piece must share the hashes of every piece they fill. Their
+     * last, partly filled piece counts too when on both sides only declared padding, or only the end, follows in it.
+     */
     internal fun refusedByPieces(source: List<TorrentMetainfoFile>, hashes: ByteArray, candidate: List<TorrentMetainfoFile>,
                                  wanted: ByteArray, order: List<Int?>, width: Long): Boolean {
         fun starts(files: List<TorrentMetainfoFile>) = files.runningFold(0L) { at, file -> at + file.sizeBytes }
-        val from = source.zip(starts(source)).filterNot { it.first.padding }
+        /** How many bytes of zero padding complete the last piece of the file at [index], or null when other data does. */
+        fun fill(files: List<TorrentMetainfoFile>, index: Int): Long? {
+            val rest = (width - files[index].sizeBytes % width) % width
+            val after = files.drop(index + 1).filter { it.sizeBytes > 0L }
+            val zeros = after.takeWhile { it.padding }.sumOf { it.sizeBytes }
+            return if (zeros >= rest || zeros == after.sumOf { it.sizeBytes }) minOf(zeros, rest) else null
+        }
+        val from = source.indices.zip(starts(source)).filterNot { source[it.first].padding }
         return candidate.zip(starts(candidate)).withIndex().any { (position, target) ->
             val (file, at) = target
-            val origin = from[order[position] ?: return@any false].second
+            val (index, origin) = from[order[position] ?: return@any false]
             if (at % width != 0L || origin % width != 0L) return@any false
-            (0 until file.sizeBytes / width).any { piece ->
+            val last = fill(candidate, position)
+            val comparable = if (last != null && last == fill(source, index)) (file.sizeBytes + width - 1) / width else file.sizeBytes / width
+            (0 until comparable).any { piece ->
                 val a = ((origin / width + piece) * 20).toInt()
                 val b = ((at / width + piece) * 20).toInt()
                 !hashes.copyOfRange(a, a + 20).contentEquals(wanted.copyOfRange(b, b + 20))

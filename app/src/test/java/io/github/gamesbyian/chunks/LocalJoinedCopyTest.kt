@@ -54,6 +54,38 @@ class LocalJoinedCopyTest {
     private val parts = listOf(bytes.copyOfRange(0, 50_001), bytes.copyOfRange(50_001, 50_002), bytes.copyOfRange(50_002, bytes.size))
     private val names = listOf("film.001", "film.002", "film.003")
 
+    /** Same sizes and first pieces, another tail: the padded last piece alone already refuses the pairing. */
+    @Test fun sizePairingIsNeverProposedAgainstAPaddedLastPiece() {
+        val place = temp.newFolder("place").canonicalFile
+        val set = File(place, "Set").apply { check(mkdir()) }
+        val short = bytes.copyOf(24_576)
+        val full = bytes.copyOf(16_384) + bytes.copyOfRange(40_000, 56_384)
+        File(set, "a.bin").writeBytes(short)
+        File(set, "b.bin").writeBytes(full)
+        val source = v1("Set", listOf(listOf("a.bin") to short, listOf("b.bin") to full), 16_384, padded = true)
+        engine().use { engine ->
+            val hash = seed(engine, source, place)
+            val port = EngineLocalDetailsPort(engine)
+            fun ticket(last: ByteArray) = report(port, hash, v1("New", listOf(listOf("first.bin") to full,
+                listOf("last.bin") to last), 16_384, padded = true)).verification
+            assertEquals(listOf(1, 0), requireNotNull(ticket(short)).candidateSourceOrdinals.filterNotNull())
+            // The candidate's own last piece ends the torrent, so it is not comparable with a padded one: a proposal only.
+            val other = requireNotNull(ticket(short.copyOf().apply { this[lastIndex]++ }))
+            assertEquals(Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, other))
+        }
+        fun file(path: String, size: Long, padding: Boolean = false) = io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile(path, size, padding)
+        val width = 16L
+        val left = listOf(file("a", 24), file(".pad/8", 8, true), file("b", 32))
+        val right = listOf(file("first", 32), file("last", 24), file(".pad/8", 8, true))
+        fun hash(vararg pieces: Int) = pieces.flatMap { piece -> List(20) { piece.toByte() } }.toByteArray()
+        fun refused(candidate: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>, vararg pieces: Int) =
+            LocalCrossSeedComparison.refusedByPieces(left, hash(1, 2, 1, 3), candidate, hash(*pieces), listOf(1, 0, null), width)
+        assertFalse(refused(right, 1, 3, 1, 2))
+        assertTrue("another padded tail", refused(right, 1, 3, 1, 3))
+        assertTrue("another full piece", refused(right, 1, 3, 4, 2))
+        assertFalse("a tail that ends the torrent hashes differently", refused(right.dropLast(1), 1, 3, 1, 3))
+    }
+
     @Test fun splitPartsJoinIntoTheCandidatesSingleFile() {
         val place = temp.newFolder("place").canonicalFile
         val to = temp.newFolder("copies").canonicalFile
