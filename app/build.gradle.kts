@@ -301,7 +301,12 @@ tasks.withType<Test>().configureEach {
     // SIGSEGV for stack guards and implicit null checks, so without signal chaining a
     // later ordinary test (e.g. deep XML parsing) kills the test JVM with exit 139.
     val signalChaining = File(System.getProperty("java.home"), "lib/libjsig.so")
-    if (signalChaining.isFile) environment("LD_PRELOAD", signalChaining.absolutePath)
+    // Each Robolectric sandbox loads its own copy of that library, and its built-in C++ runtime
+    // exports process-wide symbols. Under a JDK that brings no shared libstdc++ (Temurin), the
+    // second copy cannot format numbers and sends trackers a truncated request. One shared
+    // runtime, loaded first, serves every copy. Android's build exports no such symbols.
+    if (System.getProperty("os.name") == "Linux") environment("LD_PRELOAD",
+        listOfNotNull(signalChaining.absolutePath.takeIf { signalChaining.isFile }, "libstdc++.so.6").joinToString(":"))
     // JVM screenshots (visual review only) are written under app/build/chunks-visual.
     systemProperty("roborazzi.test.record", "true")
 }
