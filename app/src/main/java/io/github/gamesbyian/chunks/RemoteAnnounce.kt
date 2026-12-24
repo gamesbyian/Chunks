@@ -58,7 +58,7 @@ internal object RemoteAnnounce {
     }
 
     suspend fun ask(client: TorrentClient, environment: String, hash: String, ownerCurrent: () -> Boolean,
-                    clock: () -> Long = { System.nanoTime() / 1_000_000 }): Result {
+                    clock: () -> Long = android.os.SystemClock::elapsedRealtime): Result {
         if (!client.supportsAnnounce) return Result.Refused("This remote client takes no such request from Chunks.")
         val row = try { client.torrent(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
             return Result.Refused("The transfer could not be read first, so nothing was sent.")

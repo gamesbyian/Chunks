@@ -121,6 +121,11 @@ internal suspend fun runProtocolPolicyLoop(
                     tickProtocolRemotePolicies(context, profile.id, policies, ownerCurrent) {
                         clients.getOrPut(profile.id) { factory() }
                     }
+                    // O035/O044: consented recovery of a stalled download on this exact saved client.
+                    if (expected != null) RemoteStallRecovery.tick(context, profile.id,
+                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                        clients.getOrPut(profile.id) { factory() }
+                    }
                     // O027: automatic feed intake for this exact saved client, only when separately enabled.
                     if (expected != null && intakeJobs[profile.id]?.isActive != true) {
                         intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {

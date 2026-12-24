@@ -22,7 +22,7 @@ internal enum class ProtocolOperationKind(val label: String) {
     QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
-    FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order"),
+    FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), STALL_RECOVERY("Stall watch"), QUEUE_ORDER("Change queue order"),
     RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit"),
     TRANSFER_SEQUENTIAL("Sequential download"), BIGLY_SEQUENTIAL("Sequential download"),
     FIRST_LAST_PRIORITY("First and last piece priority"),
@@ -52,6 +52,7 @@ internal val ProtocolOperationKind.action: TransferActionKind
         ProtocolOperationKind.TRANSFER_SEQUENTIAL, ProtocolOperationKind.BIGLY_SEQUENTIAL -> TransferActionKind.OPTION
         ProtocolOperationKind.FINISH_IN_ORDER -> TransferActionKind.FINISH_IN_ORDER
         ProtocolOperationKind.SMART_SEEDING -> TransferActionKind.SMART_SEEDING
+        ProtocolOperationKind.STALL_RECOVERY -> TransferActionKind.OPTION
     }
 
 internal val ProtocolOperationKind.ariaMagnet: Boolean

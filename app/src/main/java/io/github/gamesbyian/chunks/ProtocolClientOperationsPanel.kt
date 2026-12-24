@@ -912,6 +912,8 @@ internal fun ProtocolClientOperationsPanel(
             RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
         if (!moveOnly) RemoteAnnounceControl(hash, clientLabel, sourceClientId, enabled, operations.client,
             ownerCurrent = isOwnerCurrent)
+        if (!moveOnly)
+            RemoteStallControl(hash, clientLabel, sourceClientId, observedStarted == true, enabled, operations.client, isOwnerCurrent)
         // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
         if (!moveOnly && operations.client.reportsMetainfo) {
             val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }

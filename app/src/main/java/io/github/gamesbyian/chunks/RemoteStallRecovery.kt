@@ -1,0 +1,311 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.os.SystemClock
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionRule
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.recordedRule
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What the person allowed Chunks to do to one stalled remote download, and how often. */
+internal enum class RemoteStallAction(val label: String, val runs: Int, val explanation: String, val done: String) {
+    ANNOUNCE("Ask trackers for peers", 3, "Asks the remote client to contact its trackers again, up to 3 times, " +
+        "waiting longer after each time. Also used for a magnet that is still looking for metadata.", "Trackers asked for peers"),
+    STOP("Stop once", 1, "Stops it on the remote client, so another download can use its place. Start it again yourself.",
+        "Stop confirmed")
+}
+
+/**
+ * O035/O044 for one download on one exact saved client. Consent and used runs are saved; the evidence of a stall is not,
+ * so after a restart Chunks observes a whole new window before it acts.
+ */
+internal data class RemoteStallWatch(
+    val profileId: String,
+    /** The saved server and account at consent ([io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding]). */
+    val binding: String,
+    val hash: String, val action: RemoteStallAction,
+    val runs: Int = 0, val actedAt: Long = 0, val state: State = State.WATCHING
+) {
+    enum class State { WATCHING, SENDING, DONE, REFUSED, UNCONFIRMED }
+    init {
+        require(profileId.isNotBlank() && binding.isNotBlank() && hash.matches(HASH) && runs in 0..action.runs && actedAt >= 0)
+        require((runs == 0) == (actedAt == 0L))
+    }
+    val finished get() = state != State.WATCHING
+
+    /** 20, 40 and 80 minutes after each run. */
+    val readyAt: Long get() = if (runs == 0) 0 else actedAt + (RemoteStallRecovery.COOLDOWN_MS shl (runs - 1))
+
+    private companion object { val HASH = Regex("[0-9a-f]{40}") }
+}
+
+internal class RemoteStallStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("chunks_remote_stall_v1", Context.MODE_PRIVATE)
+
+    /** Null when the saved watches cannot be read: then none may act. */
+    fun read(): List<RemoteStallWatch>? = synchronized(LOCK) {
+        try {
+            JSONArray(prefs.getString(K_WATCHES, null) ?: return@synchronized emptyList())
+                .let { a -> (0 until a.length()).map { decode(a.getJSONObject(it)) } }
+        } catch (_: Exception) { null }
+    }
+
+    fun find(profileId: String, hash: String) = read()?.singleOrNull { it.profileId == profileId && it.hash == hash.lowercase() }
+
+    /** A finished watch may be started again only after its last cooldown, so re-arming cannot defeat the limit. */
+    fun arm(watch: RemoteStallWatch, now: Long): Boolean = change { rows ->
+        val old = rows.singleOrNull { it.profileId == watch.profileId && it.hash == watch.hash }
+        if (old != null && (!old.finished || old.binding == watch.binding && now < old.readyAt) ||
+            old == null && rows.count { !it.finished } >= MAX) null
+        else rows.filterNot { it === old }.let { kept ->
+            val oldest = if (kept.size < MAX) null else kept.filter { it.finished }.minByOrNull { it.actedAt }
+            kept.filterNot { it === oldest }
+        } + watch
+    }
+
+    fun replace(expected: RemoteStallWatch, next: RemoteStallWatch): Boolean = change { rows ->
+        if (rows.none { it == expected }) null else rows.map { if (it == expected) next else it }
+    }
+
+    /** Stops watching. A run that was already sent keeps its record, so its wait still counts. */
+    fun cancel(watch: RemoteStallWatch): Boolean = change { rows ->
+        if (rows.none { it == watch } || watch.finished) null
+        else if (watch.runs == 0) rows - watch else rows.map { if (it == watch) watch.copy(state = RemoteStallWatch.State.DONE) else it }
+    }
+
+    fun forget(watch: RemoteStallWatch): Boolean = change { rows -> (rows - watch).takeIf { it.size != rows.size } }
+
+    private fun change(edit: (List<RemoteStallWatch>) -> List<RemoteStallWatch>?): Boolean = synchronized(LOCK) {
+        val next = edit(read() ?: return@synchronized false) ?: return@synchronized false
+        val before = prefs.getString(K_WATCHES, null)
+        val saved = try {
+            prefs.edit().putString(K_WATCHES, JSONArray().apply { next.forEach { put(encode(it)) } }.toString()).commit()
+        } catch (_: RuntimeException) { false }
+        if (!saved) prefs.edit().putString(K_WATCHES, before).commit()
+        revision.value++
+        saved
+    }
+
+    companion object {
+        private val LOCK = Any()
+        private const val K_WATCHES = "watches"
+        const val MAX = 64
+        val revision = MutableStateFlow(0L)
+
+        private fun encode(w: RemoteStallWatch) = JSONObject().put("p", w.profileId).put("b", w.binding).put("h", w.hash)
+            .put("a", w.action.name).put("n", w.runs).put("t", w.actedAt).put("s", w.state.name)
+
+        private fun decode(o: JSONObject) = RemoteStallWatch(o.getString("p"), o.getString("b"), o.getString("h"),
+            RemoteStallAction.valueOf(o.getString("a")), o.getInt("n"), o.getLong("t"), RemoteStallWatch.State.valueOf(o.getString("s")))
+    }
+}
+
+internal object RemoteStallRecovery {
+    const val WINDOW_MS = 10 * 60_000L
+    const val COOLDOWN_MS = 20 * 60_000L
+    /** The policy loop reads about every 30 seconds. A longer gap proves nothing about the time between. */
+    const val MAX_GAP_MS = 2 * 60_000L
+
+    private data class Progress(val state: ClientRunState, val done: Long?, val total: Long?)
+    data class Evidence internal constructor(internal val progress: Any?, val since: Long, val last: Long)
+
+    private val seen = ConcurrentHashMap<Pair<String, String>, Evidence>()
+    fun evidence(watch: RemoteStallWatch): Evidence? = seen[watch.profileId to watch.hash]?.takeIf { it.progress != null }
+
+    /** Null unless the client itself shows a running download that receives nothing. */
+    private fun stalled(row: ClientTorrent, action: RemoteStallAction): Progress? {
+        if (row.reportedBep52 != null || (row.downloadBytesPerSecond ?: return null) != 0L) return null
+        val done = row.completedBytes
+        val total = row.totalBytes
+        return when (row.runState) {
+            ClientRunState.DOWNLOADING -> if (done == null || total == null || done !in 0 until total) null
+                else Progress(row.runState, done, total)
+            ClientRunState.METADATA -> if (action == RemoteStallAction.ANNOUNCE) Progress(row.runState, null, null) else null
+            else -> null
+        }
+    }
+
+    /** One pass for one exact saved client; it reads nothing unless a download there is being watched. */
+    suspend fun tick(
+        context: Context, profileId: String, binding: String, ownerCurrent: () -> Boolean,
+        store: RemoteStallStore = RemoteStallStore(context),
+        receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner,
+        elapsed: () -> Long = SystemClock::elapsedRealtime, clock: () -> Long = System::currentTimeMillis,
+        operations: () -> ClientOperations
+    ) = withContext(Dispatchers.IO + RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.STALL)) {
+        val watches = store.read().orEmpty().filter { it.profileId == profileId && !it.finished }
+        if (watches.isEmpty() || !ownerCurrent()) return@withContext
+        ProtocolOperationReceipts.install(context)
+        val ops = operations()
+        val rows = ops.client.torrents().associateBy { it.hash.lowercase() }
+        val now = elapsed()
+        for (watch in watches) {
+            if (!ownerCurrent()) return@withContext
+            val key = profileId to watch.hash
+            val row = rows[watch.hash]
+            // Another account, or a job that is gone or finished: this consent no longer has a subject.
+            if (watch.binding != binding || row == null ||
+                row.totalBytes?.let { it > 0 && row.completedBytes == it } == true) {
+                seen.remove(key)
+                store.forget(watch)
+                continue
+            }
+            val progress = stalled(row, watch.action)
+            val before = seen[key]
+            val since = if (before == null || before.progress != progress || now - before.last !in 0..MAX_GAP_MS) now else before.since
+            seen[key] = Evidence(progress, since, now)
+            if (progress == null || now - since < WINDOW_MS || clock() < watch.readyAt) continue
+            val lease = receipts.reservePolicy(profileId, watch.hash, ProtocolOperationKind.STALL_RECOVERY) ?: continue
+            lease.use { act(store, ops, watch, progress, ownerCurrent, elapsed, clock) }
+            seen.remove(key)
+        }
+    }
+
+    private suspend fun act(store: RemoteStallStore, ops: ClientOperations, watch: RemoteStallWatch, progress: Progress,
+                            ownerCurrent: () -> Boolean, elapsed: () -> Long, clock: () -> Long) {
+        val fresh = ops.client.torrent(watch.hash) ?: return
+        if (stalled(fresh, watch.action) != progress || !ownerCurrent()) return
+        // Saved before anything is sent: a lost reply or a stopped app spends this run instead of repeating it.
+        val sending = watch.copy(runs = watch.runs + 1, actedAt = clock().coerceAtLeast(1), state = RemoteStallWatch.State.SENDING)
+        if (!store.replace(watch, sending)) return
+        val state = try {
+            when (watch.action) {
+                RemoteStallAction.ANNOUNCE -> when (RemoteAnnounce.ask(ops.client, watch.profileId, watch.hash, ownerCurrent, elapsed)) {
+                    RemoteAnnounce.Result.Accepted -> RemoteStallWatch.State.DONE
+                    // Nothing was sent, so the run is not spent.
+                    is RemoteAnnounce.Result.TooSoon, RemoteAnnounce.Result.Stopped -> null
+                    is RemoteAnnounce.Result.Refused -> RemoteStallWatch.State.REFUSED
+                    RemoteAnnounce.Result.Uncertain -> RemoteStallWatch.State.UNCONFIRMED
+                }
+                RemoteStallAction.STOP -> when (recordedRule(watch.profileId, watch.hash, TransferActionKind.STOP,
+                    TransferActionOrigin.STALL) { ops.setStarted(watch.hash, false) }) {
+                    is ClientOperationOutcome.Verified -> RemoteStallWatch.State.DONE
+                    is ClientOperationOutcome.Refused -> RemoteStallWatch.State.REFUSED
+                    else -> RemoteStallWatch.State.UNCONFIRMED
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) { RemoteStallWatch.State.UNCONFIRMED }
+        store.replace(sending, when {
+            state == null -> watch
+            state == RemoteStallWatch.State.DONE && sending.runs < watch.action.runs -> sending.copy(state = RemoteStallWatch.State.WATCHING)
+            else -> sending.copy(state = state)
+        })
+    }
+}
+
+internal fun remoteStallStatus(watch: RemoteStallWatch?, evidence: RemoteStallRecovery.Evidence?, now: Long): String {
+    if (watch == null) return "Off"
+    val used = if (watch.action.runs > 1 && watch.runs > 0) " Used ${watch.runs} of ${watch.action.runs} times." else ""
+    return when (watch.state) {
+        RemoteStallWatch.State.SENDING, RemoteStallWatch.State.UNCONFIRMED ->
+            "${watch.action.label} was sent but not confirmed. Check the transfer. Nothing is sent again.$used"
+        RemoteStallWatch.State.REFUSED -> "${watch.action.label} was refused.$used"
+        RemoteStallWatch.State.DONE -> "${watch.action.done}. No longer watching.$used"
+        RemoteStallWatch.State.WATCHING -> when {
+            now < watch.readyAt -> "${watch.action.done}. Watching again in ${(watch.readyAt - now + 59_999) / 60_000} minutes.$used"
+            evidence == null -> "Watching. Waiting for a download without progress.$used"
+            else -> "Watching. No progress for ${(evidence.last - evidence.since) / 60_000} minutes.$used"
+        }
+    }
+}
+
+/** Remote Details: consent to one bounded response if this exact download stalls. Only for a saved client. */
+@Composable
+internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientId: String, running: Boolean, current: Boolean,
+                                client: TorrentClient, ownerCurrent: () -> Boolean,
+                                saved: (Context) -> TimedSwitchTarget? = { TimedSwitchTarget.saved(it, sourceClientId) }) {
+    val context = LocalContext.current.applicationContext
+    val store = remember(context) { RemoteStallStore(context) }
+    val revision by RemoteStallStore.revision.collectAsState()
+    val scope = rememberCoroutineScope()
+    var loaded by remember(hash, sourceClientId) { mutableStateOf<Pair<TimedSwitchTarget, RemoteStallWatch?>?>(null) }
+    var readable by remember(hash, sourceClientId) { mutableStateOf(true) }
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(hash, sourceClientId, revision, tick) {
+        val next = withContext(Dispatchers.IO) {
+            val all = store.read()
+            readable = all != null
+            saved(context)?.let { target ->
+                target to all?.singleOrNull { it.profileId == target.profileId && it.hash == hash.lowercase() }
+            }
+        }
+        loaded = next
+        if (next?.second != null) {
+            kotlinx.coroutines.delay(30_000)
+            tick++
+        }
+    }
+    val (target, watch) = loaded ?: return
+    if (!running && watch == null) return
+    val actions = RemoteStallAction.entries.filter { it != RemoteStallAction.ANNOUNCE || client.supportsAnnounce }
+    var chosen by rememberSaveable(hash, sourceClientId) { mutableStateOf(actions.first()) }
+    val active = watch != null && !watch.finished
+    val now = System.currentTimeMillis()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("If this download stalls", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text("Optional. A stall is 10 minutes in which $clientLabel shows this download running without receiving anything. " +
+            "Chunks then does only what you choose here, while it is open and connected.", style = MaterialTheme.typography.bodySmall)
+        if (!readable) {
+            Text("Saved stall watches could not be read, so none will act.")
+            return@Column
+        }
+        if (!active && running) actions.forEach { action ->
+            FilterChip(selected = chosen == action, onClick = { chosen = action }, label = { Text(action.label) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_STALL_TAG.${action.name}"))
+        }
+        Text((if (active) requireNotNull(watch).action else chosen).explanation, style = MaterialTheme.typography.bodySmall)
+        Text(remoteStallStatus(watch, watch?.let(RemoteStallRecovery::evidence), now),
+            Modifier.testTag("$REMOTE_STALL_TAG.state").semantics { liveRegion = LiveRegionMode.Polite })
+        OutlinedButton(enabled = active || running && current && (watch == null || now >= watch.readyAt),
+            modifier = Modifier.heightIn(min = 48.dp).testTag(REMOTE_STALL_TAG), onClick = {
+                val picked = chosen
+                if (active || ownerCurrent()) scope.launch(Dispatchers.IO) {
+                    if (active) store.cancel(requireNotNull(watch))
+                    else store.arm(RemoteStallWatch(target.profileId, target.binding, hash.lowercase(), picked), System.currentTimeMillis())
+                }
+            }) { Text(if (active) "Stop watching for stalls" else "Watch for stalls") }
+    }
+}
+
+internal const val REMOTE_STALL_TAG = "chunks.details.remote.stall"
