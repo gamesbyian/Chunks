@@ -80,6 +80,7 @@ class RemoteStoppedAddTest {
             } else {
                 if (method == "d.name") { respondAbsentHash(exchange); return@createContext }
                 val body = when (method) {
+                    "dht.statistics" -> num(0)
                     "d.multicall2" -> if (loaded) rowXml()
                         else "<value><array><data></data></array></value>"
                     "d.hash" -> value(hash)
@@ -100,12 +101,12 @@ class RemoteStoppedAddTest {
                 "http://127.0.0.1:${server.address.port}/RPC2", "", ""))
             val plan = StoppedRemoteAddPlan.fromMagnet(magnet, dir)
             assertEquals(RemoteAddOutcome.Uncertain(hash), remote.loadStopped(plan))
-            assertEquals(listOf("d.multicall2", "d.name", "load.verbose"), methods)
+            assertEquals(listOf("d.multicall2", "d.name", "dht.statistics", "load.verbose"), methods)
             assertEquals(RemoteAddOutcome.VerifiedStopped(hash, dir),
                 remote.reconcileStoppedAdd(plan))
             assertEquals("Only ONE Add RPC despite a lost acknowledgement",
                 1, methods.count { it == "load.verbose" })
-            assertEquals(listOf("d.multicall2", "d.name", "load.verbose", "d.multicall2",
+            assertEquals(listOf("d.multicall2", "d.name", "dht.statistics", "load.verbose", "d.multicall2",
                 "d.hash", "d.directory", "d.is_multi_file", "d.state", "d.is_active",
                 "d.hash"), methods)
         } finally { server.stop(0) }
@@ -122,6 +123,7 @@ class RemoteStoppedAddTest {
             requests.add(method + "|" + body)
             if (method == "d.name") { respondAbsentHash(exchange); return@createContext }
             val responseValue = when (method) {
+                "dht.statistics" -> num(0)
                 "d.multicall2" -> if (loaded) rowXml()
                                    else "<value><array><data></data></array></value>"
                 "load.verbose" -> {
@@ -148,7 +150,7 @@ class RemoteStoppedAddTest {
             val plan = StoppedRemoteAddPlan.fromMagnet(magnet, dir)
             assertEquals(RemoteAddOutcome.VerifiedStopped(hash, dir), remote.loadStopped(plan))
             assertTrue(loaded)
-            assertEquals(listOf("d.multicall2", "d.name", "load.verbose", "d.multicall2",
+            assertEquals(listOf("d.multicall2", "d.name", "dht.statistics", "load.verbose", "d.multicall2",
                 "d.hash", "d.directory", "d.is_multi_file", "d.state", "d.is_active",
                 "d.hash"), requests.map { it.substringBefore('|') })
             val beforeDuplicate = requests.size
@@ -171,6 +173,7 @@ class RemoteStoppedAddTest {
             requests.add(method to xml)
             if (method == "d.name") { respondAbsentHash(exchange); return@createContext }
             val value = when (method) {
+                "dht.statistics" -> num(0)
                 "d.multicall2" -> if (loaded) rowXml() else "<value><array><data></data></array></value>"
                 "directory.default" -> value(dir)
                 "load.verbose" -> {
@@ -196,7 +199,7 @@ class RemoteStoppedAddTest {
             val plan = StoppedRemoteAddPlan.fromMagnetAtRemoteDefault(magnet, dir)
             assertTrue(plan.useRemoteDefault)
             assertEquals(RemoteAddOutcome.VerifiedStopped(hash, dir), remote.loadStopped(plan))
-            assertEquals(listOf("d.multicall2", "d.name", "directory.default", "load.verbose",
+            assertEquals(listOf("d.multicall2", "d.name", "directory.default", "dht.statistics", "load.verbose",
                 "d.multicall2", "d.hash", "d.directory", "d.is_multi_file", "d.state",
                 "d.is_active", "d.hash"), requests.map { it.first })
             assertFalse(requests.first { it.first == "load.verbose" }.second.contains("d.directory.set"))
@@ -249,6 +252,7 @@ class RemoteStoppedAddTest {
             calls.add(method)
             if (method == "d.name") { respondAbsentHash(exchange); return@createContext }
             val value = when (method) {
+                "dht.statistics" -> num(0)
                 "d.multicall2" -> {
                     if (!loaded) "<value><array><data></data></array></value>"
                     else {
@@ -299,6 +303,7 @@ class RemoteStoppedAddTest {
                 .find(request)?.groupValues?.get(1).orEmpty()
             if (method == "d.name") { respondAbsentHash(exchange); return@createContext }
             val value = when (method) {
+                "dht.statistics" -> num(0)
                 "d.multicall2" -> {
                     inventoryReads++
                     "<value><array><data></data></array></value>"

@@ -73,7 +73,7 @@ class RemoteBinaryStoppedAddTest {
             assertEquals(RemoteAddOutcome.VerifiedStopped(expected, destination),
                 remote.loadStoppedTorrentBytes(bytes, destination))
             assertArrayEquals(bytes, returnedBytes)
-            assertEquals(listOf("d.multicall2", "d.name", "load.raw_verbose", "d.multicall2",
+            assertEquals(listOf("d.multicall2", "d.name", "dht.statistics", "load.raw_verbose", "d.multicall2",
                 "d.hash", "d.directory", "d.is_multi_file", "d.state", "d.is_active",
                 "d.hash"), methods)
             assertEquals(RemoteAddOutcome.AlreadyPresent(expected),
@@ -105,6 +105,7 @@ class RemoteBinaryStoppedAddTest {
             commands.add(method)
             if (method == "d.name") { respondAbsentHash(exchange); return@createContext }
             val reply = when (method) {
+                "dht.statistics" -> integer(0)
                 "d.multicall2" ->
                     if (loaded) rows(expected) else "<value><array><data></data></array></value>"
                 "directory.default" -> str(destination)
@@ -133,7 +134,7 @@ class RemoteBinaryStoppedAddTest {
             assertEquals(RemoteAddOutcome.VerifiedStopped(expected, destination),
                 remote.loadStoppedTorrentBytes(bytes, destination, useRemoteDefault = true))
             assertArrayEquals(bytes, inspectedBinary)
-            assertEquals(listOf("d.multicall2", "d.name", "directory.default", "load.raw_verbose",
+            assertEquals(listOf("d.multicall2", "d.name", "directory.default", "dht.statistics", "load.raw_verbose",
                 "d.multicall2", "d.hash", "d.directory", "d.is_multi_file", "d.state",
                 "d.is_active", "d.hash"), commands)
         } finally { server.stop(0) }
