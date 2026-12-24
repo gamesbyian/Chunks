@@ -555,6 +555,35 @@ internal class TransmissionClient(
         return transmissionTrackerStatus(row)
     }
 
+    override val sourceKinds: Set<ClientSourceKind> get() = ClientSourceKind.entries.toSet()
+
+    /** Transmission reports web seeds but has no way to change them. */
+    override suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources? {
+        val field = if (kind == ClientSourceKind.TRACKER) "trackers" else "webseeds"
+        val rows = readFileRow(ClientHashes.requireHash(hash), listOf("hashString", field), searchBounded = false)
+            .optJSONArray(field) ?: return null
+        fun invalid(): Nothing = throw IOException("Invalid Transmission source row")
+        return if (kind == ClientSourceKind.WEB_SEED)
+            ClientSourceText.list(ClientSourceText.rows(rows) { ClientSource(it as? String ?: invalid()) }, adds = false, removes = false)
+        else ClientSourceText.list(ClientSourceText.rows(rows) { row ->
+            val value = row as? JSONObject ?: invalid()
+            ClientSource(value.opt("announce") as? String ?: invalid(), (value.opt("tier") as? Number)?.toInt() ?: invalid(),
+                (value.opt("id") as? Number)?.toLong() ?: invalid())
+        }, adds = true, removes = true)
+    }
+
+    /** `trackerAdd` and `trackerRemove` name one entry each, so the rest of the list is never rewritten. */
+    override suspend fun changeSource(
+        hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?
+    ) {
+        if (kind != ClientSourceKind.TRACKER) throw ClientRefusedException("Transmission does not change web seeds")
+        require((add == null) != (remove == null))
+        val args = ids(ClientHashes.requireHash(hash))
+        if (add != null) args.put("trackerAdd", JSONArray().put(add))
+        else args.put("trackerRemove", JSONArray().put(requireNotNull(remove?.nativeId)))
+        call("torrent-set", args, mutating = true)
+    }
+
     override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
 
     override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {

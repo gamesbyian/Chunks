@@ -294,6 +294,16 @@ internal interface TorrentClient {
     /** Whether [trackerStatus] or [latestTrackerAnnounce] is available in Details. */
     val reportsTrackerStatus: Boolean get() = false
 
+    /** O219/O220: the source lists this client reports for one transfer. [ClientSources] says which changes it takes. */
+    val sourceKinds: Set<ClientSourceKind> get() = emptySet()
+
+    /** A fresh complete list, or null when this client version does not report it. */
+    suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources? = null
+
+    /** One write that adds or removes one address. [fresh] is the list read just before. Only another read proves it. */
+    suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?): Unit =
+        throw ClientRefusedException("This client does not change trackers or web seeds")
+
     /**
      * F08.11 on request: swarm counts read for one exact transfer, for a client whose list read carries none
      * (rTorrent). Null when nothing is reported. Read-only.

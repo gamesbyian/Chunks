@@ -787,6 +787,52 @@ internal class QBittorrentClient(
         return qBittorrentTrackerStatus(body)
     }
 
+    override val sourceKinds: Set<ClientSourceKind> get() = ClientSourceKind.entries.toSet()
+
+    private suspend fun api(): List<Int> = webApi ?: session().let { webApi.orEmpty() }
+
+    /** `torrents/trackers` starts with DHT, PEX and LSD rows, which are not addresses. Web seeds change since WebAPI 2.11.3. */
+    override suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources? {
+        val exact = ClientHashes.requireHash(hash)
+        val trackers = kind == ClientSourceKind.TRACKER
+        val body = request("GET", "torrents/${if (trackers) "trackers" else "webseeds"}?hash=$exact",
+            maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
+        val rows = ClientSourceText.rows(ExactRpcJson.arrayBody(body)) { row ->
+            val value = row as? JSONObject ?: throw IOException("Invalid qBittorrent source row")
+            val address = value.opt("url") as? String ?: throw IOException("Invalid qBittorrent source row")
+            if (trackers && address.startsWith("** [")) null
+            else ClientSource(address, (value.opt("tier") as? Number)?.toInt()?.takeIf { trackers && it >= 0 })
+        }
+        val edits = trackers || compare(api(), listOf(2, 11, 3)) >= 0
+        return ClientSourceText.list(rows, adds = edits, removes = edits)
+    }
+
+    override suspend fun changeSource(
+        hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?
+    ) {
+        val exact = ClientHashes.requireHash(hash)
+        require((add == null) != (remove == null))
+        fun encoded(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+        val api = api()
+        if (kind == ClientSourceKind.WEB_SEED) {
+            if (compare(api, listOf(2, 11, 3)) < 0) throw ClientRefusedException("This qBittorrent cannot change web seeds")
+            // qBittorrent decodes the value once, then refuses characters that an address must keep encoded.
+            val value = add ?: requireNotNull(remove).address.map { c ->
+                if (c <= ' ' || c in "\"<>\\^`{|}") "%%%02X".format(c.code) else c.toString()
+            }.joinToString("")
+            form(if (add != null) "torrents/addWebSeeds" else "torrents/removeWebSeeds", "hash" to exact, "urls" to encoded(value))
+        } else if (add != null) form("torrents/addTrackers", "hash" to exact, "urls" to add)
+        else {
+            val address = requireNotNull(remove).address
+            // Newer versions decode this value, older ones do not, and WebAPI 2.11.2 covers both.
+            val plain = '%' !in address && '|' !in address
+            if (!plain && (compare(api, listOf(2, 11, 2)) == 0 || compare(api, listOf(2, 11, 2)) < 0 && '|' in address))
+                throw ClientRefusedException("This qBittorrent version cannot remove that address exactly")
+            form("torrents/removeTrackers", "hash" to exact,
+                "urls" to if (compare(api, listOf(2, 11, 3)) >= 0) encoded(address) else address)
+        }
+    }
+
     private data class SelectionProgress(val completed: Long, val downloaded: Long, val progress: List<Double>)
 
     private data class PieceMapIdentity(

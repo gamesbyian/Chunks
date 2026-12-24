@@ -38,6 +38,16 @@ internal class RTorrentClientAdapter(
     }
     override val reportsTrackerStatus: Boolean get() = true
     override suspend fun trackerStatus(hash: String) = remote.readTrackerStatus(hash)
+    override val sourceKinds: Set<ClientSourceKind> get() = setOf(ClientSourceKind.TRACKER)
+    /** rTorrent can add a tracker to a transfer but has no command that removes one. */
+    override suspend fun sources(hash: String, kind: ClientSourceKind) = if (kind != ClientSourceKind.TRACKER) null
+        else remote.readTrackerAddresses(hash)?.let { ClientSourceText.list(it, adds = true, removes = false) }
+    override suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?) {
+        if (kind != ClientSourceKind.TRACKER || remove != null || add == null)
+            throw ClientRefusedException("rTorrent can only add a tracker")
+        try { remote.addTracker(hash, ((fresh.entries.maxOfOrNull { it.tier ?: 0 } ?: -1) + 1).coerceAtMost(32), add) }
+        catch (fault: RpcFault) { throw ClientRefusedException("rTorrent refused the tracker") }
+    }
     override val reportsSwarmHealth: Boolean get() = true
     override suspend fun swarmHealth(hash: String) = remote.readSwarmHealth(hash)
 

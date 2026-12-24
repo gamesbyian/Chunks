@@ -173,6 +173,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
+            --tests io.github.gamesbyian.chunks.RemoteSourcesInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
             --tests io.github.gamesbyian.chunks.media.CompletionHandoffTest \
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
@@ -260,6 +261,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest.xml", 4, "CHUNKS_PENDING_SEEDING:"),
                   # F08.11: each protocol daemon reports a real connected Local leecher in its read-only inventory.
                   ("TEST-io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest.xml", 3, "CHUNKS_REMOTE_SWARM:"),
+                  # O219/O220: each daemon takes and drops one exact tracker; qBittorrent 5.1 also one web seed.
+                  ("TEST-io.github.gamesbyian.chunks.RemoteSourcesInteropTest.xml", 4, "CHUNKS_REMOTE_SOURCES:"),
                   # F08.07: real rTorrent reports the Local leecher as one incoming private peer (p.is_incoming).
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
                   # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.

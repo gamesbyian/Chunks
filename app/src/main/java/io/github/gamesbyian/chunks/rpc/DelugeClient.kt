@@ -57,6 +57,10 @@ internal class DelugeClient(
 
     override val reportsTrackerStatus: Boolean get() = true
     override suspend fun latestTrackerAnnounce(hash: String) = routed { core.latestTrackerAnnounce(hash) }
+    override val sourceKinds get() = core.sourceKinds
+    override suspend fun sources(hash: String, kind: ClientSourceKind) = routed { core.sources(hash, kind) }
+    override suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?) =
+        routed { core.changeSource(hash, kind, fresh, add, remove) }
 
     override suspend fun session() = routed { core.session() }
     override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) =
@@ -295,6 +299,37 @@ internal class DelugeClientCore(
             .put(JSONArray(listOf("tracker_status")))) as? JSONObject ?: return null
         val key = exactProtocolRow(result.keys().asSequence().toList(), exact) { it } ?: return null
         return delugeLatestTrackerAnnounce(result.optJSONObject(key)?.opt("tracker_status"))
+    }
+
+    override val sourceKinds: Set<ClientSourceKind> get() = setOf(ClientSourceKind.TRACKER)
+
+    override suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources? {
+        if (kind != ClientSourceKind.TRACKER) return null
+        val exact = ClientHashes.requireHash(hash)
+        connect()
+        val row = readFileRow(exact, listOf("hash", "trackers"), searchBounded = false)
+        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException("Deluge reported another transfer")
+        val rows = row.optJSONArray("trackers") ?: return null
+        val edits = "core.set_torrent_trackers" in daemonMethods.orEmpty()
+        return ClientSourceText.list(ClientSourceText.rows(rows) { value ->
+            val tracker = value as? JSONObject ?: throw IOException("Invalid Deluge tracker row")
+            ClientSource(tracker.opt("url") as? String ?: throw IOException("Invalid Deluge tracker row"),
+                (tracker.opt("tier") as? Number)?.toInt() ?: throw IOException("Invalid Deluge tracker row"))
+        }, adds = edits, removes = edits)
+    }
+
+    /** Deluge takes only the whole list, so [fresh] is written back with this one difference. */
+    override suspend fun changeSource(
+        hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?
+    ) {
+        if (kind != ClientSourceKind.TRACKER) throw ClientRefusedException("Deluge does not report web seeds")
+        require((add == null) != (remove == null))
+        connect()
+        val list = JSONArray()
+        fresh.entries.filter { it !== remove }.forEach { list.put(JSONObject().put("url", it.address).put("tier", it.tier ?: 0)) }
+        add?.let { list.put(JSONObject().put("url", it).put("tier", (fresh.entries.maxOfOrNull { e -> e.tier ?: 0 } ?: -1) + 1)) }
+        if (list.length() != fresh.entries.size + (if (add != null) 1 else -1)) throw ClientRefusedException("The tracker list changed")
+        call("core.set_torrent_trackers", JSONArray().put(ClientHashes.requireHash(hash)).put(list), mutating = true)
     }
 
     override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
