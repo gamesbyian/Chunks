@@ -782,5 +782,13 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Body is LocalArchiveRuleChoices.scopes, a plain fun that reads saved collections and folders; no suspension point inside runCatching."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TimedLimits.kt",
+  "kind": "broad-catch",
+  "fingerprint": "de1df325b509e99e013a1de0",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "Setting the earlier limit rethrows every CancellationException after restoring the unsent row for a later try; only a write recorded at the boundary stays marked sent."
  }
 ]

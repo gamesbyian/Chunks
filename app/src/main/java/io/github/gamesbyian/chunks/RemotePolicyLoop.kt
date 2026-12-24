@@ -145,6 +145,10 @@ internal suspend fun runRemotePolicyLoop(
                     ClientOperations(RTorrentStallClient(connectedRemote))
                 }
             }
+            // O043: the end of a timed limit.
+            savedConsent({ TimedLimits.rTorrentDue(context, savedId) && clientSaved(savedId) }) {
+                TimedLimits.tickRTorrent(context, savedId, ownerCurrent, RTorrentClientAdapter(connectedRemote))
+            }
             // O153: one saved permission per magnet, for one stopped job copy.
             savedConsent({ LateRouteGrantStore(context).read().orEmpty().any { it.targetId == savedId &&
                 it.state == LateRouteGrant.State.WAITING } && clientSaved(savedId) }) {

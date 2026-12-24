@@ -1,0 +1,195 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.media.CompletionHandoff
+import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.rpc.BandwidthEditOutcome
+import io.github.gamesbyian.chunks.rpc.BandwidthField
+import io.github.gamesbyian.chunks.rpc.BandwidthTarget
+import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.NativeBandwidth
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** O043: a normal limit for a chosen time goes back once, and only if it is still the one Chunks set. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w320dp-h1600dp-xxhdpi")
+class TimedLimitsTest {
+    @get:Rule val rule = createComposeRule()
+    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val profile = RememberedRemoteProtocolProfiles.Profile(
+        RemoteBackendIdentity.of(RemoteBackendKind.QBITTORRENT, "https://seedbox.example/", "user", null).value,
+        RemoteBackendKind.QBITTORRENT, "Seedbox", RemoteCredentials("https://seedbox.example/", "user", "pass"), null, 1000L)
+    private val target = TimedSwitchTarget(profile.id, CompletionHandoff.clientBinding(profile))
+    private val store = TimedLimits.Store(context)
+    private var now = 1_000_000L
+    private val hour = 60 * 60_000L
+
+    private class Client(var value: NativeBandwidth) : TorrentClient {
+        override val kind = TorrentClientKind.QBITTORRENT
+        var writes = 0
+        var down = false
+        var loseReply = false
+        override suspend fun nativeBandwidth(): NativeBandwidth { if (down) throw IOException("down"); return value }
+        override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
+            writes++
+            val limit = if (target is BandwidthTarget.Limit) NativeBandwidth.Limit(true, target.bytesPerSecond) else NativeBandwidth.Limit(false, 0)
+            value = if (field == BandwidthField.DOWNLOAD) value.copy(download = limit) else value.copy(upload = limit)
+            if (loseReply) throw IOException("reset")
+        }
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = emptyList<ClientTorrent>()
+        override suspend fun torrent(hash: String) = error("unused")
+        override suspend fun files(hash: String) = error("unused")
+        override suspend fun add(request: io.github.gamesbyian.chunks.rpc.ClientAddRequest) = error("unused")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    private val free = NativeBandwidth(NativeBandwidth.Limit(false, 0), NativeBandwidth.Limit(true, 4096), null, 1024)
+
+    @Before fun reset() { assertTrue(store.reset()); assertTrue(TemporarySpeedMode.Store(context).reset()) }
+
+    private fun set(client: Client, bytes: Long, millis: Long?, field: BandwidthField = BandwidthField.DOWNLOAD) = runBlocking {
+        val before = client.value
+        val limit = BandwidthTarget.Limit(bytes)
+        val outcome = ClientBandwidthEditor(client, 1, 0).apply(before, field, limit)
+        assertTrue(outcome is BandwidthEditOutcome.Verified)
+        TimedLimits.record(context, target, field, before, limit, millis, outcome, now)
+    }
+
+    private fun pass(client: Client, saved: List<RememberedRemoteProtocolProfiles.Profile> = listOf(profile)) = runBlocking {
+        TemporarySpeedMode.runOnce(context, profiles = { saved }, clientFor = { client }, locked = { false }, now = { now })
+    }
+
+    @Test fun theEarlierLimitComesBackOnceWhenTheTimeIsUp() {
+        val client = Client(free)
+        assertNull(set(client, 102_400, hour))
+        now += hour - 1
+        pass(client)
+        assertEquals(1, client.writes)
+        now += 1
+        pass(client)
+        assertEquals(2, client.writes)
+        assertEquals(free, client.value)
+        assertEquals("The earlier limit is back.", store.results().single().text)
+        now += 10 * hour
+        pass(client)
+        assertEquals(2, client.writes)
+    }
+
+    @Test fun aSecondTimedLimitStillGoesBackToTheFirstOne() {
+        val client = Client(free)
+        set(client, 102_400, hour)
+        set(client, 51_200, hour)
+        assertEquals(BandwidthTarget.Unlimited, store.limitsOrNull()!!.single().earlier)
+        // A later change without a time is the person's own, so nothing goes back.
+        set(client, 10_240, null)
+        assertTrue(store.limitsOrNull()!!.isEmpty())
+    }
+
+    @Test fun aLimitSomeoneChangedIsLeftAloneAndAnUnreachableClientWaits() {
+        val client = Client(free)
+        set(client, 102_400, hour)
+        now += hour
+        client.down = true
+        pass(client)
+        assertEquals(now + TemporarySpeedMode.RETRY_MS, store.limitsOrNull()!!.single().nextTryMillis)
+        client.down = false
+        client.value = client.value.copy(download = NativeBandwidth.Limit(true, 2048))
+        now += TemporarySpeedMode.RETRY_MS
+        pass(client)
+        assertEquals(1, client.writes)
+        assertTrue(store.results().single().text.startsWith("The limit changed since"))
+    }
+
+    @Test fun aLostReplyIsSettledByAReadAndAnotherAccountIsNeverChanged() {
+        val client = Client(free)
+        set(client, 102_400, hour)
+        client.loseReply = true
+        now += hour
+        pass(client)
+        assertEquals(2, client.writes)
+        now += TemporarySpeedMode.RETRY_MS
+        pass(client)
+        assertEquals(2, client.writes)
+        assertEquals("The earlier limit is back.", store.results().single().text)
+        client.loseReply = false
+        set(client, 102_400, hour)
+        now += hour
+        pass(client, listOf(profile.copy(credentials = RemoteCredentials("https://seedbox.example/", "other", "pass"))))
+        assertEquals(3, client.writes)
+        assertTrue(store.results().single().text.startsWith("This client changed"))
+    }
+
+    @Test fun endingALimitDoesNotEndATimedSwitchToAlternativeLimits() {
+        val client = Client(free.copy(alternate = NativeBandwidth.Alternate(true, 1024, 1024, true)))
+        set(client, 102_400, hour)
+        val modes = TemporarySpeedMode.Store(context)
+        assertTrue(modes.put(TemporarySpeedMode.Override(target.profileId, target.binding, now + 3 * hour, client.value)))
+        now += hour
+        pass(client)
+        assertEquals(client.value, modes.overridesOrNull()!!.single().expected)
+    }
+
+    @Test fun rTorrentLimitsAreLeftToItsOwnLoop() = runBlocking {
+        val client = Client(free)
+        val limit = BandwidthTarget.Limit(102_400)
+        client.value = free.copy(download = NativeBandwidth.Limit(true, 102_400))
+        assertTrue(store.put(TimedLimits.Timed("rt", "rt", BandwidthField.DOWNLOAD, limit, BandwidthTarget.Unlimited, now)))
+        pass(client, emptyList())
+        assertEquals("the shared Android job leaves it alone", 1, store.limitsOrNull()!!.size)
+        assertFalse(TimedLimits.tickRTorrent(context, "other", { true }, client, now))
+        assertFalse(TimedLimits.tickRTorrent(context, "rt", { false }, client, now))
+        now += TemporarySpeedMode.RETRY_MS
+        assertTrue(TimedLimits.tickRTorrent(context, "rt", { true }, client, now))
+        assertEquals(free, client.value)
+    }
+
+    @Test fun theTimeIsChosenInTheReviewAndTheLimitCanBeKept() {
+        val client = Client(free)
+        rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+            NativeBandwidthSettings("Seedbox", "qBittorrent", null, ClientBandwidthEditor(client, 1, 0), timed = target) {
+                BandwidthReading.Configured(client.nativeBandwidth())
+            }
+        } } }
+        fun wait(text: String) = rule.waitUntil(10_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        wait("Change download limit")
+        rule.onNodeWithText("Change download limit").performScrollTo().performClick()
+        rule.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("100")
+        rule.onNodeWithText("Review limit").performScrollTo().performClick()
+        rule.onNodeWithText("For 1 hour, then the earlier limit").performScrollTo().performClick()
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        wait("The download limit goes back to no limit after")
+        assertEquals(NativeBandwidth.Limit(true, 102_400), client.value.download)
+        rule.onNodeWithText("Keep this download limit").performScrollTo().performClick()
+        rule.waitUntil(10_000) { store.limitsOrNull()!!.isEmpty() }
+        assertEquals(1, client.writes)
+    }
+}

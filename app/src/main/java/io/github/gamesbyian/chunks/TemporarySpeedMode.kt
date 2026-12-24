@@ -99,6 +99,12 @@ internal object TemporarySpeedMode {
             write(all - expected, Result(expected.profileId, at, text))
         }
 
+        /** Chunks itself changed a normal limit from [before] to [after]; that is not someone else's change. */
+        fun adopt(profileId: String, binding: String, before: NativeBandwidth, after: NativeBandwidth) = synchronized(LOCK) {
+            val pending = overridesOrNull()?.singleOrNull { it.profileId == profileId && it.binding == binding && it.expected == before }
+            if (pending != null) replace(pending, pending.copy(expected = after))
+        }
+
         /** The person cancels: nothing is switched later. */
         fun cancel(profileId: String): Boolean = synchronized(LOCK) {
             val all = overridesOrNull() ?: return@synchronized false
@@ -227,7 +233,8 @@ internal object TemporarySpeedMode {
         val speed = Store(context)
         val bans = TimedPeerBans.Store(context)
         return speed.overridesOrNull().orEmpty().map { Change(speed, it) } +
-            bans.bansOrNull().orEmpty().map { TimedPeerBans.Change(bans, it) }
+            bans.bansOrNull().orEmpty().map { TimedPeerBans.Change(bans, it) } +
+            TimedLimits.Store(context).limitsOrNull().orEmpty().filterNot { it.rTorrent }.map { TimedLimits.Change(context, it) }
     }
 
     /** One foreground pass for an exact saved client, from the policy loop. */

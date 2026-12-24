@@ -93,9 +93,9 @@ if apt_update && install_checked "$@"; then exit 0; fi
 
 echo "APT_FALLBACK: default mirror failed; retrying against archive.ubuntu.com" >&2
 use_primary_archive
-[ -z "$marker" ] || : > "$marker" || true
 if apt_update && install_checked "$@"; then
   echo "APT_FALLBACK: installed via archive.ubuntu.com" >&2
+  [ -z "$marker" ] || : > "$marker" || true
   exit 0
 fi
 echo "APT_FALLBACK: packages not installed after retries and mirror fallback: $*" >&2

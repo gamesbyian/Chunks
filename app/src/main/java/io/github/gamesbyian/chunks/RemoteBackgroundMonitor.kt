@@ -406,6 +406,14 @@ internal object RemoteBackgroundMonitor {
         } catch (_: Exception) {
             // The handoff still runs.
         }
+        // O043: the end of a timed limit on a saved rTorrent client. The other clients have their own Android job.
+        if (profile.backend == RemoteBackendKind.RTORRENT && TimedLimits.rTorrentDue(context, profile.id)) try {
+            rTorrentCopyTarget(profile, owner)?.let { TimedLimits.tickRTorrent(context, profile.id, owner, it.createOperations().client) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // The limit stays for a later try.
+        }
         // O153: only while this device's own engine is already running and its transfers have no lock.
         val copies = when {
             LateRouteGrantStore(context).read().orEmpty().none { it.targetId == profile.id && it.state == LateRouteGrant.State.WAITING } -> null
