@@ -461,6 +461,16 @@ leave earlier changes in effect. Refresh before deciding what to do next.
 The daemon has no atomic compare-and-write operation or immutable registration
 nonce. Identical re-registration within the same timestamp remains ambiguous.
 
+### Find a setting on one client (O150)
+
+Client settings for Transmission, qBittorrent, Deluge and rTorrent start with
+**Find a setting on this client**. It matches plain words or the client's own
+name, such as `max_active_downloads`, and shows the value from the sections
+loaded now. Choosing a match goes to the section with its editor and changes
+nothing. A setting the client did not report is not listed. Options search takes
+the same native names to **Remote client settings**. aria2 and BiglyBT show all
+their settings in one list and have no search field.
+
 ### Moving several settings sections together
 
 In Client settings for Transmission, qBittorrent, Deluge or rTorrent,

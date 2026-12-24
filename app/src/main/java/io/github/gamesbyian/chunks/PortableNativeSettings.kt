@@ -208,6 +208,10 @@ internal object PortableNativeSettings {
         return value in limits.available(field) && value != limits[field]
     }
 
+    fun labels(client: Client): Map<String, String> = fields(client).mapValues { it.value.label }
+
+    fun display(client: Client, key: String, value: Long): String = fields(client).getValue(key).display(value)
+
     fun reviewLabel(client: Client, key: String, value: Long): String {
         val field = fields(client).getValue(key)
         return "Review saved ${field.label}: ${field.display(value)}"
@@ -308,7 +312,8 @@ internal fun PortableNativeSettingsControls(
     var invalid by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
     val comparisonAnchor = remember { BringIntoViewRequester() }
     var revealComparison by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
-    val grouped = groupedSettings(client, owner, values, { authorized() }) { report ->
+    val sectionAnchor = remember { BringIntoViewRequester() }
+    val grouped = groupedSettings(client, owner, values, { authorized() }, sectionAnchor) { report ->
         if (authorized()) {
             saved = report
             input = ""
@@ -325,7 +330,7 @@ internal fun PortableNativeSettingsControls(
             if (!open) saved = null
             invalid = false
         }
-    }, modifier = target) { Text(when {
+    }, modifier = target.bringIntoViewRequester(sectionAnchor)) { Text(when {
             open -> "Hide settings transfer"
             saved != null -> "Continue settings transfer · ${client.title}"
             else -> transferLabel
