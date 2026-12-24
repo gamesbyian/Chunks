@@ -25,6 +25,7 @@ internal object BatchRemoteCopy {
         ADDED("added stopped on the remote client"),
         ALREADY_ON_REMOTE_CLIENT("already on the remote client (not added again)"),
         NO_DEFINITION("skipped: no exact torrent definition on the local device"),
+        NEEDS_TRACKER("not added: it has no trackers and rTorrent has DHT turned off"),
         UNCONFIRMED("sent, but not confirmed — check the remote list; not retried"),
         NOT_RUN("not attempted (the batch stopped earlier)")
     }
@@ -43,6 +44,7 @@ internal object BatchRemoteCopy {
         fun summary(): String = buildString {
             append("${count(Result.ADDED)} added, ${count(Result.ALREADY_ON_REMOTE_CLIENT)} already there")
             count(Result.NO_DEFINITION).takeIf { it > 0 }?.let { append(", $it skipped") }
+            count(Result.NEEDS_TRACKER).takeIf { it > 0 }?.let { append(", $it not added: no trackers") }
             count(Result.UNCONFIRMED).takeIf { it > 0 }?.let { append(", $it unconfirmed") }
             count(Result.NOT_RUN).takeIf { it > 0 }?.let { append(", $it not attempted") }
             append(". Local transfers and their files were not changed; the remote jobs start ")
@@ -83,6 +85,8 @@ internal object BatchRemoteCopy {
             if (bytes == null) { results += item to Result.NO_DEFINITION; continue }
             val outcome = try { addStopped(bytes) } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (_: io.github.gamesbyian.chunks.rpc.RTorrentNeedsTrackerException) {
+                results += item to Result.NEEDS_TRACKER; continue
             } catch (_: Exception) { null }
             results += item to when (outcome) {
                 is RemoteAddOutcome.VerifiedStopped -> Result.ADDED

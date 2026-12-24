@@ -1144,13 +1144,16 @@ internal fun VerifiedAddScreen(
                             outcome = "The artwork exclusion could not be saved. Nothing was added. Try again or change Artwork & metadata."
                             return@admitAndLaunch
                         }
-                        io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.PreWriteRefused -> {
+                        io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.PreWriteRefused,
+                        io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.NeedsTracker -> {
                             // The engine adapter proved no load was sent. Release
                             // only this exact ticket; a later attempt needs a new click.
                             draft.refusedBeforeAdd()
                             verifiedHash = null
                             uncertain = false
-                            outcome = "The remote client refused the Add preflight before any write. Reconnect or refresh and review again. Nothing was added."
+                            outcome = if (execution == io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.NeedsTracker)
+                                "This rTorrent has DHT turned off, so it cannot keep a transfer without trackers. Add a tracker or choose another client. Nothing was added."
+                            else "The remote client refused the Add preflight before any write. Reconnect or refresh and review again. Nothing was added."
                             return@admitAndLaunch
                         }
                         else -> Unit

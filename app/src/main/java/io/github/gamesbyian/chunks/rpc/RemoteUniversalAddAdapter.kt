@@ -11,9 +11,13 @@ import io.github.gamesbyian.chunks.model.UniversalAddTarget
  * Unlike a lost write acknowledgement, this can release the shared ticket.
  * Never expose raw transport/authentication errors or private paths in UI.
  */
-internal class RemotePreWriteRefusal(val artworkPreferenceFailed: Boolean = false) : IllegalStateException(
+internal class RemotePreWriteRefusal(val artworkPreferenceFailed: Boolean = false, val needsTracker: Boolean = false) : IllegalStateException(
     "rTorrent preflight failed before any Add command"
 )
+
+/** rTorrent with DHT disabled discards a job that names no tracker. Thrown before any load command. */
+internal class RTorrentNeedsTrackerException : ClientRefusedException(
+    "rTorrent has DHT turned off, so it cannot keep a job without trackers. Nothing was added")
 
 /** Result of the existing rTorrent Add operations, with optional file-priority feedback. */
 internal class RemoteAddExecution(val result: RemoteAddAndStart, val orderNote: String?)
@@ -121,7 +125,7 @@ internal class RemoteUniversalAddAdapter(private val remote: RTorrentRemote) {
             throw refusal
         } catch (failure: Exception) {
             if (loadEntered) throw failure
-            throw RemotePreWriteRefusal()
+            throw RemotePreWriteRefusal(needsTracker = failure is RTorrentNeedsTrackerException)
         }
         if (intent.startWhenAdded && !prioritiesBeforeStart) {
             val outcome = try {
@@ -133,7 +137,7 @@ internal class RemoteUniversalAddAdapter(private val remote: RTorrentRemote) {
                 throw refusal
             } catch (failure: Exception) {
                 if (loadEntered) throw failure
-                throw RemotePreWriteRefusal()
+                throw RemotePreWriteRefusal(needsTracker = failure is RTorrentNeedsTrackerException)
             }
             return RemoteAddExecution(outcome, null)
         }
@@ -306,6 +310,8 @@ internal class RTorrentAddExecutor(
         data object PreparationRefused : Result
         /** RTorrentRemote proved no load command was sent. */
         data object PreWriteRefused : Result
+        /** As [PreWriteRefused], because this rTorrent has no DHT and the source names no tracker. */
+        data object NeedsTracker : Result
         data class Executed(
             val result: RemoteAddAndStart,
             val orderNote: String?,
@@ -342,7 +348,11 @@ internal class RTorrentAddExecutor(
                 },
                 onVerifiedStoppedBeforeStart = onVerifiedStoppedBeforeStart)
         } catch (refusal: RemotePreWriteRefusal) {
-            return if (refusal.artworkPreferenceFailed) Result.PreparationRefused else Result.PreWriteRefused
+            return when {
+                refusal.artworkPreferenceFailed -> Result.PreparationRefused
+                refusal.needsTracker -> Result.NeedsTracker
+                else -> Result.PreWriteRefused
+            }
         }
         // A second Start in priority mode verifies active state, but only this
         // read-only pass verifies Place after that second mutation as well.
@@ -356,7 +366,7 @@ internal class RTorrentAddExecutor(
         ticket: UniversalAddCoordinator.Ticket,
         result: Result
     ): io.github.gamesbyian.chunks.model.UniversalAddSettlement = when (result) {
-        Result.PreparationRefused, Result.PreWriteRefused ->
+        Result.PreparationRefused, Result.PreWriteRefused, Result.NeedsTracker ->
             io.github.gamesbyian.chunks.model.UniversalAddSettlement.KnownNoWrite
         is Result.Executed -> if (result.existingWithoutWrite)
             io.github.gamesbyian.chunks.model.UniversalAddSettlement.KnownNoWrite

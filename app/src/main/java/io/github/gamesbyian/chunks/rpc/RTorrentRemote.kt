@@ -856,13 +856,23 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * Real hosted-server acceptance is still required.
      */
     /** Refuse a stale default preview before sending even the first Add write. */
-    private suspend fun prepareLoad(plan: StoppedRemoteAddPlan, beforeLoad: suspend () -> Unit) {
+    private suspend fun prepareLoad(plan: StoppedRemoteAddPlan, namesTracker: Boolean, beforeLoad: suspend () -> Unit) {
         if (plan.useRemoteDefault && plan.destination.isNotEmpty()) {
             check(defaultDirectory() == plan.destination) {
                 "Remote default location is missing or changed. Review this Add again."
             }
         }
+        if (!namesTracker && dhtDisabled()) throw RTorrentNeedsTrackerException()
         beforeLoad()
+    }
+
+    /**
+     * With `dht.mode.set = disable` rTorrent acknowledges a load without trackers, then drops it. Only that exact
+     * report refuses; any other mode, or none, leaves the exact readback after the load to decide.
+     */
+    private suspend fun dhtDisabled(): Boolean {
+        val report = try { call("dht.statistics") } catch (_: RpcFault) { return false }
+        return (report as? Map<*, *>)?.get("dht") == "disable"
     }
 
     suspend fun loadStopped(plan: StoppedRemoteAddPlan, beforeLoad: suspend () -> Unit = {}): RemoteAddOutcome {
@@ -875,7 +885,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         if (lookupName(plan.expectedInfoHash) != null) {
             return RemoteAddOutcome.AlreadyPresent(plan.expectedInfoHash)
         }
-        prepareLoad(plan, beforeLoad)
+        prepareLoad(plan, plan.namesTracker, beforeLoad)
         try {
             val params: List<Any> = if (plan.useRemoteDefault) listOf("", plan.source)
                 else listOf("", plan.source, "d.directory.set=" + plan.destination)
@@ -919,7 +929,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             return RemoteAddOutcome.AlreadyPresent(hash)
         }
         if (lookupName(hash) != null) return RemoteAddOutcome.AlreadyPresent(hash)
-        prepareLoad(plan, beforeLoad)
+        prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad)
         try {
             val params: List<Any> = if (plan.useRemoteDefault) listOf("", newMetainfo)
                 else listOf("", newMetainfo, "d.directory.set=" + plan.destination)
@@ -950,7 +960,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             lookupName(hash) != null) {
             return RemoteAddAndStart.AddedStopped(RemoteAddOutcome.AlreadyPresent(hash))
         }
-        prepareLoad(plan, beforeLoad)
+        prepareLoad(plan, plan.namesTracker, beforeLoad)
         try {
             val params: List<Any> = if (plan.useRemoteDefault) listOf("", plan.source)
                 else listOf("", plan.source, "d.directory.set=" + plan.destination)
@@ -977,7 +987,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             lookupName(hash) != null) {
             return RemoteAddAndStart.AddedStopped(RemoteAddOutcome.AlreadyPresent(hash))
         }
-        prepareLoad(plan, beforeLoad)
+        prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad)
         try {
             val params: List<Any> = if (plan.useRemoteDefault) listOf("", newMetainfo)
                 else listOf("", newMetainfo, "d.directory.set=" + plan.destination)
@@ -3073,7 +3083,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         // A future setter, or a setter smuggled inside a multicall, must never
         // inherit the read-only HTTP 401 challenge/replay path.
         private val DIRECT_READ_METHODS = setOf(
-            "system.client_version", "system.listMethods", "directory.default",
+            "system.client_version", "system.listMethods", "directory.default", "dht.statistics",
             "download_list", "network.local_address", "network.bind_address",
             "network.listen.port", "d.hash", "d.name", "d.size_bytes",
             "d.completed_bytes", "d.state", "d.directory", "d.down.rate",

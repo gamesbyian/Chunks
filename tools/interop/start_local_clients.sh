@@ -162,7 +162,7 @@ network.scgi.open_port = 127.0.0.1:15000
 network.port_range.set = 51515-51515
 network.port_random.set = no
 protocol.pex.set = no
-dht.mode.set = disable
+dht.mode.set = off
 system.daemon.set = true
 RC
   nohup rtorrent -n -o "import=$ROOT/rt/rtorrent.rc" > "$ROOT/rt.log" 2>&1 < /dev/null &

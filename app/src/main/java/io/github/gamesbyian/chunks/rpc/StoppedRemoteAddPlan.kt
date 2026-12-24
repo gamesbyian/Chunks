@@ -15,7 +15,11 @@ class StoppedRemoteAddPlan private constructor(
 ) {
     enum class Kind { MAGNET, ARCHIVE_TORRENT_URL }
 
+    /** False only for a magnet without any `tr` entry; a torrent address is not read here. */
+    val namesTracker: Boolean get() = kind != Kind.MAGNET || TRACKER_PARAMETER.containsMatchIn(source)
+
     companion object {
+        private val TRACKER_PARAMETER = Regex("[?&]tr(?:\\.[^=&]*)?=[^&]", RegexOption.IGNORE_CASE)
         private val hashPattern = Regex("[0-9a-fA-F]{40}")
         private fun validatePath(path: String): String {
             require(path.startsWith("/") && path.length in 2..1024) {
