@@ -90,3 +90,11 @@ grep -E 'large_7z volumes=[0-9]+ bytes=[0-9]+ members=2 saved_verified=2 dedupli
 grep -F 'sevenzip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true' <<<"$markers"
 grep -F 'sevenzip_save_all one_decode=true reused_receipt=1 no_decode_when_saved=true' <<<"$markers"
 grep -E 'sevenzip_cleanup partial_ineligible=true removed=[0-9]+ others_intact=true' <<<"$markers"
+# The minified app keeps no 7z writer, which this fixture needs.
+if [[ "$variant" == debug ]]; then
+  adb logcat -c
+  stage_case='io.github.gamesbyian.chunks.InstalledNestedZipTest#filesInsideRarAndSevenZipSetsInAZipAreSavedAndCountTowardsCleanup' \
+    run_stage unrar-app-zip-sets
+  markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
+  grep -F 'zip_inner_sets sevenzip=true rar=true saved=4 cleanup_eligible=true' <<<"$markers"
+fi

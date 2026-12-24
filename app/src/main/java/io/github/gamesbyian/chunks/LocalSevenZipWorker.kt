@@ -126,6 +126,7 @@ class LocalSevenZipWorkerService : Service() {
             if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 0L || mode != OsConstants.O_WRONLY ||
                 stat.st_size != 0L || (stat.st_dev to stat.st_ino) in identities) return null
         }
+        val lastBytes = volumes.last().statSize
         val channels = mutableListOf<SeekableByteChannel>()
         try {
             for (volume in volumes) {
@@ -134,6 +135,8 @@ class LocalSevenZipWorkerService : Service() {
                 channel.position(0)
             }
             return MultiReadOnlySeekableByteChannel(channels).use { joined ->
+                // A volume the archive never reaches is not part of it, however it is numbered.
+                if (volumes.size > 1 && archiveEnd(joined).let { it == null || it <= total - lastBytes }) return null
                 if (output == null) verifyMembers(joined, total, password, null, null, budget)
                 else ParcelFileDescriptor.AutoCloseOutputStream(output).use { writer ->
                     verifyMembers(joined, total, password, selection, writer, budget)
@@ -144,6 +147,17 @@ class LocalSevenZipWorkerService : Service() {
                 try { it.close() } catch (_: IOException) { }
             }
         }
+    }
+
+    /** Where the archive's own start header says its end header stops. */
+    private fun archiveEnd(channel: SeekableByteChannel): Long? {
+        val start = java.nio.ByteBuffer.allocate(32).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        channel.position(0)
+        while (start.hasRemaining()) if (channel.read(start) < 0) return null
+        channel.position(0)
+        val offset = start.getLong(12)
+        val length = start.getLong(20)
+        return if (offset < 0 || length < 0 || offset > Long.MAX_VALUE - 32 - length) null else 32 + offset + length
     }
 
     private fun verifyMembers(

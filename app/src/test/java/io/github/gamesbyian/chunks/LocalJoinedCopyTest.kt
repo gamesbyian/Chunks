@@ -54,6 +54,38 @@ class LocalJoinedCopyTest {
     private val parts = listOf(bytes.copyOfRange(0, 50_001), bytes.copyOfRange(50_001, 50_002), bytes.copyOfRange(50_002, bytes.size))
     private val names = listOf("film.001", "film.002", "film.003")
 
+    /** Same sizes and first pieces, another tail: the padded last piece alone already refuses the pairing. */
+    @Test fun sizePairingIsNeverProposedAgainstAPaddedLastPiece() {
+        val place = temp.newFolder("place").canonicalFile
+        val set = File(place, "Set").apply { check(mkdir()) }
+        val short = bytes.copyOf(24_576)
+        val full = bytes.copyOf(16_384) + bytes.copyOfRange(40_000, 56_384)
+        File(set, "a.bin").writeBytes(short)
+        File(set, "b.bin").writeBytes(full)
+        val source = v1("Set", listOf(listOf("a.bin") to short, listOf("b.bin") to full), 16_384, padded = true)
+        engine().use { engine ->
+            val hash = seed(engine, source, place)
+            val port = EngineLocalDetailsPort(engine)
+            fun ticket(last: ByteArray) = report(port, hash, v1("New", listOf(listOf("first.bin") to full,
+                listOf("last.bin") to last), 16_384, padded = true)).verification
+            assertEquals(listOf(1, 0), requireNotNull(ticket(short)).candidateSourceOrdinals.filterNotNull())
+            // The candidate's own last piece ends the torrent, so it is not comparable with a padded one: a proposal only.
+            val other = requireNotNull(ticket(short.copyOf().apply { this[lastIndex]++ }))
+            assertEquals(Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, other))
+        }
+        fun file(path: String, size: Long, padding: Boolean = false) = io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile(path, size, padding)
+        val width = 16L
+        val left = listOf(file("a", 24), file(".pad/8", 8, true), file("b", 32))
+        val right = listOf(file("first", 32), file("last", 24), file(".pad/8", 8, true))
+        fun hash(vararg pieces: Int) = pieces.flatMap { piece -> List(20) { piece.toByte() } }.toByteArray()
+        fun refused(candidate: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>, vararg pieces: Int) =
+            LocalCrossSeedComparison.refusedByPieces(left, hash(1, 2, 1, 3), candidate, hash(*pieces), listOf(1, 0, null), width)
+        assertFalse(refused(right, 1, 3, 1, 2))
+        assertTrue("another padded tail", refused(right, 1, 3, 1, 3))
+        assertTrue("another full piece", refused(right, 1, 3, 4, 2))
+        assertFalse("a tail that ends the torrent hashes differently", refused(right.dropLast(1), 1, 3, 1, 3))
+    }
+
     @Test fun splitPartsJoinIntoTheCandidatesSingleFile() {
         val place = temp.newFolder("place").canonicalFile
         val to = temp.newFolder("copies").canonicalFile
@@ -182,6 +214,106 @@ class LocalJoinedCopyTest {
             val found = report(port, hash, v1("Other", other.map { (name, part) -> listOf(name) to part }, 16_384))
             assertEquals(LocalCrossSeedComparison.Result.RECUT_LAYOUT, found.result)
             assertEquals(Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, requireNotNull(found.verification)))
+        }
+    }
+
+    /** Definitions often list numbered parts out of order. The names, then the bytes, decide where each part belongs. */
+    @Test fun partsListedOutOfOrderStillJoinAndSplit() {
+        val numbers = listOf(names[2], names[0], names[1])
+        val shuffled = numbers.map { listOf(it) to parts[names.indexOf(it)] }
+        val place = temp.newFolder("place").canonicalFile
+        val set = File(place, "Set").apply { check(mkdir()) }
+        names.zip(parts).forEach { (name, part) -> File(set, name).writeBytes(part) }
+        val single = temp.newFolder("single").canonicalFile
+        val film = File(single, "film.mkv").apply { writeBytes(bytes) }
+        val whole = listOf(listOf("film.mkv") to bytes)
+        // Equal and different piece lengths, and padding: only the first can rule the listed order out beforehand.
+        for ((width, padded) in listOf(16_384 to false, 32_768 to false, 32_768 to true)) engine().use { engine ->
+            val label = "$width $padded"
+            val port = EngineLocalDetailsPort(engine)
+            val history = LocalFolderHistory(temp.newFolder())
+            val joinFrom = seed(engine, v1("Set", shuffled, 16_384), place)
+            val join = requireNotNull(report(port, joinFrom, v1("film.mkv", whole, width)).verification)
+            assertEquals(label, names.map { "Set/$it" }, join.parts().single().map { it.path })
+            assertEquals(label, Verification.MATCH, LocalCrossSeedComparison.verify(port, joinFrom, join))
+            val joined = temp.newFolder().canonicalFile
+            assertEquals(label, "VERIFIED", LocalCandidateCopy.run(engine, join, joined, history, { false }) {}.name)
+            assertArrayEquals(bytes, File(joined, "film.mkv").readBytes())
+            // The listed order stays available as the second review when nothing has ruled it out.
+            join.next?.let { assertEquals(label, Verification.MISMATCH, LocalCrossSeedComparison.verify(port, joinFrom, it)) }
+            assertEquals(label, width != 16_384, join.next != null)
+
+            val splitFrom = seed(engine, v1("film.mkv", whole, 16_384), single)
+            val candidate = v1("Cut", shuffled, width, padded = padded)
+            val split = requireNotNull(report(port, splitFrom, candidate).verification)
+            assertEquals(label, listOf(50_002L, 0L, 50_001L),
+                split.parts().filter { it.isNotEmpty() }.map { it.single().offset })
+            assertEquals(label, Verification.MATCH, LocalCrossSeedComparison.verify(port, splitFrom, split))
+            val cut = temp.newFolder().canonicalFile
+            assertEquals(label, "VERIFIED", LocalCandidateCopy.run(engine, split, cut, history, { false }) {}.name)
+            names.zip(parts).forEach { (name, part) -> assertArrayEquals(label, part, File(cut, "Cut/$name").readBytes()) }
+            val second = (engine.addStoppedChecked(candidate, cut) as LocalAddResult.AddedStopped).status
+            assertEquals(label, 1_000_000, engine.recheckRegistration(second).status?.progressPpm)
+            // One changed byte in the middle part is refused through the random-access read too.
+            film.writeBytes(bytes.copyOf().apply { this[50_001]++ })
+            assertEquals(label, Verification.MISMATCH, LocalCrossSeedComparison.verify(port, splitFrom, split))
+            assertEquals(label, "REFUSED", LocalCandidateCopy.run(engine, split, temp.newFolder().canonicalFile, history, { false }) {}.name)
+            film.writeBytes(bytes)
+        }
+    }
+
+    /** A whole file that names itself stays whole wherever it is listed; only the rest is split or joined around it. */
+    @Test fun aNamedFileStaysWholeWhileTheOthersAreJoined() {
+        val extra = kotlin.random.Random(6102).nextBytes(70_003)
+        val place = temp.newFolder("place").canonicalFile
+        val set = File(place, "Set").apply { check(mkdir()) }
+        val source = listOf(names[1] to parts[1], "extra.mkv" to extra, names[2] to parts[2], names[0] to parts[0])
+        source.forEach { (name, part) -> File(set, name).writeBytes(part) }
+        val folder = temp.newFolder("whole").canonicalFile
+        val other = File(folder, "Other").apply { check(mkdir()) }
+        File(other, "film.mkv").writeBytes(bytes)
+        File(other, "extra.mkv").writeBytes(extra)
+        val hybrid = TorrentBuilder().path(other).pieceSize(32_768).generate().entry().bencode()
+        engine().use { engine ->
+            val hash = seed(engine, v1("Set", source.map { (name, part) -> listOf(name) to part }, 16_384), place)
+            val port = EngineLocalDetailsPort(engine)
+            for (candidate in listOf(hybrid, v1("Other", listOf(listOf("film.mkv") to bytes, listOf("extra.mkv") to extra), 32_768))) {
+                val ticket = requireNotNull(report(port, hash, candidate).verification)
+                val at = ticket.candidateMembers.map { it.path.substringAfterLast('/') }
+                assertEquals(names.map { "Set/$it" }, ticket.parts()[at.indexOf("film.mkv")].map { it.path })
+                assertEquals(listOf("Set/extra.mkv"), ticket.parts()[at.indexOf("extra.mkv")].map { it.path })
+                assertEquals(Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+                val copies = temp.newFolder().canonicalFile
+                assertEquals("VERIFIED", LocalCandidateCopy.run(engine, ticket, copies, LocalFolderHistory(temp.newFolder()), { false }) {}.name)
+                assertArrayEquals(bytes, File(copies, "Other/film.mkv").readBytes())
+                assertArrayEquals(extra, File(copies, "Other/extra.mkv").readBytes())
+            }
+        }
+    }
+
+    /** Renamed and reordered whole files with other piece lengths have only their sizes in common. The bytes still decide. */
+    @Test fun renamedAndReorderedFilesPairBySize() {
+        val place = temp.newFolder("place").canonicalFile
+        val set = File(place, "Set").apply { check(mkdir()) }
+        names.zip(parts).forEach { (name, part) -> File(set, name).writeBytes(part) }
+        engine().use { engine ->
+            val hash = seed(engine, v1("Set", names.zip(parts).map { (name, part) -> listOf(name) to part }, 16_384), place)
+            val port = EngineLocalDetailsPort(engine)
+            fun candidate(last: ByteArray, width: Int = 32_768) =
+                v1("Else", listOf(listOf("y") to parts[0], listOf("x") to last, listOf("z") to parts[1]), width)
+            // With the same piece length, a first file whose hashes differ rules the pairing out before any read.
+            assertEquals(listOf(0, 2, 1), requireNotNull(report(port, hash, candidate(parts[2], 16_384)).verification).candidateSourceOrdinals)
+            val other = v1("Else", listOf(listOf("y") to parts[0].reversedArray(), listOf("x") to parts[2], listOf("z") to parts[1]), 16_384)
+            assertNull(report(port, hash, other).verification)
+            val ticket = requireNotNull(report(port, hash, candidate(parts[2])).verification)
+            assertEquals(listOf(0, 2, 1), ticket.candidateSourceOrdinals)
+            assertEquals(Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+            val copies = temp.newFolder().canonicalFile
+            assertEquals("VERIFIED", LocalCandidateCopy.run(engine, ticket, copies, LocalFolderHistory(temp.newFolder()), { false }) {}.name)
+            assertArrayEquals(parts[2], File(copies, "Else/x").readBytes())
+            val wrong = requireNotNull(report(port, hash, candidate(parts[2].reversedArray())).verification)
+            assertEquals(Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, wrong))
+            assertEquals("REFUSED", LocalCandidateCopy.run(engine, wrong, temp.newFolder().canonicalFile, LocalFolderHistory(temp.newFolder()), { false }) {}.name)
         }
     }
 

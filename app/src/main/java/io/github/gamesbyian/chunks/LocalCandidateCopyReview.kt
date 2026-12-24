@@ -90,7 +90,7 @@ internal fun LocalCandidateCopyReview(ticket: LocalCrossSeedComparison.Verificat
     val target = ticket.candidateIdentity
     val renamed = LocalCandidateCopy.renamed(ticket)
     Text("Copy $size bytes from ${owner.place} to the Chunks app folder at ${selected.root.path}. " +
-        (if (ticket.recut) "The bytes are split or joined into the candidate's ${ticket.candidateMembers.count { !it.padding }} files, as reviewed above,"
+        (if (ticket.recut != null) "The bytes are split or joined into the candidate's ${ticket.candidateMembers.count { !it.padding }} files, as reviewed above,"
         else if (renamed == null) "The new files use the candidate’s declared paths"
         else "The new files use the candidate's ${renamed.size} file names, matched by the verification above,") +
         " and are removed on uninstall. Existing files will never be replaced.")

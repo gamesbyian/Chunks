@@ -27,6 +27,7 @@ internal class RTorrentClientAdapter(
     override suspend fun peerDirections(hash: String) = remote.readPeerDirections(hash)
     override val supportsPeerAdd: Boolean get() = true
     override val supportsPeerDrop: Boolean get() = true
+    suspend fun peerSource(hash: String) = remote.peerSource(hash)
     override suspend fun privateTorrent(hash: String): Boolean? = remote.peerSource(hash).isPrivate
     override suspend fun connectedPeers(hash: String) = remote.readConnectedPeers(hash).map { it.second }
     override suspend fun addPeer(hash: String, address: String, port: Int) = peerWrite { remote.addPeer(hash, address, port) }

@@ -42,6 +42,7 @@ internal fun QBittorrentRegistrationPanel(
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
     active: Boolean?, documentPicker: QBittorrentDocumentPicker?, metadataPending: Boolean, lookupActive: Boolean, refresh: () -> Unit,
     copyOwner: DetailCopyOwner? = null, folderPicker: RemotePathFolderPicker? = null,
+    others: List<ProtocolMoveTarget> = emptyList(),
     ownerCurrent: () -> Boolean
 ) {
     key(profile.identityWitness, registration, metadataPending, lookupActive) {
@@ -60,6 +61,10 @@ internal fun QBittorrentRegistrationPanel(
             ReportedDefinitionControls(profile, registration, ownerCurrent)
             ReportedToLocalCopyControl(profile, registration, ownerCurrent)
             LocalToClientFillControl(profile, registration, ownerCurrent)
+            profile.operations?.let { create ->
+                ServerToServerFillControl(registration.identity, profile.label, profile.host, registration, current = ownerCurrent(),
+                    complete = false, others = others, createClient = { create().client }, isOwnerCurrent = ownerCurrent)
+            }
             if (folderPicker != null) ReportedFilesOnThisDevice(profile, registration, copyOwner, folderPicker, ownerCurrent)
         }
     }

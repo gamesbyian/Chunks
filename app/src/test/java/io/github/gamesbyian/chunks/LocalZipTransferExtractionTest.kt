@@ -66,15 +66,117 @@ class LocalZipTransferExtractionTest {
             catch (refusal: LocalZipTransferExtraction.Refusal) { refusal.reason == "Review was cancelled." })
     }
 
-    private fun inner(outer: File, clock: () -> Long = { 0L }, damage: Boolean = false) =
+    private fun inner(outer: File, clock: () -> Long = { 0L }, damage: Boolean = false, sets: LocalZipInnerSets.Decoder? = null) =
         LocalZipTransferExtraction.Nested(outer.length(), { bytes, source, use ->
             val copy = folder.newFile().apply { writeBytes(source().use { it.readBytes() }) }
             assertEquals(bytes, copy.length())
             use(copy, if (damage) "0".repeat(64) else sha(copy.readBytes()))
-        }, clock)
+        }, sets, clock)
 
-    private fun all(outer: File, password: String? = null, clock: () -> Long = { 0L }, damage: Boolean = false) =
-        LocalZipTransferExtraction.decodeAll(outer, password?.toCharArray(), inner(outer, clock, damage)) { false }
+    private fun all(outer: File, password: String? = null, clock: () -> Long = { 0L }, damage: Boolean = false,
+                    sets: LocalZipInnerSets.Decoder? = null) =
+        LocalZipTransferExtraction.decodeAll(outer, password?.toCharArray(), inner(outer, clock, damage, sets)) { false }
+
+    /** Reads real 7z bytes in this process, where the app uses its isolated worker. RAR volumes hold lines of "name=text". */
+    private class Sets(val refuse: Boolean = false) : LocalZipInnerSets.Decoder {
+        val passwords = mutableListOf<String?>()
+        override fun unavailable(kind: LocalZipInnerSets.Kind): String? = null
+        override fun review(set: LocalZipInnerSets.Set, volumes: List<LocalZipInnerSets.Copy>, password: CharArray?, budget: Long,
+                            cancelled: () -> Boolean): List<LocalArchiveOutputManifest.Member>? {
+            passwords += password?.concatToString()
+            if (refuse) return null
+            val bytes = volumes.map { it.file.readBytes() }.reduce { a, b -> a + b }
+            fun member(name: String, data: ByteArray) = LocalArchiveOutputManifest.Member(name, data.size.toLong(),
+                MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) })
+            if (set.kind == LocalZipInnerSets.Kind.RAR)
+                return bytes.decodeToString().lines().map { member(it.substringBefore('='), it.substringAfter('=').toByteArray()) }
+            return org.apache.commons.compress.archivers.sevenz.SevenZFile.builder().setByteArray(bytes).get().use { archive ->
+                archive.entries.map { member(it.name, archive.getInputStream(it).readBytes()) }
+            }
+        }
+        override fun <T : Any> extract(set: LocalZipInnerSets.Set, volumes: List<LocalZipInnerSets.Copy>, password: CharArray?, budget: Long,
+                                       cancelled: () -> Boolean, consume: (LocalArchiveOutputManifest.Manifest, java.io.InputStream) -> T?): T? =
+            error("Review never extracts")
+    }
+
+    private fun sevenZip(vararg files: Pair<String, ByteArray>): ByteArray = folder.newFile().also { target ->
+        org.apache.commons.compress.archivers.sevenz.SevenZOutputFile(target).use { out ->
+            files.forEach { (name, data) ->
+                out.putArchiveEntry(out.createArchiveEntry(target, name).apply { size = data.size.toLong() })
+                out.write(data)
+                out.closeArchiveEntry()
+            }
+        }
+    }.readBytes()
+
+    @Test fun rarAndSevenZipSetsInsideTheZipAreOpenedWithTheirVolumes() {
+        val text = "episode notes\n".repeat(40).toByteArray()
+        val seven = sevenZip("Show.mkv" to text, "Subs/Show.srt" to text)
+        val outer = zip(listOf("CD1/show.7z.002" to seven.copyOfRange(100, seven.size), "readme.txt" to text,
+            "CD1/show.7z.001" to seven.copyOf(100), "old.r00" to "=b\nb.srt=c".toByteArray(), "old.rar" to "a.mkv".toByteArray(),
+            "gap.part1.rar" to text, "gap.part3.rar" to text), stored = true)
+        val decoder = Sets()
+        val members = all(outer, sets = decoder)
+        assertEquals(listOf("CD1/show.7z.002", "readme.txt", "CD1/show.7z.001", "CD1/show.7z.001 › Show.mkv",
+            "CD1/show.7z.001 › Subs/Show.srt", "old.r00", "old.rar", "old.rar › a.mkv", "old.rar › b.srt",
+            "gap.part1.rar", "gap.part3.rar"), members.map { it.shownPath })
+        fun member(shown: String) = members.single { it.shownPath == shown }
+        assertEquals("CD1/show.7z.001", member("CD1/show.7z.002").partOf)
+        assertEquals(sha(text), member("CD1/show.7z.001 › Subs/Show.srt").sha256)
+        assertEquals(LocalZipInnerSets.Set(LocalZipInnerSets.Kind.RAR, listOf("old.rar", "old.r00"), true), member("old.rar").inner!!.set)
+        assertEquals("a set with a missing volume stays files", null, member("gap.part1.rar").inner)
+        assertEquals(listOf<String?>(null, null), decoder.passwords)
+        fun chosen(rule: (LocalZipTransferExtraction.Member) -> Boolean) = LocalZipTransferExtraction.outputs(members, rule).map { it.shownPath }
+        val rest = listOf("gap.part1.rar", "gap.part3.rar")
+        assertEquals(listOf("readme.txt", "CD1/show.7z.001 › Show.mkv", "CD1/show.7z.001 › Subs/Show.srt",
+            "old.rar › a.mkv", "old.rar › b.srt") + rest, chosen { true })
+        // Volumes that cannot all be saved never stand alone; what qualifies inside them does.
+        assertEquals(listOf("readme.txt", "CD1/show.7z.001 › Show.mkv", "old.rar › a.mkv", "old.rar › b.srt"),
+            chosen { it.path == it.name && it.path.substringAfterLast('.') in setOf("mkv", "srt", "txt", "rar") && it.path !in rest })
+        // Volumes that can all be saved stay whole when something inside cannot.
+        assertEquals(listOf("CD1/show.7z.002", "CD1/show.7z.001"), chosen { ".7z." in it.path })
+        // Opening a set takes its volumes and everything it holds.
+        assertEquals(seven.size + 2L * text.size,
+            LocalZipTransferExtraction.innerStaging(members, listOf(member("CD1/show.7z.001 › Show.mkv"))))
+    }
+
+    @Test fun aSetThatStaysClosedNeverHidesItsNeighbours() {
+        val text = "x".repeat(50).toByteArray()
+        val outer = zip(listOf("locked.rar" to text, "open.txt" to text), stored = true)
+        for (typed in listOf(null, "secret")) {
+            val decoder = Sets(refuse = true)
+            val members = all(outer, typed, sets = decoder)
+            assertEquals(listOf("locked.rar", "open.txt"), members.map { it.path })
+            assertTrue(members[0].inner!!.password)
+            assertTrue(zipInsideText(members[0].inner!!).startsWith("A RAR archive inside this ZIP. Not opened: "))
+            assertEquals(listOf(typed), decoder.passwords)
+        }
+        assertTrue("what a typed password opened needs it again to save",
+            all(zip(listOf("a.rar" to "a.txt=b".toByteArray()), stored = true), "secret", sets = Sets()).last().locked)
+        assertTrue(all(outer, damage = true, sets = Sets()).none { it.archives.isNotEmpty() })
+        var time = 0L
+        assertTrue(all(outer, clock = { time.also { time += 11L * 60 * 1_000_000_000 } }, sets = Sets())[0].inner!!.problem!!.contains("limit"))
+        val deep = zip(listOf("1.zip" to zip(listOf("2.zip" to zip(listOf("a.rar" to text)).readBytes())).readBytes()), stored = true)
+        assertTrue(all(deep, sets = Sets()).last().inner!!.problem!!.contains("too deeply"))
+        // A passing shortage closes only the set in a review, but makes an automatic pass wait.
+        val short = object : LocalZipInnerSets.Decoder by Sets() {
+            override fun review(set: LocalZipInnerSets.Set, volumes: List<LocalZipInnerSets.Copy>, password: CharArray?, budget: Long,
+                                cancelled: () -> Boolean): List<LocalArchiveOutputManifest.Member>? =
+                throw LocalZipTransferExtraction.Refusal("Busy.", temporary = true)
+        }
+        assertEquals("Not opened: Busy.", all(outer, sets = short)[0].inner!!.problem)
+        val stage = LocalZipTransferExtraction.InnerStage { _, source, use ->
+            folder.newFile().let { copy -> copy.writeBytes(source().use { it.readBytes() }); use(copy, sha(copy.readBytes())) }
+        }
+        fun automatic(file: File, zips: Boolean) = LocalZipTransferExtraction.decodeAll(file, null,
+            LocalZipTransferExtraction.Nested(file.length(), stage, short, zips = zips, strict = true)) { false }
+        val around = zip(listOf("in.zip" to outer.readBytes()), stored = true)
+        for (file in listOf(outer, around)) assertTrue(try { automatic(file, true); false }
+            catch (refusal: LocalZipTransferExtraction.Refusal) { refusal.temporary })
+        assertEquals("a ZIP inside is opened only when that is on", null, automatic(around, false).single().inner)
+        assertEquals("correct horse", LocalZipInnerSets.rarPassword("correct horse".toCharArray())!!.decodeToString())
+        assertEquals(null, LocalZipInnerSets.rarPassword("pässword".toCharArray()))
+    }
 
     @Test fun zipsInsideTheZipAreDecodedUnderOneBudgetAndNeverRefuseTheirNeighbours() {
         val text = "episode notes\n".repeat(40).toByteArray()

@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, FullIdentityJobPort {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, FullIdentityJobPort, FullIdentitySeedPort {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
     private val webRoot: URI = QBittorrentReadOnlyRpc.validateRoot(credentials.endpoint)
@@ -1131,7 +1131,7 @@ internal class QBittorrentClient(
     }
 
     /** A read of the one job still registered as [expected], whose v2 hash [torrent] cannot name. */
-    suspend fun reportedTransfer(expected: QBittorrentReportedIdentity): ClientTorrent? =
+    override suspend fun reportedTransfer(expected: QBittorrentReportedIdentity): ClientTorrent? =
         info(null).singleOrNull { it.reportedBep52 == expected }
 
     override suspend fun files(hash: String): List<ClientFile> =
@@ -1778,8 +1778,48 @@ internal class QBittorrentClient(
         }
     }
 
+    override suspend fun seedRefusal(folder: String, identity: TorrentIdentity, definition: ByteArray): String? {
+        val document = withContext(Dispatchers.Default) {
+            try {
+                TorrentMetainfoReader.checkedRemoteV2Document(definition, identity)
+                TorrentMetainfoReader.inspectV2(definition)
+            } catch (_: IllegalArgumentException) { null }
+        } ?: return "A v2 or hybrid torrent with web mirrors, DHT nodes, related torrents, an empty file, more than 256 files or " +
+            "more than ${ReportedPieceMap.MAX_PIECES} pieces cannot be handed to qBittorrent from here."
+        // The client may count padding after the only file of a pure v2 torrent, which its reports cannot tell from another size.
+        if (identity.v1 == null && document.files.singleOrNull()?.let { it.length % document.pieceLength != 0L } == true)
+            return "qBittorrent's report cannot confirm a v2-only torrent of one file like this. Create it as a hybrid torrent instead."
+        if (!QBittorrentMagnet.validFolder(folder)) return "That folder's name cannot be used with this client."
+        val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+        return when {
+            version !in pieceMapVersions -> "Seeding a v2 or hybrid torrent from qBittorrent needs version $FULL_IDENTITY_VERSIONS_TEXT."
+            !recoverySettingsSafe(version) -> "This qBittorrent has queueing, seeding limits, an incomplete folder, file backups or " +
+                "a finished action turned on, so an uploaded v2 or hybrid torrent cannot be checked safely there."
+            reportedMagnet(identity) != null -> "This torrent is already in that client."
+            else -> null
+        }
+    }
+
+    override suspend fun addStoppedIn(folder: String, identity: TorrentIdentity, definition: ByteArray): ClientOperationOutcome =
+        registerStoppedDefinition(null, definition, identity, folder, prepare = { true }, beforeWrite = {})
+
+    override suspend fun startReported(expected: QBittorrentReportedIdentity, definition: ByteArray): ClientOperationOutcome {
+        val document = withContext(Dispatchers.Default) { RunDocument.check(expected, definition) }
+        return setReviewedStarted(expected, start = true, metadataOnly = false, document, null, null, completeOnly = true)
+    }
+
+    override suspend fun reportedPeerSource(identity: TorrentIdentity, label: String, host: String): RemotePeerSource {
+        val job = reportedMagnet(identity) ?: throw ClientRefusedException("$label no longer lists this transfer.")
+        val private = reportedSeedingFacts(requireNotNull(job.reportedBep52))?.isPrivate
+            ?: throw ClientRefusedException("$label did not say whether this torrent is private.")
+        val port = nativeNetwork()?.listenPort?.takeIf { it in 1L..65_535L }
+            ?: throw ClientRefusedException("$label did not report one exact BitTorrent listening port.")
+        return RemotePeerSource(host, null, port, private,
+            isActive = job.runState == ClientRunState.DOWNLOADING || job.runState == ClientRunState.SEEDING, client = label)
+    }
+
     /** Reuse existing data only from a stopped, empty registration. forceRecheck temporarily starts it. */
-    suspend fun checkExistingData(expected: QBittorrentReportedIdentity): ClientOperationOutcome {
+    override suspend fun checkExistingData(expected: QBittorrentReportedIdentity): ClientOperationOutcome {
         val key = expected.receiptHash
         fun refused() = ClientOperationOutcome.Refused(key, "Check the empty stopped registration, file paths and automation settings")
         val context = kotlinx.coroutines.currentCoroutineContext()
@@ -1937,7 +1977,7 @@ internal class QBittorrentClient(
 
     private suspend fun setReviewedStarted(
         expected: QBittorrentReportedIdentity, start: Boolean, metadataOnly: Boolean,
-        document: RunDocument?, selection: PieceMapIdentity?, reviewedGeneration: Any?
+        document: RunDocument?, selection: PieceMapIdentity?, reviewedGeneration: Any?, completeOnly: Boolean = false
     ): ClientOperationOutcome {
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary]
@@ -1974,7 +2014,7 @@ internal class QBittorrentClient(
                 val report = stableFileReport(expected, version, pinnedGeneration = generation, document = document,
                     allowActiveDocument = true, allowSkipped = !start || selection != null)
                     ?: return refused()
-                if (selection != null && report != selection) return refused()
+                if (selection != null && report != selection || completeOnly && report.state != "stoppedUP") return refused()
                 if (start && report.state !in setOf("stoppedDL", "stoppedUP") ||
                     !start && stateOf(report.state) !in running) return refused()
                 if (report.contentPath?.startsWith(expected.place.trimEnd('/') + "/") != true ||
@@ -2427,8 +2467,9 @@ internal class QBittorrentClient(
                 }
                 400, 415 -> throw ClientRefusedException("qBittorrent rejected the request (HTTP ${response.status})")
                 else -> {
-                    if (mutating && response.status >= 500)
-                        throw ClientWriteUncertainException("qBittorrent client returned an HTTP server error")
+                    // A proxy can answer with a redirect, another success or a timeout after passing the write on.
+                    if (mutating && (response.status >= 500 || response.status < 400 || response.status == 408))
+                        throw ClientWriteUncertainException("qBittorrent gave no clear answer (HTTP ${response.status})")
                     throw ClientRefusedException("qBittorrent HTTP ${response.status}")
                 }
             }
