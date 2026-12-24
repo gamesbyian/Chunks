@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.RemoteFileRename
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,7 +28,9 @@ class ClientRenameTest {
         var movesDisk = true
         var fail: (ClientRename) -> Exception? = { null }
         var beforeFiles: (Fake) -> Unit = {}
-        private fun row(id: String) = ClientTorrent(id, "n", ClientRunState.SEEDING, 1, 1, 0, 0, "/d")
+        var reported: QBittorrentReportedIdentity? = null
+        private fun row(id: String) = ClientTorrent(id, "n", ClientRunState.SEEDING, 1, 1, 0, 0, "/d",
+            reportedBep52 = reported.takeIf { id == hash })
         override suspend fun session() = ClientSessionInfo(kind, "1", "/d", ClientCapability.entries.toSet(), emptySet())
         override suspend fun torrents() = listOf(row(hash)) + siblings.keys.map(::row)
         override suspend fun torrent(hash: String) = row(hash)
@@ -86,6 +89,17 @@ class ClientRenameTest {
         assertTrue(run(with("Show/z.mkv"), ClientRename.named(null, "Show", "Film")) is ClientOperationOutcome.Refused)
         // It shares another file of this transfer, which this rename does not touch.
         assertTrue(run(with("Show/Extras/b.mkv", "Show/z.mkv"), single) is ClientOperationOutcome.Verified)
+    }
+
+    @Test fun aV2OrHybridJobIsFoundUnderItsCompleteRegistration() {
+        val v2 = hash + "ab".repeat(12)
+        for (v1 in listOf(null, other)) {
+            val job = QBittorrentReportedIdentity(hash, TorrentIdentity(v1, v2), 7, "/d")
+            assertTrue("v1=$v1", run(fake().apply { reported = job }, single) is ClientOperationOutcome.Verified)
+            val shared = fake().apply { reported = job; siblings = mapOf("cd".repeat(20) to listOf(file(0, "Show/b.mkv"))) }
+            assertTrue(run(shared, single) is ClientOperationOutcome.Refused)
+            assertTrue(shared.sent.isEmpty())
+        }
     }
 
     @Test fun aChangedListOrAnUnfinishedTransferSendsNothing() {
