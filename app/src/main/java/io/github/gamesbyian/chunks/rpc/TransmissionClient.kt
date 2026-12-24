@@ -556,6 +556,22 @@ internal class TransmissionClient(
         return transmissionTrackerStatus(row)
     }
 
+    override val reportsLabels: Boolean get() = true
+
+    /** `labels` exists since Transmission 3.00. */
+    override suspend fun labels(hash: String): List<ClientLabelField>? {
+        val row = readFileRow(ClientHashes.requireHash(hash), listOf("hashString", "labels"), searchBounded = false)
+        val values = ClientLabelText.strings(row.optJSONArray("labels") ?: return null)
+        val rows = call("torrent-get", JSONObject().put("fields", JSONArray().put("labels")), mutating = false).getJSONArray("torrents")
+        val known = (0 until rows.length()).flatMap { ClientLabelText.strings(rows.getJSONObject(it).getJSONArray("labels")) }
+        return listOf(ClientLabelField("label", single = false, values, ClientLabelText.known(known), createsNew = true))
+    }
+
+    /** Transmission takes only the whole list, so [fresh] is written back with this one difference. */
+    override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) {
+        call("torrent-set", ids(ClientHashes.requireHash(hash)).put("labels", JSONArray(fresh.with(label, on))), mutating = true)
+    }
+
     override val sourceKinds: Set<ClientSourceKind> get() = ClientSourceKind.entries.toSet()
 
     /** Transmission reports web seeds but has no way to change them. */

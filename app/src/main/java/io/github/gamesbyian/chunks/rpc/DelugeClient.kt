@@ -63,6 +63,10 @@ internal class DelugeClient(
     override val reportsTrackerStatus: Boolean get() = true
     override val supportsAnnounce: Boolean get() = true
     override suspend fun latestTrackerAnnounce(hash: String) = routed { core.latestTrackerAnnounce(hash) }
+    override val reportsLabels get() = core.reportsLabels
+    override suspend fun labels(hash: String) = routed { core.labels(hash) }
+    override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) =
+        routed { core.changeLabel(hash, fresh, label, on) }
     override val sourceKinds get() = core.sourceKinds
     override suspend fun sources(hash: String, kind: ClientSourceKind) = routed { core.sources(hash, kind) }
     override suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?) =
@@ -307,6 +311,32 @@ internal class DelugeClientCore(
             .put(JSONArray(listOf("tracker_status")))) as? JSONObject ?: return null
         val key = exactProtocolRow(result.keys().asSequence().toList(), exact) { it } ?: return null
         return delugeLatestTrackerAnnounce(result.optJSONObject(key)?.opt("tracker_status"))
+    }
+
+    override val reportsLabels: Boolean get() = true
+
+    /** Only while Deluge's Label plugin is on: then every transfer has a `label`, empty for none. */
+    override suspend fun labels(hash: String): List<ClientLabelField>? {
+        val exact = ClientHashes.requireHash(hash)
+        connect()
+        val row = readFileRow(exact, listOf("hash", "label"), searchBounded = false)
+        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException("Deluge reported another transfer")
+        val label = row.opt("label") as? String ?: return null
+        val known = call("label.get_labels", JSONArray()) as? JSONArray ?: return null
+        return listOf(ClientLabelField("label", single = true, listOfNotNull(label.takeIf { it.isNotEmpty() }),
+            ClientLabelText.known(ClientLabelText.strings(known)), createsNew = false))
+    }
+
+    /** A Deluge label can carry its own limits, queue rules and folder, which it applies to a transfer or resets when it is taken off. */
+    override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) {
+        connect()
+        for (name in (fresh.values + label).distinct()) {
+            val options = call("label.get_options", JSONArray().put(name)) as? JSONObject
+                ?: throw ClientLabelRefusedException("Deluge did not say what that label does, so nothing was changed.")
+            if (listOf("apply_max", "apply_queue", "apply_move_completed").any { options.opt(it) != false })
+                throw ClientLabelRefusedException("The label $name also sets limits, queue rules or a folder in Deluge. Change it in Deluge.")
+        }
+        call("label.set_torrent", JSONArray().put(ClientHashes.requireHash(hash)).put(if (on) label else ""), mutating = true)
     }
 
     override val sourceKinds: Set<ClientSourceKind> get() = setOf(ClientSourceKind.TRACKER)

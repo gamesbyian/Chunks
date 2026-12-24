@@ -2776,6 +2776,22 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     /** ONE write that adds one tracker to this transfer as [group]; never replayed. */
+    /** ruTorrent's label for this transfer, and every label in use. rTorrent itself gives the field no meaning. */
+    internal suspend fun readLabels(hash: String): Pair<String, List<String>>? {
+        guardPeerTransfer(hash)
+        val own = call("d.custom1", listOf(hash)) as? String ?: return null
+        val all = extractRows(call("d.multicall2", listOf("", "main", "d.custom1="))).map { row ->
+            (row as? List<*>)?.singleOrNull() as? String ?: throw IOException("Invalid rTorrent label row")
+        }
+        guardPeerTransfer(hash)
+        return ClientLabelText.ruTorrent(own) to all.map(ClientLabelText::ruTorrent)
+    }
+
+    internal suspend fun setLabel(hash: String, label: String) {
+        guardPeerTransfer(hash)
+        call("d.custom1.set", listOf(hash, ClientLabelText.toRuTorrent(label)))
+    }
+
     internal suspend fun addTracker(hash: String, group: Int, address: String) {
         require(address.length in 1..2_048 && address.none { it <= ' ' }) { "Invalid tracker address" }
         guardPeerTransfer(hash)
@@ -3126,7 +3142,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // F08.11 Check swarm: connected seeds and known-but-unconnected peers.
             "d.load_date", "d.peers_min", "d.peers_max", "d.uploads_min", "d.uploads_max",
             "d.downloads_min", "d.downloads_max", "d.peers_complete", "d.peers_not_connected",
-            "d.peer_exchange"
+            "d.peer_exchange", "d.custom1"
         )
         private val FILE_READ_FIELDS = setOf(
             "f.path=", "f.size_bytes=", "f.priority=", "f.frozen_path=",
@@ -3152,6 +3168,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             if (method in DIRECT_READ_METHODS) return true
             if (method == RTorrentDailyLimits.RECORD) return params.isEmpty()
             if (method == "d.multicall2") {
+                if (params == listOf("", "main", "d.custom1=")) return true
                 return params.size in 3..(3 + EXTENDED_FIELDS.size) &&
                     params.drop(2).all { it is String && (it in EXTENDED_FIELDS || it == "d.is_meta=") }
             }

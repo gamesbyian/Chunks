@@ -297,6 +297,16 @@ internal interface TorrentClient {
     /** Whether [trackerStatus] or [latestTrackerAnnounce] is available in Details. */
     val reportsTrackerStatus: Boolean get() = false
 
+    /** O014: whether this client may keep its own labels for a transfer. */
+    val reportsLabels: Boolean get() = false
+
+    /** A fresh read of every label field, or null when this client or its setup has none. */
+    suspend fun labels(hash: String): List<ClientLabelField>? = null
+
+    /** One write that puts [label] on this transfer or takes it off. [fresh] was read just before. Only another read proves it. */
+    suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean): Unit =
+        throw ClientRefusedException("This client does not change labels")
+
     /** O219/O220: the source lists this client reports for one transfer. [ClientSources] says which changes it takes. */
     val sourceKinds: Set<ClientSourceKind> get() = emptySet()
 

@@ -805,6 +805,33 @@ internal class QBittorrentClient(
         return qBittorrentTrackerStatus(body)
     }
 
+    override val reportsLabels: Boolean get() = true
+
+    override suspend fun labels(hash: String): List<ClientLabelField>? {
+        val exact = ClientHashes.requireHash(hash)
+        suspend fun get(path: String) = request("GET", path, maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
+        val rows = ExactRpcJson.arrayBody(get("torrents/info?hashes=$exact"))
+        if (rows.length() != 1) throw IOException("qBittorrent does not list this transfer once")
+        val row = rows.getJSONObject(0)
+        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException("qBittorrent reported another transfer")
+        val category = row.opt("category") as? String ?: return null
+        val tags = row.opt("tags") as? String ?: return null
+        val moves = row.opt("auto_tmm") as? Boolean ?: return null
+        val categories = ExactRpcJson.objectBody(get("torrents/categories")).keys().asSequence().toList()
+        return listOf(
+            ClientLabelField("category", single = true, listOfNotNull(category.takeIf { it.isNotEmpty() }), ClientLabelText.known(categories),
+                createsNew = false, locked = if (moves) "Automatic torrent management is on for this transfer, so another category could " +
+                    "move its files. Change it in qBittorrent." else null),
+            ClientLabelField("tag", single = false, tags.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                ClientLabelText.known(ClientLabelText.strings(ExactRpcJson.arrayBody(get("torrents/tags")))), createsNew = true))
+    }
+
+    override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) {
+        val exact = ClientHashes.requireHash(hash)
+        if (fresh.single) form("torrents/setCategory", "hashes" to exact, "category" to if (on) label else "")
+        else form(if (on) "torrents/addTags" else "torrents/removeTags", "hashes" to exact, "tags" to label)
+    }
+
     override val sourceKinds: Set<ClientSourceKind> get() = ClientSourceKind.entries.toSet()
 
     private suspend fun api(): List<Int> = webApi ?: session().let { webApi.orEmpty() }

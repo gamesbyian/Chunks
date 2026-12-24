@@ -172,9 +172,10 @@ internal object RemoteSources {
     }
 }
 
-/** Details on a remote client: the transfer's trackers and web seeds on request, with the exact changes that client takes. */
+/** Details on a remote client: the transfer's labels, trackers and web seeds on request, with the exact changes that client takes. */
 @Composable
 internal fun RemoteDetailsSources(hash: String, clientLabel: String, environment: String?, current: Boolean, client: TorrentClient) {
+    RemoteDetailsLabels(hash, clientLabel, environment, current, client)
     for (kind in ClientSourceKind.entries) if (kind in client.sourceKinds)
         RemoteSourceList(kind, hash, clientLabel, environment, current, client)
 }
