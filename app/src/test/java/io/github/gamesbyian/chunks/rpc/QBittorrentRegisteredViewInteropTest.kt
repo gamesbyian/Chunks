@@ -57,6 +57,7 @@ class QBittorrentRegisteredViewInteropTest {
             val place = File(env("PAYLOAD_DIR"), name).apply { mkdirs() }
             File(place, name).writeBytes(data)
             val locator = requireNotNull(identity.v2).take(40)
+            fun note(text: String) = println("CHUNKS_DIAGNOSTIC: registered_view v2_only=$v2Only $text")
             try {
                 assertEquals("Ok.", post("torrents/add", "multipart/form-data; boundary=x7", (
                     "--x7\r\nContent-Disposition: form-data; name=\"savepath\"\r\n\r\n${place.canonicalPath}\r\n" +
@@ -66,6 +67,7 @@ class QBittorrentRegisteredViewInteropTest {
                 for (i in 0 until 80) { if (job()?.let { it.completedBytes == data.size.toLong() } == true) break; delay(250) }
                 val registration = requireNotNull(requireNotNull(job()).reportedBep52)
                 val view = QBittorrentRegisteredView(client, registration)
+                note("registered")
                 assertEquals(false, view.privateTorrent(locator))
                 assertNotNull(view.trackerStatus(locator))
                 assertNotNull(view.peerDirections(locator))
@@ -74,14 +76,19 @@ class QBittorrentRegisteredViewInteropTest {
                 suspend fun edit(kind: ClientSourceKind, address: String) {
                     val before = requireNotNull(view.sources(locator, kind))
                     if (!before.adds) return
-                    assertEquals(RemotePeerBans.Result.Verified, RemoteSources.change(view, null, locator, kind, before, address, null))
+                    val added = RemoteSources.change(view, null, locator, kind, before, address, null)
+                    note("$kind added=$added")
+                    assertEquals(RemotePeerBans.Result.Verified, added)
                     val with = requireNotNull(view.sources(locator, kind))
                     val listed = with.entries.single { it.address == address }
-                    assertEquals(RemotePeerBans.Result.Verified, RemoteSources.change(view, null, locator, kind, with, null, listed))
+                    val removed = RemoteSources.change(view, null, locator, kind, with, null, listed)
+                    note("$kind removed=$removed")
+                    assertEquals(RemotePeerBans.Result.Verified, removed)
                 }
                 edit(ClientSourceKind.TRACKER, "http://127.0.0.1:9/announce")
                 edit(ClientSourceKind.WEB_SEED, "http://127.0.0.1:9/seed/")
                 val unreachable = RemotePeerBans.add(view, locator, "127.0.0.1", 9, waitMs = 50)
+                note("peer=$unreachable")
                 assertTrue("$unreachable", unreachable is RemotePeerBans.Result.NotConfirmed || unreachable is RemotePeerBans.Result.Refused)
 
                 val files = view.files(locator)
@@ -89,6 +96,7 @@ class QBittorrentRegisteredViewInteropTest {
                 val renamed = view.renameFiles(files, listOf(change))
                 assertEquals(registration.receiptHash, renamed.hash)
                 val problem = view.renameProblem()
+                note("rename=${renamed::class.simpleName} reason=${(renamed as? ClientOperationOutcome.Refused)?.reason ?: (renamed as? ClientOperationOutcome.Pending)?.reason} problem=$problem")
                 if (problem != null) assertTrue("$renamed", renamed is ClientOperationOutcome.Refused)
                 else {
                     assertTrue("$renamed", renamed is ClientOperationOutcome.Verified)

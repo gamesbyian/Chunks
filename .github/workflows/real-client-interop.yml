@@ -98,7 +98,8 @@ jobs:
       matrix:
         scope: ${{ fromJSON(needs.select-interop.outputs.scopes) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Usually 22 minutes. Package mirrors have added eight.
+    timeout-minutes: 45
     env:
       CHUNKS_INTEROP_SCOPE: ${{ matrix.scope }}
     steps:
@@ -384,13 +385,13 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Failing test lines
-        if: failure()
+        if: failure() || cancelled()
         run: python3 tools/interop/failing_test_lines.py app/build/test-results/testDebugUnitTest || true
       - name: Daemon logs on failure
-        if: failure()
+        if: failure() || cancelled()
         run: tail -n 40 "$RUNNER_TEMP"/interop/*.log || true
       - name: Retain raw disposable interop failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: chunks-disposable-interop-failure-${{ github.run_attempt }}
