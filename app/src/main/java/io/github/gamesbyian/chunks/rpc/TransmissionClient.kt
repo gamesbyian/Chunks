@@ -920,7 +920,8 @@ internal class TransmissionClient(
             completedBytes = if (total != null && left != null && left <= total && metadataDone) total - left else null,
             downloadBytesPerSecond = row.optLong("rateDownload", -1).takeIf { it >= 0 },
             uploadBytesPerSecond = row.optLong("rateUpload", -1).takeIf { it >= 0 },
-            downloadDirectory = row.optString("downloadDir").takeIf { it.startsWith("/") }
+            downloadDirectory = row.optString("downloadDir").takeIf { it.startsWith("/") },
+            stoppedByError = state == ClientRunState.STOPPED && exactWireInteger(row.opt("error")) == 3L
         )
     }
 

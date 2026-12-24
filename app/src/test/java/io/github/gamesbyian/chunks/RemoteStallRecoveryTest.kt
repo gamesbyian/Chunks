@@ -54,11 +54,17 @@ class RemoteStallRecoveryTest {
         var stops = 0
         var reads = 0
         var present = true
-        private fun row() = ClientTorrent(hash, "One", state, done?.let { 100L }, done, rate, 0L, "/fixture")
+        var failed = false
+        var starts = 0
+        var staysBroken = false
+        private fun row() = ClientTorrent(hash, "One", state, done?.let { 100L }, done, rate, 0L, "/fixture", stoppedByError = failed)
         override suspend fun torrent(hash: String) = row().takeIf { present }
         override suspend fun torrents() = listOf(row()).filter { present }.also { reads++ }
         override suspend fun reannounce(hash: String) { asked++; reply() }
-        override suspend fun setStarted(hash: String, started: Boolean) { stops++; reply(); state = ClientRunState.STOPPED }
+        override suspend fun setStarted(hash: String, started: Boolean) {
+            if (started) { starts++; reply(); if (!staysBroken) { failed = false; state = ClientRunState.DOWNLOADING } }
+            else { stops++; reply(); state = ClientRunState.STOPPED }
+        }
         override suspend fun session() = ClientSessionInfo(kind, "5", "/fixture", setOf(ClientCapability.START_STOP))
         override suspend fun files(hash: String) = error("unused")
         override suspend fun add(request: ClientAddRequest) = error("unused")
@@ -119,6 +125,54 @@ class RemoteStallRecoveryTest {
         run(client, 30)
         assertEquals(1, client.stops)
         assertEquals(State.DONE, store.read()?.single()?.state)
+    }
+
+    @Test fun startsAgainOnlyAfterAnErrorAndNeverAfterAStop() = runBlocking {
+        val client = Client("c1".repeat(20))
+        val store = arm(client, RemoteStallAction.RESTART)
+        run(client, 30)
+        assertEquals("a stall is not an error", 0, client.starts)
+        client.state = ClientRunState.STOPPED
+        run(client, 60)
+        assertEquals("someone stopped it", 0, client.starts)
+        client.state = ClientRunState.ERROR
+        run(client, 60)
+        assertEquals("missing files are not an error to retry", 0, client.starts)
+        client.failed = true
+        run(client, 9)
+        assertEquals(0, client.starts)
+        run(client, 2)
+        assertEquals(1, client.starts)
+        assertEquals(State.WATCHING, store.read()?.single()?.state)
+        assertEquals(0, client.stops)
+    }
+
+    @Test fun anErrorThatReturnsIsTriedThreeTimesWithLongerWaits() = runBlocking {
+        val client = Client("c2".repeat(20), state = ClientRunState.ERROR).apply { failed = true; staysBroken = true }
+        val store = arm(client, RemoteStallAction.RESTART)
+        run(client, 11)
+        assertEquals(1, client.starts)
+        run(client, 18)
+        assertEquals(1, client.starts)
+        run(client, 3)
+        assertEquals(2, client.starts)
+        run(client, 37)
+        assertEquals(2, client.starts)
+        run(client, 200)
+        assertEquals(3, client.starts)
+        assertEquals(State.DONE, store.read()?.single()?.state)
+    }
+
+    @Test fun aFailedDownloadOffersOnlyStartAgain() {
+        val client = Client("c3".repeat(20), state = ClientRunState.ERROR).apply { failed = true }
+        rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column {
+            RemoteStallControl(client.hash, "Studio", "studio", false, true, client, { true }, unfinished = true) { TimedSwitchTarget("studio", "account") }
+        } } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("$REMOTE_STALL_TAG.RESTART").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(rule.onAllNodesWithTag("$REMOTE_STALL_TAG.STOP").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithText("Watch this download").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Watching for an error.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(RemoteStallAction.RESTART, RemoteStallStore(context).find("studio", client.hash)?.action)
     }
 
     @Test fun aLostReplySpendsTheRunAndIsNeverSentAgain() = runBlocking {
@@ -198,11 +252,11 @@ class RemoteStallRecoveryTest {
         rule.runOnIdle { saved.value = true }
         rule.waitUntil(5_000) { rule.onAllNodesWithTag(REMOTE_STALL_TAG).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("$REMOTE_STALL_TAG.STOP").performClick()
-        rule.onNodeWithText("Watch for stalls").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Stop watching for stalls").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Watch this download").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Stop watching").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(RemoteStallAction.STOP, RemoteStallStore(context).find(id, client.hash)?.action)
-        rule.onNodeWithText("Stop watching for stalls").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Watch for stalls").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Stop watching").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Watch this download").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(emptyList<RemoteStallWatch>(), RemoteStallStore(context).read())
     }
 

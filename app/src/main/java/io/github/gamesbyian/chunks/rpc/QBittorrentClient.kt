@@ -2276,6 +2276,7 @@ internal class QBittorrentClient(
                 reportedBep52 = reported[h],
                 name = row.optString("name").ifBlank { h },
                 runState = stateOf(row.optString("state")),
+                stoppedByError = row.optString("state") == "error",
                 totalBytes = size?.takeIf { it > 0 },
                 completedBytes = done?.takeIf { size != null && it <= size },
                 downloadBytesPerSecond = row.optLong("dlspeed", -1).takeIf { it >= 0 },

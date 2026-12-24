@@ -492,7 +492,9 @@ internal data class ClientTorrent(
     val downloadDirectory: String?,
     /** A reported BEP 52 job occupies its paths and locator but never grants a v1 operation. */
     val reportedBep52: QBittorrentReportedIdentity? = null,
-    val localRegistration: LocalJobRegistration? = null
+    val localRegistration: LocalJobRegistration? = null,
+    /** The client itself stopped this job over an error that an ordinary Start retries. Never a pause or missing files. */
+    val stoppedByError: Boolean = false
 )
 
 internal data class LocalJobRegistration(val token: String, val place: String) {

@@ -1053,7 +1053,8 @@ internal class DelugeClientCore(
                 completedBytes = done?.takeIf { total != null && it <= total },
                 downloadBytesPerSecond = row.optLong("download_payload_rate", -1).takeIf { it >= 0 },
                 uploadBytesPerSecond = row.optLong("upload_payload_rate", -1).takeIf { it >= 0 },
-                downloadDirectory = row.optString("save_path").takeIf { it.startsWith("/") }
+                downloadDirectory = row.optString("save_path").takeIf { it.startsWith("/") },
+                stoppedByError = row.optString("state") == "Error"
             )
         }
     }

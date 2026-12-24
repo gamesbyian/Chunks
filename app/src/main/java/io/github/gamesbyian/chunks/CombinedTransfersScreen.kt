@@ -1386,6 +1386,7 @@ internal fun CombinedTransfersScreen(
                     transferName = details.observation?.originalName,
                     observedStarted = details.observation?.started,
                     waitingForDownload = details.observation?.waitingToDownload == true,
+                    unfinished = details.observation?.progressPpm?.let { it < 1_000_000 } == true,
                     current = details.readState == TransferDetailReadState.CURRENT &&
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true &&
                         focusedKey.infoHash.matches(V1_TRANSFER_HASH),
