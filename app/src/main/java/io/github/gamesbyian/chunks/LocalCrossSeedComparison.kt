@@ -374,7 +374,12 @@ internal object LocalCrossSeedComparison {
                     else -> null
                 }
             } ?: if (bounded && observed != Result.SAME_TORRENT && observed != Result.MAPPING_NEEDED &&
-                (preview.v2InfoHash == null || candidateV2 == null)) sizeMapping(members, candidateMembers) else null
+                (preview.v2InfoHash == null || candidateV2 == null)) sizeMapping(members, candidateMembers)?.takeUnless { order ->
+                preview is TorrentMetainfoPreview && imported is TorrentMetainfoPreview &&
+                    preview.pieceLength == imported.pieceLength && refusedByPieces(members,
+                        TorrentMetainfoReader.reviewedPieceHashes(original, preview), candidateMembers, candidateHashes,
+                        order, imported.pieceLength)
+            } else null
             // Equal piece lengths without padding make the piece hashes comparable, and they already differ.
             val contradicted = observed == Result.DIFFERENT_PAYLOAD && preview.pieceLength == imported.pieceLength &&
                 (members + candidateMembers).none { it.padding }
@@ -876,6 +881,23 @@ internal object LocalCrossSeedComparison {
         val refused = plain.cuts(sizes.first, sizes.second).takeIf { !declared }
         return (ranked(named).takeIf { whole.isNotEmpty() }.orEmpty() + ranked(every))
             .distinctBy { it.cuts(sizes.first, sizes.second) }.filter { it.cuts(sizes.first, sizes.second) != refused }
+    }
+
+    /** With one piece length, paired files that both start a piece must share the hashes of every piece they fill. */
+    internal fun refusedByPieces(source: List<TorrentMetainfoFile>, hashes: ByteArray, candidate: List<TorrentMetainfoFile>,
+                                 wanted: ByteArray, order: List<Int?>, width: Long): Boolean {
+        fun starts(files: List<TorrentMetainfoFile>) = files.runningFold(0L) { at, file -> at + file.sizeBytes }
+        val from = source.zip(starts(source)).filterNot { it.first.padding }
+        return candidate.zip(starts(candidate)).withIndex().any { (position, target) ->
+            val (file, at) = target
+            val origin = from[order[position] ?: return@any false].second
+            if (at % width != 0L || origin % width != 0L) return@any false
+            (0 until file.sizeBytes / width).any { piece ->
+                val a = ((origin / width + piece) * 20).toInt()
+                val b = ((at / width + piece) * 20).toInt()
+                !hashes.copyOfRange(a, a + 20).contentEquals(wanted.copyOfRange(b, b + 20))
+            }
+        }
     }
 
     /** Whole files paired by size alone, and by numbered name among equal sizes. The weakest proposal: only the bytes decide. */

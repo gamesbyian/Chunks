@@ -206,7 +206,8 @@ internal fun ServerToServerFillControl(
     fun check() = run {
         message = null
         plans = emptyList()
-        val entered = address.takeIf { addressOf != null && it.isNotBlank() }
+        val typed = address.takeIf { it.isNotBlank() }
+        val typedFor = addressOf
         val found = withContext(Dispatchers.IO) {
             val here = ServerToServerFill.find(createClient(), clientLabel, host, identity)
                 ?: return@withContext null
@@ -214,7 +215,10 @@ internal fun ServerToServerFillControl(
                 others.filter { it.ownerCurrent() }.map { other -> async {
                     try {
                         ServerToServerFill.find(other.createOperations().client, other.label, other.host, identity)
-                            ?.let { other to ServerToServerFill.plan(here, it, entered, resolve) }
+                            ?.let {
+                                // An address belongs to the one client it was asked for, never to the next candidate.
+                                other to ServerToServerFill.plan(here, it, typed?.takeIf { typedFor == other.label || typedFor == clientLabel }, resolve)
+                            }
                     } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
                         other to ServerToServerFill.Refused(other.label, "${other.label} could not be read.")
                     }

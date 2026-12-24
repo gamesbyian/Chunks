@@ -267,9 +267,14 @@ class LocalJoinedCopyTest {
         engine().use { engine ->
             val hash = seed(engine, v1("Set", names.zip(parts).map { (name, part) -> listOf(name) to part }, 16_384), place)
             val port = EngineLocalDetailsPort(engine)
-            fun candidate(last: ByteArray) = v1("Else", listOf(listOf("x") to last, listOf("y") to parts[0], listOf("z") to parts[1]), 32_768)
+            fun candidate(last: ByteArray, width: Int = 32_768) =
+                v1("Else", listOf(listOf("y") to parts[0], listOf("x") to last, listOf("z") to parts[1]), width)
+            // With the same piece length, a first file whose hashes differ rules the pairing out before any read.
+            assertEquals(listOf(0, 2, 1), requireNotNull(report(port, hash, candidate(parts[2], 16_384)).verification).candidateSourceOrdinals)
+            val other = v1("Else", listOf(listOf("y") to parts[0].reversedArray(), listOf("x") to parts[2], listOf("z") to parts[1]), 16_384)
+            assertNull(report(port, hash, other).verification)
             val ticket = requireNotNull(report(port, hash, candidate(parts[2])).verification)
-            assertEquals(listOf(2, 0, 1), ticket.candidateSourceOrdinals)
+            assertEquals(listOf(0, 2, 1), ticket.candidateSourceOrdinals)
             assertEquals(Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
             val copies = temp.newFolder().canonicalFile
             assertEquals("VERIFIED", LocalCandidateCopy.run(engine, ticket, copies, LocalFolderHistory(temp.newFolder()), { false }) {}.name)
