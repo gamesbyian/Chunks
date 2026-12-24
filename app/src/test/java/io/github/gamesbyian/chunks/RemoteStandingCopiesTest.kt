@@ -120,7 +120,7 @@ class RemoteStandingCopiesTest {
         offer("Loaded late")
         pass()
         val running = offer("New", seeded = false)
-        offer("Elsewhere", folder = "/other")
+        val moving = offer("Elsewhere", folder = "/incomplete")
         pass()
         assertTrue(card.list()!!.isEmpty())
 
@@ -153,6 +153,12 @@ class RemoteStandingCopiesTest {
         File(card, "New").deleteRecursively()
         pass()
         assertTrue(card.list()!!.isEmpty())
+
+        // A client that finishes in another folder and then moves the transfer.
+        client.listed[moving] = client.listed.getValue(moving).copy(downloadDirectory = "/data")
+        pass()
+        assertEquals(listOf("Elsewhere"), card.list()!!.toList())
+        File(card, "Elsewhere").deleteRecursively()
 
         // Two transfers with one name get two folders. A damaged file never gets its name here, and is given up in the end.
         val first = offer("Twin")

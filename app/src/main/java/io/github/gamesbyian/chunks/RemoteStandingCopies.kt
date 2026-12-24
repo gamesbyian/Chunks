@@ -191,11 +191,12 @@ internal object RemoteStandingCopies {
         }
     }
 
-    /** Whether [owner] still needs a copy. Finished ones, ones that need the person, and other folders are settled. */
+    /** Whether [owner] still needs a copy. Finished ones and ones that need the person are settled. */
     private fun open(app: Context, rule: Rule, owner: String, row: ClientTorrent): Boolean {
         val copy = RemoteFolderCopies.copies[owner]
-        val folder = row.downloadDirectory ?: return false
-        val done = RemotePaths.below(rule.remoteRoot, folder) == null || copy != null && (copy.standing != rule.id ||
+        // Not settled: many clients finish in a folder for incomplete files and move the transfer afterwards.
+        if (row.downloadDirectory?.let { RemotePaths.below(rule.remoteRoot, it) } == null) return false
+        val done = copy != null && (copy.standing != rule.id ||
             copy.phase == LocalFolderDeliveries.Phase.DONE || copy.phase == LocalFolderDeliveries.Phase.REVIEW)
         if (done) settle(app, rule.id, listOf(owner))
         return !done && copy?.phase != LocalFolderDeliveries.Phase.SENDING
