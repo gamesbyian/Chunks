@@ -40,6 +40,13 @@ internal object RemoteStandingCopies {
         /** Nothing more is copied until the person acts on [note]. */
         val stopped: Boolean = false,
         val plex: Boolean = false,
+        /** Also during this client's background checks, where the person allowed its automation there. */
+        val background: Boolean = false,
+        /**
+         * Transfers a background check began, with their finished files at that moment. Android ends a check after some
+         * minutes and an unfinished file starts again, so without progress the transfer waits until Chunks is open.
+         */
+        val begun: Map<String, Int> = emptyMap(),
         val id: String = UUID.randomUUID().toString()
     )
 
@@ -100,7 +107,7 @@ internal object RemoteStandingCopies {
     private fun settle(context: Context, id: String, owners: Collection<String>, note: String? = null) =
         change(context, id) { rule ->
             val all = rule.settled + owners
-            rule.copy(settled = if (all.size > MAX_SETTLED) all.drop(all.size - MAX_SETTLED).toSet() else all, note = note ?: rule.note)
+            rule.copy(begun = rule.begun - owners.toSet(), settled = if (all.size > MAX_SETTLED) all.drop(all.size - MAX_SETTLED).toSet() else all, note = note ?: rule.note)
         }
 
     /** [password] is kept encrypted for a folder read over SFTP or WebDAV, because a later copy needs it. */
@@ -120,6 +127,8 @@ internal object RemoteStandingCopies {
         tries.clear()
         return change(context, id) { it.copy(stopped = false, note = null, failures = 0, nextDue = 0) }
     }
+
+    @Synchronized fun setBackground(context: Context, id: String, on: Boolean) = change(context, id) { it.copy(background = on) }
 
     /** Ends the rule, its password and its unfinished copies. Copied files stay. */
     @Synchronized fun remove(context: Context, id: String): Boolean {
@@ -156,11 +165,12 @@ internal object RemoteStandingCopies {
     suspend fun tick(context: Context, profileId: String, binding: String, ownerCurrent: () -> Boolean,
                      metainfo: (suspend (String) -> ByteArray?)? = null, clock: () -> Long = System::currentTimeMillis,
                      trees: (Context, String) -> MappedTree = ::mappedTree, service: (Context) -> Unit = { LocalEngineService.start(it) },
+                     /** An Android background check. Its copies end with it. */ background: Boolean = false,
                      client: () -> TorrentClient) {
         val app = context.applicationContext
         load(app)
         val now = clock()
-        val due = rules.orEmpty().filter { it.profileId == profileId && !it.stopped && now >= it.nextDue }
+        val due = rules.orEmpty().filter { it.profileId == profileId && !it.stopped && now >= it.nextDue && (!background || it.background) }
         if (due.isEmpty() || !ownerCurrent()) return
         RemoteFolderCopies.load(app)
         for (rule in due.filter { it.binding != binding }) stop(app, rule, CLIENT_CHANGED)
@@ -177,7 +187,7 @@ internal object RemoteStandingCopies {
                 continue
             }
             val waiting = complete.filterKeys { it !in rule.settled }.filter { (owner, row) -> open(app, rule, owner, row) }
-            if (waiting.isNotEmpty()) copy(app, rule, waiting, reader, metainfo ?: { reader.metainfo(it) }, now, trees, service, ownerCurrent)
+            if (waiting.isNotEmpty()) copy(app, rule, waiting, reader, metainfo ?: { reader.metainfo(it) }, now, trees, service, background, ownerCurrent)
         }
     }
 
@@ -193,7 +203,7 @@ internal object RemoteStandingCopies {
 
     private suspend fun copy(app: Context, rule: Rule, waiting: Map<String, ClientTorrent>, client: TorrentClient,
                              metainfo: suspend (String) -> ByteArray?, now: Long, trees: (Context, String) -> MappedTree,
-                             service: (Context) -> Unit, ownerCurrent: () -> Boolean) {
+                             service: (Context) -> Unit, background: Boolean, ownerCurrent: () -> Boolean) {
         val mapping = mapping(app, rule) ?: run { stop(app, rule, NOT_MAPPED); return }
         val route = SafRoute.of(rule.target) ?: return
         if (!FolderRequirements(rule.unmetered, rule.charging).guard(app).permits()) return
@@ -202,6 +212,7 @@ internal object RemoteStandingCopies {
             if (RemoteFolderCopies.active >= MAX_WAITING || !ownerCurrent()) return
             val copy = RemoteFolderCopies.copies[owner]
             val verified = copy?.state?.verified?.size ?: 0
+            if (background && rule.begun[owner]?.let { verified <= it } == true) continue
             // A copy that stopped for its phone conditions was not a failure, and progress starts the count again.
             val before = synchronized(this) { tries[rule.id + owner] }
                 ?.takeIf { it.verified == verified && copy?.note != RemoteFolderCopies.INTERRUPTED }
@@ -232,13 +243,16 @@ internal object RemoteStandingCopies {
                     val guard = FolderRequirements(rule.unmetered, rule.charging).guard(app)
                     val taken = RemoteFolderCopies.copies.values.filter { it.route == rule.target && it.owner != owner }.map { it.folder.lowercase() }
                     val folder = copy?.folder ?: StandingFolderDeliveries.folderName(exact.name, exact.hash, taken)
+                    // Saved before anything is written, so an ended process cannot begin it over and over.
+                    if (background && !change(app, rule.id) { it.copy(begun = it.begun + (owner to verified)) }) return
                     val started = RemoteFolderCopies.start(app, owner, exact.hash, route, folder, items, rule.id, copy?.plex ?: rule.plex,
                         rule.profileId.takeIf { check.others == 0 && items.size == check.files.size }) {
-                        rules.orEmpty().any { it.id == rule.id } && mapping(app, rule) == mapping && guard.permits()
+                        rules.orEmpty().any { it.id == rule.id } && mapping(app, rule) == mapping && guard.permits() &&
+                            (!background || ownerCurrent())
                     }
                     if (!started) { failed(app, rule, now, "A copy could not start. Check the free space on this device."); return }
                     change(app, rule.id) { it.copy(failures = 0, nextDue = 0, note = null) }
-                    service(app)
+                    if (!background) service(app)
                 }
             }
         }
@@ -272,7 +286,8 @@ internal object RemoteStandingCopies {
     internal fun encode(rules: List<Rule>): JSONObject = JSONObject().put("v", 1).put("rules", JSONArray(rules.map {
         JSONObject().put("id", it.id).put("profile", it.profileId).put("binding", it.binding).put("root", it.remoteRoot).put("target", it.target)
             .put("unmetered", it.unmetered).put("charging", it.charging).put("files", it.files.name).put("checks", it.checks)
-            .put("failures", it.failures).put("due", it.nextDue).put("note", it.note ?: JSONObject.NULL).put("stopped", it.stopped).put("plex", it.plex)
+            .put("failures", it.failures).put("due", it.nextDue).put("note", it.note ?: JSONObject.NULL).put("stopped", it.stopped).put("plex", it.plex).put("background", it.background)
+            .put("begun", JSONObject(it.begun as Map<*, *>))
             .put("settled", JSONArray(it.settled))
     }))
 
@@ -286,7 +301,8 @@ internal object RemoteStandingCopies {
             Rule(one.getString("profile"), one.getString("binding"), one.getString("root"), one.getString("target"),
                 one.getBoolean("unmetered"), one.getBoolean("charging"), LocalFolderDeliveries.Files.valueOf(one.getString("files")),
                 (0 until settled.length()).mapTo(LinkedHashSet()) { settled.getString(it) }, one.getInt("checks"), one.getInt("failures"),
-                one.getLong("due"), if (one.isNull("note")) null else one.getString("note"), one.getBoolean("stopped"), one.optBoolean("plex"), one.getString("id"))
+                one.getLong("due"), if (one.isNull("note")) null else one.getString("note"), one.getBoolean("stopped"), one.optBoolean("plex"), one.optBoolean("background"),
+                one.optJSONObject("begun")?.let { begun -> begun.keys().asSequence().associateWith(begun::getInt) }.orEmpty(), one.getString("id"))
         }
     }
 }

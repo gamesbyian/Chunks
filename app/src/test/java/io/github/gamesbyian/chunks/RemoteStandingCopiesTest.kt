@@ -250,6 +250,55 @@ class RemoteStandingCopiesTest {
         assertEquals(RemoteStandingCopies.rules, RemoteStandingCopies.decode(RemoteStandingCopies.encode(RemoteStandingCopies.rules!!)))
     }
 
+    @Test fun aBackgroundCheckCopiesOnlyWhereAllowedAndDoesNotRepeatAFileItCannotFinish() {
+        val card = temp.newFolder("card")
+        val route = SafRoute(WritableTreeProvider.install(card).toString(), "My card")
+        assertTrue(keepDeliveryFolder(app, route))
+        val rule = RemoteStandingCopies.Rule("studio", binding, "/data", route.encode(), unmetered = false, charging = false)
+        assertTrue(RemoteStandingCopies.add(app, rule, map("content://server/tree"), ""))
+        pass(); pass()
+        var ends = false
+        var began = 0
+        fun check() = runBlocking {
+            now += 60 * 60_000L
+            val running = java.util.concurrent.atomic.AtomicBoolean(true)
+            RemoteStandingCopies.tick(app, "studio", binding, running::get, clock = { now }, background = true,
+                service = { error("Android refuses a service started from the background") }, trees = { _, _ ->
+                    object : MappedTree by FileMappedTree(server) {
+                        override fun open(file: MappedTree.Node, offset: Long, length: Long): java.io.InputStream {
+                            if (RemoteFolderCopies.active > 0) { began++; if (ends) { running.set(false); Thread.sleep(1_100) } }
+                            return FileMappedTree(server).open(file, offset, length)
+                        }
+                    }
+                }) { client }
+            for (i in 1..400) if (RemoteFolderCopies.active > 0) Thread.sleep(25)
+        }
+        val first = offer("First")
+        val reads = client.reads
+        check()
+        assertEquals("this rule does not allow it", reads, client.reads)
+        assertTrue(RemoteStandingCopies.setBackground(app, rule.id, true))
+        check()
+        assertTrue(File(card, "First/a.mkv").isFile)
+        assertEquals(LocalFolderDeliveries.Phase.DONE, RemoteFolderCopies.copies.getValue(RemoteFolderCopies.owner("studio", first)).phase)
+
+        // Android ends the check during the first file. Later checks leave it for when Chunks is open.
+        val large = RemoteFolderCopies.owner("studio", offer("Large"))
+        ends = true
+        check()
+        assertEquals(LocalFolderDeliveries.Phase.RETRY, RemoteFolderCopies.copies.getValue(large).phase)
+        assertFalse(File(card, "Large/a.mkv").exists())
+        ends = false
+        began = 0
+        RemoteStandingCopies.restart()
+        check()
+        assertEquals(0, began)
+        pass()
+        assertTrue(File(card, "Large/a.mkv").isFile)
+        check()
+        assertTrue(RemoteStandingCopies.rules!!.single().begun.isEmpty())
+    }
+
     private fun interruptedThenLeft(owner: String) = runBlocking {
         now += 60 * 60_000L
         RemoteStandingCopies.tick(app, "studio", binding, { true }, clock = { now }, service = {}, trees = { _, _ ->

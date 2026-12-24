@@ -104,6 +104,10 @@ private fun StandingCopyRow(rule: RemoteStandingCopies.Rule, source: StandingCop
     Text("${source?.title ?: rule.remoteRoot} → ${SafRoute.of(rule.target)?.label.orEmpty()}" + (if (rule.unmetered) " · Unmetered only" else "") +
         (if (rule.charging) " · While charging" else "") + (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " · ${rule.files.label}") +
         if (rule.plex) " · Named for Plex" else "")
+    if (source != null) FilterChip(rule.background, { act("The rule could not be changed.") { RemoteStandingCopies.setBackground(app, rule.id, !rule.background) } },
+        { Text("Also during background checks") }, modifier = Modifier.testTag("$STANDING_COPY_TAG.background"))
+    if (rule.background) Text("This also needs background monitoring and background handoffs turned on for ${source?.label ?: "the client"} in Connections. " +
+        "Android allows each check some minutes. A file too large for that is copied when Chunks is open.", style = MaterialTheme.typography.bodySmall)
     val own = RemoteFolderCopies.copies.values.filter { it.standing == rule.id }
     Text("${own.count { it.phase == LocalFolderDeliveries.Phase.SENDING }} copying or next, " +
         "${own.count { it.phase == LocalFolderDeliveries.Phase.DONE }} copied", style = MaterialTheme.typography.bodySmall)

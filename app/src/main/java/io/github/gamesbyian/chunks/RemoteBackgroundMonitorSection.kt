@@ -202,7 +202,8 @@ internal fun RemoteBackgroundMonitorSection() {
                 "transfers, and completion handoff rules can contact Sonarr, Radarr or a webhook, without Chunks being open. "
                 else "During background checks, completion handoff rules for this client can contact Sonarr, Radarr or a " +
                     "webhook, without Chunks being open. ") +
-                (if (row.copiesLater) "A job copy you allowed for a magnet can also be added to it, stopped. " else "") + "Each still needs its own " +
+                (if (row.copiesLater) "A job copy you allowed for a magnet can also be added to it, stopped. " else "") +
+                (if (row.copiesLater) "Automatic copies to a folder here also run if their rule allows it. " else "") + "Each still needs its own " +
                 "rule and consents, sends each item at most once and never resends an unconfirmed one. A transfer lock, a " +
                 "changed login or turning this off stops it.") },
             confirmButton = { TextButton(onClick = { automating = null; setAutomation(row, true) }) { Text("Allow") } },

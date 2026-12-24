@@ -109,6 +109,7 @@ After **Find on this device** in the Details of a transfer on a connected client
 
 - The rule runs with the other saved-client checks while Chunks is open, for Transmission, qBittorrent, Deluge and rTorrent. It only reads the client. Two first checks record what is finished already, and those transfers are not copied.
 - Each later finished transfer in that folder is found and piece-checked as in Details, then becomes one ordinary copy as above, in its own new folder. Finished, stopped and ended copies are settled and never start again. A copy that Android interrupted continues.
+- **Also during background checks** lets the client's [background monitoring](EVENT-AUTOMATION.md#background-execution-and-recovery) run the rule too, where background handoffs are allowed. Those copies end with Android's check, which lasts some minutes. A transfer that made no progress there waits until Chunks is open, because an unfinished file starts again.
 - An unreachable server or folder is tried again, at most every half hour, and is not counted against a transfer. A transfer that fails five times without progress is given up with a message.
 - A folder read over SFTP or WebDAV needs its password. It is sealed on this device like a standing delivery's, removed with the rule or with remembered sign-ins, and forgotten after the server refuses it once.
 - The rule is bound to the saved client's server and account. If either changes, it stops and must be set up again. Its record holds opaque references, not transfer names.
