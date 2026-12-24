@@ -33,6 +33,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rememberGuardedSettingApply
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -73,7 +74,7 @@ internal class ClientBackupPlan(
         suspend fun read(archive: SnapshotManifestV1.Verified, operations: ClientOperations,
                          port: FullBackupPort? = (operations.client as? QBittorrentClient)?.let(::QBittorrentBackupPort)): ClientBackupPlan {
             val session = operations.session(refresh = true)
-            val rows = operations.client.torrents()
+            val rows = (operations.client as? Aria2Rpc.AddClient)?.listed() ?: operations.client.torrents()
             val held = rows.flatMap { listOfNotNull(it.hash, it.reportedBep52?.identity?.v1) }.mapTo(HashSet()) { it.lowercase() }
             val full = archive.manifest.bep52.filter { it.hasDefinition }
             val offered = if (port?.accepts(session.version) == true) full else emptyList()
@@ -92,15 +93,18 @@ internal class ClientBackupPlan(
 
     fun alias(hash: String): String? = if (hash in full) full[hash]?.displayAlias else archive.manifest.items.singleOrNull { it.infoHashV1 == hash }?.settings?.displayAlias
 
-    /** Null when the snapshot has no file choices for this job or the client cannot store all of them. */
+    /** Null when the snapshot has no file choices for this job. */
     fun choices(source: ClientAddSource.TorrentFile): SnapshotAddChoices.Choice? {
         val files = source.preview.files.withIndex().filterNot { it.value.padding }
             .map { DeclaredAddFile(it.index, it.value.path, it.value.sizeBytes) }
         if (files.size > AddFileChoices.MAX_LISTED) return null
-        return SnapshotAddChoices.from(archive, source.infoHash, null, source.bytes)?.matchingLayout(files)?.takeIf {
-            (it.skipped.isEmpty() || ClientFilePriority.SKIP in priorities) && priorities.containsAll(it.priorities.values)
-        }?.takeIf { it.skipped.isNotEmpty() || it.priorities.isNotEmpty() }
+        return SnapshotAddChoices.from(archive, source.infoHash, null, source.bytes)?.matchingLayout(files)
+            ?.takeIf { it.skipped.isNotEmpty() || it.priorities.isNotEmpty() }
     }
+
+    /** A client gets all of a job's choices or none of them. */
+    fun stores(choice: SnapshotAddChoices.Choice) =
+        (choice.skipped.isEmpty() || ClientFilePriority.SKIP in priorities) && priorities.containsAll(choice.priorities.values)
 }
 
 /** The v2 and hybrid registrations of a client that addresses a job by its complete identity. */
@@ -162,7 +166,8 @@ internal suspend fun restoreBackupTo(
             onResult(ClientBatchResult(name, "Not changed. Its definition no longer matches", done = false))
             continue
         }
-        val choices = plan.choices(source)
+        val saved = plan.choices(source)
+        val choices = saved?.takeIf(plan::stores)
         val paths = source.preview.files.map { it.path }
         val request = ClientAddRequest(source, directory.takeUnless { ClientHashes.sameDirectory(it, plan.defaultDirectory) }, startNow = false,
             skippedFiles = choices?.skipped.orEmpty().associateWith { paths[it] },
@@ -181,7 +186,7 @@ internal suspend fun restoreBackupTo(
             }) { operations.add(request, reviewedDefaultDirectory = directory) }
             receipts.complete(ticket, outcome)
             when (outcome) {
-                is ClientOperationOutcome.Verified -> added(plan, hash, name, choices?.let { true }, saveName, ownerCurrent)
+                is ClientOperationOutcome.Verified -> added(plan, hash, name, saved?.let { choices != null }, saveName, ownerCurrent)
                 is ClientOperationOutcome.Refused -> ClientBatchResult(name, "Not changed. ${outcome.reason}", done = false)
                 is ClientOperationOutcome.Pending, is ClientOperationOutcome.Uncertain -> ClientBatchResult(name,
                     "Not confirmed. The restore stopped here and nothing is repeated. Check this transfer in Details",
@@ -204,13 +209,13 @@ private fun notAttempted(name: String, left: Int) = ClientBatchResult(name, "Not
 private fun interrupted(name: String) = ClientBatchResult(name,
     "Not confirmed. The connection changed. Nothing is repeated. Check this transfer in Details", done = false, stopped = true)
 
-/** [chosen] is null when the snapshot has no file choices for the job. */
+/** [chosen] is null when the snapshot has no file choices for the job and false when this client does not hold them. */
 private suspend fun added(plan: ClientBackupPlan, key: String, name: String, chosen: Boolean?,
                           saveName: suspend (String, String) -> Boolean, ownerCurrent: () -> Boolean): ClientBatchResult {
     val alias = plan.alias(key)
     val named = alias == null || ownerCurrent() && saveName(key, alias)
     return ClientBatchResult(name, "Added stopped" + (if (chosen == true) " with its file choices" else "") +
-        (if (chosen == false) ". Its file choices were not confirmed. Check them before starting it" else "") +
+        (if (chosen == false) ". Its file choices were not restored. Check them before starting it" else "") +
         (if (named) "" else ". Its display name was not restored"), done = true, attention = !named || chosen == false)
 }
 
@@ -260,12 +265,15 @@ private suspend fun restoreFull(
 
 /** Client settings: choose a snapshot, then which of its missing transfers this client should hold, stopped. */
 @Composable
-internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, client: TorrentClient, ownerCurrent: () -> Boolean) {
-    val guard = rememberGuardedSettingApply(client, ownerCurrent)
-    key(client, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision, RemoteCredentialLock.capture()) {
+internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, client: TorrentClient, ownerCurrent: () -> Boolean) =
+    ClientBackupRestore(profile, remember(client) { ClientOperations(client) }, ownerCurrent)
+
+@Composable
+internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, operations: ClientOperations, ownerCurrent: () -> Boolean) {
+    val guard = rememberGuardedSettingApply(operations, ownerCurrent)
+    key(operations, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision, RemoteCredentialLock.capture()) {
         val app = LocalContext.current.applicationContext
         val owner = remember(guard) { guard.capture() }
-        val operations = remember(client) { ClientOperations(client) }
         ClientBackupRestorePanel(profile.label, owner::current, read = { uri ->
             ClientBackupPlan.read(withContext(Dispatchers.IO) { SnapshotDocumentReaderV1.inspect(app.contentResolver, uri) }, operations)
         }) { plan, chosen, directory, onResult ->

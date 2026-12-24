@@ -105,7 +105,7 @@ The review counts definitions with choices. In Universal Add, review a verified
 definition and choose whether to apply compatible choices in **Files to download**.
 The destination, Place and start decision remain separate.
 
-## Restore to Transmission, qBittorrent or Deluge
+## Restore to Transmission, qBittorrent, Deluge or aria2
 
 In a connected client's **Client settings**, **Choose a snapshot to restore from**
 compares the snapshot with a fresh complete list from that client. Only
@@ -121,8 +121,10 @@ the run, nothing is repeated, and Details offers the read-only check. No payload
 is copied and nothing starts. qBittorrent 5.1.0, 5.1.4 and 5.3.1 also take
 v2 and hybrid definitions, under their complete identity. Their saved Skip and
 High choices are set one file at a time, up to 64, and a choice that cannot be
-confirmed is named in the result. Magnet records, aria2 and BiglyBT are not
-covered here; review those one at a time in Add where supported.
+confirmed is named in the result. aria2
+chooses files inside its Add and has no priority levels: a job with a saved High
+or Low choice is added with all files and the result says so. Magnet records and
+BiglyBT are not covered here; review those one at a time in Add where supported.
 
 ## Portable settings
 

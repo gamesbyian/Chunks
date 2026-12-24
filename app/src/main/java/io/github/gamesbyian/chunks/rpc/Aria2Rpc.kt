@@ -923,6 +923,9 @@ internal class Aria2Rpc(
 
         override suspend fun torrent(hash: String): ClientTorrent? = readRegistration(hash).first
 
+        /** Every job aria2 holds, to compare with a snapshot. It grants no authority over any of them. */
+        suspend fun listed(): List<ClientTorrent> = withTimeout(40_000) { current().torrents.map { it.asClientTorrent() } }
+
         /** This Add's `torrents()` stays unsupported; suggestions need only the reported folders. */
         override suspend fun transferFolders(): List<String?> =
             withTimeout(40_000) { current().torrents.map { it.reportedDirectory } }

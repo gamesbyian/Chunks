@@ -185,7 +185,7 @@ class ClientBackupRestoreTest {
             { key, alias -> names += key to alias; true }, { true }, port) { lines += it } }
         run(pure.identity.storedIdentity(), both.identity.storedIdentity())
         assertEquals(listOf("Added stopped with its file choices",
-            "Added stopped. Its file choices were not confirmed. Check them before starting it"), lines.map { it.text })
+            "Added stopped. Its file choices were not restored. Check them before starting it"), lines.map { it.text })
         assertEquals(listOf("pure /other", "both /other"), sent)
         assertEquals(listOf(both.identity.storedIdentity() to "Named both"), names)
         assertFalse(receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(me, pure.identity.storedIdentity())))
