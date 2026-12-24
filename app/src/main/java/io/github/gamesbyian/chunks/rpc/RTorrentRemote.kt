@@ -1990,6 +1990,18 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return files
     }
 
+    /** This registration's own peer exchange switch, in any run state. Null when it is not this exact job. */
+    internal suspend fun peerExchange(job: RemoteTransfer): RTorrentPeerExchange? {
+        if (!Regex("[0-9a-fA-F]{40}").matches(job.hash)) return null
+        val row = pagedRows(listOf(job.hash), listOf("d.hash", "d.name", "d.directory", "d.size_bytes", "d.is_meta",
+            "d.load_date", "d.is_private", "d.peer_exchange")).single()
+        if (!(row[0] as? String).equals(job.hash, ignoreCase = true) ||
+            row.subList(1, 5) != listOf(job.name, job.directory, job.sizeBytes, 0L)) return null
+        fun flag(at: Int) = when (row[at]) { 0L -> false; 1L -> true; else -> null }
+        return RTorrentPeerExchange(flag(7) ?: return null, flag(6) ?: return null, job.name, job.directory,
+            (row[5] as? Long)?.takeIf { it > 0 } ?: return null)
+    }
+
     internal suspend fun transferLimits(job: RemoteTransfer): RTorrentTransferLimits? {
         if (job.started || job.metadataPending == true || !Regex("[0-9a-fA-F]{40}").matches(job.hash) ||
             !job.directory.startsWith("/") || job.name.isBlank() || job.completedBytes !in 0L until job.sizeBytes) return null
@@ -3113,7 +3125,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             "d.custom5", "d.message", "d.hashing", "d.hashing_failed", "d.is_hash_checking", "d.is_meta",
             // F08.11 Check swarm: connected seeds and known-but-unconnected peers.
             "d.load_date", "d.peers_min", "d.peers_max", "d.uploads_min", "d.uploads_max",
-            "d.downloads_min", "d.downloads_max", "d.peers_complete", "d.peers_not_connected"
+            "d.downloads_min", "d.downloads_max", "d.peers_complete", "d.peers_not_connected",
+            "d.peer_exchange"
         )
         private val FILE_READ_FIELDS = setOf(
             "f.path=", "f.size_bytes=", "f.priority=", "f.frozen_path=",
