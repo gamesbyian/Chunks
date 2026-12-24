@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -28,8 +27,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.seedingIdentity
@@ -222,10 +219,8 @@ private fun KeepPassword(keep: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-internal fun DeliveryPassword(value: String, webDav: Boolean = false, change: (String) -> Unit) = OutlinedTextField(value, change,
-    singleLine = true, label = { Text(if (webDav) "WebDAV password" else "SFTP password") }, visualTransformation = PasswordVisualTransformation(),
-    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-    modifier = Modifier.fillMaxWidth().testTag("$FOLDER_DELIVERY_TAG.password"))
+internal fun DeliveryPassword(value: String, webDav: Boolean = false, change: (String) -> Unit) = SecurePasswordInput(value, change,
+    label = if (webDav) "WebDAV password" else "SFTP password", modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.password"))
 
 @Composable
 internal fun DeliveryField(label: String, tag: String, value: String, change: (String) -> Unit) =
