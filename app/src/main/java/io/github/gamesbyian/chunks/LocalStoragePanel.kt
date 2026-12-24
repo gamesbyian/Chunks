@@ -140,6 +140,7 @@ internal fun LocalStoragePanel(
             }
             if (active != null) LocalVolumeLimit(active.root, refresh)
         }
+        LocalSpaceFinderPanel()
         LocalUnfinishedCopiesPanel()
     }
 }

@@ -790,7 +790,7 @@ private fun savePathOf(infoHash: String, engine: () -> LocalDetailsPort?): Strin
 }
 
 @Composable
-private fun LocalDetailsRemove(
+internal fun LocalDetailsRemove(
     infoHash: String,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
