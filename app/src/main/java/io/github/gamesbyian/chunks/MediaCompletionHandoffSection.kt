@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -105,6 +106,7 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
             Text(rule.kind?.let { "${it.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}" }
                 ?: if (rule.plexSection != null) "Plex scan · $client · ${rule.clientRoot} → ${rule.managerRoot}"
                 else "Webhook ${rule.label} · $client" + (if (rule.device) "" else " · ${rule.clientRoot}") + if (rule.omitTime) " · Time omitted" else " · Includes UTC time")
+            rule.conditions?.let { Text("Only when: ${it.conditionText()}", style = MaterialTheme.typography.bodySmall) }
             if (rule.id in current.full) Text("Handoff paused. This rule’s duplicate protection is full. Clearing receipts will not free space.",
                 color = MaterialTheme.colorScheme.error)
             else rule.lastIssue?.let { Text("Waiting to retry: $it", color = MaterialTheme.colorScheme.error,
@@ -148,6 +150,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     var managerRoot by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var conditions by remember { mutableStateOf<LocalCompletionWatches.Rule?>(null) }
     var omitTime by remember(action) { mutableStateOf(false) }
     var unsigned by remember(action, address, profile, key, clientRoot, label) { mutableStateOf(false) }
     val webhook = action.kind == null && !action.plex
@@ -167,14 +170,15 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         val targetFolder = managerRoot
         val name = label
         val omit = omitTime
+        val only = conditions
         key = ""
         busy = true
         message = ""
         scope.launch {
             message = (when {
-                chosen.kind != null -> saveManager(context, chosen.kind, client, endpoint, secret, sourceFolder, targetFolder)
-                chosen.plex -> savePlex(context, client, endpoint, secret, sourceFolder, targetFolder)
-                else -> saveWebhook(context, client, name, endpoint, secret, sourceFolder, omit)
+                chosen.kind != null -> saveManager(context, chosen.kind, client, endpoint, secret, sourceFolder, targetFolder, only)
+                chosen.plex -> savePlex(context, client, endpoint, secret, sourceFolder, targetFolder, only)
+                else -> saveWebhook(context, client, name, endpoint, secret, sourceFolder, omit, only)
             }) ?: run {
                 busy = false
                 close()
@@ -236,6 +240,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                 if (!webhook) OutlinedTextField(managerRoot, { if (it.length <= 4096) managerRoot = it },
                     label = { Text("Same folder as ${action.title} sees it") }, singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                HandoffConditions(conditions, !busy) { conditions = it }
                 if (busy) Text("Checking ${action.title}…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -245,9 +250,39 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         dismissButton = { TextButton(onClick = { key = ""; close() }, enabled = !busy) { Text("Cancel") } })
 }
 
+private fun LocalCompletionWatches.Rule.conditionText() =
+    match.label + " · " + checks(DeviceTransferConditions(null, null, null, null)).joinToString(", ") { it.label }
+
+/** The conditions of a saved download template, or none. */
+@Composable
+private fun HandoffConditions(chosen: LocalCompletionWatches.Rule?, enabled: Boolean, choose: (LocalCompletionWatches.Rule?) -> Unit) {
+    val context = LocalContext.current
+    val saved by produceState(emptyList<LocalCompletionWatches.Rule>()) {
+        value = withContext(Dispatchers.IO) { LocalCompletionTemplates.read(context).orEmpty().map { it.rule.copy(offerHandoff = false) }
+            .filter(CompletionHandoff::supported).distinct() }
+    }
+    Text("Only when", style = MaterialTheme.typography.titleSmall)
+    if (saved.isEmpty()) {
+        Text("Always. To limit this by size, time, charging, battery or network, first save a download template in Automation.",
+            style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    (listOf<LocalCompletionWatches.Rule?>(null) + saved).forEach { option ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .selectable(chosen == option, enabled = enabled, role = Role.RadioButton) { choose(option) },
+            verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(chosen == option, onClick = null)
+            Text(option?.conditionText() ?: "Always")
+        }
+    }
+    if (chosen != null) Text("The conditions are checked on this phone when Chunks sees the completion. If they are not met or not " +
+        "known then, that transfer is recorded and never sent.", style = MaterialTheme.typography.bodySmall)
+}
+
 /** Checks the key against the manager, then seals and saves the rule. Returns a problem, or null when saved. */
 private suspend fun saveManager(context: android.content.Context, kind: MediaManagerKind, profile: HandoffClient,
-                                address: String, apiKey: String, clientRoot: String, managerRoot: String): String? {
+                                address: String, apiKey: String, clientRoot: String, managerRoot: String,
+                                conditions: LocalCompletionWatches.Rule?): String? {
     val base = ProwlarrClient.normalBase(address) ?: return "Enter the manager's HTTPS address."
     val checked = try { MediaManagerConnectionCheck(kind).read(base, apiKey) } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
@@ -255,7 +290,7 @@ private suspend fun saveManager(context: android.content.Context, kind: MediaMan
     return when (checked) {
         is MediaManagerCheckResult.Checked -> {
             val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, kind, base,
-                MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!)
+                MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!, conditions = conditions)
             if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, apiKey) }) null
             else "The key could not be stored securely on this device, so nothing was saved."
         }
@@ -266,20 +301,20 @@ private suspend fun saveManager(context: android.content.Context, kind: MediaMan
 
 /** Reviews the receiver address (public HTTPS, no query) and pins it, then saves. Returns a problem, or null. */
 private suspend fun saveWebhook(context: android.content.Context, profile: HandoffClient, label: String, address: String,
-                                secret: String, clientRoot: String, omitTime: Boolean): String? {
+                                secret: String, clientRoot: String, omitTime: Boolean, conditions: LocalCompletionWatches.Rule?): String? {
     if (secret.length > 128 || secret.any { it.code !in 33..126 }) return "The signing secret must be printable ASCII without spaces."
     val review = withContext(Dispatchers.IO) { CompletionWebhook().review(label, address.trim()) }
         ?: return "Use a short name and a public HTTPS address without a query. Nothing was saved."
     val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, null, review.uri.toString(),
         if (profile.id == CompletionHandoff.DEVICE) "" else MediaManagerImport.normalPath(clientRoot)!!, "", label = review.label,
-        pins = review.pins.map { it.hostAddress.orEmpty() }, omitTime = omitTime)
+        pins = review.pins.map { it.hostAddress.orEmpty() }, omitTime = omitTime, conditions = conditions)
     return if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, secret) }) null
         else "The secret could not be stored securely on this device, so nothing was saved."
 }
 
 /** Checks the token, finds the one library containing [managerRoot], then seals and saves. Returns a problem, or null. */
 private suspend fun savePlex(context: android.content.Context, profile: HandoffClient, address: String, token: String,
-                             clientRoot: String, managerRoot: String): String? {
+                             clientRoot: String, managerRoot: String, conditions: LocalCompletionWatches.Rule?): String? {
     val base = ProwlarrClient.normalBase(address) ?: return "Enter Plex's HTTPS address."
     val listed = try { PlexLibraryScan().sections(base, token) } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
@@ -291,7 +326,7 @@ private suspend fun savePlex(context: android.content.Context, profile: HandoffC
     val section = PlexLibraryScan.sectionFor(sections, managerRoot)
         ?: return "No single Plex library contains that folder. Use a folder inside exactly one library. Nothing was saved."
     val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, null, base,
-        MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!, plexSection = section.key)
+        MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!, plexSection = section.key, conditions = conditions)
     return if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, token) }) null
         else "The token could not be stored securely on this device, so nothing was saved."
 }

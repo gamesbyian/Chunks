@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.receiverEvent
 
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.DeviceTransferConditions
+import io.github.gamesbyian.chunks.LocalCompletionWatches
 import io.github.gamesbyian.chunks.SealingKeys
 import io.github.gamesbyian.chunks.discovery.ServiceHttp
 import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
@@ -452,6 +454,51 @@ class CompletionHandoffTest {
         assertEquals(0, store.journal().size)
         assertEquals("Clearing receipts never resends", 0, pass(1 to true, 2 to true))
         assertEquals(2, receiver.bodies.size)
+    }
+
+    @Test fun savedConditionsHoldBackAHandoffForGoodAndSurviveReopening() {
+        val base = LocalCompletionWatches.Rule.DEFAULT
+        val only = base.copy(requireCharging = true, minimumSelectedMiB = 1)
+        for (bad in listOf(base, only.copy(offerHandoff = true), only.copy(name = "Mine")))
+            assertTrue(runCatching { rule.copy(conditions = bad) }.isFailure)
+        assertTrue(store.remove(rule.id))
+        assertTrue(store.add(rule.copy(conditions = only), apiKey))
+        store = CompletionHandoff.Store(context, keys)
+        assertEquals(only, store.rules().single().conditions)
+        var charging: Boolean? = true
+        fun pass(client: Client) = runBlocking { CompletionHandoff.Runner(store, { kind ->
+            MediaManagerImport(kind, manager, MediaManagerImport.Receipts(), pollDelayMs = 0, polls = 2) }, clock = { now },
+            device = { DeviceTransferConditions(null, null, charging, null) }).tick("client-1", "binding-1", { true }) { client } }
+        val client = Client()
+        pass(client)
+        fun big(n: Int) { client.put(n); client.listed[hash(n)] = client.listed.getValue(hash(n)).copy(totalBytes = 2L shl 20, completedBytes = 2L shl 20) }
+        client.put(1)
+        assertEquals("too small", 0, pass(client))
+        big(2)
+        assertEquals(1, pass(client))
+        charging = null
+        big(3)
+        assertEquals("unknown is not met", 0, pass(client))
+        charging = true
+        assertEquals("a missed event is not kept for later", 0, pass(client))
+        assertEquals(listOf("/data/complete/Show 2"), manager.scans)
+        assertEquals(setOf(hash(1), hash(3)), store.journal().filter { it.state == State.CONDITIONS }.map { it.hash }.toSet())
+    }
+
+    @Test fun aDeviceWebhookUsesTheSelectedSizeForItsConditions() {
+        val receiver = Receiver()
+        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ listOf(java.net.InetAddress.getByName("93.184.216.34")) }, receiver)
+        val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
+        assertTrue(store.add(CompletionHandoff.Rule("hook-1", CompletionHandoff.DEVICE, CompletionHandoff.DEVICE, null, review.uri.toString(),
+            "", "", label = review.label, pins = review.pins.map { it.hostAddress!! },
+            conditions = LocalCompletionWatches.Rule.DEFAULT.copy(minimumSelectedMiB = 5)), ""))
+        fun pass(vararg rows: Pair<Int, Long?>) = CompletionHandoff.Runner(store, { error("No manager") }, { now }, webhook)
+            .tickDevice(rows.map { (n, bytes) -> CompletionHandoff.Runner.DeviceTransfer(hash(n), true, false, bytes) }, { true }) { true }
+        pass()
+        assertEquals(1, pass(1 to 1L, 2 to (5L shl 20), 3 to null))
+        assertEquals(0, pass(1 to (9L shl 20), 2 to (5L shl 20), 3 to (9L shl 20)))
+        assertEquals(1, receiver.bodies.size)
+        assertEquals(2, store.journal().count { it.state == State.CONDITIONS })
     }
 
     /** Plex: the section list and one scan GET per request; nothing else is answered. */
