@@ -183,6 +183,12 @@ Entry points: storage dashboard, low-space warning, transfer file details and Pl
 4. **Confirm:** a meaningful warning and separate explicit approval for any seeding-affecting deletion. Sample: **'This archive is part of a torrent. Deleting it will make affected pieces unavailable for sharing. Your extracted files will remain. To seed the full torrent again, restore or re-download its original bytes.'** Do not replace with generic 'Are you sure?'. Summarize multi-torrent impact on batch review. Offer cancel and preserve originals.
 5. **Execute and reconcile:** capability/ownership/reference recheck; durable journal/staging as supported; accurate pending, deleting, verified, partial, uncertain, and recoverable/irreversible statuses. No blind retry after an ambiguous response. Report verified released space, not merely predicted savings. Do not promise undo without an actual Trash or recovery implementation.
 
+**Removing a transfer with its data (O104).** The review measures the blocks
+the transfer's own files hold. Files not on disk count as nothing, and a file
+with another hard link leaves the figure unknown. Once every file is confirmed
+absent, the result adds the change in free space on that volume, or says it is
+unavailable. That reading covers the whole volume, so other activity affects it.
+
 **Remove unfinished server copies (O104).** Options → Downloads → Storage review → **Check unfinished server copies** lists, by total size, the partial SFTP and WebDAV reads that Chunks keeps in its private cache so a copy can continue. After a separate confirmation it removes only single-link files under those exact cache names that are still as reviewed (inode, size and time). Files written in the last 15 minutes are left alone. Removing one only means that copy starts again from the beginning; payloads, Downloads copies, server files and receipts are not touched.
 
 **Remove a Chunks-made Downloads copy (O104 slice, candidate 2026-12-10).** Options → Downloads → **Review Downloads export receipts** → **Check export** → **Review removing this Downloads copy** removes exactly one independent copy that Chunks itself published to Downloads/Chunks Exports.

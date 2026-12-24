@@ -527,7 +527,8 @@ enum class LocalDeleteDataDispatch { REQUESTED, REFUSED, UNCERTAIN, NOT_FOUND }
 enum class LocalDeleteDataReadback { ABSENT, STILL_PRESENT, UNAVAILABLE, NATIVE_FAILED }
 
 internal sealed interface LocalDeleteDataPreview {
-    data class Reviewed(val fileCount: Int) : LocalDeleteDataPreview
+    /** [allocatedBytes] is what the files hold on disk now, or null when it could not be measured. */
+    data class Reviewed(val fileCount: Int, val allocatedBytes: Long? = null) : LocalDeleteDataPreview
     data class Blocked(val reason: String) : LocalDeleteDataPreview
 }
 
@@ -537,6 +538,10 @@ data class LocalDeleteDataReceipt(
     val reason: String? = null,
     internal val nativeCompletion: AtomicReference<Boolean?>? = null
 ) {
+    /** Free space on the files' volume just before the request, and once they were confirmed absent. */
+    internal var volumeBefore: io.github.gamesbyian.chunks.DownloadsSpaceChange? = null
+    @Volatile internal var volumeAfter: io.github.gamesbyian.chunks.DownloadsSpaceChange? = null
+
     /** Independent read-only witness, including pre-existing ordinary payload files. */
     fun payloadReadback(): LocalDeleteDataReadback {
         if (targets.isEmpty() || dispatch !in setOf(
@@ -7528,10 +7533,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val pending = PendingDelete(prepared.owner, completion)
                 if (pendingNativeDeletions.putIfAbsent(prepared.key, pending) != null)
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A prior deletion is still unresolved")
+                val before = io.github.gamesbyian.chunks.LocalDeleteSpace.volume(prepared.targets)
                 val dispatch = retireNativeTransfer(prepared.key, prepared.handle, deletePayload = true)
                 if (dispatch == LocalDeleteDataDispatch.REFUSED || dispatch == LocalDeleteDataDispatch.NOT_FOUND)
                     pendingNativeDeletions.remove(prepared.key, pending)
-                LocalDeleteDataReceipt(dispatch, prepared.targets, nativeCompletion = completion)
+                LocalDeleteDataReceipt(dispatch, prepared.targets, nativeCompletion = completion).also { it.volumeBefore = before }
             }
         }
     }
@@ -7539,7 +7545,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun previewDeleteWithData(review: LocalTransferStatus): LocalDeleteDataPreview =
         when (val result = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)) {
-            is DeletePreparation.Ready -> LocalDeleteDataPreview.Reviewed(result.targets.size)
+            is DeletePreparation.Ready -> LocalDeleteDataPreview.Reviewed(result.targets.size,
+                io.github.gamesbyian.chunks.LocalDeleteSpace.allocated(result.targets))
             is DeletePreparation.Blocked -> LocalDeleteDataPreview.Blocked(result.reason)
         }
 
