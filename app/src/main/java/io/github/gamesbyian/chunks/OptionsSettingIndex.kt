@@ -73,8 +73,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "clients client connections connection server remote local account accounts login endpoint profile profiles password authentication"),
     REMOTE_INVENTORY_REFRESH(SettingsRegistry.remoteRefresh.label, "Foreground inventory reads · in Privacy & network",
         SettingsRegistry.remoteRefresh.searchAliases.joinToString(" ")),
-    COMMAND_HISTORY("Command history", "What Chunks asked each client to do · in Privacy & network",
-        "command commands history audit log record action actions activity requested confirmed clear export"),
+    COMMAND_HISTORY("Command history", "What Chunks asked each client to do, and changes seen there · in Privacy & network",
+        "command commands history audit log record action actions activity requested confirmed clear export changes seen observed inferred outside elsewhere other app removed"),
     REMOTE_CLIENT_SETTINGS("Remote client settings",
         "Bandwidth, speed schedule, queue, seeding limits, network and download defaults of a verified remote client · opens the connected client's settings, or Connections",
         "remote client server settings setting native bandwidth speed limit limits queue queueing active slots checking " +

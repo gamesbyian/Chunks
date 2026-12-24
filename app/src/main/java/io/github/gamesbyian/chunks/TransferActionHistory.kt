@@ -145,6 +145,7 @@ internal fun TransferActionHistoryOptions(modifier: Modifier = Modifier) {
                 onConfirm = { change("Command history cleared.") { store.clear() } }, onCancel = { clearing = false })
         }
         notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        TransferSeenHistoryOptions()
     }
 }
 
