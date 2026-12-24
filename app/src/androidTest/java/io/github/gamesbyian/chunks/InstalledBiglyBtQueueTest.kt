@@ -106,6 +106,15 @@ class InstalledBiglyBtQueueTest {
             assertEquals(after, shown())
             press("Close BiglyBT queue")
             press("Open BiglyBT client settings")
+            // Another outcome ends the wait at its own line, so a hosted failure says which one it was.
+            fun confirmed(text: String) {
+                val refused = "No change sent. Review the latest settings and jobs."
+                val unknown = "Change unconfirmed. Refresh before another edit. No automatic retry."
+                rule.waitUntil(65_000) { count(text) + count(refused) + count(unknown) > 0 }
+                assertEquals("refused before sending: $text", 0, count(refused))
+                assertEquals("sent but not confirmed: $text", 0, count(unknown))
+                assertEquals(1, count(text))
+            }
             fun change(label: String, target: Int, cancel: Boolean = false) {
                 press("Change $label")
                 val rate = label.endsWith("speed limit")
@@ -119,7 +128,7 @@ class InstalledBiglyBtQueueTest {
                 if (cancel) press("Cancel limit edit")
                 else {
                     press("Apply BiglyBT limit")
-                    rule.waitUntil(55_000) { count("Verified on BiglyBT · $label · $expected") == 1 }
+                    confirmed("Verified on BiglyBT · $label · $expected")
                 }
             }
             change("All active transfers", 9, cancel = true)
@@ -136,24 +145,24 @@ class InstalledBiglyBtQueueTest {
             LazyComposeActions.replaceText(rule, hasText("Default folder on BiglyBT"), "/fixture/other")
             press("Review BiglyBT folder")
             press("Apply BiglyBT folder")
-            rule.waitUntil(55_000) { count("Verified on BiglyBT · Default folder · /fixture/other") == 1 }
+            confirmed("Verified on BiglyBT · Default folder · /fixture/other")
             press("Change Default folder")
             LazyComposeActions.replaceText(rule, hasText("Default folder on BiglyBT"), "/fixture/default")
             press("Review BiglyBT folder")
             press("Apply BiglyBT folder")
-            rule.waitUntil(55_000) { count("Verified on BiglyBT · Default folder · /fixture/default") == 1 }
+            confirmed("Verified on BiglyBT · Default folder · /fixture/default")
             for (ratio in listOf("2.25", "0")) {
                 press("Change Stop ratio")
                 LazyComposeActions.replaceText(rule, hasText("Stop ratio"), ratio)
                 press("Review BiglyBT limit")
                 press("Apply BiglyBT limit")
                 val expected = if (ratio == "0") "Off" else ratio
-                rule.waitUntil(55_000) { count("Verified on BiglyBT · Stop ratio · $expected") == 1 }
+                confirmed("Verified on BiglyBT · Stop ratio · $expected")
             }
             fun toggle(label: String, expected: String) {
                 press("Change $label")
                 press("Apply BiglyBT default")
-                rule.waitUntil(55_000) { count("Verified on BiglyBT · $label · $expected") == 1 }
+                confirmed("Verified on BiglyBT · $label · $expected")
             }
             toggle("Automatic start for new transfers", "Off")
             toggle("Automatic start for new transfers", "On")

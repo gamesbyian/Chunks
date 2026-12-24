@@ -30,6 +30,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -324,7 +325,10 @@ class LocalTorrentClientTest {
             assertTrue(seeder.ops.add(ClientAddRequest(ClientAddSource.TorrentFile(p.torrent), null, startNow = true))
                 .let { it is ClientOperationOutcome.Verified || it is ClientOperationOutcome.Pending })
             waitFor { seeder.client.torrent(p.hash)?.runState == ClientRunState.SEEDING }
-            waitFor(20_000) { tracker.announces.get() >= 1 }
+            try { waitFor(20_000) { tracker.announces.get() >= 1 } } catch (_: IllegalStateException) {
+                println("CHUNKS_DIAGNOSTIC: no announce in 20 s; trackers=${seeder.engine.trackerEntries(p.hash)} state=${seeder.engine.status(p.hash)?.state}")
+                fail("The seeder never announced")
+            }
 
             val leecher = device(name = "leech-place")
             val added = leecher.ops.add(ClientAddRequest(ClientAddSource.TorrentFile(p.torrent), null, startNow = true))

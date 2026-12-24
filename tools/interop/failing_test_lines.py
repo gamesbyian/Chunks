@@ -1,4 +1,7 @@
-"""Print each failing JVM test with its exception type and this app's own stack lines, never the message."""
+"""Print each failing JVM test with its exception type and this app's own stack lines, never the message.
+
+Lines a test itself printed as CHUNKS_DIAGNOSTIC are repeated; they must already be free of private data.
+"""
 import pathlib
 import re
 import sys
@@ -6,7 +9,10 @@ import xml.etree.ElementTree as ElementTree
 
 
 def failing_lines(report):
-    for case in ElementTree.parse(report).getroot().iter("testcase"):
+    root = ElementTree.parse(report).getroot()
+    for output in root.iter("system-out"):
+        yield from (line[:1000] for line in (output.text or "").splitlines() if line.startswith("CHUNKS_DIAGNOSTIC:"))
+    for case in root.iter("testcase"):
         for kind in ("failure", "error"):
             for failure in case.findall(kind):
                 frames = re.findall(r"^\s*at (?:\S*/)?io\.github\.gamesbyian\.chunks\.\S*\((\w+\.kt:\d+)\)",
