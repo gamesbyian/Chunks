@@ -63,7 +63,7 @@ internal suspend fun runProtocolPolicyLoop(
         for (profile in profiles) {
             val factory = profile.operations
             val aria = profile.ariaCapAuthority
-            // BiglyBT has no policies here yet, only its completion handoffs.
+            // BiglyBT has no policies here yet, only its feed intake and completion handoffs.
             val bigly = expectedSaved[profile.id]?.takeIf {
                 it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT && RemoteBackgroundMonitor.eligible(it) }
             if (factory == null && aria == null && bigly == null) continue
@@ -86,12 +86,19 @@ internal suspend fun runProtocolPolicyLoop(
                             host.transientProfile() === expectedTransient
                     }
             }
-            // O093/O114: completion handoff for a saved aria2 or BiglyBT client, which is only read.
+            // O027/O093/O114: feed intake and completion handoff for a saved aria2 or BiglyBT client.
             if ((aria != null || factory == null && bigly != null) && expected != null && intakeJobs[profile.id]?.isActive != true) {
                 intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
                     val gate = AutomationGate.forProfile(profile.id)
                     if (!gate.tryLock()) return@launch
                     try {
+                        try {
+                            AdditionalClientFeedIntake.tick(context, expected, ownerCurrent)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            // Unreachable or refused: the rule's next due time decides the retry.
+                        }
                         io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
                             io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
                             if (bigly != null) RemoteBackgroundMonitor.reader(bigly)

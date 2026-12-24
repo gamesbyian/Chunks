@@ -217,12 +217,13 @@ internal object RemoteBackgroundMonitor {
             null
         }
 
-    /** Feed intake needs a typed command client. Completion handoffs also work for aria2, rTorrent and BiglyBT, whose [reader] cannot write. */
+    /** A typed command client for every background command. The [reader] of aria2, rTorrent and BiglyBT cannot write. */
     fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(
         RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE)
 
     /** Clients that a feed rule can add to. */
-    fun takesFeeds(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT
+    fun takesFeeds(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT ||
+        AdditionalClientFeedIntake.serves(p)
 
     /** Completion handoffs exist for every client. */
     fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2 ||
@@ -447,6 +448,13 @@ internal object RemoteBackgroundMonitor {
             val ops = if (automatable(profile)) io.github.gamesbyian.chunks.rpc.ClientOperations(client)
                 else RTorrentFeedIntake.background(profile)
             io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, owner) { ops }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // The handoff still runs.
+        }
+        if (AdditionalClientFeedIntake.serves(profile) && feedsAllowed(context, profile)) try {
+            AdditionalClientFeedIntake.tick(context, profile, owner)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {

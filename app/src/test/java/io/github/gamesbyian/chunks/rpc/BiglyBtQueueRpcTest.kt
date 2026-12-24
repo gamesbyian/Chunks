@@ -853,6 +853,30 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    /** O027: BiglyBT takes only files, and only while its list is stopped. Until then an item waits; it is sent once. */
+    @Test fun aFeedItemWaitsForAStoppedListAndIsSentOnceToTheReportedFolder() {
+        val fixture = Fixture(lostAcknowledgement = true)
+        fixture.defaultFolder = "/fixture/payload"
+        val credentials = RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "ephemeral")
+        val rig = io.github.gamesbyian.chunks.AdditionalFeedRig(io.github.gamesbyian.chunks.AdditionalFeedRig.profile(
+            io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT, credentials))
+        try {
+            rig.check(bigly = fixture::client)
+            val file = document()
+            rig.entries = listOf(rig.magnet("d".repeat(40)), rig.document(file.bytes))
+            fixture.started = true
+            rig.check(bigly = fixture::client)
+            assertTrue("nothing was sent or recorded", fixture.writes.isEmpty() && rig.states().isEmpty())
+            fixture.started = false
+            rig.check(bigly = fixture::client)
+            assertEquals(listOf("torrent-add" to 1L), fixture.writes)
+            assertEquals(setOf(file.infoHash), rig.states().keys)
+            rig.check(bigly = fixture::client)
+            assertEquals("a lost reply is never sent again", 1, fixture.writes.size)
+            assertEquals(io.github.gamesbyian.chunks.discovery.FeedAutoIntake.State.UNCERTAIN, rig.states()[file.infoHash])
+        } finally { rig.close() }
+    }
+
     @Test fun torrentSetCannotClearCapsEvenIfTheyAppearAfterReview() = runBlocking {
         for (value in listOf(51237, -1, "0", null, false)) for (down in listOf(true, false)) {
             val fixture = Fixture()
