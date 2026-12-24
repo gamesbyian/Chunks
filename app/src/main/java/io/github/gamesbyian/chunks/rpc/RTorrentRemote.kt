@@ -44,7 +44,7 @@ data class RemoteTransfer(
     /** rTorrent d.hashing_failed: its file check could not finish, and it stays inactive until someone starts it again. */
     val checkFailed: Boolean = false,
     val connectedPeers: Int? = null, val connectedSeeds: Int? = null,
-    /** The `addtime` that ruTorrent and Flood record. rTorrent itself keeps no add time that survives a restart. */
+    /** The `addtime` that Chunks, ruTorrent and Flood record. rTorrent itself keeps no add time that survives a restart. */
     val addedAtEpochMillis: Long? = null,
     val finishedAtEpochMillis: Long? = null
 ) {
@@ -899,6 +899,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return (report as? Map<*, *>)?.get("dht") == "disable"
     }
 
+    /**
+     * What one load sets: the reviewed folder, and `addtime`, the custom value where ruTorrent and Flood record when a
+     * transfer was added. rTorrent keeps no such time itself.
+     */
+    private fun loadOptions(plan: StoppedRemoteAddPlan): List<String> =
+        listOfNotNull(("d.directory.set=" + plan.destination).takeUnless { plan.useRemoteDefault },
+            "d.custom.set=addtime," + System.currentTimeMillis() / 1_000)
+
     suspend fun loadStopped(plan: StoppedRemoteAddPlan, beforeLoad: suspend () -> Unit = {}): RemoteAddOutcome {
         val existing = listTransfers("main")
         if (existing.any { it.hash.equals(plan.expectedInfoHash, ignoreCase = true) }) {
@@ -911,8 +919,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         prepareLoad(plan, plan.namesTracker, beforeLoad)
         try {
-            val params: List<Any> = if (plan.useRemoteDefault) listOf("", plan.source)
-                else listOf("", plan.source, "d.directory.set=" + plan.destination)
+            val params = listOf<Any>("", plan.source) + loadOptions(plan)
             call("load.verbose", params)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
@@ -955,8 +962,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         if (lookupName(hash) != null) return RemoteAddOutcome.AlreadyPresent(hash)
         prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad)
         try {
-            val params: List<Any> = if (plan.useRemoteDefault) listOf("", newMetainfo)
-                else listOf("", newMetainfo, "d.directory.set=" + plan.destination)
+            val params = listOf<Any>("", newMetainfo) + loadOptions(plan)
             call("load.raw_verbose", params, beforeWrite)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
@@ -986,8 +992,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         prepareLoad(plan, plan.namesTracker, beforeLoad)
         try {
-            val params: List<Any> = if (plan.useRemoteDefault) listOf("", plan.source)
-                else listOf("", plan.source, "d.directory.set=" + plan.destination)
+            val params = listOf<Any>("", plan.source) + loadOptions(plan)
             call("load.start", params)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
@@ -1013,8 +1018,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad)
         try {
-            val params: List<Any> = if (plan.useRemoteDefault) listOf("", newMetainfo)
-                else listOf("", newMetainfo, "d.directory.set=" + plan.destination)
+            val params = listOf<Any>("", newMetainfo) + loadOptions(plan)
             call("load.raw_start", params)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel

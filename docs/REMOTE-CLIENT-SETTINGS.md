@@ -535,3 +535,9 @@ Remote clients never follow the phone's state by themselves. A person can add a 
 - If the person changes the limit meanwhile, the rule leaves the client alone until the phone's state ends. A limit set for a chosen time is also left alone.
 - If Android does not say what the phone's state is, nothing changes.
 - The client's speed page shows whether each rule is holding, waiting or not active. The command history names these changes "phone rule".
+
+## Finish, add and peer facts in the transfer list (O096)
+
+The combined list can sort by **Date finished** and show a **Finished date** field. Local, Transmission, qBittorrent, Deluge and rTorrent record that time; aria2 and BiglyBT show "Not reported". A client keeps an old finish time after more files are chosen, so Chunks shows it only while the transfer is complete. Transmission records none for a transfer whose data was already there when it was added.
+
+rTorrent rows also carry connected peers and seeds, so the Peers and Seeds sorts and fields work for it. rTorrent itself keeps no add time that survives a restart. ruTorrent and Flood record one in the custom value `addtime`; Chunks reads it and records it on its own rTorrent adds. Transfers added in another way show no added date.

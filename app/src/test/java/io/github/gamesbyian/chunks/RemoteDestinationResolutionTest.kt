@@ -137,7 +137,8 @@ class RemoteDestinationResolutionTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         val load = server.calls.single { it.first.startsWith("load.") }
-        assertEquals(2, load.second.size)
+        assertEquals("no folder override, only the add time", listOf("d.custom.set=addtime"),
+            load.second.drop(2).map { it.substringBefore(',') })
         assertEquals("/home/user", server.jobs.getValue("c".repeat(40)).directory)
         assertTrue(server.methods.contains("d.directory"))
     }

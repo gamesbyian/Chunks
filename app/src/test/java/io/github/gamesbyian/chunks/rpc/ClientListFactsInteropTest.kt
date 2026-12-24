@@ -64,7 +64,8 @@ class ClientListFactsInteropTest {
             val before = requireNotNull(row())
             assertNull("$kind nothing is finished yet", before.finishedAtEpochMillis)
             assertEquals("$kind a stopped transfer has no peers", 0, before.peers)
-            assertEquals("$kind only rTorrent keeps no add time", kind == RemoteBackendKind.RTORRENT, before.addedAtEpochMillis == null)
+            assertTrue("$kind the add time is this minute",
+                abs(System.currentTimeMillis() - requireNotNull(before.addedAtEpochMillis)) < 120_000)
 
             source.client.add(ClientAddRequest(torrent, env(seeder, "PAYLOAD_DIR"), startNow = true))
             for (i in 0 until 60) { if (source.list().any { it.displayName == name && it.progressPpm == 1_000_000 }) break; delay(250) }
@@ -80,7 +81,7 @@ class ClientListFactsInteropTest {
             val finished = row()?.finishedAtEpochMillis
             assertNotNull("$kind ${row()?.progressPpm}", finished)
             assertTrue("$kind the time is this minute", abs(System.currentTimeMillis() - finished!!) < 120_000)
-            println("CHUNKS_LIST_FACTS: $kind stopped=no_peers finished=dated_after_download")
+            println("CHUNKS_LIST_FACTS: $kind stopped=no_peers added=dated finished=dated_after_download")
         } finally {
             runCatching { target.client.remove(made.infoHashV1, deleteData = true) }
             runCatching { source.client.remove(made.infoHashV1, deleteData = false) }

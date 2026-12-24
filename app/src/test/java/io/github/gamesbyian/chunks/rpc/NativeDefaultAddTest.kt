@@ -17,7 +17,8 @@ class NativeDefaultAddTest {
             assertEquals("Unknown is not a fabricated absolute directory", "", plan.destination)
             assertEquals(RemoteAddOutcome.VerifiedStopped(hash, "/home/user"), remote.loadStopped(plan))
             assertEquals(1, fixture.loads().size)
-            assertEquals(2, fixture.calls.single { it.first.startsWith("load.") }.second.size)
+            assertEquals("no folder override, only the add time", listOf("d.custom.set=addtime"),
+                fixture.calls.single { it.first.startsWith("load.") }.second.drop(2).map { it.substringBefore(',') })
             assertFalse("Unknown preview needs no getter to authorize native load",
                 fixture.methods.contains("directory.default"))
             assertEquals(RemoteAddOutcome.VerifiedStopped(hash, "/home/user"), remote.reconcileStoppedAdd(plan))
