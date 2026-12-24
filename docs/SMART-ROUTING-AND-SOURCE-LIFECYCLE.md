@@ -93,7 +93,7 @@ In Details, open **Copy or move job to another client…** while the magnet is p
 
 Every part is checked again when metadata arrives. A saved permission is marked as used on disk before anything is sent, so it copies at most once, even after a crash. It ends if the job, account or any routing rule changed, or if the job started downloading here. **Options > Smart Routing** lists every saved permission and its result. You can cancel one while it waits. **Leave existing jobs where they are** disables this route.
 
-A saved rTorrent client also offers both, but uses the 7-day permission only while Chunks is open and connected to it. Clients that are not saved offer only the 30-minute permission.
+A saved rTorrent client also offers both. Its background check copies only if the server asks for the saved login and still names the same address and account. Clients that are not saved offer only the 30-minute permission.
 
 **In Add.** Right after a stopped v1 magnet is registered on this device, Add offers the same review for each connected, saved client that a rule names. It offers only the 7-day permission, because leaving Add would end the other one. A magnet set to start after its metadata gets no offer.
 

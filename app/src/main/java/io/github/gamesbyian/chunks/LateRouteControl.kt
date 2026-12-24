@@ -20,7 +20,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed: LocalJobRegistration, pending: Boolean?, enabled: Boolean,
                               owner: () -> Boolean, send: ((LateRoute) -> Unit)?,
-                              savedClient: (Context, String) -> Pair<TimedSwitchTarget, Boolean>? = ::savedGrantClient) {
+                              savedClient: (Context, String) -> TimedSwitchTarget? = ::savedGrantClient) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val store = remember { SmartRoutingPolicyStore(app) }
@@ -158,7 +158,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
  */
 @Composable
 internal fun LateRouteAfterAdd(row: LocalTransferStatus, targets: List<ProtocolMoveTarget>, enabled: Boolean,
-                               savedClient: (Context, String) -> Pair<TimedSwitchTarget, Boolean>? = ::savedGrantClient) {
+                               savedClient: (Context, String) -> TimedSwitchTarget? = ::savedGrantClient) {
     val app = LocalContext.current.applicationContext
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
@@ -178,10 +178,10 @@ internal fun LateRouteAfterAdd(row: LocalTransferStatus, targets: List<ProtocolM
     }
 }
 
-/** The saved client a permission can find again later, and whether background checks reach it. */
-internal fun savedGrantClient(app: Context, id: String): Pair<TimedSwitchTarget, Boolean>? = runCatching {
+/** The saved client a permission can find again later. */
+internal fun savedGrantClient(app: Context, id: String): TimedSwitchTarget? = runCatching {
     // rTorrent copies need its live connection.
-    TimedSwitchTarget.saved(app, id)?.let { it to true } ?: RTorrentStallClient.saved(app, id)?.let { it to false }
+    TimedSwitchTarget.saved(app, id) ?: RTorrentStallClient.saved(app, id)
 }.getOrNull()
 
 /** The saved permission for this magnet and client, with its state, Cancel and Clear. */
@@ -222,21 +222,18 @@ internal fun LateRouteGrantRow(grant: LateRouteGrant, clientLabel: String, store
 /** Offered only for a saved client: the permission has to find the same server and account later. */
 @Composable
 private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget, enabled: Boolean, pending: Boolean?,
-                                savedClient: (Context, String) -> Pair<TimedSwitchTarget, Boolean>?, onResult: (saved: Boolean) -> Unit) {
+                                savedClient: (Context, String) -> TimedSwitchTarget?, onResult: (saved: Boolean) -> Unit) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var binding by remember(target.id) { mutableStateOf<String?>(null) }
-    var background by remember(target.id) { mutableStateOf(false) }
     var saving by remember(proposed) { mutableStateOf(false) }
     LaunchedEffect(target.id) {
-        val found = withContext(Dispatchers.IO) { savedClient(app, target.id) }
-        background = found?.second == true
-        binding = found?.first?.binding
+        binding = withContext(Dispatchers.IO) { savedClient(app, target.id) }?.binding
     }
     val saved = binding ?: return
     Text("You can also leave this view. Chunks then copies the job once when metadata arrives in the next 7 days, from any " +
-        "screen while it is open and connected to ${target.label}" +
-        (if (background) ", or in a background check if you allowed automation there" else "") + ". Changing Smart Routing rules ends it.")
+        "screen while it is open and connected to ${target.label}, " +
+        "or in a background check if you allowed automation there. Changing Smart Routing rules ends it.")
     OutlinedButton(onClick = {
         if (saving || !enabled || pending != true || !proposed.current()) return@OutlinedButton
         saving = true

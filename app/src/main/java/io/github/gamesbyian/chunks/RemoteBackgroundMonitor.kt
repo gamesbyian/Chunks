@@ -194,7 +194,7 @@ internal object RemoteBackgroundMonitor {
             null
         }
 
-    /** Feed intake needs a typed command client. Completion handoffs also work for aria2, rTorrent and BiglyBT, which are only read. */
+    /** Feed intake needs a typed command client. Completion handoffs also work for aria2, rTorrent and BiglyBT, whose [reader] cannot write. */
     fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(
         RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE)
 
@@ -407,11 +407,17 @@ internal object RemoteBackgroundMonitor {
             // The handoff still runs.
         }
         // O153: only while this device's own engine is already running and its transfers have no lock.
-        if (automatable(profile)) try {
+        val copies = when {
+            LateRouteGrantStore(context).read().orEmpty().none { it.targetId == profile.id && it.state == LateRouteGrant.State.WAITING } -> null
+            automatable(profile) -> ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id),
+                ownerCurrent = owner) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) } to CompletionHandoff.clientBinding(profile)
+            // An rTorrent ID already names its address and account, and the permission was saved with it.
+            profile.backend == RemoteBackendKind.RTORRENT -> rTorrentCopyTarget(profile, owner)?.to(profile.id)
+            else -> null
+        }
+        if (copies != null) try {
             val privacy = TransferPrivacyPolicyStore(context)
-            LateRouteGrants.tick(context, ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id),
-                ownerCurrent = owner) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) },
-                CompletionHandoff.clientBinding(profile),
+            LateRouteGrants.tick(context, copies.first, copies.second,
                 localAllowed = { privacy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER }, ownerCurrent = owner)
         } catch (cancel: CancellationException) {
             throw cancel
@@ -419,6 +425,26 @@ internal object RemoteBackgroundMonitor {
             // The handoff still runs.
         }
         CompletionHandoff.runner(context).tick(profile.id, CompletionHandoff.clientBinding(profile), owner) { client }
+    }
+
+    /**
+     * Where a saved permission may copy a job on a saved rTorrent client. Null unless the server asked for this exact
+     * login just now, since an open server cannot show which account answered.
+     */
+    suspend fun rTorrentCopyTarget(p: RememberedRemoteProtocolProfiles.Profile, owner: () -> Boolean): ProtocolMoveTarget? {
+        val remote = io.github.gamesbyian.chunks.rpc.RTorrentRemote(p.credentials)
+        try {
+            remote.listCompleteSessionTransfers(withMetadata = false)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return null
+        }
+        if (remote.readAuthenticationEvidence() != io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED ||
+            RTorrentStallClient.idOf(remote) != p.id || !owner()) return null
+        return ProtocolMoveTarget(p.id, p.label, remote.addAccountScope(), connectionWitness = remote, ownerCurrent = owner) {
+            io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
+        }
     }
 
     fun notice(found: Found): String = listOfNotNull(

@@ -178,7 +178,7 @@ class LateRouteGrantsTest {
             fun move(id: String, label: String) = ProtocolMoveTarget(id, label, "scope") { target.ops }
             rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column {
                 LateRouteAfterAdd(row, listOf(move(targetId, "Studio"), move("b".repeat(64), "No rule"), move("not saved", "Guest")), true) { _, id ->
-                    TimedSwitchTarget(id, "account").takeIf { id != "not saved" }?.let { it to true }
+                    TimedSwitchTarget(id, "account").takeIf { id != "not saved" }
                 }
             } } }
             val offer = "Copy this job to Studio when its details arrive…"

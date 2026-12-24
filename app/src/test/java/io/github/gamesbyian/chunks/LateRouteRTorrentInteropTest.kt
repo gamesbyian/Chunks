@@ -88,7 +88,13 @@ class LateRouteRTorrentInteropTest {
             listOf(InetSocketAddress("127.0.0.1", seeder.listenPort()))) as LocalAddResult.FetchingMetadata
         assertTrue(store.add(LateRouteGrants.grant(hash, pending.status.savePath,
             requireNotNull(pending.status.addedAtEpochMillis), id, id, directory, revision, "music")))
-        val move = ProtocolMoveTarget(id, "rTorrent", remote.addAccountScope()) { target }
+        // The same admission a background check uses for the saved client.
+        val saved = RememberedRemoteProtocolProfiles.Profile(id, io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT, "Seedbox",
+            RemoteCredentials(env("URL"), env("USER"), env("PASS")), null, 1000L)
+        assertTrue(RemoteBackgroundMonitor.eligible(saved))
+        assertNull("a changed owner", RemoteBackgroundMonitor.rTorrentCopyTarget(saved) { false })
+        assertNull("another saved account", RemoteBackgroundMonitor.rTorrentCopyTarget(saved.copy(id = "$id-other")) { true })
+        val move = requireNotNull(RemoteBackgroundMonitor.rTorrentCopyTarget(saved) { true })
         suspend fun tick() = LateRouteGrants.tick(context, move, id, { true }, { true }, engine = { source },
             source = { sourceOps }, store = store, policies = policies, receipts = ProtocolOperationReceiptOwner())
         try {

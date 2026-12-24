@@ -33,7 +33,10 @@ import kotlinx.coroutines.withContext
 
 private class MonitorRow(val id: String, val label: String, val binding: String?, val entry: RemoteBackgroundMonitor.Entry?,
                          val automatable: Boolean = false, val handsOff: Boolean = false, val traffic: Boolean = false,
-                         val overhead: Boolean = false)
+                         val overhead: Boolean = false) {
+    /** Saved job copies (O153) reach the typed clients and rTorrent. */
+    val copiesLater get() = automatable || overhead
+}
 
 private class MonitorView(val rows: List<MonitorRow>, val readable: Boolean, val notificationsAllowed: Boolean)
 
@@ -183,7 +186,8 @@ internal fun RemoteBackgroundMonitorSection() {
             text = { Text((if (row.automatable) "During background checks, feed intake rules for this client can add " +
                 "transfers, and completion handoff rules can contact Sonarr, Radarr or a webhook, without Chunks being open. "
                 else "During background checks, completion handoff rules for this client can contact Sonarr, Radarr or a " +
-                    "webhook, without Chunks being open. ") + "Each still needs its own " +
+                    "webhook, without Chunks being open. ") +
+                (if (row.copiesLater) "A job copy you allowed for a magnet can also be added to it, stopped. " else "") + "Each still needs its own " +
                 "rule and consents, sends each item at most once and never resends an unconfirmed one. A transfer lock, a " +
                 "changed login or turning this off stops it.") },
             confirmButton = { TextButton(onClick = { automating = null; setAutomation(row, true) }) { Text("Allow") } },
