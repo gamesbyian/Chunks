@@ -1296,7 +1296,7 @@ internal class QBittorrentClient(
         require(kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] != null)
         RemoteWriteOwnerFence.check()
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
-        require(version in setOf("v5.1.0", "v5.3.1"))
+        require(version in fullIdentityVersions)
         val generation = loginGeneration
         val row = reportedMagnet(identity)
         RemoteWriteOwnerFence.check()
@@ -1332,7 +1332,7 @@ internal class QBittorrentClient(
                 TorrentMetainfoReader.checkedRemoteV2Document(it, identity)
             } }
             val version = request("GET", "app/version", maxResponseBytes = 64).trim()
-            if (version !in setOf("v5.1.0", "v5.3.1")) return refused()
+            if (version !in fullIdentityVersions) return refused()
             // The 5.3.1 URL cache belongs to one WebSession. This client logs in without an
             // existing SID and never calls parseMetadata/fetchMetadata to populate that cache.
             if (stopOnMetadata && (uri == null ||
@@ -1420,8 +1420,8 @@ internal class QBittorrentClient(
     }
 
     private suspend fun requireFullJobVersion() {
-        if (request("GET", "app/version", maxResponseBytes = 64).trim() !in setOf("v5.1.0", "v5.3.1"))
-            throw IOException("Full-identity jobs need qBittorrent 5.1.0 or 5.3.1")
+        if (request("GET", "app/version", maxResponseBytes = 64).trim() !in fullIdentityVersions)
+            throw IOException("Full-identity jobs need qBittorrent $FULL_IDENTITY_VERSIONS_TEXT")
     }
 
     override suspend fun fullDefinition(job: FullJob): ByteArray? {
@@ -1521,7 +1521,7 @@ internal class QBittorrentClient(
         document: RunDocument? = null): CapReview? = optionalRead {
         if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null) return@optionalRead null
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
-        if (version !in setOf("v5.1.0", "v5.3.1")) return@optionalRead null
+        if (version !in fullIdentityVersions) return@optionalRead null
         val generation = loginGeneration
         val locator = expected.locator
         var reviewedState: ClientRunState? = null
@@ -1800,8 +1800,8 @@ internal class QBittorrentClient(
         val prefs = ExactRpcJson.objectBody(request("GET", "app/preferences",
             maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
         val backupsOff = when (version) {
-            "v5.1.0" -> prefs.opt("export_dir_fin") == ""
-            "v5.3.1" -> prefs.opt("torrent_files_finished_backup_dir_enabled") == false &&
+            in fullIdentityVersions - PIECE_MAP_VERSION -> prefs.opt("export_dir_fin") == ""
+            PIECE_MAP_VERSION -> prefs.opt("torrent_files_finished_backup_dir_enabled") == false &&
                 prefs.opt("torrent_files_backup_enabled") == false
             else -> false
         }
@@ -1912,13 +1912,13 @@ internal class QBittorrentClient(
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary]
         val key = expected.receiptHash
-        fun refused() = ClientOperationOutcome.Refused(key, "Check the registration and queue on qBittorrent 5.1.0 or 5.3.1")
+        fun refused() = ClientOperationOutcome.Refused(key, "Check the registration and queue on qBittorrent $FULL_IDENTITY_VERSIONS_TEXT")
         if (document != null && (metadataOnly || document.registration != expected)) return refused()
         if (metadataOnly && start || boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
         var dispatched = false
         return try {
             val version = request("GET", "app/version", maxResponseBytes = 64).trim()
-            if (version !in setOf("v5.1.0", "v5.3.1")) return refused()
+            if (version !in fullIdentityVersions) return refused()
             val generation = loginGeneration
             if (selection != null && reviewedGeneration !== generation) return refused()
             suspend fun current(): ClientRunState {
@@ -2107,7 +2107,7 @@ internal class QBittorrentClient(
 
     /** The same facts for one v2 or hybrid registration; [ClientSeedingFacts.hash] is its complete identity. */
     suspend fun reportedSeedingFacts(expected: QBittorrentReportedIdentity): ClientSeedingFacts? {
-        if (request("GET", "app/version", maxResponseBytes = 64).trim() !in setOf("v5.1.0", "v5.3.1")) return null
+        if (request("GET", "app/version", maxResponseBytes = 64).trim() !in fullIdentityVersions) return null
         return seedingFacts(expected.locator, expected.receiptHash) { rows ->
             exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, expected.locator) { it.optString("hash") }
                 ?.takeIf { QBittorrentReportedIdentity.read(it, expected.locator) == expected }
@@ -2125,7 +2125,7 @@ internal class QBittorrentClient(
 
     /** This registration's files, also while it runs, between two registration reads. Null when unsure. */
     suspend fun reportedOrderFiles(expected: QBittorrentReportedIdentity): List<ClientFile>? {
-        if (request("GET", "app/version", maxResponseBytes = 64).trim() !in setOf("v5.1.0", "v5.3.1")) return null
+        if (request("GET", "app/version", maxResponseBytes = 64).trim() !in fullIdentityVersions) return null
         val generation = loginGeneration
         suspend fun registered() = info(null).singleOrNull { it.reportedBep52 == expected } != null &&
             generation === loginGeneration
@@ -2439,9 +2439,15 @@ internal class QBittorrentClient(
 
     internal companion object {
         const val LEGACY_TRANSFER_VERSION = "v4.6.3"
-        val v1TransferSettingsVersions = setOf(LEGACY_TRANSFER_VERSION, "v5.1.0", "v5.3.1")
         const val PIECE_MAP_VERSION = "v5.3.1"
-        val pieceMapVersions = setOf(PIECE_MAP_VERSION, "v5.1.0")
+        /**
+         * Versions whose v2 and hybrid registrations were reviewed. From 5.1.0 to 5.1.4 the server's changes are bug
+         * fixes outside these calls, by its own change list. 5.1.2 and 5.1.4 were compared in source, and 5.1.4 runs.
+         */
+        val fullIdentityVersions = setOf("v5.1.0", "v5.1.2", "v5.1.4", PIECE_MAP_VERSION)
+        const val FULL_IDENTITY_VERSIONS_TEXT = "5.1.0, 5.1.2, 5.1.4 or 5.3.1"
+        val v1TransferSettingsVersions = fullIdentityVersions + LEGACY_TRANSFER_VERSION
+        val pieceMapVersions = fullIdentityVersions
         val reportVersions = pieceMapVersions + LEGACY_TRANSFER_VERSION
         const val MAX_PIECE_RESPONSE = 150_000
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
