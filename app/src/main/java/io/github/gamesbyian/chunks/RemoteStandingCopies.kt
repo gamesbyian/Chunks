@@ -232,7 +232,8 @@ internal object RemoteStandingCopies {
                     val guard = FolderRequirements(rule.unmetered, rule.charging).guard(app)
                     val taken = RemoteFolderCopies.copies.values.filter { it.route == rule.target && it.owner != owner }.map { it.folder.lowercase() }
                     val folder = copy?.folder ?: StandingFolderDeliveries.folderName(exact.name, exact.hash, taken)
-                    val started = RemoteFolderCopies.start(app, owner, exact.hash, route, folder, items, rule.id, copy?.plex ?: rule.plex) {
+                    val started = RemoteFolderCopies.start(app, owner, exact.hash, route, folder, items, rule.id, copy?.plex ?: rule.plex,
+                        rule.profileId.takeIf { check.others == 0 && items.size == check.files.size }) {
                         rules.orEmpty().any { it.id == rule.id } && mapping(app, rule) == mapping && guard.permits()
                     }
                     if (!started) { failed(app, rule, now, "A copy could not start. Check the free space on this device."); return }

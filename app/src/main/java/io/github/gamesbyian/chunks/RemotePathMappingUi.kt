@@ -262,6 +262,8 @@ internal fun RemoteFilesOnThisDevice(
     var busy by remember(hash, clientId) { mutableStateOf(false) }
     var status by remember(hash, clientId) { mutableStateOf<String?>(null) }
     var found by remember(hash, clientId) { mutableStateOf<List<MappingCheck.Found>>(emptyList()) }
+    // Whether [found] is every file of the transfer.
+    var whole by remember(hash, clientId) { mutableStateOf(false) }
     var checkedRoot by remember(hash, clientId) { mutableStateOf<Pair<RemotePathRule, String>?>(null) }
     var reviewing by remember(hash, clientId) { mutableStateOf<MappingCheck.Found?>(null) }
     val latestCurrent by rememberUpdatedState(current)
@@ -317,6 +319,7 @@ internal fun RemoteFilesOnThisDevice(
                             is MappingCheck.Verified -> if (admitted()) {
                                 if (dir != null) checkedRoot = rule to dir
                                 found = check.files
+                                whole = member == null && check.others == 0
                                 status = if (member != null) "Checked every piece touching this file (${check.pieces}). Find again to see other files."
                                 else "Found ${check.files.size} " +
                                 (if (check.files.size == 1) "file" else "files") +
@@ -378,7 +381,8 @@ internal fun RemoteFilesOnThisDevice(
                 latestCurrent && binding.first in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
             }) { file, live -> file.checkedBytes?.invoke(treeFactory(context, binding.first.treeUri), live) }
             if (binding != null && privacyScope != null) RemoteFolderCopyPanel(RemoteFolderCopies.owner(clientId, hash), hash,
-                found.first().path.substringBefore('/').ifEmpty { hash }, remember(found) { mappedCopyItems(found, context.applicationContext, binding.first, treeFactory) }) {
+                found.first().path.substringBefore('/').ifEmpty { hash }, remember(found) { mappedCopyItems(found, context.applicationContext, binding.first, treeFactory) },
+                wholeFrom = clientId.takeIf { whole && found.all { it.checkedBytes != null } }) {
                 binding.first in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
             }
             val openScope = rememberCoroutineScope()
@@ -475,7 +479,7 @@ internal fun RemoteFilesOnThisDevice(
                         when (check) {
                             is MappingCheck.Verified -> if (stored != null) {
                                 checkedRoot = torrent.downloadDirectory?.let { stored to it }
-                                draft.expanded = false; found = check.files; generation++
+                                draft.expanded = false; found = check.files; whole = check.others == 0; generation++
                                 "Saved. $root on $clientLabel is this folder; ${check.pieces} pieces match."
                             } else "The pieces matched, but the folder could not be saved."
                             is MappingCheck.Refused -> "Not saved. " + RemotePathMapper.explain(check)

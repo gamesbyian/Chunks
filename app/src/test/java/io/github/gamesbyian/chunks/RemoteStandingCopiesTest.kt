@@ -67,6 +67,8 @@ class RemoteStandingCopiesTest {
     private val client = Client()
 
     @Before fun begin() {
+        TransferActionStore.shared(app).clear()
+        io.github.gamesbyian.chunks.model.TransferActionLog.sink = TransferActionStore.shared(app)
         LocalFolderDeliveries.keys = Keys()
         clean()
         server = temp.newFolder("server")
@@ -132,6 +134,11 @@ class RemoteStandingCopiesTest {
         assertEquals(listOf("New"), card.list()!!.toList())
         assertEquals(null, RemoteStandingCopies.rules!!.single().note)
         for (name in listOf("a.mkv", "b.nfo")) assertArrayEquals(File(server, "New/$name").readBytes(), File(card, "New/$name").readBytes())
+        // A saved task can rely on the whole copy, for this client's transfer only.
+        fun results(profile: String) = TransferActionStore.shared(app).of(profile, setOf(running)).map { it.kind to it.result }
+        assertEquals(listOf(io.github.gamesbyian.chunks.model.TransferActionKind.DELIVER to
+            io.github.gamesbyian.chunks.model.TransferActionResult.VERIFIED), results("studio"))
+        assertTrue(results("other").isEmpty())
         val saved = RemoteStandingCopies.rules
         assertEquals(saved, RemoteStandingCopies.decode(RemoteStandingCopies.encode(saved!!)))
         val stored = File(app.noBackupFilesDir, "remote-standing-copies.json").readText()
@@ -202,6 +209,7 @@ class RemoteStandingCopiesTest {
         assertFalse(owner in RemoteStandingCopies.rules!!.single().settled)
         pass()
         assertEquals(LocalFolderDeliveries.Phase.DONE, RemoteFolderCopies.copies.getValue(owner).phase)
+        assertTrue("some files are not the whole transfer", TransferActionStore.shared(app).of("studio", setOf(hash)).isEmpty())
         assertEquals("only the chosen kind", listOf("a.mkv"), File(card, "Show").list()!!.toList())
 
         val second = offer("Second")

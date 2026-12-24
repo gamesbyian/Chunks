@@ -34,6 +34,10 @@ import io.github.gamesbyian.chunks.storage.SafRoute
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.Executors
@@ -104,6 +108,8 @@ internal object RemoteFolderCopies {
     /** Begins a copy, or continues the saved one. [allowed] is the mapped folder's own authority. */
     @Synchronized fun start(context: Context, owner: String, hash: String, route: SafRoute, folder: String, items: List<Item>,
                             /** The [RemoteStandingCopies] rule that began it, if any. */ standing: String? = null, plex: Boolean = false,
+                            /** The saved client, when [items] are every file of the transfer. A saved task may rely on that result. */
+                            wholeFrom: String? = null,
                             allowed: () -> Boolean): Boolean {
         val app = context.applicationContext
         load(app)
@@ -115,7 +121,7 @@ internal object RemoteFolderCopies {
             standing = standing ?: before?.standing, plex = plex)
         running[owner] = rule.id
         if (!save(app, rule)) { running.remove(owner); return false }
-        executor.execute { run(app, rule, items, allowed) }
+        executor.execute { run(app, rule, items, wholeFrom, allowed) }
         return true
     }
 
@@ -157,7 +163,7 @@ internal object RemoteFolderCopies {
         route?.let { LocalFolderDeliveries.releaseTree(app, it) }
     }
 
-    private fun run(app: Context, begun: LocalFolderDeliveries.Rule, items: List<Item>, allowed: () -> Boolean) {
+    private fun run(app: Context, begun: LocalFolderDeliveries.Rule, items: List<Item>, wholeFrom: String?, allowed: () -> Boolean) {
         synchronized(this) { if (running[begun.owner] == begun.id) writing = begun.id else return }
         var rule = begun
         // Asked for every block; the mapped folder's rule is read from storage, so at most once a second.
@@ -183,6 +189,8 @@ internal object RemoteFolderCopies {
             val unproven = items.sumOf { it.unproven }
             settle(LocalFolderDeliveries.Phase.DONE, "${items.size} files, ${Units.bytes(items.sumOf { it.size })}, copied and read back." +
                 if (unproven > 0) " ${Units.bytes(unproven)} of them could not be checked against the torrent." else "")
+            if (unproven == 0L && wholeFrom != null) TransferActionLog.finished(wholeFrom, rule.hash, TransferActionKind.DELIVER,
+                TransferActionResult.VERIFIED, if (rule.standing != null) TransferActionOrigin.DELIVERY else null)
         } catch (conflict: SftpFolderDelivery.Conflict) {
             settle(LocalFolderDeliveries.Phase.REVIEW, conflict.message ?: "The folder has different files.")
         } catch (_: Exception) {
@@ -219,7 +227,8 @@ internal const val REMOTE_COPY_TAG = "chunks.details.remote_folder_copy"
 
 /** Under the found files: copy them all to a new folder on this device, or continue an earlier copy. */
 @Composable
-internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, items: List<RemoteFolderCopies.Item>, allowed: () -> Boolean) {
+internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, items: List<RemoteFolderCopies.Item>,
+                                   wholeFrom: String? = null, allowed: () -> Boolean) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) {
@@ -234,7 +243,7 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     fun begin(route: SafRoute, into: String, named: Boolean) { scope.launch {
         val started = withContext(Dispatchers.IO) {
-            keepDeliveryFolder(app, route) && RemoteFolderCopies.start(app, owner, hash, route, into, items, plex = named, allowed = allowed).also {
+            keepDeliveryFolder(app, route) && RemoteFolderCopies.start(app, owner, hash, route, into, items, plex = named, wholeFrom = wholeFrom, allowed = allowed).also {
                 if (!it) LocalFolderDeliveries.releaseTree(app, route.encode())
             }
         }
