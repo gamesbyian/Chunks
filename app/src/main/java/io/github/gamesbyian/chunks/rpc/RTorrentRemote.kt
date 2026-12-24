@@ -2022,6 +2022,18 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             (row[5] as? Long)?.takeIf { it > 0 } ?: return null)
     }
 
+    /** This registration's priority among the client's transfers, in any run state. Null when it is not this exact job. */
+    internal suspend fun transferPriority(job: RemoteTransfer): RTorrentTransferPriority? {
+        if (!Regex("[0-9a-fA-F]{40}").matches(job.hash)) return null
+        val row = pagedRows(listOf(job.hash), listOf("d.hash", "d.name", "d.directory", "d.size_bytes", "d.is_meta",
+            "d.load_date", "d.priority")).single()
+        if (!(row[0] as? String).equals(job.hash, ignoreCase = true) ||
+            row.subList(1, 5) != listOf(job.name, job.directory, job.sizeBytes, 0L)) return null
+        val level = (row[6] as? Long)?.takeIf { it in 0L..3L } ?: return null
+        return RTorrentTransferPriority(RTorrentTransferPriority.Level.entries[level.toInt()], job.name, job.directory,
+            (row[5] as? Long)?.takeIf { it > 0 } ?: return null)
+    }
+
     internal suspend fun transferLimits(job: RemoteTransfer): RTorrentTransferLimits? {
         if (job.started || job.metadataPending == true || !Regex("[0-9a-fA-F]{40}").matches(job.hash) ||
             !job.directory.startsWith("/") || job.name.isBlank() || job.completedBytes !in 0L until job.sizeBytes) return null
@@ -3174,7 +3186,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // F08.11 Check swarm: connected seeds and known-but-unconnected peers.
             "d.load_date", "d.peers_min", "d.peers_max", "d.uploads_min", "d.uploads_max",
             "d.downloads_min", "d.downloads_max", "d.peers_complete", "d.peers_not_connected",
-            "d.peer_exchange", "d.custom1", "d.free_diskspace"
+            "d.peer_exchange", "d.custom1", "d.free_diskspace", "d.priority"
         )
         private val FILE_READ_FIELDS = setOf(
             "f.path=", "f.size_bytes=", "f.priority=", "f.frozen_path=",

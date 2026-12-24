@@ -519,3 +519,7 @@ remain until you close them.
 qBittorrent addresses a v2 or hybrid job by a shortened v2 hash. Details gives these jobs the same peer directions, connected peers, address bans, tracker status, tracker and web seed lists and file renaming that v1 jobs have. Every read is kept only while the exact registration (both hashes, added time and folder) is listed before and after it. Every change checks that registration first. A tracker, web seed or peer change is refused when the job is private or its privacy is unknown.
 
 The versions keep their own limits: renaming needs qBittorrent 5, and web seed edits need Web API 2.11.3. Rename receipts are kept under the complete identity. Start, Stop, Remove, folders, limits and priorities stay with their own verified controls.
+
+## rTorrent transfer priority (O029)
+
+rTorrent has no download queue, so there is no order to move a transfer in. Its own order between transfers is `d.priority`. Details of one rTorrent transfer can read it and set Low, Normal or High, stopped or running (`RTorrentTransferPriorityEditor`). Each change is one write after a fresh read of the exact registration, with readback. rTorrent's "off" is shown when something else set it, and never offered: rTorrent keeps such a transfer started, so Stop is the clear choice.

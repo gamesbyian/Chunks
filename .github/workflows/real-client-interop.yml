@@ -187,6 +187,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.ClientFreeSpaceInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.RTorrentTransferPriorityInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.RTorrentFailedCheckInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentFeedIntakeTest \
             --tests io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest \
@@ -292,6 +293,7 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
                   # Peer exchange of one public rTorrent job, and never of a private one.
                   ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest.xml", 1, "CHUNKS_RTORRENT_PEX:"),
+                  ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentTransferPriorityInteropTest.xml", 1, "CHUNKS_RTORRENT_PRIORITY:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentFailedCheckInteropTest.xml", 1, "CHUNKS_RTORRENT_FAILED_CHECK:"),
                   ("TEST-io.github.gamesbyian.chunks.RTorrentFeedIntakeTest.xml", 3, "CHUNKS_RTORRENT_FEED_INTAKE:"),
                   # O153: a saved permission copies one resolved magnet to real rTorrent once, stopped.
