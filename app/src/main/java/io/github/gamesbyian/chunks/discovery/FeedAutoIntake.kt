@@ -44,6 +44,8 @@ internal object FeedAutoIntake {
     const val MAX_BASELINE = 1000
     const val MAX_JOURNAL = 200
     private const val STOPPED = "Automatic intake stopped before sending"
+    private const val LABEL_TRIES = 20
+    private const val LABEL_WAIT_MS = 500L
     private val TRANSIENT_REFUSALS = setOf("Client session unavailable", "Could not verify the client first")
     /**
      * Refusals worth another try at the next check: the site or network was unavailable, the check stopped, or a saved
@@ -470,6 +472,15 @@ internal object FeedAutoIntake {
         suspend fun label(hash: String, label: String, eligible: () -> Boolean): Boolean = false
     }
 
+    /** Admits one write at a time where a client's writes are shared with other owners. Null: not now, and nothing was sent. */
+    interface Exclusive {
+        suspend fun <T : Any> run(write: suspend () -> T): T?
+
+        object None : Exclusive {
+            override suspend fun <T : Any> run(write: suspend () -> T): T? = write()
+        }
+    }
+
     /** Dependencies of one check, replaceable in tests. */
     class Runner(
         private val store: Store,
@@ -488,7 +499,8 @@ internal object FeedAutoIntake {
         private class IntakeRevoked : CancellationException("Intake authorization ended")
 
         /** One pass for [profileId]. Returns the number of Add requests sent. */
-        suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, operations: () -> ClientOperations): Int {
+        suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, exclusive: Exclusive = Exclusive.None,
+                         operations: () -> ClientOperations): Int {
             if (profileId == "local") return 0
             return pass(profileId, ownerCurrent) {
                 val ops = operations()
@@ -506,7 +518,9 @@ internal object FeedAutoIntake {
                                 io.github.gamesbyian.chunks.rpc.recordedRule(profileId, request.source.infoHash,
                                     io.github.gamesbyian.chunks.model.TransferActionKind.ADD,
                                     io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED) {
-                                    ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
+                                    exclusive.run {
+                                        ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
+                                    } ?: ClientOperationOutcome.Refused(request.source.infoHash, STOPPED)
                                 }
                             }
                         } catch (_: IntakeRevoked) {
@@ -522,7 +536,15 @@ internal object FeedAutoIntake {
                                 owner?.ensureCurrent()
                                 if (!eligible()) throw IntakeRevoked()
                                 true
-                            }) { AddClientLabel.set(ops.client, profileId, hash, label, "The client", eligible).set }
+                            }) {
+                                // The Add itself asked for a fresh list first, which takes a moment.
+                                repeat(LABEL_TRIES) { attempt ->
+                                    if (attempt > 0) kotlinx.coroutines.delay(LABEL_WAIT_MS)
+                                    exclusive.run { AddClientLabel.set(ops.client, profileId, hash, label, "The client", eligible) }
+                                        ?.let { return@withContext it.set }
+                                }
+                                false
+                            }
                         } catch (_: IntakeRevoked) {
                             false
                         }

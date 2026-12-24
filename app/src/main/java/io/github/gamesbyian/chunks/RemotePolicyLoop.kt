@@ -64,6 +64,8 @@ internal suspend fun runRemotePolicyLoop(
     val privacyStore = TransferPrivacyPolicyStore(context)
     val store = FinishInOrderStore(context, expectedScope)
     val parentJob = currentCoroutineContext()[Job]
+    val ui: kotlin.coroutines.CoroutineContext =
+        currentCoroutineContext()[kotlin.coroutines.ContinuationInterceptor] ?: Dispatchers.Main
     // O093/O113: completion handoff runs beside the loop, so a slow receiver cannot delay seeding rules or ordering.
     val handoffs = CoroutineScope(currentCoroutineContext() + SupervisorJob(parentJob) + Dispatchers.IO)
     var handoff: Job? = null
@@ -86,6 +88,9 @@ internal suspend fun runRemotePolicyLoop(
         if (!ownerCurrent() || host.isLoading || host.isStale) continue
         if (handoff?.isActive != true) handoff = handoffs.launch(RemoteWriteOwnerFence(ownerCurrent)) {
             handOffCompletions(context, connectedRemote, ownerCurrent)
+            // O027: automatic feed intake for this exact saved client, only when separately enabled.
+            RTorrentFeedIntake.foreground(context, connectedRemote, ownerCurrent,
+                RTorrentFeedIntake.exclusive(host, connectedRemote, ui, ownerCurrent))
         }
         val seedingEnabled = withContext(Dispatchers.IO) { RemoteSeeding.enabledFor(context, connectedRemote) }
         if (seedingEnabled && ownerCurrent() && !host.isLoading && !host.isStale && host.mutationGate.tryStart()) {

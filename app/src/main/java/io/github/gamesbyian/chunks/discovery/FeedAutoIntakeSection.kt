@@ -36,7 +36,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.AddClientLabel
-import io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles
+import io.github.gamesbyian.chunks.RemoteBackgroundMonitor
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import java.text.DateFormat
 import java.util.Date
@@ -91,10 +91,8 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         view = withContext(Dispatchers.IO) {
             val store = FeedAutoIntake.Store(context)
             val clients = try {
-                RememberedRemoteProtocolProfiles(context).list().filter {
-                    it.backend == RemoteBackendKind.QBITTORRENT || it.backend == RemoteBackendKind.TRANSMISSION ||
-                        it.backend == RemoteBackendKind.DELUGE
-                }.map { it.id to "${it.label} · ${it.backend.name.lowercase().replaceFirstChar(Char::uppercase)}" }
+                RemoteBackgroundMonitor.savedClients(context).filter(RemoteBackgroundMonitor::takesFeeds).map { it.id to "${it.label} · " +
+                    if (it.backend == RemoteBackendKind.RTORRENT) "rTorrent" else it.backend.name.lowercase().replaceFirstChar(Char::uppercase) }
             } catch (_: Exception) { emptyList() }
             val showLocal = localVisible(context)
             IntakeView(store.rules(), store.journal().filter { showLocal || it.profileId != "local" }, store.readable(), listOf("local" to "This device · Downloads/Chunks Downloads") + clients.filterNot { it.first == "local" }, store.fullHistories(), showLocal)
