@@ -38,6 +38,30 @@ class LocalPreviewEngineTest {
         throw AssertionError("Timed out")
     }
 
+    @Test fun aTorrentWithThirtyTwoMebibytePiecesCanBePreviewed() {
+        val data = ByteArray(40 * 1024 * 1024 + 5).also { Random(21).nextBytes(it) }
+        val src = temp.newFolder("large")
+        File(src, "film.bin").writeBytes(data)
+        val torrent = TorrentBuilder().path(File(src, "film.bin")).pieceSize(32 * 1024 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val seeder = engine("127.0.0.2")
+        val hash = (seeder.addStopped(torrent, src) as LocalAddResult.AddedStopped).status.infoHash
+        seeder.resume(hash)
+        wait(30_000) { seeder.status(hash)?.state == LocalTransferState.SEEDING }
+        val place = temp.newFolder("large-dl")
+        val device = engine("127.0.0.1")
+        device.addStopped(torrent, place, listOf(InetSocketAddress("127.0.0.2", seeder.listenPort())))
+        device.resume(hash)
+        wait(20_000) { requireNotNull(device.previewSource(hash, 0)).pieceLength == 32 * 1024 * 1024 }
+        LocalPreviewReader(EngineLocalPreviewPort(device, hash, 0), { FileMediaByteSource(File(place, it.path)) }).use { reader ->
+            for (offset in listOf(33 * 1024 * 1024 + 9, 3 * 1024 * 1024 - 7)) {
+                val read = reader.read(offset.toLong(), 500_000, waitMs = 60_000)
+                assertTrue("$read", read is LocalPreviewReader.Read.Bytes)
+                assertArrayEquals(data.copyOfRange(offset, offset + 500_000), (read as LocalPreviewReader.Read.Bytes).bytes)
+            }
+        }
+    }
+
     @Test fun aSeekReadFetchesOnlyThePiecesUnderItAndRestoresPriorities() {
         val src = File(temp.newFolder("src"), "payload").apply { mkdirs() }
         val small = ByteArray(300 * 1024 + 7).also { Random(11).nextBytes(it) }

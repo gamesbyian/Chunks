@@ -583,7 +583,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun reviewPeerDefinition(
         request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress> = emptyList(),
         layerSource: List<PieceBytes>? = null, current: () -> Boolean
-    ): ByteArray? = peerReview.fetch(request, cache, peers, layerSource) {
+    ): ByteArray? = peerReview.fetch(request, cache, peers + request.namedPeers, layerSource) {
         current() && started && effectiveStartHold() == null &&
             pendingVerifiedAdds.isEmpty() && unresolvedVerifiedRestores.isEmpty()
     }

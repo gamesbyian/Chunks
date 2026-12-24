@@ -49,7 +49,7 @@ internal fun LocalFolderDeliveryPanel(transfer: LocalTransferStatus) {
     val owner = transfer.seedingIdentity() ?: return
     val app = LocalContext.current.applicationContext
     // Both say whether a chosen folder is still needed when a delivery ends.
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app) } }
     key(owner, transfer.addedAtEpochMillis) {
         val rule = LocalFolderDeliveries.rules[owner]
         Column(Modifier.fillMaxWidth().testTag(FOLDER_DELIVERY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -77,7 +77,7 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
         else "${place?.label.orEmpty()} · ${place?.root.orEmpty()}/${rule.folder}")
     val sent = LocalFolderDeliveries.sent[rule.owner]
     Text(rule.phase.label + (sent?.takeIf { rule.phase == LocalFolderDeliveries.Phase.SENDING }?.let { " · ${Units.bytes(it)} so far" } ?: "") +
-        (rule.note?.let { ". $it" } ?: ""), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        (rule.note?.let { ". $it" } ?: "") + (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " ${rule.files.label}."), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         color = if (rule.phase == LocalFolderDeliveries.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
     if (rule.state.verified.isNotEmpty() && rule.unfinished) Text("${rule.state.verified.size} files delivered and read back")
     if (rule.phase == LocalFolderDeliveries.Phase.SIGN_IN) {
@@ -204,6 +204,14 @@ private fun FolderDeliveryUpdate(rule: LocalFolderDeliveries.Rule) {
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
+/** One choice of which files are sent; it stays with the delivery. */
+@Composable
+internal fun DeliveryFiles(chosen: LocalFolderDeliveries.Files, change: (LocalFolderDeliveries.Files) -> Unit) {
+    for (option in LocalFolderDeliveries.Files.entries) FilterChip(option == chosen, { change(option) }, { Text(option.label) },
+        modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.files.${option.name}"))
+    if (chosen != LocalFolderDeliveries.Files.ALL) Text("Chosen by file name ending. Everything else stays only here.", style = MaterialTheme.typography.bodySmall)
+}
+
 @Composable
 private fun KeepPassword(keep: Boolean, change: (Boolean) -> Unit) {
     FilterChip(keep, { change(!keep) }, { Text("Keep the password until this finishes") },
@@ -245,6 +253,7 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     var password by remember { mutableStateOf("") }
     var keep by remember { mutableStateOf(false) }
     var conditions by remember { mutableStateOf(FolderRequirements()) }
+    var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
     var message by remember { mutableStateOf<String?>(null) }
     Text("Deliver to a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("When every wanted file is complete, Chunks sends them to a new folder over SFTP and reads every byte back. It " +
@@ -256,6 +265,7 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     DeliveryField("Existing folder on the server", "root", root) { root = it }
     DeliveryField("New folder name", "folder", folder) { folder = it }
     DeliveryPassword(password) { password = it }
+    DeliveryFiles(files) { files = it }
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
     KeepPassword(keep) { keep = it }
@@ -264,7 +274,7 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     Button({
         val route = SftpReadRoutes.encode(requireNotNull(place))
         val rule = LocalFolderDeliveries.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, route,
-            folder.trim(), conditions.unmetered, conditions.charging)
+            folder.trim(), conditions.unmetered, conditions.charging, files = files)
         val typed = password
         password = ""
         scope.launch {
@@ -303,6 +313,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     var password by remember { mutableStateOf("") }
     var keep by remember { mutableStateOf(false) }
     var conditions by remember { mutableStateOf(FolderRequirements()) }
+    var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
     var message by remember { mutableStateOf<String?>(null) }
     Text("Deliver to WebDAV", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("When every wanted file is complete, Chunks sends them to a new folder over HTTPS and reads every byte back. It " +
@@ -312,6 +323,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     DeliveryField("WebDAV account", "dav_user", user) { user = it.take(128) }
     DeliveryField("New folder name", "dav_folder", folder) { folder = it }
     DeliveryPassword(password, true) { password = it.take(512) }
+    DeliveryFiles(files) { files = it }
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
     KeepPassword(keep) { keep = it }
@@ -319,7 +331,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
     Button({
         val rule = LocalFolderDeliveries.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, route.encode(),
-            folder.trim(), conditions.unmetered, conditions.charging)
+            folder.trim(), conditions.unmetered, conditions.charging, files = files)
         val typed = password
         password = ""
         scope.launch {
@@ -376,6 +388,7 @@ private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
     var chosen by remember { mutableStateOf<SafRoute?>(null) }
     var folder by remember { mutableStateOf(transfer.name.filter { it != '/' && it != '\\' && it.code >= 32 && it.code != 127 }.take(200)) }
     var conditions by remember { mutableStateOf(FolderRequirements()) }
+    var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
     var message by remember { mutableStateOf<String?>(null) }
     Text("Deliver to a folder or storage app", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("Choose a folder on an SD card, a USB drive or in a storage app such as a cloud drive. When every wanted file is complete, " +
@@ -384,13 +397,14 @@ private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
         style = MaterialTheme.typography.bodySmall)
     ChooseDeliveryFolder(chosen, "$FOLDER_DELIVERY_TAG.choose") { chosen = it }
     DeliveryField("New folder name", "chosen_folder", folder) { folder = it }
+    DeliveryFiles(files) { files = it }
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
     val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
     Button({
         val place = requireNotNull(chosen)
         val rule = LocalFolderDeliveries.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, place.encode(),
-            folder.trim(), conditions.unmetered, conditions.charging)
+            folder.trim(), conditions.unmetered, conditions.charging, files = files)
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
                 val kept = keepDeliveryFolder(app, place)

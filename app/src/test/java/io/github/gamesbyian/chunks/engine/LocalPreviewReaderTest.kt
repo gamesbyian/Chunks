@@ -56,6 +56,36 @@ class LocalPreviewReaderTest {
     private fun reader(port: Port, open: (LocalTransferFile) -> MediaByteSource? = opener()) =
         LocalPreviewReader(port, open, sleep = { now += it }, clock = { now })
 
+    /** Pieces of 16 bytes above a holding limit of 8, checked in blocks of 5. */
+    @Test fun aLargePieceIsReadThroughOnceAndEachBlockMustStayTheSame() {
+        var current = b
+        var opened = 0L
+        val counted = { f: LocalTransferFile -> opener(mapOf(2 to { current }))(f)?.let { inner -> object : MediaByteSource {
+            override val size get() = inner.size
+            override fun read(offset: Long, length: Int) = inner.read(offset, length).also { opened += it.size }
+        } } }
+        fun large(open: (LocalTransferFile) -> MediaByteSource?, source: LocalPreviewSource? = source()) =
+            LocalPreviewReader(Port(source), open, sleep = { now += it }, clock = { now }, heldPieceBytes = 8, blockBytes = 5)
+        val r = large(counted)
+        for (offset in 0..37) for (length in listOf(1, 7, 38)) {
+            val read = r.read(offset.toLong(), length, 0)
+            assertArrayEquals("$offset $length", b.copyOfRange(offset, minOf(38, offset + length)), (read as LocalPreviewReader.Read.Bytes).bytes)
+        }
+        val fresh = large(counted)
+        opened = 0
+        assertTrue(fresh.read(9, 1, 0) is LocalPreviewReader.Read.Bytes)
+        assertEquals("one pass over piece 2 and one block", 21, opened)
+        current = b.copyOf().also { it[20] = (it[20] + 1).toByte() }
+        assertTrue("a block that changed is never shown", fresh.read(20, 1, 0) is LocalPreviewReader.Read.Unavailable)
+        assertTrue("nor is its piece again", fresh.read(20, 1, 0) is LocalPreviewReader.Read.Unavailable)
+        current = b
+        assertTrue(fresh.read(20, 1, 0) is LocalPreviewReader.Read.Bytes)
+        assertTrue(large(opener(), source(hashes = { "00" })).read(9, 1, 0) is LocalPreviewReader.Read.Unavailable)
+        val shared = large(opener(), source(cWanted = false))
+        assertTrue(shared.read(37, 1, 0) is LocalPreviewReader.Read.Unavailable)
+        assertFalse(LocalPreviewSource.valid(1L shl 40, LocalPreviewSource.MAX_PIECE_BYTES + 1, 4096, emptyList()))
+    }
+
     @Test fun servesExactBytesAcrossAPadFileAndBoundaryPieces() {
         val port = Port(source())
         val r = reader(port)

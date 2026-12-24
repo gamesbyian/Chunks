@@ -605,6 +605,21 @@ class RemotePathMappingTest {
         assertTrue(runCatching { media.read(middle.toLong(), 1) }.exceptionOrNull() is java.io.IOException)
     }
 
+    @Test fun aCheckedPictureIsReadWholeAndOnlyWhileItStillMatches() = runBlocking {
+        val dir = temp.newFolder("pictures")
+        val file = File(dir, "cover.jpg")
+        val data = ByteArray(PicturePreview.MAX_BYTES).also { java.util.Random(4).nextBytes(it) }
+        file.writeBytes(data)
+        val rule = RemotePathRule("/data", "content://x", RemotePathRule.Proof("a".repeat(40), 3, 1, 0))
+        val tree = FileMappedTree(dir)
+        val node = requireNotNull(RemotePathMapper.locate(rule, tree, "/data/cover.jpg"))
+        val found = MappingCheck.Found("cover.jpg", node, io.github.gamesbyian.chunks.storage.sha256(data))
+        suspend fun read() = RemotePathMapper.inspectionSnapshot(rule, "/data", tree, found) { true }
+        assertTrue(data.contentEquals(requireNotNull(read()).read(0, data.size)))
+        file.writeBytes(data.also { it[5_000_000]++ })
+        assertNull(read())
+    }
+
     @Test fun largeInspectionMatchesMiddleBytesAndParsesAnAbsoluteTailWithoutSplicing() = runBlocking {
         val dir = temp.newFolder("windows")
         val file = File(dir, "video.mp4")

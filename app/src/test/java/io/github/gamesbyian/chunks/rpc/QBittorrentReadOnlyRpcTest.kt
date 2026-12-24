@@ -422,7 +422,7 @@ class QBittorrentReadOnlyRpcTest {
         val props = """{$fields,"pieces_num":1,"piece_size":16384}"""
         val bytes = QBittorrentReadOnlyRpc.Response(200, "", raw = original)
         val files = """[{"index":0,"name":"one.bin","size":1024,"piece_range":[0,0],"priority":1}]"""
-        for (version in listOf("v4.6.3", "v5.1.0", "v5.3.1")) {
+        for (version in listOf("v4.6.3", "v5.1.0", "v5.1.4", "v5.3.1")) {
             val state = if (version == "v4.6.3") "pausedDL" else "stoppedDL"
             val row = """[{"hash":"$hash",$fields,"added_on":42,"state":"$state","size":1024,"content_path":"/data/one.bin"}]"""
             fun client(map: Boolean, final: String = files, after: String = row): QBittorrentClient {

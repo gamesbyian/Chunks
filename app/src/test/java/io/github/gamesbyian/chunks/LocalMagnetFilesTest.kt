@@ -36,6 +36,15 @@ class LocalMagnetFilesTest {
             assertNull(LocalPeerDefinition.forLocalDraft("$topic&ws=$bad"))
         assertNull(LocalPeerDefinition.parse("$topic&so=1"))
         assertNull(LocalPeerDefinition.forLocalReview("$topic&so=1"))
+        // Named peers are kept as exact addresses, and a name is never looked up or silently dropped.
+        assertEquals(listOf("203.0.113.9" to 51413, "2001:db8:0:0:0:0:0:7" to 6881),
+            LocalPeerDefinition.forLocalDraft("$topic&x.pe=203.0.113.9:51413&x.pe=%5B2001%3Adb8%3A%3A7%5D%3A6881")
+                ?.namedPeers?.map { it.address.hostAddress to it.port })
+        for (bad in listOf("host.example:1", "203.0.113.9", "203.0.113.9:0", "203.0.113.9:70000", "0.0.0.0:1", "tcp://203.0.113.9:1"))
+            assertNull(bad, LocalPeerDefinition.forLocalDraft("$topic&x.pe=$bad"))
+        assertNull(LocalPeerDefinition.forLocalReview("$topic&x.pe=203.0.113.9:51413"))
+        assertEquals(emptyList<Any>(), LocalPeerDefinition.forLocalDraft(
+            "$topic&tr=https%3A%2F%2Ftracker.example%2Fa&x.pe=203.0.113.9:51413")?.lookupVia(0)?.namedPeers)
         for (value in listOf("", "-1", "2-1", "0-300", "0,0", "1-3,3", "0&so=2", "0&x.pe=host", "0+2"))
             assertNull(LocalPeerDefinition.forLocalDraft("$topic&so=$value"))
         assertEquals(setOf(0, 2, 3, 4), LocalPeerDefinition.forLocalDraft("$topic&so=0%2C2-4")?.selected)

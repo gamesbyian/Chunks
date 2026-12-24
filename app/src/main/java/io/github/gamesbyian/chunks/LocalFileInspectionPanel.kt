@@ -322,6 +322,7 @@ internal fun LocalFileInspectionPanel(
                     LocalChecksumComparison.State.MATCHES -> Text("Matches supplied checksum. Its origin is not verified.")
                     LocalChecksumComparison.State.DIFFERS -> Text("Does not match supplied checksum. No files were changed.")
                 }
+                if (result.isPicture) PicturePreviewImage(result.picture, result.file.path)
                 result.textPreview?.let { preview ->
                     Text(if (result.previewTruncated) "UTF-8 text preview (first 64 KiB; truncated)"
                         else "UTF-8 text preview", style = MaterialTheme.typography.titleSmall)

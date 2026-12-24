@@ -137,10 +137,11 @@ private fun PeerMetadataReview(
     var findingDonors by remember(request) { mutableStateOf(false) }
     fun canChoose() = enabled && !findingDonors && !choosing && !choosingPayload && lookup == null
     var tracker by remember(request) { mutableStateOf<Int?>(null) }
-    val canDiscover = request.trackerHosts.isNotEmpty() || dht
+    val canDiscover = request.trackerHosts.isNotEmpty() || dht || request.namedPeers.isNotEmpty()
     val discovery = when {
         request.trackerHosts.isNotEmpty() -> "Tracker tiers · " + request.trackerHosts.joinToString(" → ")
         dht -> "Find peers using DHT."
+        request.namedPeers.isNotEmpty() -> "No tracker or DHT."
         else -> "No tracker. Enable DHT in Local options to find peers."
     }
     if (!request.v1Only) request.requiredV1?.let { v1 ->
@@ -150,6 +151,8 @@ private fun PeerMetadataReview(
         Text("This magnet proposes ${it.size} files by native index. Check and edit the selection after metadata review. Missing or padding indices prevent review.")
     }
     Text("Public ${if (request.v1Only) "v1" else "v2"} metadata · ${request.digest}\n$discovery")
+    if (request.namedPeers.isNotEmpty()) Text("This magnet names these peers, which are asked too, now and after Add: " +
+        request.namedPeers.joinToString(" · ") { namedPeerText(it) })
     if (request.mirrorHosts.isNotEmpty()) {
         Text("Web seeds · " + request.mirrorHosts.joinToString(" · "))
         Text("These servers can see your IP address and file requests after Start. Metadata review does not contact them.")
@@ -275,8 +278,23 @@ internal class LocalMagnetFiles(val files: List<DeclaredAddFile>, val skipped: S
 internal fun LocalPeerDefinition.prepareDraft(bytes: ByteArray): PendingLocalAdd? {
     val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
     if (preview.isPrivate || !accepts(preview.identity)) return null
-    val wanted = selected ?: return PendingLocalAdd(preview, bytes)
-    return selectedLocalDraft(bytes, preview, wanted)
+    val wanted = selected ?: return PendingLocalAdd(preview, bytes, namedPeers = namedPeers)
+    val draft = selectedLocalDraft(bytes, preview, wanted) ?: return null
+    return PendingLocalAdd(preview, bytes, proposedFiles = draft.proposedFiles, namedPeers = namedPeers)
+}
+
+private fun namedPeerText(peer: java.net.InetSocketAddress): String {
+    val host = peer.address.hostAddress.orEmpty()
+    return (if (':' in host) "[$host]" else host) + ":" + peer.port
+}
+
+/** Hand the reviewed magnet's own peers to exactly the transfer this Add registered, before any Start. */
+internal fun connectNamedPeers(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+                               added: io.github.gamesbyian.chunks.engine.LocalAddResult, draft: PendingLocalAdd) {
+    val row = (added as? io.github.gamesbyian.chunks.engine.LocalAddResult.AddedStopped)?.status ?: return
+    if (draft.namedPeers.isEmpty() || row.nativeReviewToken.isBlank()) return
+    val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(draft.preview.identity, row.nativeReviewToken, row.savePath)
+    for (peer in draft.namedPeers) engine.addReviewedPeer(owner, peer.address.hostAddress ?: continue, peer.port)
 }
 
 internal fun selectedLocalDraft(bytes: ByteArray, preview: io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview,

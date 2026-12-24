@@ -15,10 +15,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val DELUGE_REVIEWED_QUEUE_VERSION = "2.2.0"
-internal const val DELUGE_STOP_ONLY_VERSION = "2.1.2.dev0"
-internal val delugeAdmissionVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, DELUGE_STOP_ONLY_VERSION)
-internal val delugeQueueOrderVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.2.1.dev0+20250824", "2.1.2.dev0")
-internal val delugeTransferSettingsVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.1.2.dev0")
+/** Versions whose torrent options, queue and piece reports were reviewed in source and exercised on a real daemon. */
+internal val delugeReviewedVersions = setOf("2.1.1", "2.1.2.dev0", DELUGE_REVIEWED_QUEUE_VERSION, "2.2.1.dev0+20250824")
+/** Taking a job off the client to free its queue place has its own evidence, on one version only. */
+internal val delugeStopOnlyVersions = delugeReviewedVersions - DELUGE_REVIEWED_QUEUE_VERSION
+internal val delugeAdmissionVersions = delugeReviewedVersions
+internal val delugeQueueOrderVersions = delugeReviewedVersions
+internal val delugeTransferSettingsVersions = delugeReviewedVersions
 
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
 private const val DELUGE_SLOW = "dont_count_slow_torrents"
@@ -64,6 +67,7 @@ internal class DelugeClient(
     override suspend fun sources(hash: String, kind: ClientSourceKind) = routed { core.sources(hash, kind) }
     override suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?) =
         routed { core.changeSource(hash, kind, fresh, add, remove) }
+    override suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>) = routed { core.orderTrackers(hash, tiers) }
 
     override suspend fun session() = routed { core.session() }
     override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) =
@@ -319,7 +323,14 @@ internal class DelugeClientCore(
             val tracker = value as? JSONObject ?: throw IOException("Invalid Deluge tracker row")
             ClientSource(tracker.opt("url") as? String ?: throw IOException("Invalid Deluge tracker row"),
                 (tracker.opt("tier") as? Number)?.toInt() ?: throw IOException("Invalid Deluge tracker row"))
-        }, adds = edits, removes = edits)
+        }, adds = edits, removes = edits, orders = edits)
+    }
+
+    override suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>) {
+        connect()
+        val list = JSONArray()
+        tiers.forEachIndexed { tier, sources -> sources.forEach { list.put(JSONObject().put("url", it.address).put("tier", tier)) } }
+        call("core.set_torrent_trackers", JSONArray().put(ClientHashes.requireHash(hash)).put(list), mutating = true)
     }
 
     /** Deluge takes only the whole list, so [fresh] is written back with this one difference. */

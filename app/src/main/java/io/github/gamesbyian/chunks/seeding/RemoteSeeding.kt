@@ -150,7 +150,7 @@ internal class ProtocolSeedingPort(
     private suspend fun fullJobs(jobs: List<ClientTorrent>): List<QBittorrentReportedIdentity> {
         if (operations.client !is QBittorrentClient) return emptyList()
         if (jobs.none { it.reportedBep52 != null }) return emptyList()
-        return if (operations.session().version in setOf("v5.1.0", "v5.3.1")) jobs.mapNotNull { it.reportedBep52 }
+        return if (operations.session().version in QBittorrentClient.fullIdentityVersions) jobs.mapNotNull { it.reportedBep52 }
         else emptyList()
     }
 

@@ -116,20 +116,25 @@ internal class SafFolderDelivery(
             if (made.flags and Document.FLAG_SUPPORTS_DELETE != 0) discardPart()
             throw Conflict("The app behind this folder does not let Chunks write, rename and remove files there.")
         }
+        var written = sha256
         provider { resolver.openOutputStream(uri(made.id), "w") ?: throw IOException("The file could not be written.") }.use { output ->
             val buffer = ByteArray(BLOCK)
             var sent = 0L
+            val digest = MessageDigest.getInstance("SHA-256")
             while (sent < member.size) {
                 active()
                 val count = input.read(buffer, 0, minOf(member.size - sent, BLOCK.toLong()).toInt())
                 if (count <= 0) throw IOException("The file on this device changed")
                 output.write(buffer, 0, count)
+                digest.update(buffer, 0, count)
                 sent += count
                 progress(sent)
             }
+            // A server's file is read once: its checked bytes are named by what was written.
+            written = sha256.ifEmpty { digest.digest().hex() }
         }
         active()
-        record(state.copy(sent = state.sent + (member.key to sha256)))
+        record(state.copy(sent = state.sent + (member.key to written)))
         names.makeRoom(member)
         rename(parent, child(parent, part) ?: throw IOException("The new file is not listed."), shown(member.path.last()))
         record(state.copy(part = null, partOf = null))
@@ -231,9 +236,10 @@ internal class SafFolderDelivery(
                 digest.update(buffer, 0, count)
             }
         }
-        return Held(total, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+        return Held(total, digest.digest().hex())
     }
 
+    private fun ByteArray.hex() = joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun uri(id: String): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
     private fun root() = DocumentsContract.getTreeDocumentId(tree)
 
