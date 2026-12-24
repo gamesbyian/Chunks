@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -36,6 +39,16 @@ internal sealed interface SettingEditOutcome<out S> {
     data class Uncertain(val reason: String) : SettingEditOutcome<Nothing>
 }
 
+/** The exact transfer a setting belongs to; a null [environment] records nothing. */
+internal class SettingEditTransfer(val environment: String?, val hash: String, val kind: TransferActionKind)
+
+private fun recordedSetting(outcome: SettingEditOutcome<*>): TransferActionResult = when (outcome) {
+    is SettingEditOutcome.Verified, is SettingEditOutcome.Unchanged -> TransferActionResult.VERIFIED
+    is SettingEditOutcome.ChangedSinceReview, is SettingEditOutcome.Refused -> TransferActionResult.REFUSED
+    is SettingEditOutcome.Pending -> TransferActionResult.ACCEPTED
+    is SettingEditOutcome.Uncertain -> TransferActionResult.UNCERTAIN
+}
+
 /**
  * The shared setting edit workflow: a fresh read must equal the reviewed observation
  * (compare-before-write), exactly one write of one field is sent under the caller's write fence,
@@ -45,10 +58,21 @@ internal sealed interface SettingEditOutcome<out S> {
 internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
     private val family: ClientSettingFamily<S, F, T>,
     private val readbackAttempts: Int = 6,
-    private val readbackDelayMillis: Long = 500
+    private val readbackDelayMillis: Long = 500,
+    /** Set when the family belongs to one transfer, so that its command history shows the change. */
+    private val transfer: SettingEditTransfer? = null
 ) {
     suspend fun apply(
         reviewed: S, field: F, target: T, checkBeforeWrite: (suspend () -> String?)? = null
+    ): SettingEditOutcome<S> {
+        val job = transfer ?: return edit(reviewed, field, target, checkBeforeWrite) {}
+        return TransferActionLog.remote(job.environment, job.hash, job.kind, ::recordedSetting) { beforeWrite ->
+            edit(reviewed, field, target, checkBeforeWrite, beforeWrite)
+        }
+    }
+
+    private suspend fun edit(
+        reviewed: S, field: F, target: T, checkBeforeWrite: (suspend () -> String?)?, beforeWrite: () -> Unit
     ): SettingEditOutcome<S> {
         family.representable(reviewed, field, target)?.let { return SettingEditOutcome.Refused(it) }
         val fresh = read() ?: return SettingEditOutcome.ChangedSinceReview(null)
@@ -60,6 +84,7 @@ internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
             context.ensureActive()
             RemoteWriteOwnerFence.check()
             context[ClientOperationWriteBoundary]?.beforeWrite()
+            beforeWrite()
             family.write(reviewed, field, target)
         } catch (cancel: CancellationException) {
             throw cancel

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -25,7 +26,8 @@ internal class RTorrentPeerExchangeEditor(private val remote: RTorrentRemote, pr
         override fun unchangedExcept(reviewed: RTorrentPeerExchange, observed: RTorrentPeerExchange, field: Unit) =
             reviewed.copy(enabled = observed.enabled) == observed
     }
-    private val edit = ClientSettingEdit(family)
+    private val edit = ClientSettingEdit(family,
+        transfer = SettingEditTransfer(remote.actionEnvironment, job.hash, TransferActionKind.OPTION))
     suspend fun read() = try { family.read() } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
     suspend fun set(reviewed: RTorrentPeerExchange, enabled: Boolean) = edit.apply(reviewed, Unit, enabled)
