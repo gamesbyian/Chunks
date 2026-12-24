@@ -24,6 +24,8 @@ private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_s
 private const val DELUGE_SLOW = "dont_count_slow_torrents"
 /** Ordered as [QueueField]: downloading, seeding, overall. */
 private val DELUGE_QUEUE_KEYS = listOf("max_active_downloading", "max_active_seeding", "max_active_limit")
+/** The target and active jobs whose topics one full-queue Start review reads. */
+private const val MAX_ADMISSION_CHOICES = 32
 private val DELUGE_QUEUE_READBACK_DELAYS_MS = listOf(0L, 250L, 500L, 1000L, 1000L)
 
 /**
@@ -89,8 +91,6 @@ internal class DelugeClient(
             send = { id, stop, remove, boundary -> core.admissionWrite(this, review, id, stop, remove, boundary) })
     }
 
-    override val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_DELUGE_ROWS
-
     suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? = routed {
         if (sessionVersion in DelugePieceStates.versions) core.readPieceMap(hash, sessionVersion) else null
     }
@@ -102,7 +102,10 @@ internal class DelugeClient(
     ): ClientOperationOutcome = routed {
         moveReviewedStoppedQueue(hash, reviewed, direction, DELUGE_QUEUE_READBACK_DELAYS_MS,
             observeReadback = { expected -> core.queueRoster(this, reviewed to expected) }
-        ) { exact, beforeWrite -> core.moveQueue(exact, direction, beforeWrite) }
+        ) { exact, beforeWrite ->
+            core.requireV1Topic(exact)
+            core.moveQueue(exact, direction, beforeWrite)
+        }
     }
 
     /** The bundled Scheduler plugin, or null when this Deluge does not have it. */
@@ -1015,21 +1018,21 @@ internal class DelugeClientCore(
         }
         val rows = readRows()
         val roster = ReviewedQueueRoster.deluge(owner to daemonVersion, rows)
-        if (!roster.allStopped) return roster
-        for (hash in rows.keys()) {
-            val magnet = call("core.get_magnet_uri", JSONArray().put(hash), searchBounded = true) as? String
-                ?: throw IOException("Deluge queue identity is unavailable")
-            if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(hash, magnet))
-                throw IOException("Deluge queue needs fully identified version-1 transfers")
-        }
         val current = ReviewedQueueRoster.deluge(owner to daemonVersion, readRows())
-        // Deluge can apply an acknowledged native move while the authorized
-        // identity checks are running. Both observations must be exact, and
+        // Deluge can apply an acknowledged native move between these reads. Both observations must be exact, and
         // only the one already authorized transition can settle the receipt.
         if (current != roster && authorizedTransition != (roster to current))
-            throw IOException("Deluge queue changed during identity review")
+            throw IOException("Deluge queue changed during review")
         requireDedicatedQueueHost(delugeQueueOrderVersions)
         return current
+    }
+
+    /** Deluge's locator can be a shortened v2 digest, so the job to be moved proves its own topic. */
+    suspend fun requireV1Topic(hash: String) {
+        val magnet = call("core.get_magnet_uri", JSONArray().put(hash), searchBounded = true) as? String
+            ?: throw IOException("Deluge queue identity is unavailable")
+        if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(hash, magnet))
+            throw IOException("Only a fully identified version-1 transfer can move in this queue")
     }
 
     suspend fun moveQueue(hash: String, direction: QueueOrderMove, beforeWrite: () -> Unit) {
@@ -1062,13 +1065,13 @@ internal class DelugeClientCore(
         val version = requireNotNull(daemonVersion)
         require(daemonMethods.orEmpty().containsAll(setOf("core.pause_torrents", "core.resume_torrents")))
         if (version == DELUGE_REVIEWED_QUEUE_VERSION) require("core.remove_torrent" in daemonMethods.orEmpty())
-        require(rows.length() <= ReviewedQueueRoster.MAX_DELUGE_ROWS)
-        for (id in rows.keys()) {
+        // Stopped and waiting bystanders are never written to. Their registrations are compared instead.
+        val writable = rows.keys().asSequence().filter { id ->
             require(ClientHashes.requireHash(id) == id)
-            val magnet = call("core.get_magnet_uri", JSONArray().put(id), searchBounded = true) as? String
-                ?: throw IOException("Missing Deluge topic")
-            require(ReviewedQueueRoster.hasOnlyReportedV1Topic(id, magnet))
-        }
+            id == hash || rows.getJSONObject(id).opt("state") !in setOf("Paused", "Queued")
+        }.toList()
+        require(writable.size <= MAX_ADMISSION_CHOICES)
+        for (id in writable) requireV1Topic(id)
         val exempt = requireNotNull(limits.exemptSlow)
         requireDedicatedQueueHost(delugeAdmissionVersions)
         // Checking every magnet can take long enough for a job to finish or be replaced.

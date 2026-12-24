@@ -7890,8 +7890,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(saved.all { (field, count) -> field.read(observed) == count })
     }
 
-    /** Native download order plus a separate equality witness for stopped, unranked seeds.
-     * Running downloads are visible as blockers but cannot participate in a move. */
+    /** Native download order plus a separate equality witness for unranked seeds. */
     @Synchronized
     internal fun reviewedNativeQueue(): ReviewedQueueRoster = synchronized(handles) {
         if (handles.size > ReviewedQueueRoster.MAX_ROWS ||
@@ -7904,7 +7903,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ?: throw java.io.IOException("One Local transfer was not observable")
             val identity = LocalResumeIdentity.read(metadata)
             val position = handle.queuePosition()
-            val seed = position == -1 && observed.stopped && observed.state == LocalTransferState.SEEDING &&
+            val seed = position == -1 && observed.state == LocalTransferState.SEEDING &&
                 observed.progressPpm == 1_000_000 && observed.doneBytes == observed.wantedBytes
             if (identity.legacyLocator() != hash || observed.identityUnresolved ||
                 observed.verifiedV2Identity != identity.takeIf { it.v2 != null } ||
@@ -7912,7 +7911,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 !seed && (position < 0 || observed.state != LocalTransferState.DOWNLOADING) ||
                 checkedPayloadReservations.isRebinding(hash) || observed.nativeReviewToken.isBlank() ||
                 !observed.savePath.startsWith("/") || observed.doneBytes < 0)
-                throw java.io.IOException("This device's queue needs verified downloads or stopped seeds")
+                throw java.io.IOException("This device's queue needs verified downloads or complete seeds")
             ReviewedQueueRoster.LocalRow(position, hash, observed.nativeReviewToken,
                 observed.state.name, observed.savePath, observed.doneBytes, observed.stopped, identity)
         }

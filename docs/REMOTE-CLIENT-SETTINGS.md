@@ -183,11 +183,17 @@ Implementation sequence is in the single ranked [WORK-QUEUE](WORK-QUEUE.md).
 
 [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) governs exact-client queue limits (independent download and seed caps, optional overall cap and checking where native support exists), multi-select manual holds, queue returns, job-only removal and separately authorized data deletion, explicit force semantics and actual admission/readback. Show all active jobs for that profile even if a row cannot free a relevant cap; allow any subset up to all, including surplus and mixed choices. Use shared exact command/receipt owners and independently qualified native capabilities. Do not approximate unsupported remote queue or advanced settings writes; prove mode, transport, discovery, tracker, web-seed and diagnostic equivalence per version.
 
-### qBittorrent stopped queue order
+### Queue order while transfers run
 
-Reviewed stopped-queue moves on qBittorrent accept 5.1.0 and 5.3.1. Changing version invalidates an open review. On 5.1.0, full-queue Start supports reviewed Stops without removal.
+Queue moves on Transmission, qBittorrent, Deluge and this device no longer need every job stopped. The review says how many jobs are not stopped and that a move can let the client start or pause others under its own limits. Before the one request, and again afterwards, Chunks compares the complete order with every job's registration and folder. Bytes, sizes and activity of running jobs may change. A stopped job must stay stopped. A finished download, an added or removed job, or a different order needs a fresh review. BiglyBT and aria2 still need a stopped or paused queue.
 
-Stopped qBittorrent seeds with verified completion and priority zero stay in the reviewed snapshot. They have no download position. A moving or changed seed prevents confirmation.
+rTorrent has no queue order to change. It keeps a `d.priority` for each job, but libtorrent 0.13.8 and 0.16.17 share out slots without it: in `ResourceManager::balance_unchoked` the line that would weigh jobs by priority is commented out. Chunks therefore offers no rTorrent order or priority control, because one would change only a stored number.
+
+### qBittorrent queue order
+
+Reviewed queue moves on qBittorrent accept 4.6.3, 5.1.0 and 5.3.1. Changing version invalidates an open review. On 5.1.0, full-queue Start supports reviewed Stops without removal.
+
+qBittorrent seeds with verified completion and priority zero stay in the reviewed snapshot. They have no download position. A changed seed registration prevents confirmation.
 
 ### Admission without registration removal on qBittorrent 5.1.0 and Transmission 4.1.5 (004527f8d1)
 
@@ -288,11 +294,12 @@ job in aria2 and refresh before continuing.
 ### BiglyBT 4.2.0.0 and XMWebUI 1.3.3
 
 Open **Read inventory** on the authenticated account, then **Open BiglyBT
-queue limits** or **Open BiglyBT queue order**. The separate temporary
+client settings** or **Open BiglyBT queue order**. The separate temporary
 inspection remains read-only. Queue order uses its existing reviewed move
 and receipt. Limit changes use the shared client setting editor. Each edit
-requires matching authenticated session, complete stopped queue with metadata,
-and confirmed settings. Slot edits also require positive limits with downloads within total activity. Refresh after an unknown
+requires a matching authenticated session, a complete queue reading and confirmed
+settings. The download count, total count and stop ratio also need every job stopped with
+metadata, because changing them can start or stop jobs. Slot edits also require positive limits with downloads within total activity. Refresh after an unknown
 result. These settings affect all jobs, including future admissions.
 
 The editor also offers the following settings when XMWebUI reports them.
@@ -303,21 +310,27 @@ The editor also offers the following settings when XMWebUI reports them.
 | `seedRatioLimit` | Stop ratio from 0 to 1000 in hundredths. Zero disables the ratio. BiglyBT decides how its native queue applies this rule. |
 | `start-added-torrents` | Boolean default for new jobs. Universal Add still requires a stopped registration. |
 | `rename-partial-files` | Boolean setting for the incomplete file suffix. |
+| `speed-limit-up` | Whole KiB/s with the same range as the download cap. BiglyBT turns off its automatic upload speed and uses the same rate while only seeding. The review says so. |
+| `peer-port` | Incoming port, 1 through 65535. Offered only while BiglyBT reports that it does not pick a random port at launch. |
+| `encryption` | Required or preferred. BiglyBT treats Transmission's two softer choices alike. |
+| `download-dir` | Default folder for later additions. An absolute path that BiglyBT reports back. Existing jobs stay where they are. |
 
-Upload speed and global and per-transfer peer counts are read-only.
+XMWebUI accepted global and per-job peer counts, PEX, DHT, an incomplete folder, and per-job
+ratio, idle, speed and priority requests without applying them, so none are offered.
+
+**Measure client traffic** reads BiglyBT's own all-time `cumulative-stats`, and the background
+monitor can record the same totals. A missing or partial counter is reported as unavailable.
 
 Universal Add reads `download-dir` as this client's default folder and offers the folders its jobs were added to. The person still chooses the folder: BiglyBT Add always sends an explicit one.
-The same review shows the incoming TCP port, port randomization at launch,
-encryption preference and DHT status when reported. These values
-are read-only and excluded from portable settings. DHT can still be starting.
+Port randomization at launch and DHT status are read-only and excluded from portable
+settings. DHT can still be starting.
 The stop ratio requires agreement between `seedRatioLimit` and `seedRatioLimited`.
 Only ratios reproducible as a native float from whole hundredths can enter the portable report or editor.
 The review sends only the numeric limit. The pinned offline fixture verified 2.25, 1.1 and Off with the same three stopped jobs.
 This does not qualify automatic seeding behavior or restart persistence.
 
-XMWebUI's upload setter also affects automatic speed management and the
-seeding-only rate. The client does not expose enough information here to
-restore those choices. Restart persistence is unconfirmed.
+Chunks cannot read or restore BiglyBT's earlier automatic upload or seeding-only choices after
+an upload change. Restart persistence is unconfirmed.
 
 After an uncertain settings edit, both BiglyBT and aria2 retain the previous
 and requested values on the open screen. Refresh compares the current value
@@ -417,20 +430,21 @@ and started the last seed. All original completed payloads remained byte
 identical. This observes daemon activity and local fixture bytes. It does
 not prove peer delivery or durable enforcement after restart.
 
-### Deluge 2.2.0 stopped queue order
+### Deluge queue order
 
-A paused seed outside the download order must report position `-1`, both
-`is_finished` and `is_seed` as true, and all bytes complete. The 16-job
-review limit and v1 topic checks include these seeds. A changed seed
-invalidates the review. Only downloads with consecutive positions can move.
+A seed outside the download order must report position `-1` and
+`is_finished`, with `is_seed` matching its completed bytes. The review reads
+up to 512 jobs. Only the job being moved needs a v1-only magnet topic; the
+others are compared by registration. A changed seed invalidates the review. Only downloads with consecutive positions can move.
 
 ### Deluge 2.2.0 full-queue Start (#2264)
 
 Details reads the selected daemon’s download, seed and total limits. With
 capacity available the existing Start operation still applies. At a binding
-limit, review requires one daemon in this WebUI and at most 16 automatic v1
+limit, review requires one daemon in this WebUI and automatic
 registrations with stable names, sizes, locations, add times, roles, positions
-and states. The reported magnet must have exactly the expected v1 topic.
+and states. The target and every job the review could stop or remove must
+report exactly the expected v1 topic in its magnet, with at most 32 of those.
 Slow-job exemptions, queued bystanders, completion moves and ratio actions
 prevent this review from authorizing a write.
 

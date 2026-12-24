@@ -106,7 +106,7 @@ class QBittorrentQueueOrderTest {
         assertTrue(wire.writes.isEmpty())
     }
 
-    @Test fun legacyMovesRequireOnlyPausedUnforcedDownloads(): Unit = runBlocking {
+    @Test fun legacyMovesKeepTheirVersionAndRefuseContradictoryStates(): Unit = runBlocking {
         val initial = before().replace("stoppedDL", "pausedDL")
         val moved = front().replace("stoppedDL", "pausedDL")
         val wire = Wire(initial, initial, moved, moved, initial, version = "v4.6.3", actionStatus = 200)
@@ -120,7 +120,7 @@ class QBittorrentQueueOrderTest {
         }
         assertEquals(listOf("hashes=$c"), wire.writes)
         for (bad in listOf(before(), initial.replaceFirst("false", "true"),
-            initial.replaceFirst("pausedDL", "pausedUP"), initial.replaceFirst("pausedDL", "downloading"))) {
+            initial.replaceFirst("pausedDL", "pausedUP"))) {
             val blocked = Wire(bad, version = "v4.6.3")
             assertTrue(runCatching { client(blocked).queueRoster() }.isFailure)
             assertTrue(blocked.writes.isEmpty())
@@ -212,8 +212,6 @@ class QBittorrentQueueOrderTest {
             is ClientOperationOutcome.Refused)
         val active = other.queueRoster()
         assertFalse(active.allStopped)
-        assertTrue(withContext(boundary) { other.moveInStoppedQueue(c, active, QueueOrderMove.FRONT) }
-            is ClientOperationOutcome.Refused)
         assertTrue(wire.writes.isEmpty())
         assertTrue(otherWire.writes.isEmpty())
     }
@@ -253,12 +251,43 @@ class QBittorrentQueueOrderTest {
                 assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Verified)
             }
             assertEquals(listOf("hashes=$c"), wire.writes)
-            for (invalid in listOf(seed(b), seed(a, "stoppedUP"), seed(b, "stoppedUP").put("amount_left", 1),
+            for (invalid in listOf(seed(a, "stoppedUP"), seed(b, "stoppedUP").put("amount_left", 1),
                 seed(b, "stoppedUP").put("progress", 0.9), seed(b, "stoppedUP").put("infohash_v2", "f".repeat(64)))) {
                 try {
                     this@QBittorrentQueueOrderTest.client(Wire(native(mixed(invalid)), version = version)).queueRoster()
-                    fail("An ambiguous or active seed cannot be excluded")
+                    fail("An ambiguous seed cannot be excluded")
                 } catch (_: IOException) { }
+            }
+        }
+    }
+
+    @Test fun runningJobsAndSeedsKeepTheirRegistrationsThroughAMove(): Unit = runBlocking {
+        val d = "d".repeat(40)
+        fun live(done: Int, moved: Boolean = false, held: String = "stopped", added: Int = 1711111111) =
+            "[${org.json.JSONObject(row(a, if (moved) 2 else 1, "downloading")).put("completed", done)}," +
+                "${row(b, if (moved) 3 else 2, held + "DL")},${row(c, if (moved) 1 else 3, "queuedDL")}," +
+                "${seed(d, if (moved) "queuedUP" else "uploading").put("added_on", added)}]"
+        for (version in QBittorrentClient.queueOrderVersions) {
+            fun native(rows: String) = if (version == "v4.6.3") rows.replace("stopped", "paused") else rows
+            val wire = Wire(native(live(1)), native(live(4096)), native(live(8192, moved = true)),
+                native(live(8192, moved = true)), version = version, actionStatus = 200)
+            val client = client(wire)
+            val review = client.queueRoster()
+            assertEquals(3, review.size)
+            assertEquals(3, review.notStopped)
+            assertEquals(1, review.excludedSeeds)
+            withContext(ClientOperationWriteBoundary {}) {
+                assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Verified)
+            }
+            assertEquals(listOf("hashes=$c"), wire.writes)
+            for (changed in listOf(live(1, held = "queued"), live(1, added = 1711111112))) {
+                val stale = Wire(native(live(1)), native(changed), version = version)
+                val other = client(stale)
+                val reviewed = other.queueRoster()
+                withContext(ClientOperationWriteBoundary { fail("No move is authorized") }) {
+                    assertTrue(other.moveInStoppedQueue(c, reviewed, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
+                }
+                assertTrue(stale.writes.isEmpty())
             }
         }
     }

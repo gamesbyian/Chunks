@@ -132,7 +132,7 @@ class LocalNativeStoppedQueueTest {
         }
     }
 
-    @Test fun unrankedSeedIsProtectedAndRunningDownloadBlocksMoves() = runBlocking {
+    @Test fun unrankedSeedIsProtectedAndARunningDownloadStaysRunningThroughAMove() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("source")
         val payload = temp.newFolder("target")
@@ -166,9 +166,15 @@ class LocalNativeStoppedQueueTest {
                 assertEquals(1, writes)
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(first).outcome)
                 val blocked = client.queueRoster()
-                assertEquals(listOf(2), blocked.blockingPositions())
-                assertTrue(client.moveInStoppedQueue(last, blocked, QueueOrderMove.BACK) is ClientOperationOutcome.Refused)
+                assertEquals(1, blocked.notStopped)
+                assertTrue(client.moveInStoppedQueue(last, reviewed, QueueOrderMove.BACK) is ClientOperationOutcome.Refused)
                 assertEquals(1, writes)
+                assertTrue(client.moveInStoppedQueue(last, blocked, QueueOrderMove.BACK) is ClientOperationOutcome.Verified)
+                assertEquals(2, writes)
+                val back = client.queueRoster()
+                assertEquals(1, back.position(first))
+                assertEquals(1, back.notStopped)
+                assertTrue(requireNotNull(engine.status(last)).stopped)
             }
             assertTrue(requireNotNull(engine.status(seed)).stopped)
             assertArrayEquals(ByteArray(32768) { 3 }, File(source, "file-3").readBytes())

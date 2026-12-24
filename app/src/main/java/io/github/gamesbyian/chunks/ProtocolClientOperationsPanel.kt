@@ -438,12 +438,12 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && current && activeSession != null && transmission != null)
             TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
         val queueClient = operations.client as? ReviewedQueueClient
-        val queueSupported = if (queueOnDevice) operations.client is LocalTorrentClient && observedStarted == false else
+        val queueSupported = if (queueOnDevice) operations.client is LocalTorrentClient else
             !moveOnly && activeSession != null && (transmission != null ||
                 (operations.client is QBittorrentClient && activeSession.version in QBittorrentClient.queueOrderVersions) ||
                 (operations.client is DelugeClient && activeSession.version in delugeQueueOrderVersions))
         if (current && queueClient != null && queueSupported) {
-            if (queueOnDevice) Text("Review the current session’s native download order after stopping its downloads.",
+            if (queueOnDevice) Text("Review the current session’s native download order.",
                 style = MaterialTheme.typography.bodySmall)
             val queueEnabled = !busy && !latched && (!queueOnDevice || !LocalMutationFence.revision.blockingState.value)
             ReviewedQueueOrderActions(queueClient, hash, localQueueGeneration ?: sourceGeneration, queueEnabled,

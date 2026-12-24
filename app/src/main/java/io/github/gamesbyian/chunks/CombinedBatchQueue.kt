@@ -58,6 +58,8 @@ internal interface BatchQueue {
     val size: Int
     /** Why nothing in this order can move now, or null. */
     val blocked: String?
+    /** What a move can also set off in this client, or null. */
+    val caution: String? get() = null
     /** Where this order keeps its own receipts when they are not kept with each job. */
     val receiptScope: String? get() = null
     /** A fresh answer whether the client still has this torrent. */
@@ -98,7 +100,8 @@ internal class StoppedBatchQueue(
 ) : BatchQueue {
     private val local = client is LocalTorrentClient
     override val size get() = roster.size
-    override val blocked get() = if (roster.allStopped) null else NOT_STOPPED
+    override val blocked: String? get() = null
+    override val caution get() = if (roster.allStopped) null else runningQueueNote(roster.notStopped)
     private fun hash(row: UnifiedTransferObservation) = row.key.identity.legacyLocator()
     private fun fullOwner(row: UnifiedTransferObservation): LocalFolderOwner? {
         if (!local || row.key.identity.v2 == null) return null
@@ -202,7 +205,8 @@ internal fun planBatchQueue(
         val to = after.position(row)
         "$label: ${row.displayName}, " + if (from == to) "stays at $from of ${queue.size}." else "from $from to $to of ${queue.size}."
     } + problems.mapNotNull { (row, reason) -> reason?.let { "$label: ${row.displayName}, not moved. $it" } }
-    return BatchQueuePlan(environment, label, queue, edge, if (changes) order else emptyList(), lines, ownerCurrent)
+    return BatchQueuePlan(environment, label, queue, edge, if (changes) order else emptyList(),
+        lines + listOfNotNull(queue.caution?.takeIf { changes }?.let { "$label: $it" }), ownerCurrent)
 }
 
 /**
