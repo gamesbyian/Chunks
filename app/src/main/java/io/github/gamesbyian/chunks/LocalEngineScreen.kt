@@ -1194,6 +1194,8 @@ internal fun LocalEngineScreen(
                             }
                             rememberAdded(registeredHash, message, LocalAddNotice.magnet(result, selectedMagnet),
                                 mayCopyLater = !autoStart && result is LocalAddResult.FetchingMetadata)
+                            if (!autoStart && result is LocalAddResult.FetchingMetadata)
+                                withContext(Dispatchers.IO) { StandingRoutes.enroll(context, result.status) }
                         }
                         if (result !is LocalAddResult.Refused) {
                             automaticArtwork = true

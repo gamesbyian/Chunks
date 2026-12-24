@@ -155,8 +155,7 @@ internal suspend fun runRemotePolicyLoop(
                 TimedLimits.tickRTorrent(context, savedId, ownerCurrent, RTorrentClientAdapter(connectedRemote))
             }
             // O153: one saved permission per magnet, for one stopped job copy.
-            savedConsent({ LateRouteGrantStore(context).read().orEmpty().any { it.targetId == savedId &&
-                it.state == LateRouteGrant.State.WAITING } && clientSaved(savedId) }) {
+            savedConsent({ StandingRoutes.pending(context, savedId) && clientSaved(savedId) }) {
                 withContext(RemoteWriteOwnerFence(ownerCurrent)) {
                     LateRouteGrants.tick(context, ProtocolMoveTarget(savedId, "rTorrent", expectedScope,
                         connectionWitness = connectedRemote, ownerCurrent = ownerCurrent) {

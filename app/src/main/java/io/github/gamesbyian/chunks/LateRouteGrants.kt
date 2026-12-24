@@ -150,6 +150,9 @@ internal object LateRouteGrants {
         clock: () -> Long = System::currentTimeMillis
     ): Int = withContext(Dispatchers.IO) {
         var attempted = 0
+        if (localAllowed() && ownerCurrent()) engine()?.let {
+            StandingRoutes.arrivals(context, target.id, binding, it, policies, store, clock())
+        }
         for (grant in store.read().orEmpty()) {
             if (grant.targetId != target.id || grant.state != LateRouteGrant.State.WAITING) continue
             if (!localAllowed() || !ownerCurrent()) return@withContext attempted

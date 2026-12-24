@@ -473,7 +473,7 @@ internal object RemoteBackgroundMonitor {
         }
         // O153: only while this device's own engine is already running and its transfers have no lock.
         val copies = when {
-            LateRouteGrantStore(context).read().orEmpty().none { it.targetId == profile.id && it.state == LateRouteGrant.State.WAITING } -> null
+            !StandingRoutes.pending(context, profile.id) -> null
             automatable(profile) -> ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id),
                 ownerCurrent = owner) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) } to CompletionHandoff.clientBinding(profile)
             // An rTorrent ID already names its address and account, and the permission was saved with it.

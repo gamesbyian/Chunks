@@ -169,6 +169,90 @@ class LateRouteGrantsTest {
         }
     }
 
+    /** The automatic choice for later magnets: one grant each, only for enrolled ones, and never after a rule change. */
+    @Test fun aStandingPermissionCopiesEachLaterMagnetOnceWhenItsRuleMatchesFirst() = runBlocking {
+        val source = device("source"); val target = device("target"); val seeder = device("seeder")
+        File(seeder.place, "song.mp3").writeBytes(ByteArray(1024) { it.toByte() })
+        val hash = (seeder.engine.addStopped(song(), seeder.place) as LocalAddResult.AddedStopped).status.infoHash
+        val policies = policies()
+        fun rules() = policies.read() as SmartRoutingPolicyStore.Read.Ready
+        val standing = StandingRouteStore(context)
+        assertTrue(standing.reset())
+        val grants = LateRouteGrantStore(context)
+        fun magnet() = (source.engine.addMagnet("magnet:?xt=urn:btih:$hash&tr=http%3A%2F%2F127.0.0.1%3A1%2Fannounce", source.place,
+            listOf(InetSocketAddress("127.0.0.1", seeder.engine.listenPort()))) as LocalAddResult.FetchingMetadata).status
+        val move = ProtocolMoveTarget(targetId, "Studio", "scope") { target.ops }
+        suspend fun tick(id: ProtocolMoveTarget = move) = LateRouteGrants.tick(context, id, "account", { true }, { true },
+            engine = { source.engine }, source = { source.ops }, store = grants, policies = policies, receipts = ProtocolOperationReceiptOwner())
+        suspend fun known() = waitFor { source.engine.status(hash)?.let { it.metadataKnown && it.stopped } == true }
+        val first = magnet()
+        StandingRoutes.enroll(context, first)
+        assertEquals("nothing is allowed yet", emptyList<StandingMagnet>(), standing.read()?.magnets)
+        assertTrue(standing.allow(StandingRoute(targetId, "account", target.place.path, rules().revision, removeHere = false)))
+        assertFalse("only magnets added after the permission", StandingRoutes.pending(context, targetId))
+        StandingRoutes.enroll(context, first)
+        assertTrue(StandingRoutes.pending(context, targetId))
+        assertEquals("metadata has not arrived", 0, tick())
+        assertEquals(emptyList<LateRouteGrant>(), grants.read())
+        seeder.engine.resume(hash)
+        known()
+        source.observe(); target.observe()
+        assertEquals("another account", 0, LateRouteGrants.tick(context, move, "other", { true }, { true }, engine = { source.engine },
+            source = { source.ops }, store = grants, policies = policies, receipts = ProtocolOperationReceiptOwner()))
+        assertEquals(1, tick())
+        assertEquals(LateRouteGrant.State.COPIED, grants.read()?.single()?.state)
+        assertEquals(ClientRunState.STOPPED, target.ops.client.torrent(hash)?.runState)
+        assertNotNull(source.engine.status(hash))
+        assertTrue(target.engine.removeKeepingData(hash))
+        assertEquals("used once", 0, tick())
+        assertEquals(emptyList<StandingMagnet>(), standing.read()?.magnets)
+
+        // An earlier matching rule for another client decides first, and nothing may go to that client.
+        val row = requireNotNull(source.engine.status(hash))
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, policies.save(rules().revision, rules().policy.copy(rules =
+            listOf(SmartRoutingPreview.Rule("other", 5, SmartRoutingPreview.Kind.MUSIC, 90, "b".repeat(64))) + rules().policy.rules)))
+        StandingRoutes.enroll(context, row)
+        assertEquals("a rule change pauses it", emptyList<StandingMagnet>(), standing.read()?.magnets)
+        assertTrue(standing.allow(StandingRoute(targetId, "account", target.place.path, rules().revision, removeHere = false)))
+        StandingRoutes.enroll(context, row)
+        assertEquals(1, standing.read()?.magnets?.size)
+        assertEquals(0, tick())
+        assertEquals("judged once and forgotten", emptyList<StandingMagnet>(), standing.read()?.magnets)
+        assertNull(target.ops.client.torrent(hash))
+
+        // Kept here by the person.
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, policies.save(rules().revision, rules().policy.copy(rules = rules().policy.rules.drop(1))))
+        assertTrue(standing.allow(StandingRoute(targetId, "account", target.place.path, rules().revision, removeHere = false)))
+        StandingRoutes.enroll(context, row)
+        assertTrue(standing.drop(hash))
+        assertEquals(0, tick())
+        assertNull(target.ops.client.torrent(hash))
+        StandingRoutes.enroll(context, row)
+        assertTrue(standing.forbid(targetId))
+        assertFalse(StandingRoutes.pending(context, targetId))
+        context.getSharedPreferences("chunks_standing_routes_v1", Context.MODE_PRIVATE).edit().putString("state", "{}").commit()
+        assertNull(standing.read())
+        assertFalse("an unreadable permission is not replaced",
+            standing.allow(StandingRoute(targetId, "account", target.place.path, rules().revision, removeHere = false)))
+        assertTrue(standing.reset())
+    }
+
+    @Test fun smartRoutingShowsAStandingPermissionThatRestsAfterARuleChange() {
+        policies()
+        val policies = SmartRoutingPolicyStore(context)
+        val now = (policies.read() as SmartRoutingPolicyStore.Read.Ready).revision
+        val standing = StandingRouteStore(context)
+        assertTrue(standing.reset())
+        assertTrue(standing.allow(StandingRoute(targetId, "account", "/media", now - 1, removeHere = true)))
+        rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column { StandingRouteList(mapOf(targetId to "Studio"), now) } } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Paused: the rules changed", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Allow Studio with the current rules").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Paused: the rules changed", substring = true).fetchSemanticsNodes().isEmpty() }
+        assertEquals(now, standing.read()?.routes?.single()?.policyRevision)
+        rule.onNodeWithText("Stop copying later magnets to Studio").performClick()
+        rule.waitUntil(5_000) { standing.read()?.routes?.isEmpty() == true }
+    }
+
     @Test fun anythingThatChangedEndsThePermissionBeforeAnythingIsSent() = runBlocking {
         val source = device("source")
         val policies = policies()
@@ -233,11 +317,15 @@ class LateRouteGrantsTest {
             rule.waitUntil(10_000) { rule.onAllNodesWithText("Allow for 7 days and leave this view").fetchSemanticsNodes().isNotEmpty() }
             assertEquals("a permission that needs the view open is not offered here", 0,
                 rule.onAllNodesWithText("Allow one stopped copy to Studio").fetchSemanticsNodes().size)
+            assertTrue(StandingRouteStore(context).reset())
+            rule.onNodeWithText("Also do this for later magnets").performClick()
             rule.onNodeWithText("Allow for 7 days and leave this view").performClick()
             rule.waitUntil(10_000) { rule.onAllNodesWithText("Cancel automatic copy to Studio").fetchSemanticsNodes().isNotEmpty() }
             val grant = requireNotNull(LateRouteGrantStore(context).read()).single()
             assertEquals(listOf(hash, targetId, "account", target.place.path, "music"),
                 listOf(grant.hash, grant.targetId, grant.targetBinding, grant.directory, grant.ruleId))
+            assertEquals(listOf(StandingRoute(targetId, "account", target.place.path, grant.policyRevision, removeHere = false)),
+                StandingRouteStore(context).read()?.routes)
         } finally { holder.set(LocalEngineHolder, before) }
     }
 

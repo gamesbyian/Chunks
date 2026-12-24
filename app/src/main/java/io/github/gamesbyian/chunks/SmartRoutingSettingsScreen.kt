@@ -173,6 +173,7 @@ internal fun SmartRoutingSettingsScreen(
                     Switch(checked = policy.leaveInPlace, onCheckedChange = null)
                 }
                 val labels = targets.associate { it.environmentId to it.label }
+                StandingRouteList(labels, current.revision)
                 LateRouteGrantList(labels)
                 if (policy.rules.isEmpty()) Text("No rules yet.",
                     style = MaterialTheme.typography.bodySmall)

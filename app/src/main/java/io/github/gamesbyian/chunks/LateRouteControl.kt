@@ -35,6 +35,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         policy = withContext(Dispatchers.IO) { store.read() as? SmartRoutingPolicyStore.Read.Ready }
     }
     LateRouteGrantStatus(hash, target)
+    if (pending == true && standingMagnetStatus(hash, target)) return
     val snapshot = policy ?: return
     val choices = remember(snapshot, target.id) { LateRoute.eligible(snapshot, target.id) }
     if (choices.isEmpty()) return
@@ -232,6 +233,7 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
     var binding by remember(target.id) { mutableStateOf<String?>(null) }
     var saving by remember(proposed) { mutableStateOf(false) }
     var removeHere by remember(proposed) { mutableStateOf(false) }
+    var always by remember(proposed) { mutableStateOf(false) }
     LaunchedEffect(target.id) {
         binding = withContext(Dispatchers.IO) { savedClient(app, target.id) }?.binding
     }
@@ -242,6 +244,10 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
     SwitchRow("Then also remove the job here", removeHere) { if (!saving) removeHere = it }
     if (removeHere) Text("Once ${target.label} shows the stopped copy, Chunks removes the job from this device, one time. " +
         "Files are never deleted. If the removal cannot be confirmed, both jobs stay and Chunks says so.")
+    SwitchRow("Also do this for later magnets", always) { if (!saving) always = it }
+    if (always) Text("Each magnet you later add stopped on this device is copied once to ${target.label} in ${proposed.directory} " +
+        "without asking again, if a rule for that client is the first to match its details within 7 days. The same limits apply. " +
+        "You can keep a single job here, or end this in Options, Smart Routing. A change to the rules pauses it.")
     OutlinedButton(onClick = {
         if (saving || !enabled || pending != true || !proposed.current()) return@OutlinedButton
         saving = true
@@ -255,7 +261,9 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
                         !row.metadataKnown && row.nativeReviewToken == proposed.registration.token &&
                         row.savePath == proposed.registration.place && LateRouteGrantStore(app).add(LateRouteGrants.grant(
                             proposed.hash, row.savePath, added, target.id, saved, proposed.directory,
-                            proposed.policy.revision, proposed.rule.id, removeHere = removeHere))
+                            proposed.policy.revision, proposed.rule.id, removeHere = removeHere)) &&
+                        (!always || StandingRouteStore(app).allow(StandingRoute(target.id, saved, proposed.directory,
+                            proposed.policy.revision, removeHere)))
                 }
             } finally {
                 saving = false
