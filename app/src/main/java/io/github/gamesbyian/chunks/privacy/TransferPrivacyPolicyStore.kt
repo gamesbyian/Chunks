@@ -87,6 +87,7 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         if (current != TransferLockMode.NEVER && !authenticatedForChange)
             return@synchronized false
         try {
+            if (mode != TransferLockMode.NEVER) io.github.gamesbyian.chunks.discovery.FeedIntakeNotice.clear(app)
             if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && mode != TransferLockMode.NEVER) {
                 WatchedFolderNotice.clear(app)
                 LocalCompletionNotices.withdraw(app)

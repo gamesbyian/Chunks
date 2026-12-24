@@ -106,8 +106,9 @@ class RTorrentFeedIntakeTest {
             override fun read() = DiscoveryGate.Settings(enabled = true, automaticIntake = true)
             override fun write(settings: DiscoveryGate.Settings) = true
         })
+        val folder = remote.defaultDirectory().orEmpty().trimEnd('/') + "/chunks-feed"
         val rule = FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity("ubuntu"), id,
-            start = false, label = "chunks feed/ä")
+            start = false, label = "chunks feed/ä", folder = folder)
         assertTrue(store.setRule(rule, feed.id))
         val host = Host(remote)
         fun pass(owner: () -> Boolean = { true }, clients: List<RememberedRemoteProtocolProfiles.Profile> = listOf(profile)) = runBlocking {
@@ -128,6 +129,7 @@ class RTorrentFeedIntakeTest {
             assertEquals(FeedAutoIntake.State.ADDED, added.state)
             assertEquals(true, added.labelled)
             assertNotNull(adapter.torrent(hashes[1]))
+            assertEquals(folder, adapter.torrent(hashes[1])!!.downloadDirectory)
             assertEquals(listOf("chunks feed/ä"), adapter.labels(hashes[1])!!.single().values)
             assertNull("the item that was there first is not added", adapter.torrent(hashes[0]))
             pass()
@@ -141,7 +143,7 @@ class RTorrentFeedIntakeTest {
                 .tick(id, { true }) { signedIn }
             assertEquals(setOf(hashes[1], hashes[2]), store.journal().map { it.hash }.toSet())
             assertNotNull(adapter.torrent(hashes[2]))
-            println("CHUNKS_RTORRENT_FEED_INTAKE: foreground=added background=added label=read_back repeated=false")
+            println("CHUNKS_RTORRENT_FEED_INTAKE: foreground=added background=added label=read_back folder=read_back repeated=false")
         } finally {
             store.setRule(null, feed.id)
             for (hash in hashes) runCatching { adapter.remove(hash, deleteData = false) }

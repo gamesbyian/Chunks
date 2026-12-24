@@ -47,7 +47,11 @@ In **Discover → Automatic intake**, **Allow automatic intake** needs its own c
 
 On **rTorrent** each Add goes through the same gate as your own actions there, so it waits for them and is followed by a fresh list. An older background consent for rTorrent covered completion handoffs only. Turn it off and on again to include feeds. rTorrent does not register a magnet without trackers while its DHT is off; such an item stays unconfirmed.
 
-A rule for a remote client can also set one of the **client's own labels** (the category on qBittorrent). It is set only on a transfer that this rule added and the client confirmed. The saved record says “Label set” or “Label not confirmed”. The Add is not repeated for a label.
+A rule can **notify** you when it adds something. The notification gives only counts, separates Adds that were not confirmed, stays off the lock screen and disappears when a transfer lock is turned on.
+
+A rule for a remote client can name one exact **folder on the client**. It is sent with each Add, and an Add that the client puts elsewhere stays unconfirmed. Without one, the client uses its own default.
+
+Such a rule can also set one of the **client's own labels** (the category on qBittorrent). It is set only on a transfer that this rule added and the client confirmed. The saved record says “Label set” or “Label not confirmed”. The Add is not repeated for a label.
 
 For **Local**, choose the phone download folder explicitly. Use a trackerless v1 magnet or separately allow matching same-site .torrent links. Local file intake accepts public info-only v1 definitions up to 64 MiB of payload. A single file needs separate permission to Start after intake. Flat folders with 2–32 files require their own permission and always arrive stopped. Check Transfers before starting a folder.
 

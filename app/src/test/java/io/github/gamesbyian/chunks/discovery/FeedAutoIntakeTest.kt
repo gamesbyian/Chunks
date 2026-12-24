@@ -44,7 +44,7 @@ class FeedAutoIntakeTest {
         var registerOnLoss = false
         var sessionDown = false
         override suspend fun session() = if (sessionDown) throw IOException("down") else ClientSessionInfo(kind, "test", "/dl",
-            setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED))
+            setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED, ClientCapability.ADD_TO_DIRECTORY))
         override suspend fun torrents() = listed.values.toList()
         var challenge: suspend () -> Unit = {}
         var afterLookup: () -> Unit = {}
@@ -55,7 +55,7 @@ class FeedAutoIntakeTest {
             adds += request
             val hash = request.source.infoHash
             if (!loseReply || registerOnLoss) listed[hash] = ClientTorrent(hash, "x",
-                if (request.startNow) ClientRunState.DOWNLOADING else ClientRunState.STOPPED, 1, 0, 0, 0, "/dl")
+                if (request.startNow) ClientRunState.DOWNLOADING else ClientRunState.STOPPED, 1, 0, 0, 0, request.directory?.takeUnless { ignoresFolder } ?: "/dl")
             if (loseReply) throw IOException("reset")
         }
         override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
@@ -65,6 +65,7 @@ class FeedAutoIntakeTest {
         override suspend fun recheck(hash: String) = error("unused")
         val categories = mutableMapOf<String, String>()
         var labelsFail = false
+        var ignoresFolder = false
         override val reportsLabels get() = true
         override suspend fun labels(hash: String) = if (labelsFail) throw IOException("down") else listOf(
             io.github.gamesbyian.chunks.rpc.ClientLabelField("category", true, listOfNotNull(categories[hash]), emptyList(), createdFirst = true))
@@ -106,6 +107,70 @@ class FeedAutoIntakeTest {
     }
 
     private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
+
+    @Test fun aRuleSaysWhatItAddedOnceWithoutNamesAndALockTakesTheNoticeAway() {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        org.robolectric.Shadows.shadowOf(manager).setNotificationsEnabled(true)
+        fun shown() = manager.activeNotifications.singleOrNull { it.id == FeedIntakeNotice.ID }?.notification?.extras
+            ?.let { it.getString("android.title") + ". " + it.getString("android.text") }
+        val rule = store.rules().getValue(feed.id)
+        val client = Client()
+        fun check(vararg numbers: Int) {
+            later()
+            entries = entries + numbers.map { entry(it, title = "ubuntu secret $it") }
+            runBlocking {
+                FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf(filterText) },
+                    { _, _, _ -> FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now) }, clock = { now },
+                    notice = { confirmed, local -> FeedIntakeNotice.post(context, confirmed, local) })
+                    .tick("client-1", { true }) { ClientOperations(client, 2, 1) }
+            }
+        }
+        check(1)
+        check(2)
+        assertNull("not asked for", shown())
+        assertTrue(store.setRule(rule.copy(notify = true), feed.id))
+        store = FeedAutoIntake.Store(context)
+        assertTrue(store.rules().getValue(feed.id).notify)
+        check(3)
+        assertNull("the first check only records", shown())
+        check(4, 5)
+        assertEquals("2 transfers added by feed rules. Discover lists what your feed rules did.", shown())
+        client.loseReply = true
+        check(6)
+        assertEquals("2 transfers added by feed rules. 1 more not confirmed. Check the client. Discover lists what your feed rules did.", shown())
+        check()
+        assertFalse(shown()!!.contains("secret"))
+        val locks = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore(context)
+        val scope = io.github.gamesbyian.chunks.TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        assertTrue(locks.setMode(scope, io.github.gamesbyian.chunks.privacy.TransferLockMode.entries.last { it.name != "NEVER" }, false))
+        assertNull(shown())
+        FeedIntakeNotice.post(context, confirmed = true, local = true)
+        assertNull("a locked device list says nothing", shown())
+        assertTrue(locks.setMode(scope, io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER, true))
+    }
+
+    @Test fun aRulesFolderIsSentAndAnotherFolderStaysUnconfirmed() {
+        val rule = store.rules().getValue(feed.id).copy(folder = "/dl/tv")
+        assertTrue(store.setRule(rule, feed.id))
+        store = FeedAutoIntake.Store(context)
+        assertEquals("/dl/tv", store.rules().getValue(feed.id).folder)
+        val client = Client()
+        entries = listOf(entry(1))
+        tick(client)
+        later()
+        entries = entries + entry(2)
+        tick(client)
+        client.ignoresFolder = true
+        later()
+        entries = entries + entry(3)
+        tick(client)
+        assertEquals(listOf("/dl/tv", "/dl/tv"), client.adds.map { it.directory })
+        assertEquals(mapOf(hash(2) to FeedAutoIntake.State.ADDED, hash(3) to FeedAutoIntake.State.PENDING),
+            store.journal().associate { it.hash to it.state })
+        for (bad in listOf("dl/tv", "", "/dl/../etc", "/dl/\ntv"))
+            assertThrows(bad, IllegalArgumentException::class.java) { rule.copy(folder = bad) }
+        assertThrows(IllegalArgumentException::class.java) { rule.copy(localDownloads = true, profileId = "local") }
+    }
 
     @Test fun aRulesLabelGoesOnlyOnItsConfirmedAddsAndAFailureNeverRepeatsTheAdd() {
         val rule = store.rules().getValue(feed.id).copy(label = "tv")

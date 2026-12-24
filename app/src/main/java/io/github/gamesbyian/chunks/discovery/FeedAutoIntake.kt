@@ -105,9 +105,14 @@ internal object FeedAutoIntake {
         val priorBaseline: List<String>? = null,
         val maxPayloadMiB: Int? = null,
         /** One of the remote client's own labels, set once a new transfer is confirmed. */
-        val label: String? = null
+        val label: String? = null,
+        /** An exact folder on the remote client for this rule's Adds. Null is the client's own default. */
+        val folder: String? = null,
+        /** Post a notification for each transfer this rule sent. */
+        val notify: Boolean = false
     ) {
         init {
+            require(folder == null || !localDownloads && folderProblem(folder) == null)
             require(label == null || !localDownloads && label == AddClientLabel.chosen(label) && AddClientLabel.problem(label) == null)
             if (maxPayloadMiB != null) {
                 require(if (localDownloads) localFiles else links)
@@ -405,6 +410,7 @@ internal object FeedAutoIntake {
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .apply { r.maxPayloadMiB?.let { put("maxPayloadMiB", it) } }
             .apply { r.label?.let { put("clientLabel", it) } }
+            .apply { r.folder?.let { put("clientFolder", it) } }.put("notify", r.notify)
             .apply { r.window?.let { put("utcHours", it.toString()) } }
             .apply {
                 val c = r.conditions
@@ -435,7 +441,9 @@ internal object FeedAutoIntake {
                     (0 until a.length()).map { a.getString(it) }
                 } else null,
                 if (o.has("maxPayloadMiB")) o.get("maxPayloadMiB") as Int else null,
-                if (o.has("clientLabel")) o.get("clientLabel") as String else null)
+                if (o.has("clientLabel")) o.get("clientLabel") as String else null,
+                if (o.has("clientFolder")) o.get("clientFolder") as String else null,
+                o.opt("notify") == true)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -472,6 +480,10 @@ internal object FeedAutoIntake {
         suspend fun label(hash: String, label: String, eligible: () -> Boolean): Boolean = false
     }
 
+    /** Null when [folder] can be sent to a client exactly as it is written. */
+    fun folderProblem(folder: String): String? = if (io.github.gamesbyian.chunks.rpc.ClientHashes.usableDirectory(folder)) null
+        else "Enter the full folder path on the client, starting with /."
+
     /** Admits one write at a time where a client's writes are shared with other owners. Null: not now, and nothing was sent. */
     interface Exclusive {
         suspend fun <T : Any> run(write: suspend () -> T): T?
@@ -494,7 +506,8 @@ internal object FeedAutoIntake {
         /** Downloads one HTTPS .torrent link with the same checks as a manual link fetch. */
         private val fetchLink: suspend (String, () -> Boolean) -> io.github.gamesbyian.chunks.TorrentLinkResult = { link, proceed ->
             fetchTorrentLink(link, proceed, io.github.gamesbyian.chunks.DownloadSignInSource.current)
-        }
+        },
+        private val notice: (confirmed: Boolean, local: Boolean) -> Unit = { _, _ -> }
     ) {
         private class IntakeRevoked : CancellationException("Intake authorization ended")
 
@@ -698,7 +711,7 @@ internal object FeedAutoIntake {
                 var attempted = false
                 val outcome = try {
                     fun eligible() = selected() && (!start || gate.autoStartAllowed)
-                    val request = ClientAddRequest(source, null, startNow = start)
+                    val request = ClientAddRequest(source, rule.folder, startNow = start)
                     suspend fun boundary(): String? = if (!eligible()) STOPPED else { attempted = true; null }
                     if (folder) ops.addFolder(request, ::eligible, ::boundary) else ops.add(request, ::eligible, ::boundary)
                 } catch (cancel: CancellationException) {
@@ -718,7 +731,12 @@ internal object FeedAutoIntake {
                         else -> State.REFUSED
                     }
                     is ClientOperationOutcome.Uncertain -> State.UNCERTAIN
-                }?.let { store.settle(key, it, clock()) } ?: run {
+                }?.let { state ->
+                    store.settle(key, state, clock()).also {
+                        if (rule.notify && (state == State.ADDED || state == State.PENDING || state == State.UNCERTAIN) && gate.automaticIntakeAllowed)
+                            notice(state == State.ADDED, rule.localDownloads)
+                    }
+                } ?: run {
                     store.withdraw(record)
                     deferred += digest
                 }
@@ -774,6 +792,7 @@ internal object FeedAutoIntake {
                 val valid: () -> Boolean = { ticket?.current == true }
                 valid
             },
-            fetchLink = { link, proceed -> fetchTorrentLink(link, proceed, signIns) })
+            fetchLink = { link, proceed -> fetchTorrentLink(link, proceed, signIns) },
+            notice = { confirmed, local -> FeedIntakeNotice.post(context, confirmed, local) })
     }
 }
