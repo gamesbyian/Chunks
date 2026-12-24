@@ -45,7 +45,7 @@ public final class SftpDelivery {
     /** Up to this size every block waits for its own reply. Larger files keep several requests in flight. */
     private static final long SMALL = 8L * 1024 * 1024;
     private static final long MAX_SIZE = 64L * 1024 * 1024 * 1024;
-    private static final long COPY_STEP = 64L * 1024 * 1024;
+    private static final long COPY_STEP = 8L * 1024 * 1024;
     private static final int BLOCK = 16384, LARGE_BLOCK = 32768, IN_FLIGHT = 32;
 
     /** Verified bytes to send, read forward once, with the size and SHA-256 they were verified against. */
@@ -234,13 +234,14 @@ public final class SftpDelivery {
             Stage selected = published ? new Stage(target, payload.size) : longest(sftp, uid, id, attempts, current);
             check(selected.size <= payload.size && regular(sftp.lstat(selected.path), uid) == selected.size &&
                     current.getAsBoolean());
+            long matched = published ? selected.size : settled(selected.size, payload.size);
             try (RemoteFile file = sftp.open(selected.path, EnumSet.of(READ))) {
                 check(regular(file.fetchAttributes(), uid) == selected.size);
-                comparePrefix(file, payload, selected.size, current);
+                comparePrefix(file, payload, matched, selected.size, current);
             }
             check(current.getAsBoolean() && inspect(sftp) == uid && exists(sftp, target) == published &&
                     regular(sftp.lstat(selected.path), uid) == selected.size && current.getAsBoolean());
-            return new Progress(selected.size, published);
+            return new Progress(matched, published);
         }
     }
 
@@ -255,8 +256,10 @@ public final class SftpDelivery {
         check(id.matches("[a-f0-9]{32}") && total > 0 && total <= MAX_SIZE);
         String stage = root + "/.chunks-" + id + ".part";
         String target = root + "/copy-" + id + ".bin";
+        int uid;
+        // Closed before the final read: idle behind a NAT for minutes, its close could fail a good delivery.
         try (SSHClient ssh = connect(login, current); SFTPClient sftp = ssh.newSFTPClient()) {
-            int uid = inspect(sftp);
+            uid = inspect(sftp);
             if (exists(sftp, target)) {
                 check(resume);
             } else {
@@ -269,12 +272,12 @@ public final class SftpDelivery {
                     String[] attempts = receipt.previousAttempts();
                     check(attempts.length < MAX_ATTEMPTS);
                     Stage longest = longest(sftp, uid, id, attempts, current);
-                    long size = longest.size;
+                    long size = settled(longest.size, total);
                     String attempt = UUID.randomUUID().toString().replace("-", "");
                     output = root + "/.chunks-" + id + "-" + attempt + ".part";
                     try (CopyHandle old = open(sftp, longest.path, false)) {
-                        check(size == regular(old.fetchAttributes(), uid) && size <= total);
-                        String prefix = comparePrefix(old, payload, size, current);
+                        check(longest.size == regular(old.fetchAttributes(), uid) && longest.size <= total);
+                        String prefix = comparePrefix(old, payload, size, longest.size, current);
                         check(current.getAsBoolean());
                         receipt.beforeResume(attempt);
                         check(inspect(sftp) == uid && current.getAsBoolean());
@@ -305,12 +308,12 @@ public final class SftpDelivery {
                 // Ordinary v3 RENAME only. The OpenSSH POSIX extension would replace bystanders.
                 sftp.rename(output, target);
             }
-            check(current.getAsBoolean());
-            try (SSHClient reader = connect(login, current); SFTPClient remote = reader.newSFTPClient()) {
-                check(inspect(remote) == uid && (resume || !exists(remote, stage)));
-                verify(remote, target, uid, total, payload.sha256, current, n -> receipt.progress(Phase.FINAL_CHECK, n));
-                return current.getAsBoolean();
-            }
+        }
+        check(current.getAsBoolean());
+        try (SSHClient reader = connect(login, current); SFTPClient remote = reader.newSFTPClient()) {
+            check(inspect(remote) == uid && (resume || !exists(remote, stage)));
+            verify(remote, target, uid, total, payload.sha256, current, n -> receipt.progress(Phase.FINAL_CHECK, n));
+            return current.getAsBoolean();
         }
     }
 
@@ -327,7 +330,7 @@ public final class SftpDelivery {
         check(unit > 0 && available >= 1 + (bytes - 1) / unit);
     }
 
-    /** The payload stream must already stand at [offset]. An interrupted write leaves a plain prefix behind. */
+    /** The payload stream must already stand at [offset]. After an interrupted write only the settled part is a plain prefix. */
     private static void writeTail(RemoteFile file, Payload payload, long offset, BooleanSupplier current, Receipt receipt)
             throws IOException {
         boolean large = payload.size > SMALL;
@@ -469,8 +472,16 @@ public final class SftpDelivery {
         return hex(digest.digest());
     }
 
-    /** Matches a whole remote partial with the payload, which then stands at [length], and returns its SHA-256. */
-    private static String comparePrefix(RemoteFile file, Payload payload, long length, BooleanSupplier current)
+    /**
+     * The part of an unfinished stage whose writes were all answered. When one write of a large file is refused,
+     * later ones already sent may still have landed past it, so that much of the end is sent again.
+     */
+    private static long settled(long size, long total) {
+        return total <= SMALL ? size : Math.max(0, size - (IN_FLIGHT + 2L) * LARGE_BLOCK);
+    }
+
+    /** Matches [length] of a [size]-byte remote partial with the payload, which then stands at [length]; returns that prefix's SHA-256. */
+    private static String comparePrefix(RemoteFile file, Payload payload, long length, long size, BooleanSupplier current)
             throws IOException {
         MessageDigest digest = sha256Digest();
         byte[] expected = new byte[LARGE_BLOCK];
@@ -479,7 +490,7 @@ public final class SftpDelivery {
             for (int i = 0; i < count; i++) check(block[i] == expected[i]);
             digest.update(block, 0, count);
         });
-        check(file.read(length, new byte[1], 0, 1) == -1 && file.length() == length);
+        check(file.read(size, new byte[1], 0, 1) == -1 && file.length() == size);
         return hex(digest.digest());
     }
 

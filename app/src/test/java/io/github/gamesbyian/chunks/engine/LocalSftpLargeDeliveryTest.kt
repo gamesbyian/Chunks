@@ -89,14 +89,17 @@ class LocalSftpLargeDeliveryTest {
             assertTrue(cut.length() in 1L until bytes.size)
             assertArrayEquals(bytes.copyOf(cut.length().toInt()), cut.readBytes())
             val seen = requireNotNull(LocalSftpDelivery.progress(context, review(), password) { true })
-            assertEquals(cut.length(), seen.matched)
+            // Writes past a refused one may have landed, so the last unanswered megabyte or so is never relied on.
+            val settled = cut.length() - 34 * 32_768
+            assertEquals(settled, seen.matched)
+            RandomAccessFile(cut, "rw").use { it.seek(settled + 5); it.write(ByteArray(40_000)) }
             var kept = 0L
             var written = 0L
             assertTrue(LocalSftpDelivery.deliver(context, review(), password, true, null, { phase, count ->
                 if (phase == SftpDelivery.Phase.PREFIX) kept = count
                 if (phase == SftpDelivery.Phase.WRITE) written = count
             }) { true })
-            assertEquals(cut.length(), kept)
+            assertEquals(settled, kept)
             assertEquals(bytes.size.toLong(), kept + written)
             val saved = files("one").single { it.name.startsWith("copy-") }
             assertArrayEquals(bytes, saved.readBytes())
