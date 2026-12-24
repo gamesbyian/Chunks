@@ -5,7 +5,8 @@ import java.io.IOException
 /** One Details registration. Never a general-purpose hash-to-GID resolver or an Add target. */
 internal class Aria2LifecycleClient(
     private val read: Aria2Rpc.RegistrationRead,
-    private val reviewed: Aria2Rpc.Torrent
+    private val reviewed: Aria2Rpc.Torrent,
+    private val othersMayStart: Boolean = false
 ) : TorrentClient, Aria2LimitOwner {
     override val kind = TorrentClientKind.ARIA2
 
@@ -55,7 +56,7 @@ internal class Aria2LifecycleClient(
     override suspend fun setStarted(hash: String, started: Boolean) {
         if (hash != reviewed.infoHash || kotlinx.coroutines.currentCoroutineContext()[ClientOperationWriteBoundary] == null) unsupported()
         if (waiting && !started) read.changeAdmission(reviewed, null)
-        else read.change(reviewed, started)
+        else read.change(reviewed, started, othersMayStart)
     }
 
     private fun unsupported(): Nothing = throw ClientRefusedException("Unavailable for this aria2 registration")

@@ -322,6 +322,14 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
+  "fingerprint": "4dc39403dfdce05f8973e403",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The aria2 stall watch. The preceding cancellation handler rethrows when the loop is cancelled or the owner is still current; a revoked owner ends only this profile's pass. Each run is saved before anything is sent, so skipping an unreachable client cannot repeat one."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
+  "kind": "broad-catch",
   "fingerprint": "6dfa563b815f391576d62910",
   "count": 1,
   "disposition": "SAFE-RETHROWS",

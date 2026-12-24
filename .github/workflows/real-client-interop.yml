@@ -275,7 +275,7 @@ jobs:
                   # F04.11: each daemon connects to the one exact peer Chunks names; rTorrent drops one and keeps the other.
                   ("TEST-io.github.gamesbyian.chunks.RemotePeerAddInteropTest.xml", 3, "CHUNKS_PEER_ADD:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.RunningQueueInteropTest.xml", 4, "CHUNKS_RUNNING_QUEUE:"),
-                  ("TEST-io.github.gamesbyian.chunks.RemoteAnnounceInteropTest.xml", 4, "CHUNKS_ANNOUNCE:"),
+                  ("TEST-io.github.gamesbyian.chunks.RemoteAnnounceInteropTest.xml", 5, "CHUNKS_ANNOUNCE:"),
                   # O181: an empty job on each daemon completes from pieces this device merged from another source.
                   ("TEST-io.github.gamesbyian.chunks.LocalToClientFillInteropTest.xml", 4, "CHUNKS_FILL:"),
                   # O181: a real qBittorrent v2-only and hybrid job complete from this device's pieces.

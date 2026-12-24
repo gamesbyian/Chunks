@@ -254,10 +254,11 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     /** Policies keep uncertainty in their own durable journals. This lease only prevents overlapping commands. */
     @Synchronized fun reservePolicy(profileId: String, hash: String, kind: ProtocolOperationKind): AutoCloseable? {
         val key = Key(profileId, hash.lowercase(java.util.Locale.ROOT))
-        // Smart Seeding and Finish in Order also manage v2 and hybrid jobs, under their complete identity.
+        // Smart Seeding, Finish in Order and stall recovery also manage v2 and hybrid jobs, under their complete identity.
         if (profileId.isBlank() || !v1Hash.matches(key.hash) &&
             !(key.fullIdentity() != null &&
-                (kind == ProtocolOperationKind.SMART_SEEDING || kind == ProtocolOperationKind.FINISH_IN_ORDER))) return null
+                kind in setOf(ProtocolOperationKind.SMART_SEEDING, ProtocolOperationKind.FINISH_IN_ORDER,
+                    ProtocolOperationKind.STALL_RECOVERY))) return null
         val ticket = acquire(key, null, kind, Phase.POLICY_RUNNING) ?: return null
         return AutoCloseable { cancel(ticket) }
     }

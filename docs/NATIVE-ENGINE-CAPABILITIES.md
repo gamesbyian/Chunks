@@ -248,14 +248,16 @@ Details for one v1 transfer on Transmission, qBittorrent, Deluge or rTorrent off
 
 ## O035, O044 · Recovering a stalled download on a remote client
 
-Details on a saved Transmission, qBittorrent, Deluge or rTorrent client offers **Watch for stalls**. A stall is 10 minutes in which the client's own list shows the download running with a zero download rate and an unchanged completed size. A longer gap than two minutes between readings, any progress or another state starts the window again. The person chooses one response:
+Details on a saved Transmission, qBittorrent, Deluge, rTorrent or aria2 client offers **Watch for stalls**. A stall is 10 minutes in which the client's own list shows the download running with a zero download rate and an unchanged completed size. A longer gap than two minutes between readings, any progress or another state starts the window again. The person chooses one response:
 
 - **Ask trackers for peers**, up to three times, waiting 20 and then 40 minutes between them. This also covers a magnet that is still looking for metadata.
 - **Stop once**, confirmed by a fresh read.
 
 The consent (`RemoteStallWatch`) is saved for one job on one account. Each run is saved before it is sent, so a lost reply or a stopped app spends it and nothing repeats it. The evidence is not saved, so a restart begins a new window. The watch ends when the job disappears or finishes, or when the account changes. It runs while Chunks is open and connected, not in background checks. rTorrent lists a paused or hashing job as started, so there Chunks also reads that the job is active and not hashing right before it acts. History shows these commands as sent by the stall watch.
 
-Not offered: rTorrent, aria2, BiglyBT, unsaved clients, and v2 or hybrid qBittorrent jobs.
+aria2 has no command to ask trackers, so only **Stop once** is offered there. A waiting download takes the stopped one's place. While aria2 is still fetching a magnet's metadata, its jobs are not judged. A v2 or hybrid job on qBittorrent offers only **Ask trackers for peers**, also as a button of its own, because Chunks stops such a job only while qBittorrent's queue is off, when a stop frees no place. Every read and request is bound to the full identity, folder and added time that qBittorrent reports.
+
+Not offered: BiglyBT and unsaved clients.
 
 ## O219 and O218 · Local announce policy
 

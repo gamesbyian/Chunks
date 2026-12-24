@@ -31,14 +31,21 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionRule
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.rpc.asClientTorrent
+import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.recordedRule
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -156,7 +163,8 @@ internal object RemoteStallRecovery {
 
     /** Null unless the client itself shows a running download that receives nothing. */
     private fun stalled(row: ClientTorrent, action: RemoteStallAction): Progress? {
-        if (row.reportedBep52 != null || (row.downloadBytesPerSecond ?: return null) != 0L) return null
+        // qBittorrent stops a v2 or hybrid job only with its queue off, when a stop frees no place.
+        if (row.reportedBep52 != null && action != RemoteStallAction.ANNOUNCE || (row.downloadBytesPerSecond ?: return null) != 0L) return null
         val done = row.completedBytes
         val total = row.totalBytes
         return when (row.runState) {
@@ -202,8 +210,10 @@ internal object RemoteStallRecovery {
             val since = if (before == null || before.progress != progress || now - before.last !in 0..MAX_GAP_MS) now else before.since
             seen[key] = Evidence(progress, since, now)
             if (progress == null || now - since < WINDOW_MS || clock() < watch.readyAt) continue
-            val lease = reserve(watch.hash) ?: continue
-            if (lease.use { act(store, ops, watch, progress, ownerCurrent, elapsed, clock) }) sent = true
+            val job = row.reportedBep52
+            val lease = reserve(job?.receiptHash ?: watch.hash) ?: continue
+            val exact = if (job == null) ops else ClientOperations(QBittorrentReportedClient(ops.client as? QBittorrentClient ?: continue, job))
+            if (lease.use { act(store, exact, watch, progress, ownerCurrent, elapsed, clock) }) sent = true
             seen.remove(key)
         }
         sent
@@ -218,7 +228,8 @@ internal object RemoteStallRecovery {
         if (!store.replace(watch, sending)) return false
         val state = try {
             when (watch.action) {
-                RemoteStallAction.ANNOUNCE -> when (RemoteAnnounce.ask(ops.client, watch.profileId, watch.hash, ownerCurrent, elapsed)) {
+                RemoteStallAction.ANNOUNCE -> when (RemoteAnnounce.ask(ops.client, watch.profileId, watch.hash, ownerCurrent,
+                    fresh.reportedBep52?.receiptHash ?: watch.hash, elapsed)) {
                     RemoteAnnounce.Result.Accepted -> RemoteStallWatch.State.DONE
                     // Nothing was sent, so the run is not spent.
                     is RemoteAnnounce.Result.TooSoon, RemoteAnnounce.Result.Stopped -> null
@@ -289,11 +300,60 @@ internal class RTorrentStallClient(private val remote: RTorrentRemote,
     }
 }
 
+/** One v2 or hybrid job, read and announced only while qBittorrent still reports this complete registration. */
+internal class QBittorrentReportedClient(private val client: QBittorrentClient,
+                                         private val registration: QBittorrentReportedIdentity) : TorrentClient by client {
+    override suspend fun torrent(hash: String): ClientTorrent? =
+        if (hash == registration.locator) client.reportedTransfer(registration) else null
+
+    override suspend fun reannounce(hash: String) {
+        if (torrent(hash) == null) throw ClientRefusedException("The qBittorrent registration changed")
+        client.reannounce(registration.locator)
+    }
+}
+
+/**
+ * The aria2 rows a stall watch judges. aria2 has no announce command, so only Stop is offered. Each exact read binds the
+ * job's own registration again; the stop is sent to that registration only.
+ */
+internal class AriaStallClient(private val inspect: suspend () -> Aria2Rpc.RegistrationRead?) : TorrentClient by
+    io.github.gamesbyian.chunks.media.InventoryReadClient(TorrentClientKind.ARIA2, read = { emptyList() }) {
+    private var bound: Pair<String, TorrentClient>? = null
+    private suspend fun registration() =
+        inspect() ?: throw java.io.IOException("aria2 shows a linked magnet, so its jobs cannot be told apart yet")
+
+    override suspend fun torrents() = registration().snapshot.torrents.map { it.asClientTorrent() }
+
+    override suspend fun torrent(hash: String): ClientTorrent? {
+        bound?.takeIf { it.first == hash }?.let { return it.second.torrent(hash) }
+        val read = registration()
+        val row = read.snapshot.torrents.singleOrNull { it.infoHash == hash } ?: return null
+        bound = hash to read.operations(hash, othersMayStart = true).client
+        return row.asClientTorrent()
+    }
+
+    private fun owned(hash: String) = bound?.takeIf { it.first == hash }?.second
+        ?: throw ClientRefusedException("Read this aria2 registration first")
+    override suspend fun session() = requireNotNull(bound) { "No aria2 registration was read" }.second.session()
+    override suspend fun setStarted(hash: String, started: Boolean) =
+        if (started) throw ClientRefusedException("Only Stop is available here") else owned(hash).setStarted(hash, false)
+
+    companion object {
+        fun saved(context: Context, id: String): TimedSwitchTarget? =
+            RememberedRemoteProtocolProfiles(context).list().singleOrNull { it.id == id &&
+                it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 && RemoteBackgroundMonitor.eligible(it) }
+                ?.let { TimedSwitchTarget(it.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(it)) }
+    }
+}
+
 /** Remote Details: consent to one bounded response if this exact download stalls. Only for a saved client. */
 @Composable
 internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientId: String, running: Boolean, current: Boolean,
                                 client: TorrentClient, ownerCurrent: () -> Boolean,
-                                saved: (Context) -> TimedSwitchTarget? = { TimedSwitchTarget.saved(it, sourceClientId) }) {
+                                saved: (Context) -> TimedSwitchTarget? = {
+                                    if (client.kind == TorrentClientKind.ARIA2) AriaStallClient.saved(it, sourceClientId)
+                                    else TimedSwitchTarget.saved(it, sourceClientId)
+                                }) {
     val context = LocalContext.current.applicationContext
     val store = remember(context) { RemoteStallStore(context) }
     val revision by RemoteStallStore.revision.collectAsState()
@@ -317,7 +377,9 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
     }
     val (target, watch) = loaded ?: return
     if (!running && watch == null) return
-    val actions = RemoteStallAction.entries.filter { it != RemoteStallAction.ANNOUNCE || client.supportsAnnounce }
+    val actions = RemoteStallAction.entries.filter {
+        if (it == RemoteStallAction.ANNOUNCE) client.supportsAnnounce else client !is QBittorrentReportedClient
+    }
     var chosen by rememberSaveable(hash, sourceClientId) { mutableStateOf(actions.first()) }
     val active = watch != null && !watch.finished
     val now = System.currentTimeMillis()

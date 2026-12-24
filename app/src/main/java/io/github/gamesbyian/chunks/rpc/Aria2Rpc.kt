@@ -417,9 +417,9 @@ internal class Aria2Rpc(
             }
         }
 
-        fun operations(hash: String): ClientOperations {
+        fun operations(hash: String, othersMayStart: Boolean = false): ClientOperations {
             val row = snapshot.torrents.single { it.infoHash == hash }
-            return ClientOperations(Aria2LifecycleClient(this, row))
+            return ClientOperations(Aria2LifecycleClient(this, row, othersMayStart))
         }
 
         suspend fun refresh(): Snapshot {
@@ -671,11 +671,12 @@ internal class Aria2Rpc(
                 throw ClientPostWritePendingException("The aria2 queue could not be confirmed")
         }
 
-        suspend fun change(row: Torrent, start: Boolean) = withTimeout(40_000) {
+        /** [othersMayStart]: the person accepted that aria2 gives this job's place to a waiting one. */
+        suspend fun change(row: Torrent, start: Boolean, othersMayStart: Boolean = false) = withTimeout(40_000) {
             val needed = if (start) State.PAUSED else State.ACTIVE
             try {
                 val queue = readWaitingQueue()
-                if (queue.rows.any { it.state != State.PAUSED } ||
+                if (!(othersMayStart && !start) && queue.rows.any { it.state != State.PAUSED } ||
                     (start && (queue.activeCount != 0 || queue.rows.singleOrNull { it.gid == row.gid }?.torrent?.infoHash != row.infoHash)))
                     throw ClientRefusedException("Review active transfers and queue admission first")
                 if (start) requirePreservation(row)
