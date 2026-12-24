@@ -184,6 +184,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.RemoteLabelsInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.RTorrentFailedCheckInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentFeedIntakeTest \
             --tests io.github.gamesbyian.chunks.media.CompletionHandoffTest \
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
@@ -282,6 +283,7 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
                   # Peer exchange of one public rTorrent job, and never of a private one.
                   ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest.xml", 1, "CHUNKS_RTORRENT_PEX:"),
+                  ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentFailedCheckInteropTest.xml", 1, "CHUNKS_RTORRENT_FAILED_CHECK:"),
                   ("TEST-io.github.gamesbyian.chunks.RTorrentFeedIntakeTest.xml", 3, "CHUNKS_RTORRENT_FEED_INTAKE:"),
                   # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
                   ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),

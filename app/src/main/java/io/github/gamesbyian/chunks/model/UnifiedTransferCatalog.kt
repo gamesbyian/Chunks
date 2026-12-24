@@ -301,6 +301,7 @@ object UnifiedTransferObservations {
             downloadBytesPerSecond = item.downBytesPerSecond?.takeIf { it >= 0 },
             uploadBytesPerSecond = item.upBytesPerSecond?.takeIf { it >= 0 },
             peers = null,
+            hasError = item.halted,
             metadataPending = item.metadataPending,
             clientLabels = item.label?.let { listOfNotNull(it.ifEmpty { null }) },
             ratioThousandths = item.ratioThousandths?.takeIf { it >= 0 },

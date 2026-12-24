@@ -32,7 +32,7 @@ import org.json.JSONObject
  * may delay or skip it (Doze, battery limits); it persists across a restart of the phone. A check reads the client's
  * transfer list only: it never adds, starts, stops or changes anything, and never runs feed intake or handoffs. A
  * private notification counts newly completed transfers and new errors, without names. The first check records
- * the client as it is. rTorrent does not report errors in its list, so only its finished transfers are counted. A client whose server or account changed, or that has a transfer lock, is skipped.
+ * the client as it is. rTorrent lists only one kind of error, a file check that could not finish. A client whose server or account changed, or that has a transfer lock, is skipped.
  */
 /** One automatic intake and handoff pass at a time per saved client, whether started in the foreground or background. */
 internal object AutomationGate {
@@ -331,12 +331,11 @@ internal object RemoteBackgroundMonitor {
             }
             if (cancelled()) break
             val complete = listed.filter { CompletionHandoff.finished(it, client.kind) }.map { it.hash }.distinct()
-            val reportsErrors = profile.backend != RemoteBackendKind.RTORRENT
             val errors = listed.filter { it.runState == ClientRunState.ERROR }.map { it.hash }.distinct()
             val newComplete = entry.complete?.toHashSet()?.let { seen -> complete.count { it !in seen } } ?: 0
             val newErrors = entry.errors?.toHashSet()?.let { seen -> errors.count { it !in seen } } ?: 0
             val summary = "${listed.size} transfers, ${complete.size} complete" +
-                if (reportsErrors) ", ${errors.size} with errors" else ". rTorrent does not list errors"
+                if (profile.backend != RemoteBackendKind.RTORRENT) ", ${errors.size} with errors" else ", ${errors.size} with a failed file check"
             // Add to a notification the person has not dismissed yet, rather than replacing its count.
             val unread = shown(profile.id)
             val totalCompleted = newComplete + if (unread) entry.shownCompleted else 0

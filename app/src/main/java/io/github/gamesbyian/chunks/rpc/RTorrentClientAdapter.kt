@@ -358,6 +358,7 @@ internal class RTorrentClientAdapter(
             name = row.name.ifBlank { row.hash.lowercase() },
             runState = when {
                 !row.started -> ClientRunState.STOPPED
+                row.halted -> ClientRunState.ERROR
                 row.metadataPending == true -> ClientRunState.METADATA
                 complete -> ClientRunState.SEEDING
                 else -> ClientRunState.DOWNLOADING

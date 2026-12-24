@@ -40,8 +40,12 @@ data class RemoteTransfer(
     /** rTorrent d.is_meta, never inferred from a small positive size. */
     val metadataPending: Boolean? = null,
     /** ruTorrent's label (d.custom1); empty when there is none, null when it was not read. */
-    val label: String? = null
+    val label: String? = null,
+    /** rTorrent d.hashing_failed: its file check could not finish, and it stays inactive until someone starts it again. */
+    val checkFailed: Boolean = false
 ) {
+    /** Started, but halted by rTorrent itself. A stopped transfer is not an error. */
+    val halted: Boolean get() = started && checkFailed
     val fractionComplete: Float
         get() = if (metadataPending != true && sizeBytes > 0) (completedBytes.toDouble() / sizeBytes).coerceIn(0.0, 1.0).toFloat() else 0f
 }
@@ -625,9 +629,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         require(row.size == METADATA_FIELDS.size) { "Invalid metadata field layout" }
         val flag = number(row[EXTENDED_FIELDS.size])
         require(flag in 0L..1L) { "Invalid metadata state flag" }
+        val failed = number(row[EXTENDED_FIELDS.size + 1])
+        require(failed in 0L..1L) { "Invalid file check flag" }
         val label = (row.last() as? String)?.takeIf { it.length <= 4_096 }
             ?.let { ClientLabelText.ruTorrent(it).filterNot(Char::isISOControl).trim() }
-        return transferFromRow(row.take(EXTENDED_FIELDS.size), true).copy(metadataPending = flag == 1L, label = label)
+        return transferFromRow(row.take(EXTENDED_FIELDS.size), true).copy(metadataPending = flag == 1L, label = label, checkFailed = failed == 1L)
     }
 
     /**
@@ -3209,8 +3215,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val MINIMUM_FIELDS = listOf("d.hash=", "d.name=", "d.size_bytes=", "d.completed_bytes=",
             "d.state=", "d.directory=")
         val EXTENDED_FIELDS = MINIMUM_FIELDS + listOf("d.down.rate=", "d.up.rate=", "d.ratio=")
-        /** The metadata flag, then ruTorrent's label. */
-        val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.custom1=")
+        /** The metadata flag, the failed-check flag, then ruTorrent's label. */
+        val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.hashing_failed=", "d.custom1=")
         val identityPattern = Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")
     }
 }

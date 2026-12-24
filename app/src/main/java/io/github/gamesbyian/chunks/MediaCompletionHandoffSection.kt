@@ -53,7 +53,7 @@ import kotlinx.coroutines.withContext
 private class HandoffView(val rules: List<CompletionHandoff.Rule>, val journal: List<CompletionHandoff.Record>,
                           val readable: Boolean, val clients: List<HandoffClient>, val full: Set<String>)
 
-private class HandoffClient(val id: String, val label: String, val binding: String, val reportsErrors: Boolean = true)
+private class HandoffClient(val id: String, val label: String, val binding: String, val onlyFailedChecks: Boolean = false)
 
 /**
  * O093: automatic copy-only handoff of completed transfers on one saved client to Sonarr or Radarr. With [deviceOnly]
@@ -73,7 +73,7 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
             val clients = if (deviceOnly) listOf(HandoffClient(CompletionHandoff.DEVICE, "This device", CompletionHandoff.DEVICE)) else try {
                 RemoteBackgroundMonitor.savedClients(context).map {
                     HandoffClient(it.id, "${it.label} · ${RemoteProtocolLabels.kind(it.backend)}", CompletionHandoff.clientBinding(it),
-                        reportsErrors = it.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT)
+                        onlyFailedChecks = it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT)
                 }
             } catch (_: Exception) { emptyList() }
             HandoffView(store.rules().filter { it.device == deviceOnly }, store.journal().filter { it.device == deviceOnly }, store.readable(), clients, store.fullHistories())
@@ -194,7 +194,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         title = { Text(if (device) "Set up a webhook" else "Set up automatic handoff") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (webhook) HandoffEvent(errors, profile.reportsErrors, !busy) { errors = it }
+                if (webhook) HandoffEvent(errors, profile.onlyFailedChecks, !busy) { errors = it }
                 Text(if (webhook) "Each ${if (errors) "" else "newly completed "}${if (device) (if (errors) "transfer" else "download") + " on this device" else "transfer in the client folder"}" +
                     "${if (errors) " that stops with an error" else ""} sends one POST with only an event " +
                     "name, optional time and ID. Transfer details stay on this device. It is never resent. The address is checked now and " +
@@ -258,14 +258,14 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
 
 /** What a webhook announces. */
 @Composable
-private fun HandoffEvent(errors: Boolean, reported: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
+private fun HandoffEvent(errors: Boolean, onlyFailedChecks: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
     Text("Send when", style = MaterialTheme.typography.titleSmall)
     for (option in listOf(false, true)) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .selectable(errors == option, enabled = enabled && (reported || !option), role = Role.RadioButton) { choose(option) },
+        .selectable(errors == option, enabled = enabled, role = Role.RadioButton) { choose(option) },
         verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(errors == option, onClick = null, enabled = enabled && (reported || !option))
-        Text(if (!option) "A transfer completes" else if (reported) "A transfer stops with an error"
-            else "A transfer stops with an error (rTorrent does not report this)")
+        RadioButton(errors == option, onClick = null, enabled = enabled)
+        Text(if (!option) "A transfer completes" else if (!onlyFailedChecks) "A transfer stops with an error"
+            else "A file check fails (the only error rTorrent lists)")
     }
 }
 

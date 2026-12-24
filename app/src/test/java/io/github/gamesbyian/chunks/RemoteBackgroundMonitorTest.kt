@@ -433,6 +433,7 @@ class RemoteBackgroundMonitorTest {
         var challenge = true
         var done = 5L
         var counters = 1_000L to 100L
+        var failed = 0L
         val seen = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
         fun xml(value: Any): String = when (value) {
@@ -448,12 +449,12 @@ class RemoteBackgroundMonitorTest {
                 exchange.sendResponseHeaders(401, -1); exchange.close(); return@createContext
             }
             seen += method
-            fun row(n: Int, size: Long, completed: Long, meta: Long) =
-                listOf(h(n), "private name $n", size, completed, 1L, "/dl", 0L, 0L, 0L, meta, "")
+            fun row(n: Int, size: Long, completed: Long, meta: Long, failed: Long = 0) =
+                listOf(h(n), "private name $n", size, completed, 1L, "/dl", 0L, 0L, 0L, meta, failed, "")
             val body = "<methodResponse><params><param>" + xml(when (method) {
                 "view.size_not_visible" -> hidden.toLong()
                 // A magnet still fetching metadata reports a small finished size.
-                "d.multicall2" -> listOf(row(1, 10, 10, 0), row(2, 10, done, 0), row(3, 1, 1, 1))
+                "d.multicall2" -> listOf(row(1, 10, 10, 0, failed), row(2, 10, done, 0), row(3, 1, 1, 1))
                 "system.multicall" -> listOf(listOf(counters.first), listOf(counters.second))
                 else -> error("unexpected $method")
             }) + "</param></params></methodResponse>"
@@ -478,12 +479,18 @@ class RemoteBackgroundMonitorTest {
             suspend fun check() = RemoteBackgroundMonitor.runOnce(context, profiles = { listOf(rt) }, now = { clock },
                 shown = { false }, notify = { notices += it }, automate = { p, _, _ -> automated += p.id })
             check()
-            assertEquals("2 transfers, 1 complete. rTorrent does not list errors", entry().summary)
+            assertEquals("2 transfers, 1 complete, 0 with a failed file check", entry().summary)
             assertTrue(notices.isEmpty())
             done = 10; clock += 1_800_000; counters = 5_000L to 700L
             check()
             assertEquals(1, notices.single().completed)
             assertEquals(listOf(rt.id, rt.id), automated)
+            // The one error rTorrent lists: a started transfer whose file check could not finish.
+            failed = 1; clock += 1_800_000
+            check()
+            assertEquals(1, notices.last().errors)
+            assertTrue(entry().summary, entry().summary!!.endsWith("1 with a failed file check"))
+            failed = 0; notices.subList(1, notices.size).clear(); automated.removeLast()
             val report = RemoteTrafficHistory.report(RemoteTrafficHistory.Store(context).samples(rt.id, binding), clock, 86_400_000)
             assertEquals(4_000L to 600L, report.downloaded to report.uploaded)
             assertEquals(setOf("view.size_not_visible", "d.multicall2", "system.multicall"), seen.toSet())
