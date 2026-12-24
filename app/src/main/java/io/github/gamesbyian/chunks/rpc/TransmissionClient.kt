@@ -547,6 +547,7 @@ internal class TransmissionClient(
     }
 
     override val reportsTrackerStatus: Boolean get() = true
+    override val supportsAnnounce: Boolean get() = true
 
     /** Transmission's `trackerStats` for one exact transfer; only the announce state and outcome flags are read. */
     override suspend fun trackerStatus(hash: String): io.github.gamesbyian.chunks.model.TrackerFacts? {

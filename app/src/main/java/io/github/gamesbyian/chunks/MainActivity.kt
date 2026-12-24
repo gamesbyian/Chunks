@@ -1386,6 +1386,13 @@ internal fun ChunksApp(
     val smartRoutingTargets = remember(savedProfiles, combinedProtocolProfiles) {
         configuredRoutingTargets(savedProfiles, combinedProtocolProfiles)
     }
+    val portableClients = remember(savedProfiles, savedProtocolProfiles, smartRoutingTargets, setupImport) {
+        PortableClients(savedProfiles.map {
+            SavedClientName(it.id, RemoteBackendKind.RTORRENT, it.label, PortableSetup.address(it.credentials.endpoint))
+        } + savedProtocolProfiles.map {
+            SavedClientName(it.id, it.backend, it.label, PortableSetup.address(it.credentials.endpoint))
+        }, smartRoutingTargets, setupImport)
+    }
     fun viewAddedTransfer(client: io.github.gamesbyian.chunks.model.EnvironmentId, hash: String) {
         addTransferSearch.viewTransfer(hash)
         catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
@@ -1453,6 +1460,7 @@ internal fun ChunksApp(
             onBack = if (pane == LocalPane.ADD) ::returnFromAdd else ({ leaveLocal() }),
             controlsInContent = true
         ) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalPortableClients provides portableClients) {
             LocalEngineScreen(
                 pane = pane,
                 showNavigationFooter = false,
@@ -1565,6 +1573,7 @@ internal fun ChunksApp(
                     staged
                 }
             )
+            }
         }
     }
     val remoteAddContent: @Composable () -> Unit = remoteAdd@{

@@ -254,7 +254,7 @@ internal fun AdditionalClientInspectionDialog(
                     }
                     if (openLimits != null) OutlinedButton(onClick = openLimits,
                         enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Open BiglyBT queue limits")
+                        Text("Open BiglyBT client settings")
                     }
                     if (openTransfers != null) {
                         var allowAdd by remember(initial) { mutableStateOf(false) }

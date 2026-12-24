@@ -29,7 +29,8 @@ enum class TransferActionResult(val label: String) {
 enum class TransferActionOrigin(val label: String) {
     PERSON("you"), RETRY("retry after an error"), STALL("stall watch"), CONDITIONS("transfer conditions"),
     STORAGE("storage hold"), DATA_LIMIT("data limit"), SEEDING("Smart Seeding"), ORDER("Finish in Order"),
-    SERVICE("engine service"), FEED("automatic intake"), DELIVERY("folder delivery"), ARCHIVES("automatic extraction")
+    SERVICE("engine service"), FEED("automatic intake"), DELIVERY("folder delivery"), ARCHIVES("automatic extraction"),
+    ROUTING("Smart Routing")
 }
 
 /** Names the rule behind the commands a coroutine sends. */

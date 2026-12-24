@@ -438,12 +438,12 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && current && activeSession != null && transmission != null)
             TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
         val queueClient = operations.client as? ReviewedQueueClient
-        val queueSupported = if (queueOnDevice) operations.client is LocalTorrentClient && observedStarted == false else
+        val queueSupported = if (queueOnDevice) operations.client is LocalTorrentClient else
             !moveOnly && activeSession != null && (transmission != null ||
                 (operations.client is QBittorrentClient && activeSession.version in QBittorrentClient.queueOrderVersions) ||
                 (operations.client is DelugeClient && activeSession.version in delugeQueueOrderVersions))
         if (current && queueClient != null && queueSupported) {
-            if (queueOnDevice) Text("Review the current session’s native download order after stopping its downloads.",
+            if (queueOnDevice) Text("Review the current session’s native download order.",
                 style = MaterialTheme.typography.bodySmall)
             val queueEnabled = !busy && !latched && (!queueOnDevice || !LocalMutationFence.revision.blockingState.value)
             ReviewedQueueOrderActions(queueClient, hash, localQueueGeneration ?: sourceGeneration, queueEnabled,
@@ -920,6 +920,10 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && operations.client.reportsTrackerStatus)
             RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
         if (!moveOnly) RemoteDetailsSources(hash, clientLabel, sourceClientId, current = current, client = operations.client)
+        if (!moveOnly) RemoteAnnounceControl(hash, clientLabel, sourceClientId, enabled, operations.client,
+            ownerCurrent = isOwnerCurrent)
+        if (!moveOnly)
+            RemoteStallControl(hash, clientLabel, sourceClientId, observedStarted == true, enabled, operations.client, isOwnerCurrent)
         // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
         if (!moveOnly && operations.client.reportsMetainfo) {
             val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }

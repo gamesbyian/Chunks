@@ -126,6 +126,15 @@ internal fun QBittorrentRunControl(
             }
         }
         if (!stop) ReportedPriorityControl(profile, registration, enabled, document, ::reviewCurrent, ::dispatch)
+        val queue = remember(profile.identityWitness, registration) { create().client as? QBittorrentClient }
+            ?.takeIf { it.ownsProfile(profile.id) } ?: return
+        Text("Queue order needs qBittorrent 4.6.3, 5.1.0, 5.1.4 or 5.3.1 with queueing on. It does not start or stop this job.")
+        ReviewedQueueOrderActions(queue, registration.locator, registration.queueOwner.token, enabled, { latest() },
+            local = registration.queueOwner) { reviewed, target ->
+            if (target is io.github.gamesbyian.chunks.rpc.QueueOrderMove) dispatch(ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER) {
+                queue.moveReportedInQueue(registration, reviewed, target)
+            }
+        }
     }
 }
 

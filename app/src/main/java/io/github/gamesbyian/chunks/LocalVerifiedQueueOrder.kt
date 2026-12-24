@@ -39,7 +39,6 @@ private fun VerifiedQueueActions(
     if (!current || detail == null || !detail.current() || observation?.key != selected ||
         observation.localRegistration != token || observation.localIdentityUnresolved) return
     notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-    if (observation.started != false) return
     val place = observation.reportedSaveFolder?.takeIf { it.startsWith("/") } ?: return
     val local = LocalFolderOwner(selected.identity, token, place)
     val owner = ProtocolOperationReceipts.owner

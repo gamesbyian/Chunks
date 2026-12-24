@@ -3757,6 +3757,7 @@ internal fun LocalEngineScreen(
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT) {
         DevicePreferencesPanel(Modifier.bringIntoViewRequester(scrollTargets.devicePreferencesRequester))
+        PortableSettingsFilePanel()
         OutlinedButton(
             onClick = { showLocalTools = !showLocalTools },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)

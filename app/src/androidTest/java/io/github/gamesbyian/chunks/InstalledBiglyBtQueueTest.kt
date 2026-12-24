@@ -105,17 +105,30 @@ class InstalledBiglyBtQueueTest {
             press("Read BiglyBT queue")
             assertEquals(after, shown())
             press("Close BiglyBT queue")
-            press("Open BiglyBT queue limits")
+            press("Open BiglyBT client settings")
+            // Another outcome ends the wait at its own line, so a hosted failure says which one it was.
+            fun confirmed(text: String) {
+                val refused = "No change sent. Review the latest settings and jobs."
+                val unknown = "Change unconfirmed. Refresh before another edit. No automatic retry."
+                rule.waitUntil(65_000) { count(text) + count(refused) + count(unknown) > 0 }
+                assertEquals("refused before sending: $text", 0, count(refused))
+                assertEquals("sent but not confirmed: $text", 0, count(unknown))
+                assertEquals(1, count(text))
+            }
             fun change(label: String, target: Int, cancel: Boolean = false) {
                 press("Change $label")
-                val rate = label == "Download speed limit"
+                val rate = label.endsWith("speed limit")
                 val expected = if (!rate) target.toString() else if (target == 0) "Unlimited" else "$target KiB/s"
-                LazyComposeActions.replaceText(rule, hasText(if (rate) "Download KiB/s" else "BiglyBT slots"), target.toString())
+                LazyComposeActions.replaceText(rule, hasText(when {
+                    rate -> label.substringBefore(' ') + " KiB/s"
+                    label == "Incoming TCP port" -> "Port"
+                    else -> "BiglyBT slots"
+                }), target.toString())
                 press("Review BiglyBT limit")
                 if (cancel) press("Cancel limit edit")
                 else {
                     press("Apply BiglyBT limit")
-                    rule.waitUntil(55_000) { count("Verified on BiglyBT · $label · $expected") == 1 }
+                    confirmed("Verified on BiglyBT · $label · $expected")
                 }
             }
             change("All active transfers", 9, cancel = true)
@@ -125,23 +138,41 @@ class InstalledBiglyBtQueueTest {
             change("All active transfers", 4)
             change("Download speed limit", 125)
             change("Download speed limit", 0)
+            change("Upload speed limit", 40)
+            change("Upload speed limit", 0)
+            change("Incoming TCP port", 51_515)
+            press("Change Default folder")
+            LazyComposeActions.replaceText(rule, hasText("Default folder on BiglyBT"), "/fixture/other")
+            press("Review BiglyBT folder")
+            press("Apply BiglyBT folder")
+            confirmed("Verified on BiglyBT · Default folder · /fixture/other")
+            press("Change Default folder")
+            LazyComposeActions.replaceText(rule, hasText("Default folder on BiglyBT"), "/fixture/default")
+            press("Review BiglyBT folder")
+            press("Apply BiglyBT folder")
+            confirmed("Verified on BiglyBT · Default folder · /fixture/default")
             for (ratio in listOf("2.25", "0")) {
                 press("Change Stop ratio")
                 LazyComposeActions.replaceText(rule, hasText("Stop ratio"), ratio)
                 press("Review BiglyBT limit")
                 press("Apply BiglyBT limit")
                 val expected = if (ratio == "0") "Off" else ratio
-                rule.waitUntil(55_000) { count("Verified on BiglyBT · Stop ratio · $expected") == 1 }
+                confirmed("Verified on BiglyBT · Stop ratio · $expected")
             }
             fun toggle(label: String, expected: String) {
                 press("Change $label")
                 press("Apply BiglyBT default")
-                rule.waitUntil(55_000) { count("Verified on BiglyBT · $label · $expected") == 1 }
+                confirmed("Verified on BiglyBT · $label · $expected")
             }
             toggle("Automatic start for new transfers", "Off")
             toggle("Automatic start for new transfers", "On")
             toggle("Incomplete file suffix", "On")
             toggle("Incomplete file suffix", "Off")
+            toggle("Peer encryption", "Required")
+            toggle("Peer encryption", "Preferred")
+            press("Measure client traffic")
+            rule.waitUntil(30_000) { rule.onAllNodes(hasText("BiglyBT · all time · Down ", substring = true))
+                .fetchSemanticsNodes().size == 1 }
             press("Back to inventory")
             press("Close inspection")
             LazyComposeActions.activateOnce(rule, hasTestTag("protocol-profile-view-" + saved.id), 45_000)

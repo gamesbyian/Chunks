@@ -95,7 +95,8 @@ internal fun RTorrentBandwidthSettingsEntry(
                 ForegroundTrafficPanel(adapter, "rTorrent", { latestIdentity.value == boundIdentity }, remote::throttleCounters)
                 NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
                     ownerCurrent = { latestIdentity.value == boundIdentity },
-                    presetJournalKey = "rtorrent:" + boundIdentity.value) {
+                    presetJournalKey = "rtorrent:" + boundIdentity.value,
+                    presetSavedKey = savedRTorrentPresetKey(boundIdentity.value)) {
                     remote.nativeNetwork()
                 }
                 ClientPortFromHere(label, adapter, { latestIdentity.value == boundIdentity }) { remote.peerListener() }
@@ -202,7 +203,8 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                 }) { client.nativeSeedingLimits() }
                 NativeNetworkSettings(profile.label, kind, networkEditor,
                     ownerCurrent = { latestWitness.value == boundWitness },
-                    presetJournalKey = boundWitness) { client.nativeNetwork() }
+                    presetJournalKey = boundWitness,
+                    presetSavedKey = timed?.takeIf { it.profileId == profile.id }?.let { it.profileId + ":" + it.binding }) { client.nativeNetwork() }
                 if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
                 ClientPortTestPanel(client, kind) { latestWitness.value == boundWitness }
                 ClientPortFromHere(profile.label, boundWitness, { latestWitness.value == boundWitness }) {

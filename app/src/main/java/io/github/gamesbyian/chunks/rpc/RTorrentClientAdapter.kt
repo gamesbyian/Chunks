@@ -37,6 +37,7 @@ internal class RTorrentClientAdapter(
         throw ClientRefusedException("rTorrent refused the peer change")
     }
     override val reportsTrackerStatus: Boolean get() = true
+    override val supportsAnnounce: Boolean get() = true
     override suspend fun trackerStatus(hash: String) = remote.readTrackerStatus(hash)
     override val sourceKinds: Set<ClientSourceKind> get() = setOf(ClientSourceKind.TRACKER)
     /** rTorrent can add a tracker to a transfer but has no command that removes one. */
@@ -317,6 +318,7 @@ internal class RTorrentClientAdapter(
         torrentRow(exact)
         try { remote.call("d.tracker_announce", listOf(exact)) } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (_: RpcFault) { throw ClientRefusedException("rTorrent refused the tracker request")
         } catch (_: Exception) { throw ClientWriteUncertainException("rTorrent announce reply lost") }
     }
 
@@ -341,7 +343,7 @@ internal class RTorrentClientAdapter(
         null
     }
 
-    private fun torrentOf(row: RemoteTransfer): ClientTorrent {
+    internal fun torrentOf(row: RemoteTransfer): ClientTorrent {
         val complete = row.metadataPending != true && row.sizeBytes > 0 && row.completedBytes >= row.sizeBytes
         return ClientTorrent(
             hash = row.hash.lowercase(),

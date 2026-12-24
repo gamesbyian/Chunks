@@ -30,6 +30,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
     LaunchedEffect(store) {
         policy = withContext(Dispatchers.IO) { store.read() as? SmartRoutingPolicyStore.Read.Ready }
     }
+    LateRouteGrantStatus(hash, target)
     val snapshot = policy ?: return
     val choices = remember(snapshot, target.id) { LateRoute.eligible(snapshot, target.id) }
     if (choices.isEmpty()) return
@@ -122,7 +123,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         "The client receives the names, folders and sizes of its files and its piece hashes. Priorities are not copied. " +
         "Only a stopped public v1 job qualifies. Trackers are omitted. The client may check existing files. No Start or payload copy. " +
         "A Local automatic artwork and metadata opt-out will also apply at the destination, even if Add is unconfirmed. " +
-        "The Local job stays until you separately confirm removal. Keep this view open. This permission ends after ${LateRoute.GRANT_MILLIS / 60_000} minutes.")
+        "The Local job stays until you separately confirm removal. If you allow it here only, keep this view open; that permission ends after ${LateRoute.GRANT_MILLIS / 60_000} minutes.")
     if (!armed) OutlinedButton(onClick = {
         if (loading || !enabled || draft !== proposed || !proposed.current() || pending != true)
             return@OutlinedButton
@@ -137,8 +138,104 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
             } finally { loading = false }
         }
     }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Allow one stopped copy to ${target.label}") }
-    else Text("Waiting for metadata on this device…")
+    if (!armed) LateRouteGrantOffer(proposed, target, enabled && !loading, pending) { saved ->
+        draft = null
+        problem = !saved
+    }
+    if (armed) Text("Waiting for metadata on this device…")
     OutlinedButton(onClick = { draft = null; armed = false }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Cancel automatic copy")
+    }
+}
+
+/** The saved permission for this magnet and client, with its state, Cancel and Clear. */
+@Composable
+private fun LateRouteGrantStatus(hash: String, target: ProtocolMoveTarget) {
+    val app = LocalContext.current.applicationContext
+    val store = remember(app) { LateRouteGrantStore(app) }
+    val revision by LateRouteGrantStore.revision.collectAsState()
+    var grant by remember(hash, target.id) { mutableStateOf<LateRouteGrant?>(null) }
+    LaunchedEffect(hash, target.id, revision) {
+        grant = withContext(Dispatchers.IO) { store.read() }?.lastOrNull { it.hash == hash && it.targetId == target.id }
+    }
+    grant?.let { LateRouteGrantRow(it, target.label, store) }
+}
+
+@Composable
+internal fun LateRouteGrantRow(grant: LateRouteGrant, clientLabel: String, store: LateRouteGrantStore) {
+    val scope = rememberCoroutineScope()
+    var busy by remember(grant) { mutableStateOf(false) }
+    var failed by remember(grant) { mutableStateOf(false) }
+    val waiting = grant.state == LateRouteGrant.State.WAITING
+    Text("Automatic job copy to $clientLabel: ${grant.state.text}." +
+        if (waiting) " Allowed until ${outcomeTime(grant.expiresAt)}. Works while Chunks is open and connected to that client." else "")
+    if (failed) Text("The change could not be saved.")
+    OutlinedButton(onClick = {
+        if (!busy) {
+            busy = true
+            scope.launch {
+                failed = !withContext(Dispatchers.IO) { store.remove(grant.id) }
+                busy = false
+            }
+        }
+    }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (waiting) "Cancel automatic copy to $clientLabel" else "Clear this result")
+    }
+}
+
+/** Offered only for a saved client: the permission has to find the same server and account later. */
+@Composable
+private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget, enabled: Boolean, pending: Boolean?,
+                                onResult: (saved: Boolean) -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var binding by remember(target.id) { mutableStateOf<String?>(null) }
+    var saving by remember(proposed) { mutableStateOf(false) }
+    LaunchedEffect(target.id) {
+        binding = withContext(Dispatchers.IO) { runCatching { TimedSwitchTarget.saved(app, target.id)?.binding }.getOrNull() }
+    }
+    val saved = binding ?: return
+    Text("You can also leave this view. Chunks then copies the job once when metadata arrives in the next 7 days, from any " +
+        "screen, or in a background check if you allowed automation for ${target.label} there. Changing Smart Routing rules ends it.")
+    OutlinedButton(onClick = {
+        if (saving || !enabled || pending != true || !proposed.current()) return@OutlinedButton
+        saving = true
+        scope.launch {
+            var ok = false
+            try {
+                ok = withContext(Dispatchers.IO) {
+                    val row = LocalEngineHolder.current()?.status(proposed.hash)
+                    val added = row?.addedAtEpochMillis
+                    row != null && added != null && added > 0 && proposed.current() && row.infoHash == proposed.hash &&
+                        !row.metadataKnown && row.nativeReviewToken == proposed.registration.token &&
+                        row.savePath == proposed.registration.place && LateRouteGrantStore(app).add(LateRouteGrants.grant(
+                            proposed.hash, row.savePath, added, target.id, saved, proposed.directory,
+                            proposed.policy.revision, proposed.rule.id))
+                }
+            } finally {
+                saving = false
+                onResult(ok)
+            }
+        }
+    }, enabled = enabled && !saving, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Allow for 7 days and leave this view")
+    }
+}
+
+/** Every saved automatic job copy, waiting or finished, by magnet identifier only. */
+@Composable
+internal fun LateRouteGrantList(labels: Map<String, String>) {
+    val app = LocalContext.current.applicationContext
+    val store = remember(app) { LateRouteGrantStore(app) }
+    val revision by LateRouteGrantStore.revision.collectAsState()
+    var grants by remember { mutableStateOf<List<LateRouteGrant>>(emptyList()) }
+    LaunchedEffect(revision) { grants = withContext(Dispatchers.IO) { store.read() }.orEmpty() }
+    if (grants.isEmpty()) return
+    Text("Automatic job copies after metadata", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+    grants.asReversed().forEach { grant ->
+        key(grant.id) {
+            Text("Magnet ${grant.hash.take(8)}…", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+            LateRouteGrantRow(grant, labels[grant.targetId] ?: "a removed client", store)
+        }
     }
 }

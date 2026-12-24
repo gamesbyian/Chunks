@@ -329,6 +329,9 @@ internal interface TorrentClient {
      */
     suspend fun reannounce(hash: String) {}
 
+    /** Whether [reannounce] sends anything for this client. */
+    val supportsAnnounce: Boolean get() = false
+
     /**
      * The smallest exactly storable step of this client's own per-transfer
      * upload cap, in bytes per second; null when the client has none (or it

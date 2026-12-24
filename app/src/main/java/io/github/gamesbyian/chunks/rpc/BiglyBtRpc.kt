@@ -116,6 +116,34 @@ internal class BiglyBtRpc(
         inventory(authenticate(), INVENTORY_TAG, false, errors = true)
     }
 
+    /** BiglyBT's own payload counters, which it keeps across restarts. Null when it does not report both. */
+    suspend fun trafficTotals(): ClientTrafficTotals? = withContext(Dispatchers.IO) {
+        val session = authenticate()
+        val stats = arguments(exchange(accessor("session-stats", listOf("cumulative-stats"), TRAFFIC_TAG),
+            session.authorization, session.csrf), TRAFFIC_TAG).optJSONObject("cumulative-stats")
+        val down = stats?.nonnegative("downloadedBytes")
+        val up = stats?.nonnegative("uploadedBytes")
+        if (down == null || up == null) null else ClientTrafficTotals(down, up, ClientTrafficTotals.Scope.ALL_TIME)
+    }
+
+    /**
+     * O209: which of [hashes] BiglyBT's own magnet shows to be a job's only identity. Private jobs count too, since only the
+     * hash is kept; the magnets, which carry trackers, are not.
+     */
+    suspend fun provenV1(hashes: List<String>): Set<String> = withContext(Dispatchers.IO) {
+        val session = authenticate()
+        val rows = arguments(exchange(accessor("torrent-get", listOf("hashString", "metadataPercentComplete", "magnetLink"), IDENTITY_TAG),
+            session.authorization, session.csrf), IDENTITY_TAG).opt("torrents") as? JSONArray
+            ?: throw IOException("Incomplete BiglyBT inventory")
+        if (rows.length() > MAX_ROWS) throw IOException("BiglyBT inventory exceeds the inspection limit")
+        (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: throw IOException("Invalid BiglyBT inventory row")
+            val hash = (row.opt("hashString") as? String)?.takeIf(REPORTED_HASH::matches) ?: throw IOException("Invalid BiglyBT reported hash")
+            if (exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0) null
+            else try { publicV1(hash, row.opt("magnetLink")).v1 } catch (_: IOException) { null }
+        }.toSet().intersect(hashes.toSet())
+    }
+
     /** An inspection alone does not authorize even a read-only catalog. Do not retain magnet links. */
     suspend fun transfers(): Snapshot = withContext(Dispatchers.IO) {
         transfers(authenticate())
@@ -221,12 +249,12 @@ internal class BiglyBtRpc(
 
     private suspend fun limits(session: Session, splitStart: Snapshot? = null): BiglyBtLimits {
         val fields = BiglyLimit.entries.map { it.key } + listOf("download-queue-enabled",
-            "speed-limit-down-enabled", "speed-limit-up", "speed-limit-up-enabled",
+            "speed-limit-down-enabled", "speed-limit-up-enabled",
             "peer-limit-global", "peer-limit-per-torrent") + BiglyBtLimits.detailKeys
         val instance = session.instance
         suspend fun observe(tag: Long): BiglyBtLimits {
             val values = arguments(exchange(accessor("session-get", fields, tag), session.authorization, session.csrf), tag)
-            val queue = BiglyBtQueueRoster.forQueues(queueRows(session, tag + 1), splitStart)
+            val queue = BiglyBtQueueRoster.forQueues(queueRows(session, tag + 1), splitStart).withoutLiveCounters()
             return BiglyBtLimits.from(queueBinding, instance, queue, values)
         }
         val first = observe(12L)
@@ -242,7 +270,8 @@ internal class BiglyBtRpc(
 
             override fun representable(reviewed: BiglyBtLimits, field: BiglyLimit, target: Long) = when {
                 !current() || !reviewed.belongsTo(queueBinding) -> "Reconnect to BiglyBT"
-                target !in reviewed.available(field) -> "Review stopped jobs and both limits first"
+                target !in reviewed.available(field) -> if (field.needsStoppedQueue)
+                    "Review stopped jobs and both limits first" else "Choose a value this BiglyBT can store"
                 else -> null
             }
 
@@ -252,16 +281,39 @@ internal class BiglyBtRpc(
             override fun unchangedExcept(reviewed: BiglyBtLimits, observed: BiglyBtLimits, field: BiglyLimit) =
                 reviewed.unchangedExcept(observed, field)
 
-            override suspend fun write(reviewed: BiglyBtLimits, field: BiglyLimit, target: Long) = withContext(Dispatchers.IO) {
-                val session = authenticate()
-                if (limits(session) != reviewed || !current()) throw ClientRefusedException("Refresh the BiglyBT queue")
-                val request = JSONObject().put("method", "session-set").put("tag", 16L)
-                    .put("arguments", JSONObject().put(field.key, field.wireValue(target))).toString().toByteArray(Charsets.UTF_8)
-                RemoteWriteOwnerFence.check()
-                arguments(exchange(request, session.authorization, session.csrf), 16L)
-                Unit
-            }
+            override suspend fun write(reviewed: BiglyBtLimits, field: BiglyLimit, target: Long) =
+                setOne(reviewed, field.key, field.wireValue(target), current)
         })
+
+    /** The default folder for later additions. BiglyBT keeps its unfinished files in the same place. */
+    fun folderEditor(current: () -> Boolean) = ClientSettingEdit(
+        object : ClientSettingFamily<BiglyBtLimits, Unit, String> {
+            override suspend fun read() = if (current()) limits() else null
+
+            override fun representable(reviewed: BiglyBtLimits, field: Unit, target: String) = when {
+                !current() || !reviewed.belongsTo(queueBinding) || reviewed.folder == null -> "Reconnect to BiglyBT"
+                !validFolder(target) -> "Enter an absolute folder such as /data/downloads"
+                else -> null
+            }
+
+            override fun satisfies(observed: BiglyBtLimits, field: Unit, target: String) = observed.folder == target
+            override fun unchangedExcept(reviewed: BiglyBtLimits, observed: BiglyBtLimits, field: Unit) =
+                reviewed.unchangedExceptFolder(observed)
+
+            override suspend fun write(reviewed: BiglyBtLimits, field: Unit, target: String) =
+                setOne(reviewed, "download-dir", target, current)
+        })
+
+    private suspend fun setOne(reviewed: BiglyBtLimits, key: String, value: Any, current: () -> Boolean) =
+        withContext(Dispatchers.IO) {
+            val session = authenticate()
+            if (limits(session) != reviewed || !current()) throw ClientRefusedException("Refresh the BiglyBT settings")
+            val request = JSONObject().put("method", "session-set").put("tag", 16L)
+                .put("arguments", JSONObject().put(key, value)).toString().toByteArray(Charsets.UTF_8)
+            RemoteWriteOwnerFence.check()
+            arguments(exchange(request, session.authorization, session.csrf), 16L)
+            Unit
+        }
 
     suspend fun reviewQueue(): QueueReview = withContext(Dispatchers.IO) {
         val session = authenticate()
@@ -847,6 +899,10 @@ internal class BiglyBtRpc(
     private fun JSONObject.nonnegative(field: String) = exactFileInteger(field)?.takeIf { it >= 0 }
 
     internal companion object {
+        /** The folders BiglyBT's own Add accepts here, so a default is always usable. */
+        fun validFolder(folder: String) = ClientDefaultFolderEditor.validDefaultFolder(folder) &&
+            BiglyBtAddPlan.usableFolder(folder)
+
         const val ENGINE_VERSION = "4.2.0.0"
         const val WEBUI_VERSION = "1.3.3"
         const val SESSION_TAG = 1L
@@ -862,6 +918,8 @@ internal class BiglyBtRpc(
         const val QUEUE_READBACK_TAG = 11L
         const val DEFAULT_FOLDER_TAG = 32L
         const val FOLDERS_TAG = 33L
+        const val TRAFFIC_TAG = 34L
+        const val IDENTITY_TAG = 35L
         const val MAX_ROWS = 2048
         const val MAX_FILES = 512
         const val MAX_PIECES = 65_536L

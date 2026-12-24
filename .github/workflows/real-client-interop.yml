@@ -22,6 +22,8 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RemotePeerAddInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RunningQueueInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/RemoteAnnounceInteropTest.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
@@ -178,6 +180,8 @@ jobs:
             --tests io.github.gamesbyian.chunks.media.CompletionHandoffTest \
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.RunningQueueInteropTest \
+            --tests io.github.gamesbyian.chunks.RemoteAnnounceInteropTest \
             --tests io.github.gamesbyian.chunks.LocalToClientFillInteropTest \
             --tests io.github.gamesbyian.chunks.LocalToClientFillFullIdentityInteropTest \
             --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedTest \
@@ -269,6 +273,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
                   # F04.11: each daemon connects to the one exact peer Chunks names; rTorrent drops one and keeps the other.
                   ("TEST-io.github.gamesbyian.chunks.RemotePeerAddInteropTest.xml", 3, "CHUNKS_PEER_ADD:"),
+                  ("TEST-io.github.gamesbyian.chunks.rpc.RunningQueueInteropTest.xml", 4, "CHUNKS_RUNNING_QUEUE:"),
+                  ("TEST-io.github.gamesbyian.chunks.RemoteAnnounceInteropTest.xml", 4, "CHUNKS_ANNOUNCE:"),
                   # O181: an empty job on each daemon completes from pieces this device merged from another source.
                   ("TEST-io.github.gamesbyian.chunks.LocalToClientFillInteropTest.xml", 4, "CHUNKS_FILL:"),
                   # O181: a real qBittorrent v2-only and hybrid job complete from this device's pieces.
@@ -359,6 +365,9 @@ jobs:
           path: ${{ runner.temp }}/chunks-deluge-real-interop-*.json
           retention-days: 14
           if-no-files-found: ignore
+      - name: Failing test lines
+        if: failure()
+        run: python3 tools/interop/failing_test_lines.py app/build/test-results/testDebugUnitTest || true
       - name: Daemon logs on failure
         if: failure()
         run: tail -n 40 "$RUNNER_TEMP"/interop/*.log || true

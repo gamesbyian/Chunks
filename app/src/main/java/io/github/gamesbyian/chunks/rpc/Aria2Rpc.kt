@@ -233,6 +233,7 @@ internal class Aria2Rpc(
         private val session: String, val snapshot: Snapshot, private val policyParents: Map<String, String>? = null
     ) {
         private val limitsBinding = Any()
+        internal val rpc get() = this@Aria2Rpc
 
         /** The same registration in a later read of the same daemon process, or null when anything identifying it changed. */
         fun sameJobIn(later: RegistrationRead, hash: String): Torrent? {

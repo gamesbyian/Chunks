@@ -16,6 +16,9 @@ data class QBittorrentReportedIdentity internal constructor(
 
     override fun toString() = "qBittorrent registration (redacted)"
 
+    /** This registration as one place in a reviewed queue. */
+    internal val queueOwner get() = io.github.gamesbyian.chunks.engine.LocalFolderOwner(identity, addedSeconds.toString(), place)
+
     internal companion object {
         /** Old WebUI versions omit both digest fields. Do not reinterpret a partial declaration. */
         fun read(row: JSONObject, hash: String): QBittorrentReportedIdentity? {

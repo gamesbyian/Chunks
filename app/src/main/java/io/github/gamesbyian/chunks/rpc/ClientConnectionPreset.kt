@@ -46,15 +46,25 @@ internal enum class ClientConnectionPreset(
         /** Whether [reviewed] has anything a preset can change. */
         fun available(reviewed: NativeNetwork) = ORDER.any { ClientNetworkEditor.present(reviewed, it) }
 
-        /** The changes that put [current] back to the exact values of [before], unlimited included. */
-        fun reversal(before: NativeNetwork, current: NativeNetwork): List<Pair<NetworkField, NetworkTarget>> =
-            ORDER.mapNotNull { field ->
-                val limit = ClientNetworkEditor.limitOf(before, field) ?: return@mapNotNull null
-                if (!ClientNetworkEditor.present(current, field)) return@mapNotNull null
-                field to (if (limit.limited) NetworkTarget.Count(limit.count) else NetworkTarget.Unlimited)
-            }.filterNot { (field, target) -> ClientNetworkEditor.satisfies(current, field, target) }
+        /** The exact values a preset may change, unlimited included. */
+        fun values(network: NativeNetwork): PresetValues = ORDER.mapNotNull { field ->
+            ClientNetworkEditor.limitOf(network, field)?.let {
+                field to (if (it.limited) NetworkTarget.Count(it.count) else NetworkTarget.Unlimited)
+            }
+        }.toMap()
+
+        /** The changes that put [current] back to the exact [before] values. */
+        fun reversal(before: PresetValues, current: NativeNetwork): List<Pair<NetworkField, NetworkTarget>> =
+            ORDER.mapNotNull { field -> before[field]?.let { field to it } }
+                .filter { (field, target) -> ClientNetworkEditor.present(current, field) &&
+                    !ClientNetworkEditor.satisfies(current, field, target) }
+
+        fun reversal(before: NativeNetwork, current: NativeNetwork) = reversal(values(before), current)
     }
 }
+
+/** One client's own values for [ClientConnectionPreset.ORDER]; a field it does not have is absent. */
+internal typealias PresetValues = Map<NetworkField, NetworkTarget>
 
 /**
  * Applies several network changes as a sequence of single verified edits. Each step is compared against the state
@@ -91,17 +101,17 @@ internal class ClientConnectionPresetRunner(private val editor: ClientNetworkEdi
 }
 
 /**
- * O042: the exact values a client reported before its last confirmed connection preset, kept for
- * this app process only, so Go back is still offered after leaving and reopening the client's
- * settings. Keys name one exact verified client (a reconnect or re-verification starts afresh), and
- * nothing is written to disk: after Chunks closes, Go back is no longer offered.
+ * O042: the exact values a client reported before its last confirmed connection preset, for this app
+ * process, so Go back is still offered after leaving and reopening the client's settings. Keys name one
+ * exact verified client (a reconnect or re-verification starts afresh). [ConnectionPresetStore] keeps
+ * them for a saved client after Chunks closes.
  */
 internal object ConnectionPresetJournal {
-    private val earlier = HashMap<String, NativeNetwork>()
+    private val earlier = HashMap<String, PresetValues>()
 
-    @Synchronized fun earlier(key: String): NativeNetwork? = earlier[key]
+    @Synchronized fun earlier(key: String): PresetValues? = earlier[key]
 
-    @Synchronized fun record(key: String, values: NativeNetwork?) {
+    @Synchronized fun record(key: String, values: PresetValues?) {
         if (values == null) earlier.remove(key) else earlier[key] = values
     }
 

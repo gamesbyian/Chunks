@@ -143,15 +143,9 @@ internal object PortableNativeSettings {
         }
         Client.BIGLYBT -> BiglyLimit.entries.associate { field ->
             field.key to Field(field.label,
-                { value -> when {
-                    field.isSwitch -> value in 0L..1L
-                    field == BiglyLimit.RATIO -> value in BiglyLimit.RATIO_RANGE
-                    else -> value in 0L..Int.MAX_VALUE.toLong()
-                } },
+                field::plausible,
                 field::display)
         } + mapOf(
-            "speed-limit-up" to Field("Reported upload limit (read-only)", { it in 0L..Int.MAX_VALUE.toLong() },
-                BiglyLimit.RATE::display),
             "peer-limit-global" to Field("Reported global peer limit (read-only)", { it >= 0 }, Long::toString),
             "peer-limit-per-torrent" to Field("Reported peers per transfer (read-only)", { it >= 0 }, Long::toString)
         )
@@ -227,7 +221,6 @@ internal object PortableNativeSettings {
 
     fun capture(limits: BiglyBtLimits): Map<String, Long> =
         limits.reported.associate { it.key to limits[it] } + listOfNotNull(
-            limits.uploadRate?.let { "speed-limit-up" to it },
             limits.peersGlobal?.let { "peer-limit-global" to it },
             limits.peersPerTransfer?.let { "peer-limit-per-torrent" to it }
         ).toMap()

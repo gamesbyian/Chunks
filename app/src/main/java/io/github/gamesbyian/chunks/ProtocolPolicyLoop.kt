@@ -125,6 +125,11 @@ internal suspend fun runProtocolPolicyLoop(
                     tickProtocolRemotePolicies(context, profile.id, policies, ownerCurrent) {
                         clients.getOrPut(profile.id) { factory() }
                     }
+                    // O035/O044: consented recovery of a stalled download on this exact saved client.
+                    if (expected != null) RemoteStallRecovery.tick(context, profile.id,
+                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                        clients.getOrPut(profile.id) { factory() }
+                    }
                     // O027: automatic feed intake for this exact saved client, only when separately enabled.
                     if (expected != null && intakeJobs[profile.id]?.isActive != true) {
                         intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
@@ -162,6 +167,21 @@ internal suspend fun runProtocolPolicyLoop(
                                     throw cancel
                                 } catch (_: Exception) {
                                     // The override stays for a later try.
+                                }
+                                // O153: one saved permission per magnet, for one stopped job copy to this exact saved client.
+                                try {
+                                    LateRouteGrants.tick(context, ProtocolMoveTarget(profile.id, profile.label, profile.aliasScope,
+                                        connectionWitness = profile.identityWitness, ownerCurrent = ownerCurrent,
+                                        createOperations = { intakeClients.getOrPut(profile.id) { factory() } }),
+                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected),
+                                        localAllowed = {
+                                            privacyStore.loadInto(privacySession, TransferCollectionStore.LOCAL_ENGINE_SCOPE) &&
+                                                privacySession.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+                                        }, ownerCurrent = ownerCurrent)
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    // A permission that was not claimed waits; a claimed one is never used again.
                                 }
                             } finally {
                                 gate.unlock()

@@ -30,6 +30,16 @@ import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+internal fun runningQueueNote(running: Int) =
+    "$running not stopped. A move can let this client start or pause other transfers under its own limits."
+
+internal fun queueOrderSummary(queue: ReviewedQueueRoster, position: Int): String {
+    val state = if (queue.allStopped) "All transfers are stopped." else runningQueueNote(queue.notStopped)
+    return if (queue.excludedSeeds == 0) "Full client queue · position $position of ${queue.size}. $state"
+    else "Download queue · position $position of ${queue.size}. $state " +
+        (if (queue.allStopped) "Stopped seeds" else "Seeds") + " outside this order · ${queue.excludedSeeds}."
+}
+
 @Composable
 internal fun ReviewedQueueOrderActions(
     client: ReviewedQueueClient,
@@ -61,16 +71,8 @@ internal fun ReviewedQueueOrderActions(
                 if (currentOwner()) {
                     val position = observed.position(hash)
                     status = observed.targetProblem(hash, generation, local) ?: when {
-                        observed.outsideDownloadOrder(hash) -> "This stopped seed has no download queue position."
+                        observed.outsideDownloadOrder(hash) -> "This seed has no download queue position."
                         position == null -> "The transfer is missing from the current queue."
-                        !observed.allStopped -> {
-                            val blocking = observed.blockingPositions()
-                            val positions = blocking.chunked(12).joinToString("\n") { it.joinToString(", ") }
-                            "Full client queue · position $position of ${observed.size}. " +
-                                "Queue changes require every transfer in this order to be stopped.\n" +
-                                "Positions without a confirmed stop (${blocking.size})\n$positions\n" +
-                                "Check these jobs in the client, then review the order again."
-                        }
                         observed.size < 2 -> "There are no other transfers in this queue."
                         else -> null
                     }
@@ -95,10 +97,7 @@ internal fun ReviewedQueueOrderActions(
     val position = reviewed?.position(hash)
     if (enabled && reviewed != null && position != null) {
         val target = chosenMove
-        val summary = if (reviewed.excludedSeeds == 0)
-            "Full client queue · position $position of ${reviewed.size}. All transfers are stopped."
-        else "Download queue · position $position of ${reviewed.size}. All transfers are stopped. " +
-            "Stopped seeds outside this order · ${reviewed.excludedSeeds}."
+        val summary = queueOrderSummary(reviewed, position)
         val proposed = target?.let {
             "Move this transfer from position $position to ${reviewed.targetPosition(position, it)}. " +
                 "Other transfers keep their relative order."

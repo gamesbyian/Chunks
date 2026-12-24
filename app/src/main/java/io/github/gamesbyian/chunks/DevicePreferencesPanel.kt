@@ -47,6 +47,14 @@ internal data class PreferenceComparison(val current: Map<String, String>, val o
     val same = other.keys.count { current[it] == other[it] }
 }
 
+internal fun preferenceComparison(parsed: PortableDevicePreferences.Parsed.Ok, current: Map<String, String>): PreferenceComparison {
+    val missing = parsed.values.keys.count { it !in current }
+    return PreferenceComparison(current, parsed.values, "file", listOfNotNull(
+        parsed.unknown.takeIf { it > 0 }?.let { "$it not used: this version of Chunks does not have them." },
+        parsed.unusable.takeIf { it.isNotEmpty() }?.let { "Not usable values: " + it.joinToString() + "." },
+        missing.takeIf { it > 0 }?.let { "$it could not be compared: this device's value could not be read." }))
+}
+
 /** Hidden Options editors stay composed. After a change made here they start again from what is saved. */
 @Composable
 internal fun ReloadedAfterPreferenceChange(content: @Composable () -> Unit) {
@@ -82,12 +90,7 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
             is PortableDevicePreferences.Parsed.Ok -> {
                 pasted = ""
                 importing = false
-                val current = DevicePreferences.read(context)
-                val missing = parsed.values.keys.count { it !in current }
-                comparison = PreferenceComparison(current, parsed.values, "file", listOfNotNull(
-                    parsed.unknown.takeIf { it > 0 }?.let { "$it not used: this version of Chunks does not have them." },
-                    parsed.unusable.takeIf { it.isNotEmpty() }?.let { "Not usable values: " + it.joinToString() + "." },
-                    missing.takeIf { it > 0 }?.let { "$it could not be compared: this device's value could not be read." }))
+                comparison = preferenceComparison(parsed, DevicePreferences.read(context))
             }
         }
     }
@@ -171,7 +174,7 @@ private fun PreferenceExport(text: String, busy: Boolean, run: (suspend () -> St
 
 /** Nothing is chosen for the person, and a changed selection or reading needs a new confirmation. */
 @Composable
-private fun PreferenceDifferences(shown: PreferenceComparison, busy: Boolean, onApply: (Set<String>) -> Unit) {
+internal fun PreferenceDifferences(shown: PreferenceComparison, busy: Boolean, onApply: (Set<String>) -> Unit) {
     var chosen by remember(shown) { mutableStateOf(emptySet<String>()) }
     var confirming by remember(shown) { mutableStateOf(false) }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)

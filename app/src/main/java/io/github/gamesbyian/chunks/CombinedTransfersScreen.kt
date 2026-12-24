@@ -1641,6 +1641,16 @@ internal fun CombinedTransfersScreen(
                         RemoteDetailsSources(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             serverId?.value, current = !operationsStale, client = peerClient)
+                        RemoteAnnounceControl(boundRow.hash,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            focusedKey.environment.value, current = !operationsStale, client = peerClient,
+                            ownerCurrent = { copyOwner?.current() == true })
+                        RemoteStallControl(boundRow.hash,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            focusedKey.environment.value, running = boundRow.started && boundRow.completedBytes < boundRow.sizeBytes,
+                            current = !operationsStale, client = peerClient,
+                            ownerCurrent = { copyOwner?.current() == true },
+                            saved = { RTorrentStallClient.saved(it, focusedKey.environment.value) })
                         // F08.11: rTorrent's list read has no swarm counts; one read-only read on request.
                         RemoteSwarmHealthCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",

@@ -87,6 +87,22 @@ class RemotePolicyLoopTest {
         assertTrue("positive control: ticks read the inventory: $requests", requests.isNotEmpty())
     }
 
+    @Test fun aStallWatchReadsOnlyForASavedClientAndReleasesTheGate() = withRemote { remote ->
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val id = requireNotNull(RTorrentStallClient.idOf(remote))
+        assertTrue(RemoteStallStore(context).arm(RemoteStallWatch(id, id, "b3".repeat(20), RemoteStallAction.ANNOUNCE), 0))
+        val scope = requireNotNull(RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(remote.addAccountScope()))
+        for (saved in listOf(false, true)) {
+            val host = Host(remote) { }
+            runBlocking { withTimeoutOrNull(1_000) {
+                runRemotePolicyLoop(context, host, remote, remote.addAccountScope(), scope, tickMillis = 40) { saved }
+            } }
+            assertEquals(saved, requests.isNotEmpty())
+            if (!saved) assertTrue(host.mutationGate.canStart)
+            assertTrue(requests.none { it.startsWith("d.tracker") || it == "d.stop" })
+        }
+    }
+
     @Test fun aCredentialChangeBetweenTheChecksRevokesEveryTick() = withRemote { remote ->
         // The 2nd check of each tick is the owner-currency test; a Connect/Forget/lock-style
         // generation bump lands right before it, so no tick may ever act.
