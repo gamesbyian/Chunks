@@ -627,8 +627,7 @@ internal fun CombinedTransfersScreen(
         (loadedPreferences ?: CombinedViewPreferences(context)).save(next.copy(search = ""))
     }
     fun showAllTransfers() {
-        sessionView.collection = null
-        sessionView.type = null
+        sessionView.showAll()
         update(CombinedViewPreferences.showAll(query))
     }
 
@@ -1048,7 +1047,7 @@ internal fun CombinedTransfersScreen(
     val collectionMemberships = rememberCombinedCollections(context, sources, aliasScopes)
     val mediaTypes = rememberCombinedMediaTypes(sources)
     val searched = rememberCombinedTransferSearch(sources, query, mediaTitles, collectionMemberships, sessionView.collection,
-        mediaTypes, sessionView.type)
+        mediaTypes, sessionView.type, sessionView.label)
     val result = searched ?: remember(sources, query.scope) {
         UnifiedTransferCatalog.pending(sources, query.scope)
     }
@@ -2084,8 +2083,7 @@ internal fun CombinedTransfersScreen(
             val local = sources.singleOrNull { it.environment == EnvironmentSnapshots.LOCAL }
             if (local != null) WeeklyReview(local) { filter ->
                 if (namedViewAvailable(WeeklyTransferReview.local)) {
-                    sessionView.collection = null
-                    sessionView.type = null
+                    sessionView.showAll()
                     update(query.copy(scope = WeeklyTransferReview.local, filter = filter, search = ""))
                 }
             }
@@ -2103,7 +2101,7 @@ internal fun CombinedTransfersScreen(
                     else "${scope.ids.size} clients"
             }
             val filterName = query.filter.label()
-            Text(combinedViewingLabel(scopeName, filterName, sessionView.type, sessionView.collection),
+            Text(combinedViewingLabel(scopeName, filterName, sessionView.type, sessionView.collection, sessionView.label),
                 style = MaterialTheme.typography.bodySmall)
             if (!addedHidden && result.transfers.isNotEmpty()) {
                 OutlinedButton(
@@ -2133,6 +2131,7 @@ internal fun CombinedTransfersScreen(
             }
             CombinedTypeChips(mediaTypes, sessionView.type) { sessionView.type = it }
             CombinedCollectionChips(collectionMemberships, sessionView.collection) { sessionView.collection = it }
+            CombinedLabelChips(result.sources, sessionView.label) { sessionView.label = it }
         }
         if (disclosures.showingViewOptions) item {
             OutlinedButton(

@@ -111,6 +111,33 @@ class CombinedTransferSearchTest {
         rule.onNodeWithText("Any collection").assertExists()
     }
 
+    @Test fun aClientsOwnLabelNarrowsTheViewAndNoLabelsShowNoChips() {
+        val environment = EnvironmentId("fixture")
+        fun row(index: Int, labels: List<String>?) = UnifiedTransferObservation(
+            UnifiedTransferKey.of(environment, index.toString(16).padStart(40, '0')), "Item $index", "Item $index", 1000, 0, true, 0, 0, 0,
+            clientLabels = labels)
+        val rows = listOf(row(1, listOf("tv", "keep")), row(2, listOf("keep")), row(3, emptyList()), row(4, null))
+        val source = EnvironmentTransferSnapshot(environment, EnvironmentAvailability.LIVE, true, 1, rows)
+        val view = CombinedSessionView()
+        val shown = AtomicReference<List<String>?>()
+        rule.setContent {
+            shown.set(rememberCombinedTransferSearch(listOf(source), UnifiedTransferQuery(), emptyMap(), label = view.label)
+                ?.transfers?.map { it.displayName })
+            androidx.compose.foundation.layout.Column {
+                CombinedLabelChips(listOf(source), view.label) { view.label = it }
+                CombinedLabelChips(listOf(source.copy(transfers = rows.drop(2))), null) {}
+            }
+        }
+        rule.onNodeWithText("tv · 1").assertExists()
+        rule.onNodeWithText("keep · 2").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("Item 1", "Item 2"), shown.get())
+            assertEquals("Viewing: All · Started · labelled keep", combinedViewingLabel("All", "Started", null, null, view.label))
+            view.showAll()
+        }
+        rule.runOnIdle { assertEquals(4, shown.get()?.size) }
+    }
+
     @Test fun aChosenTypeNarrowsTheViewAndWaitsForClassification() {
         val environment = EnvironmentId("fixture")
         val rows = (1..3).map { index ->

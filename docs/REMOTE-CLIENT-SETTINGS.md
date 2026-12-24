@@ -136,7 +136,7 @@ Neither has been run on installed Android.
 | Deluge | One label, while its Label plugin is on | A new label is created first, without rules. A label that also sets limits, queue rules or a folder is refused. |
 | rTorrent | One label, in the field ruTorrent uses (`d.custom1`) | Written percent-encoded, as ruTorrent does. |
 
-The transfer list reads the same labels with each inventory, without another request. Transfer search finds them, and **Client labels** can be shown on rows. “None” means that the client says there are none; “Not reported” means that it did not say, as Deluge does while its Label plugin is off.
+The transfer list reads the same labels with each inventory, without another request. Transfer search finds them, the view options can narrow the list to one label for this session, and **Client labels** can be shown on rows. “None” means that the client says there are none; “Not reported” means that it did not say, as Deluge does while its Label plugin is off.
 
 With several transfers selected, one label can be put on or taken off all of them, up to 200 at a time. The review reads every client first and says what happens to each transfer. Changes are then sent one at a time, and the first unconfirmed one ends the batch. On qBittorrent this changes tags unless the category is chosen.
 
