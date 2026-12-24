@@ -63,7 +63,9 @@ internal object LocalFolderDeliveries {
         val standing: String? = null,
         val files: Files = Files.ALL,
         /** The transfer's wanted bytes when it was last delivered. */
-        val wanted: Long? = null
+        val wanted: Long? = null,
+        /** Copies get [PlexDeliveryNames]. */
+        val plex: Boolean = false
     ) {
         val unfinished get() = phase != Phase.DONE && phase != Phase.REVIEW && phase != Phase.ENDING
         /** The same native Add, wherever its files have been moved since. */
@@ -359,7 +361,7 @@ internal object LocalFolderDeliveries {
         .put("replace", JSONArray(rule.state.replace)).put("aside", rule.state.aside ?: JSONObject.NULL)
         .put("asideOf", rule.state.asideOf ?: JSONObject.NULL)
         .put("sent", JSONObject(rule.state.sent as Map<*, *>)).put("verified", JSONArray(rule.state.verified))
-        .put("wanted", rule.wanted ?: JSONObject.NULL)
+        .put("wanted", rule.wanted ?: JSONObject.NULL).put("plex", rule.plex)
 
     internal fun decode(json: JSONObject): Rule {
         require(json.getInt("v") == 1)
@@ -379,7 +381,8 @@ internal object LocalFolderDeliveries {
                 (0 until replace.length()).map(replace::getString).toSet(),
                 if (json.has("aside")) text("aside") else null, if (json.has("asideOf")) text("asideOf") else null),
             text("note"), json.getInt("attempts"), json.getString("id"), if (json.has("standing")) text("standing") else null,
-            Files.valueOf(json.optString("files", Files.ALL.name)), if (json.isNull("wanted")) null else json.getLong("wanted"))
+            Files.valueOf(json.optString("files", Files.ALL.name)), if (json.isNull("wanted")) null else json.getLong("wanted"),
+            json.optBoolean("plex"))
     }
 
     /** Kept only when asked, only until its delivery ends, and only readable for the exact confirmed rule. */
@@ -535,7 +538,7 @@ internal object LocalFolderDeliveryRunner {
             LocalFolderDeliveries.update(app, rule)
         }
         try {
-            val members = members(engine, row, rule.files) { !current() }
+            val members = members(engine, row, rule) { !current() }
                 ?: return stop(app, rule, "The finished files could not be confirmed on this device.")
             if (members.isEmpty()) {
                 // A standing rule simply does not apply to this download, and it is not set up for it again.
@@ -607,17 +610,25 @@ internal object LocalFolderDeliveryRunner {
     }
 
     /** Every wanted, complete file that [chosen] takes, read through the same pinned and piece-checked source as library copies. */
-    private fun members(engine: LocalTorrentEngine, row: LocalTransferStatus, chosen: LocalFolderDeliveries.Files,
+    private fun members(engine: LocalTorrentEngine, row: LocalTransferStatus, rule: LocalFolderDeliveries.Rule,
                         cancelled: () -> Boolean): List<SftpFolderDelivery.Member>? {
         if (!engine.flushCompletedForLibraryRead(row.infoHash, 30_000L)) return null
         val source = LocalLibraryCopySource.of(engine, row) ?: return null
-        return source.files.filter { chosen.takes(it.outputPath) }.map { file ->
-            val path = file.outputPath.split('/')
+        val names = if (!rule.plex) emptyMap() else PlexDeliveryNames.changes(plexRoster(engine, row.infoHash) ?: return null, rule.folder)
+        return source.files.filter { rule.files.takes(it.outputPath) }.map { file ->
+            val path = (names[file.outputPath] ?: file.outputPath).split('/')
             if (path.any { !RemotePaths.safeSegment(it) } || file.sizeBytes > LocalPinnedPayloadRead.MAX_BYTES) return null
             SftpFolderDelivery.Member(path, file.sizeBytes) { use ->
                 LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled, source.proof, use)
             }
         }
+    }
+
+    /** Every path of the transfer, wanted or not, as [LocalLibraryCopySource] lays its wanted files out. */
+    fun plexRoster(engine: LocalTorrentEngine, infoHash: String): List<String>? {
+        val files = engine.files(infoHash, LocalLibraryCopySelection.PROBE_LIMIT)?.takeIf { it.size <= LocalLibraryCopySelection.MAX_FILES } ?: return null
+        val top = files.filter { it.wanted }.map { if ('/' in it.path) it.path.substringBefore('/') + "/" else "" }.distinct().singleOrNull().orEmpty()
+        return files.map { it.path.removePrefix(top) }
     }
 
     private const val PROGRESS_STEP = 1L shl 20

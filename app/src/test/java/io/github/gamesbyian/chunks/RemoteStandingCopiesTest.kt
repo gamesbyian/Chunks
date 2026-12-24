@@ -81,10 +81,11 @@ class RemoteStandingCopiesTest {
     }
 
     /** A finished two-file torrent whose files are on the server's disk. */
-    private fun offer(name: String, folder: String = "/data", seeded: Boolean = true): String {
-        val files = linkedMapOf("a.mkv" to 150_000, "b.nfo" to 700).mapValues { ByteArray(it.value).also(random::nextBytes) }
+    private fun offer(name: String, folder: String = "/data", seeded: Boolean = true,
+                      names: List<String> = listOf("a.mkv", "b.nfo")): String {
+        val files = linkedMapOf(names[0] to 150_000, names[1] to 700).mapValues { ByteArray(it.value).also(random::nextBytes) }
         val made = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name, files.map { (path, b) ->
-            TorrentMetainfoBuilder.Entry(listOf(path), b.size.toLong()) { b.inputStream() } }, pieceLength = 16 * 1024))
+            TorrentMetainfoBuilder.Entry(path.split('/'), b.size.toLong()) { b.inputStream() } }, pieceLength = 16 * 1024))
         files.forEach { (path, b) -> File(server, "$name/$path").apply { parentFile!!.mkdirs() }.writeBytes(b) }
         client.torrents[made.infoHashV1] = made.torrent
         client.listed[made.infoHashV1] = ClientTorrent(made.infoHashV1, name,
@@ -223,6 +224,22 @@ class RemoteStandingCopiesTest {
         assertTrue(RemoteStandingCopies.resume(app, rule.id, null))
         pass()
         assertTrue(File(card, "Third/a.mkv").isFile)
+    }
+
+    @Test fun copiesCanBeNamedForPlexWhileTheServerKeepsItsNames() {
+        val card = temp.newFolder("card")
+        val route = SafRoute(WritableTreeProvider.install(card).toString(), "My card")
+        assertTrue(keepDeliveryFolder(app, route))
+        val rule = RemoteStandingCopies.Rule("studio", binding, "/data", route.encode(), unmetered = false, charging = false, plex = true)
+        assertTrue(RemoteStandingCopies.add(app, rule, map("content://server/tree"), ""))
+        pass(); pass()
+        offer("Show", names = listOf("Staffel 02/Show.2x01.mkv", "Staffel 02/Show.2x01.en.srt"))
+        pass()
+        assertEquals(setOf("Season 02/Show.s02e01.mkv", "Season 02/Show.s02e01.en.srt"),
+            File(card, "Show").walk().filter { it.isFile }.map { it.relativeTo(File(card, "Show")).path }.toSet())
+        assertArrayEquals(File(server, "Show/Staffel 02/Show.2x01.mkv").readBytes(), File(card, "Show/Season 02/Show.s02e01.mkv").readBytes())
+        assertEquals(LocalFolderDeliveries.Phase.DONE, RemoteFolderCopies.copies.values.single().phase)
+        assertEquals(RemoteStandingCopies.rules, RemoteStandingCopies.decode(RemoteStandingCopies.encode(RemoteStandingCopies.rules!!)))
     }
 
     private fun interruptedThenLeft(owner: String) = runBlocking {

@@ -29,7 +29,8 @@ internal object StandingFolderDeliveries {
         val seen: Set<String> = emptySet(),
         val problem: String? = null,
         val id: String = UUID.randomUUID().toString(),
-        val files: LocalFolderDeliveries.Files = LocalFolderDeliveries.Files.ALL
+        val files: LocalFolderDeliveries.Files = LocalFolderDeliveries.Files.ALL,
+        val plex: Boolean = false
     )
 
     const val MAX_RULES = 8
@@ -112,7 +113,7 @@ internal object StandingFolderDeliveries {
         LocalFolderDeliveries.load(context)
         val now = rules ?: return false
         val current = now.firstOrNull { it.id == reviewed.id } ?: return false
-        fun same(a: Standing, b: Standing) = a.route == b.route && a.scope == b.scope && a.files == b.files &&
+        fun same(a: Standing, b: Standing) = a.route == b.route && a.scope == b.scope && a.files == b.files && a.plex == b.plex &&
             a.unmetered == b.unmetered && a.charging == b.charging
         if (!same(current, reviewed) || now.any { it.id != current.id && it.route == next.route && it.scope == next.scope }) return false
         if (next.route != current.route) {
@@ -121,7 +122,7 @@ internal object StandingFolderDeliveries {
             if (from != null && SafRoute.of(next.route) == null ||
                 from == null && (folder == null || sameServer(current.route, folder) != next.route)) return false
         }
-        val changed = current.copy(route = next.route, scope = next.scope, files = next.files, unmetered = next.unmetered,
+        val changed = current.copy(route = next.route, scope = next.scope, files = next.files, plex = next.plex, unmetered = next.unmetered,
             charging = next.charging, since = if (next.scope == current.scope) current.since else System.currentTimeMillis() / 1000 * 1000)
         // The rule goes first. Interrupted here, waiting downloads keep their earlier phone conditions.
         if (!save(context, now.map { if (it.id == current.id) changed else it })) return false
@@ -193,7 +194,7 @@ internal object StandingFolderDeliveries {
                 }
                 val taken = LocalFolderDeliveries.rules.values.filter { it.route == match.route && it.owner != owner }.map { it.folder.lowercase() }
                 val rule = LocalFolderDeliveries.Rule(owner, row.infoHash, row.addedAtEpochMillis, match.route,
-                    folderName(row, taken), match.unmetered, match.charging, standing = match.id, files = match.files)
+                    folderName(row, taken), match.unmetered, match.charging, standing = match.id, files = match.files, plex = match.plex)
                 // The delivery is saved first. Interrupted here, the next check finds it and only marks it.
                 if (!LocalFolderDeliveries.arm(context, rule, password)) continue
             }
@@ -240,7 +241,7 @@ internal object StandingFolderDeliveries {
 
     internal fun encode(rules: List<Standing>): JSONObject = JSONObject().put("v", 1).put("rules", JSONArray(rules.map {
         JSONObject().put("id", it.id).put("route", it.route).put("scope", it.scope?.encoded ?: JSONObject.NULL)
-            .put("unmetered", it.unmetered).put("charging", it.charging).put("since", it.since).put("files", it.files.name)
+            .put("unmetered", it.unmetered).put("charging", it.charging).put("since", it.since).put("files", it.files.name).put("plex", it.plex)
             .put("problem", it.problem ?: JSONObject.NULL).put("seen", JSONArray(it.seen))
     }))
 
@@ -256,7 +257,7 @@ internal object StandingFolderDeliveries {
                 one.getBoolean("unmetered"), one.getBoolean("charging"), one.getLong("since"),
                 (0 until seen.length()).mapTo(LinkedHashSet()) { seen.getString(it) },
                 if (one.isNull("problem")) null else one.getString("problem"), one.getString("id"),
-                LocalFolderDeliveries.Files.valueOf(one.optString("files", LocalFolderDeliveries.Files.ALL.name)))
+                LocalFolderDeliveries.Files.valueOf(one.optString("files", LocalFolderDeliveries.Files.ALL.name)), one.optBoolean("plex"))
         }
     }
 }

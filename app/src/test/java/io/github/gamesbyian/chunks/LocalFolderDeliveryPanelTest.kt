@@ -203,11 +203,12 @@ class LocalFolderDeliveryPanelTest {
         val confirm = compose.onNodeWithTag("$STANDING_COPY_TAG.confirm")
         confirm.assertIsNotEnabled()
         type("password", "secret")
+        click("$STANDING_COPY_TAG.plex")
         confirm.performScrollTo().assertIsEnabled().performClick()
         compose.waitUntil(5_000) { RemoteStandingCopies.rules?.size == 1 }
         val rule = RemoteStandingCopies.rules!!.single()
         assertEquals("secret", LocalFolderDeliveries.standingPassword(app, rule.id))
-        compose.onNodeWithText("Studio · /data → My card · Unmetered only").assertExists()
+        compose.onNodeWithText("Studio · /data → My card · Unmetered only · Named for Plex").assertExists()
         // The saved client is another one now, so the rule stops. It can only be removed.
         kotlinx.coroutines.runBlocking { RemoteStandingCopies.tick(app, "studio", "changed", { true }) { error("not read") } }
         compose.waitForIdle()

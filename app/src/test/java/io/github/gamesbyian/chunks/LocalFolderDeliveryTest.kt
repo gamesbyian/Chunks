@@ -366,6 +366,26 @@ class LocalFolderDeliveryTest {
         assertTrue("music" , LocalFolderDeliveries.Files.MUSIC.takes("A/b.FLAC") && !LocalFolderDeliveries.Files.MUSIC.takes("a.flac/b"))
     }
 
+    @Test fun aDeliveryCanNameItsCopiesForPlexAndTheTransferKeepsItsNames() {
+        val disk = temp.newFolder("disk")
+        val save = temp.newFolder("save")
+        val files = linkedMapOf("Staffel 01/Show.1x01.mkv" to 200_000, "Staffel 01/Show.1x01.de.srt" to 5_000, "notes.nfo" to 100)
+        for ((path, size) in files) File(save, "Show/$path").apply { parentFile!!.mkdirs() }.writeBytes(bytes(size, size))
+        val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show", files.map { (path, size) ->
+            TorrentMetainfoBuilder.Entry(path.split('/'), size.toLong()) { bytes(size, size).inputStream() } }, pieceLength = 16384)).torrent
+        val row = (engine!!.addStoppedChecked(torrent, save) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
+        val rule = rule(row, disk, "Show").copy(plex = true)
+        assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = true))
+        LocalFolderDeliveries.restart()
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        assertEquals(setOf("Season 01/Show.s01e01.mkv", "Season 01/Show.s01e01.de.srt", "notes.nfo"),
+            File(disk, "Show").walk().filter { it.isFile }.map { it.relativeTo(File(disk, "Show")).path }.toSet())
+        assertArrayEquals(bytes(200_000, 200_000), File(disk, "Show/Season 01/Show.s01e01.mkv").readBytes())
+        assertEquals(files.keys.map { "Show/$it" }.toSet(), engine!!.files(row.infoHash)!!.map { it.path }.toSet())
+        assertTrue(files.keys.all { File(save, "Show/$it").isFile })
+    }
+
     @Test fun aRestartWithoutASavedPasswordAsksAgainAndATakenFolderNeedsReview() {
         val disk = temp.newFolder("disk")
         val row = v1(payload("one"))

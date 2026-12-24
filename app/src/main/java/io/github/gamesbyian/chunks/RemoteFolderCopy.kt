@@ -103,7 +103,7 @@ internal object RemoteFolderCopies {
 
     /** Begins a copy, or continues the saved one. [allowed] is the mapped folder's own authority. */
     @Synchronized fun start(context: Context, owner: String, hash: String, route: SafRoute, folder: String, items: List<Item>,
-                            /** The [RemoteStandingCopies] rule that began it, if any. */ standing: String? = null,
+                            /** The [RemoteStandingCopies] rule that began it, if any. */ standing: String? = null, plex: Boolean = false,
                             allowed: () -> Boolean): Boolean {
         val app = context.applicationContext
         load(app)
@@ -112,7 +112,7 @@ internal object RemoteFolderCopies {
         val before = copies[owner]?.takeIf { it.route == route.encode() && it.folder == folder }
         val rule = LocalFolderDeliveries.Rule(owner, hash, null, route.encode(), folder, unmetered = false, charging = false,
             phase = LocalFolderDeliveries.Phase.SENDING, state = before?.state ?: SftpFolderDelivery.State(),
-            standing = standing ?: before?.standing)
+            standing = standing ?: before?.standing, plex = plex)
         running[owner] = rule.id
         if (!save(app, rule)) { running.remove(owner); return false }
         executor.execute { run(app, rule, items, allowed) }
@@ -169,8 +169,9 @@ internal object RemoteFolderCopies {
         val current = { synchronized(this) { stopping != begun.id } && permitted() }
         fun settle(phase: LocalFolderDeliveries.Phase, note: String) { rule = rule.copy(phase = phase, note = note) }
         try {
+            val names = if (rule.plex) PlexDeliveryNames.changes(items.map { it.path }, rule.folder) else emptyMap()
             val members = items.map { item ->
-                SftpFolderDelivery.Member(item.path.split('/'), item.size) { use -> use(Bytes(item.open(current)), "") }
+                SftpFolderDelivery.Member((names[item.path] ?: item.path).split('/'), item.size) { use -> use(Bytes(item.open(current)), "") }
             }
             val route = requireNotNull(SafRoute.of(rule.route))
             SafFolderDelivery(app.contentResolver, Uri.parse(route.tree), rule.folder, current) { next ->
@@ -227,11 +228,13 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
     var open by remember(owner) { mutableStateOf(false) }
     var chosen by remember(owner) { mutableStateOf<SafRoute?>(null) }
     var folder by remember(owner) { mutableStateOf(name.filter { it != '/' && it != '\\' && it.code >= 32 && it.code != 127 }.take(200)) }
+    var plex by remember(owner) { mutableStateOf(false) }
+    val roster = remember(items) { { items.map { it.path } } }
     var message by remember(owner) { mutableStateOf<String?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    fun begin(route: SafRoute, into: String) { scope.launch {
+    fun begin(route: SafRoute, into: String, named: Boolean) { scope.launch {
         val started = withContext(Dispatchers.IO) {
-            keepDeliveryFolder(app, route) && RemoteFolderCopies.start(app, owner, hash, route, into, items, allowed = allowed).also {
+            keepDeliveryFolder(app, route) && RemoteFolderCopies.start(app, owner, hash, route, into, items, plex = named, allowed = allowed).also {
                 if (!it) LocalFolderDeliveries.releaseTree(app, route.encode())
             }
         }
@@ -239,7 +242,7 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
         if (started) { open = false; LocalEngineService.start(app) }
     } }
     Column(Modifier.fillMaxWidth().testTag(REMOTE_COPY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (saved != null) RemoteFolderCopyStatus(saved, items.isNotEmpty()) { SafRoute.of(saved.route)?.let { begin(it, saved.folder) } }
+        if (saved != null) RemoteFolderCopyStatus(saved, items.isNotEmpty()) { SafRoute.of(saved.route)?.let { begin(it, saved.folder, saved.plex) } }
         else if (items.isNotEmpty() && !open) OutlinedButton({ open = true }, button.testTag("$REMOTE_COPY_TAG.open")) {
             Text("Copy ${if (items.size == 1) "this file" else "these ${items.size} files"} to a folder here…")
         } else if (items.isNotEmpty()) {
@@ -249,7 +252,8 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
                 style = MaterialTheme.typography.bodySmall)
             ChooseDeliveryFolder(chosen, "$REMOTE_COPY_TAG.choose") { chosen = it }
             DeliveryField("New folder name", "remote_copy_folder", folder) { folder = it }
-            Button({ chosen?.let { begin(it, folder.trim()) } }, button.testTag("$REMOTE_COPY_TAG.confirm"),
+            DeliveryNames(plex, REMOTE_COPY_TAG, folder.trim(), roster) { plex = it }
+            Button({ chosen?.let { begin(it, folder.trim(), plex) } }, button.testTag("$REMOTE_COPY_TAG.confirm"),
                 enabled = chosen != null && RemotePaths.safeSegment(folder.trim()) && '/' !in folder) { Text("Copy now") }
             OutlinedButton({ open = false }, button) { Text("Not now") }
         }

@@ -91,6 +91,8 @@ Preconditions: native collision and owned-file safety; reliable Add/Start/Stop/r
 
 Every folder delivery and every standing rule can send all wanted files, only videos and subtitles, or only music. The choice goes by file name ending and stays with the delivery. A delivery with none of the chosen files sends nothing and says so; a standing rule skips such a download for good. Only a delivery of all wanted files counts as **Files delivered** in a saved task.
 
+**Name the copies for Plex** gives the delivered copies the small documented changes of [the Plex name check](PLEX-FILENAME-REPAIR.md). The transfer keeps its own names and keeps seeding.
+
 ## Copying a server transfer's files to a folder on this device
 
 After **Find on this device** in the Details of a transfer on a connected client, **Copy these files to a folder here** writes the found files to one new folder in a place picked with Android's folder picker. The source is the mapped folder, SFTP or WebDAV place that found them.

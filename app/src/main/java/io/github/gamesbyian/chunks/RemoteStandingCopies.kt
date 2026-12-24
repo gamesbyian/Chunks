@@ -39,6 +39,7 @@ internal object RemoteStandingCopies {
         val note: String? = null,
         /** Nothing more is copied until the person acts on [note]. */
         val stopped: Boolean = false,
+        val plex: Boolean = false,
         val id: String = UUID.randomUUID().toString()
     )
 
@@ -231,7 +232,7 @@ internal object RemoteStandingCopies {
                     val guard = FolderRequirements(rule.unmetered, rule.charging).guard(app)
                     val taken = RemoteFolderCopies.copies.values.filter { it.route == rule.target && it.owner != owner }.map { it.folder.lowercase() }
                     val folder = copy?.folder ?: StandingFolderDeliveries.folderName(exact.name, exact.hash, taken)
-                    val started = RemoteFolderCopies.start(app, owner, exact.hash, route, folder, items, rule.id) {
+                    val started = RemoteFolderCopies.start(app, owner, exact.hash, route, folder, items, rule.id, copy?.plex ?: rule.plex) {
                         rules.orEmpty().any { it.id == rule.id } && mapping(app, rule) == mapping && guard.permits()
                     }
                     if (!started) { failed(app, rule, now, "A copy could not start. Check the free space on this device."); return }
@@ -270,7 +271,7 @@ internal object RemoteStandingCopies {
     internal fun encode(rules: List<Rule>): JSONObject = JSONObject().put("v", 1).put("rules", JSONArray(rules.map {
         JSONObject().put("id", it.id).put("profile", it.profileId).put("binding", it.binding).put("root", it.remoteRoot).put("target", it.target)
             .put("unmetered", it.unmetered).put("charging", it.charging).put("files", it.files.name).put("checks", it.checks)
-            .put("failures", it.failures).put("due", it.nextDue).put("note", it.note ?: JSONObject.NULL).put("stopped", it.stopped)
+            .put("failures", it.failures).put("due", it.nextDue).put("note", it.note ?: JSONObject.NULL).put("stopped", it.stopped).put("plex", it.plex)
             .put("settled", JSONArray(it.settled))
     }))
 
@@ -284,7 +285,7 @@ internal object RemoteStandingCopies {
             Rule(one.getString("profile"), one.getString("binding"), one.getString("root"), one.getString("target"),
                 one.getBoolean("unmetered"), one.getBoolean("charging"), LocalFolderDeliveries.Files.valueOf(one.getString("files")),
                 (0 until settled.length()).mapTo(LinkedHashSet()) { settled.getString(it) }, one.getInt("checks"), one.getInt("failures"),
-                one.getLong("due"), if (one.isNull("note")) null else one.getString("note"), one.getBoolean("stopped"), one.getString("id"))
+                one.getLong("due"), if (one.isNull("note")) null else one.getString("note"), one.getBoolean("stopped"), one.optBoolean("plex"), one.getString("id"))
         }
     }
 }

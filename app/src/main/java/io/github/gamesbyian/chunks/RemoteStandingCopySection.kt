@@ -102,7 +102,8 @@ private fun StandingCopyRow(rule: RemoteStandingCopies.Rule, source: StandingCop
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     var password by remember(rule.id) { mutableStateOf("") }
     Text("${source?.title ?: rule.remoteRoot} → ${SafRoute.of(rule.target)?.label.orEmpty()}" + (if (rule.unmetered) " · Unmetered only" else "") +
-        (if (rule.charging) " · While charging" else "") + if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " · ${rule.files.label}")
+        (if (rule.charging) " · While charging" else "") + (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " · ${rule.files.label}") +
+        if (rule.plex) " · Named for Plex" else "")
     val own = RemoteFolderCopies.copies.values.filter { it.standing == rule.id }
     Text("${own.count { it.phase == LocalFolderDeliveries.Phase.SENDING }} copying or next, " +
         "${own.count { it.phase == LocalFolderDeliveries.Phase.DONE }} copied", style = MaterialTheme.typography.bodySmall)
@@ -136,6 +137,7 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
     var password by remember { mutableStateOf("") }
     var conditions by remember { mutableStateOf(FolderRequirements(unmetered = true)) }
     var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
+    var plex by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -156,6 +158,7 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
             "these copies or turn off remembered sign-ins.", style = MaterialTheme.typography.bodySmall)
     }
     DeliveryFiles(files) { files = it }
+    DeliveryNames(plex, STANDING_COPY_TAG) { plex = it }
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
     Text("Transfers that are finished already are not copied.", style = MaterialTheme.typography.bodySmall)
@@ -163,7 +166,7 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
         val source = requireNotNull(from)
         val place = requireNotNull(chosen)
         val rule = RemoteStandingCopies.Rule(source.profileId, source.binding, source.mapping.remoteRoot, place.encode(),
-            conditions.unmetered, conditions.charging, files)
+            conditions.unmetered, conditions.charging, files, plex = plex)
         val typed = password
         password = ""
         busy = true
