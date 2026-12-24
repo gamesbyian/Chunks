@@ -162,13 +162,13 @@ private fun KeepPassword(keep: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun DeliveryPassword(value: String, webDav: Boolean = false, change: (String) -> Unit) = OutlinedTextField(value, change,
+internal fun DeliveryPassword(value: String, webDav: Boolean = false, change: (String) -> Unit) = OutlinedTextField(value, change,
     singleLine = true, label = { Text(if (webDav) "WebDAV password" else "SFTP password") }, visualTransformation = PasswordVisualTransformation(),
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     modifier = Modifier.fillMaxWidth().testTag("$FOLDER_DELIVERY_TAG.password"))
 
 @Composable
-private fun DeliveryField(label: String, tag: String, value: String, change: (String) -> Unit) =
+internal fun DeliveryField(label: String, tag: String, value: String, change: (String) -> Unit) =
     OutlinedTextField(value, change, singleLine = true, label = { Text(label) },
         modifier = Modifier.fillMaxWidth().testTag("$FOLDER_DELIVERY_TAG.$tag"))
 

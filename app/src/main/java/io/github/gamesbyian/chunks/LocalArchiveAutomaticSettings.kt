@@ -12,6 +12,15 @@ import java.security.MessageDigest
 internal sealed interface LocalArchiveRule {
     val encoded: String
 
+    /** Whether the transfer is in this folder or collection now. */
+    fun covers(context: Context, savePath: String, recordIdentity: String): Boolean = when (this) {
+        is Place -> inside(savePath, root)
+        is Collection -> try {
+            TransferCollectionStore(context).readForEdit(TransferCollectionStore.LOCAL_ENGINE_SCOPE, recordIdentity)
+                .any { it.equals(name, ignoreCase = true) }
+        } catch (_: RuntimeException) { false } // Unreadable membership covers nothing.
+    }
+
     /** Bound to the folder as approved, so another card or a relocated Place needs its own rule. */
     data class Place(val kind: LocalPlaceKind, val root: String) : LocalArchiveRule {
         override val encoded get() = "place:${kind.key}:$root"
@@ -145,13 +154,8 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     private fun covers(rule: LocalArchiveRule, savePath: String, recordIdentity: String?): Boolean =
         recordIdentity != null && synchronized(writes) { rule in rules() } && matches(rule, savePath, recordIdentity)
 
-    private fun matches(rule: LocalArchiveRule, savePath: String, recordIdentity: String): Boolean = when (rule) {
-        is LocalArchiveRule.Place -> LocalArchiveRule.inside(savePath, rule.root)
-        is LocalArchiveRule.Collection -> try {
-            TransferCollectionStore(app).readForEdit(TransferCollectionStore.LOCAL_ENGINE_SCOPE, recordIdentity)
-                .any { it.equals(rule.name, ignoreCase = true) }
-        } catch (_: RuntimeException) { false } // Unreadable membership covers nothing.
-    }
+    private fun matches(rule: LocalArchiveRule, savePath: String, recordIdentity: String): Boolean =
+        rule.covers(app, savePath, recordIdentity)
 
     private fun exclusions(): Set<String> = stringSet(EXCLUSIONS)
 

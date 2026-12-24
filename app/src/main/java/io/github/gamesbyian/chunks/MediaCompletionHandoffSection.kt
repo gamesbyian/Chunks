@@ -71,12 +71,9 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
         view = withContext(Dispatchers.IO) {
             val store = CompletionHandoff.Store(context)
             val clients = if (deviceOnly) listOf(HandoffClient(CompletionHandoff.DEVICE, "This device", CompletionHandoff.DEVICE)) else try {
-                RemoteBackgroundMonitor.savedClients(context).filter {
-                    it.backend == RemoteBackendKind.QBITTORRENT || it.backend == RemoteBackendKind.TRANSMISSION ||
-                        it.backend == RemoteBackendKind.DELUGE || it.backend == RemoteBackendKind.ARIA2 ||
-                        it.backend == RemoteBackendKind.RTORRENT
-                }.map { HandoffClient(it.id, "${it.label} · ${it.backend.name.lowercase().replaceFirstChar(Char::uppercase)}",
-                    CompletionHandoff.clientBinding(it)) }
+                RemoteBackgroundMonitor.savedClients(context).map {
+                    HandoffClient(it.id, "${it.label} · ${RemoteProtocolLabels.kind(it.backend)}", CompletionHandoff.clientBinding(it))
+                }
             } catch (_: Exception) { emptyList() }
             HandoffView(store.rules().filter { it.device == deviceOnly }, store.journal().filter { it.device == deviceOnly }, store.readable(), clients, store.fullHistories())
         }

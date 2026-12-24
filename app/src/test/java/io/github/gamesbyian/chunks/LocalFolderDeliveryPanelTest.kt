@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,6 +18,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -32,8 +34,19 @@ class LocalFolderDeliveryPanelTest {
     private val hash = "a".repeat(40)
     private val app get() = ApplicationProvider.getApplicationContext<android.content.Context>()
 
-    @Before fun clean() = LocalFolderDeliveries.restart()
-    @After fun forget() { LocalFolderDeliveries.forget(app, hash); LocalFolderDeliveries.restart() }
+    private class Keys : SealingKeys {
+        private val secret = javax.crypto.spec.SecretKeySpec(ByteArray(32) { (it * 5 + 3).toByte() }, "AES")
+        override fun encryptionKey() = secret
+        override fun decryptionKey(): javax.crypto.SecretKey? = secret
+        override fun erase() = Unit
+    }
+
+    @Before fun clean() { LocalFolderDeliveries.restart(); LocalFolderDeliveries.keys = Keys() }
+    @After fun forget() {
+        LocalFolderDeliveries.rules.keys.toList().forEach { LocalFolderDeliveries.forget(app, it) }
+        LocalFolderDeliveries.restart()
+        StandingFolderDeliveries.restart()
+    }
 
     private fun row(progress: Int) = LocalTransferStatus(infoHash = hash, name = "Show", state = LocalTransferState.DOWNLOADING,
         stopped = false, progressPpm = progress, wantedBytes = 10, doneBytes = 5, payloadDownloadedBytes = 0,
@@ -42,6 +55,73 @@ class LocalFolderDeliveryPanelTest {
 
     private fun type(tag: String, value: String) =
         compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.$tag").performScrollTo().performTextReplacement(value)
+
+    @Test fun theMostSpecificStandingRuleSetsUpOneDeliveryAndRemovalEndsIt() {
+        StandingFolderDeliveries.restart()
+        fun route(folder: String) = requireNotNull(WebDavReadRoutes.route("https://nas.example/$folder/", "me"))
+        val place = LocalArchiveRule.Place(LocalPlaceKind.APP_STORAGE, "/tmp")
+        val films = LocalArchiveRule.Collection("Films")
+        val wide = StandingFolderDeliveries.Standing(route("all"), null, unmetered = true, charging = false)
+        val near = StandingFolderDeliveries.Standing(route("tmp"), place, unmetered = false, charging = true)
+        val named = StandingFolderDeliveries.Standing(route("films"), films, unmetered = false, charging = false)
+        listOf(wide, near, named).forEach { assertTrue(StandingFolderDeliveries.add(app, it, "secret")) }
+        fun one(n: Int, path: String, name: String = "Show") = row(500_000).copy(infoHash = "%040x".format(n), savePath = path, name = name)
+        val film = one(1, "/tmp")
+        assertTrue(TransferCollectionStore(app).add(TransferCollectionStore.LOCAL_ENGINE_SCOPE, film.localRecordIdentity(), "Films"))
+        val rows = listOf(film, one(2, "/tmp/sub"), one(3, "/other", "a/b"), one(4, "/other", ".."), one(5, "/other", "AB"),
+            // Data that was only checked, and a finished transfer from before.
+            one(6, "/other").copy(state = io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING, progressPpm = 1_000_000,
+                doneBytes = row(500_000).wantedBytes, payloadDownloadedBytes = 0, addedAtEpochMillis = System.currentTimeMillis()),
+            one(7, "/other").copy(state = io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING, progressPpm = 1_000_000,
+                doneBytes = row(500_000).wantedBytes, payloadDownloadedBytes = 5))
+        StandingFolderDeliveries.arm(app, rows) { true }
+        val made = LocalFolderDeliveries.rules.values.associateBy { it.hash.toInt(16) }
+        assertEquals(mapOf(1 to named.id, 2 to near.id, 3 to wide.id, 4 to wide.id, 5 to wide.id), made.mapValues { it.value.standing })
+        assertEquals(listOf("Show", "Show", "ab", rows[3].infoHash, "AB (00000000)"), (1..5).map { made.getValue(it).folder })
+        assertTrue(made.getValue(2).charging && made.getValue(3).unmetered)
+        // Everything saved reads back, and an ended delivery stays ended.
+        val saved = StandingFolderDeliveries.rules
+        assertEquals(saved, StandingFolderDeliveries.decode(StandingFolderDeliveries.encode(saved!!)))
+        LocalFolderDeliveries.forget(app, made.getValue(1).owner)
+        StandingFolderDeliveries.restart()
+        StandingFolderDeliveries.load(app)
+        StandingFolderDeliveries.arm(app, rows) { true }
+        assertEquals(4, LocalFolderDeliveries.rules.size)
+        assertTrue(StandingFolderDeliveries.remove(app, wide.id))
+        assertEquals(listOf(near.id), LocalFolderDeliveries.rules.values.map { it.standing })
+        // Turning off remembered sign-ins stops new ones until the password is entered.
+        assertTrue(LocalFolderDeliveries.forgetPasswords(app))
+        StandingFolderDeliveries.arm(app, listOf(one(8, "/tmp"))) { true }
+        assertEquals(StandingFolderDeliveries.PASSWORD_NEEDED, StandingFolderDeliveries.rules!!.single { it.id == near.id }.problem)
+        assertEquals(1, LocalFolderDeliveries.rules.size)
+        // An unreadable record sets nothing up and can be cleared.
+        java.io.File(app.noBackupFilesDir, "standing-folder-deliveries.json").writeText("{")
+        StandingFolderDeliveries.restart()
+        StandingFolderDeliveries.load(app)
+        assertEquals(null, StandingFolderDeliveries.rules)
+        assertFalse(StandingFolderDeliveries.add(app, wide, "secret"))
+        assertTrue(StandingFolderDeliveries.reset(app))
+    }
+
+    @Test fun aStandingRuleIsSetUpAndStoppedInAutomation() {
+        StandingFolderDeliveries.restart()
+        compose.setContent { Column(Modifier.verticalScroll(rememberScrollState())) { StandingFolderDeliverySection() } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("$STANDING_DELIVERY_TAG.open").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("$STANDING_DELIVERY_TAG.open").performScrollTo().performClick()
+        compose.onNodeWithTag("$STANDING_DELIVERY_TAG.webdav").performScrollTo().performClick()
+        type("standing_address", "http://nas.example/media/")
+        type("standing_user", "me")
+        type("password", "secret")
+        val confirm = compose.onNodeWithTag("$STANDING_DELIVERY_TAG.confirm")
+        confirm.assertIsNotEnabled()
+        type("standing_address", "https://nas.example/media")
+        confirm.performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { StandingFolderDeliveries.rules?.size == 1 }
+        compose.onNodeWithText("Every download on this device → me · https://nas.example/media/").assertExists()
+        compose.onNodeWithText("0 waiting or sending, 0 delivered").assertExists()
+        compose.onNodeWithText("Stop delivering these").performScrollTo().performClick()
+        compose.waitUntil(5_000) { StandingFolderDeliveries.rules?.isEmpty() == true }
+    }
 
     @Test fun aRuleNeedsAnExactServerAndPasswordAndCanBeEnded() {
         compose.setContent { Column(Modifier.verticalScroll(rememberScrollState())) { LocalFolderDeliveryPanel(row(500_000)) } }
