@@ -53,7 +53,7 @@ class LocalCandidateSeedTest {
                 SharedTorrentDocument.comparisonStream(definition.inputStream()))
             fun cut(definition: ByteArray, folder: File): LocalPayloadCopy.Result {
                 val ticket = requireNotNull(ticket(definition).verification)
-                assertTrue(ticket.recut && ticket.mappingRequired && LocalCandidateCopy.supported(ticket))
+                assertTrue(ticket.recut != null && ticket.mappingRequired && LocalCandidateCopy.supported(ticket))
                 assertNull("Never a one-to-one rename", LocalCandidateCopy.renamed(ticket))
                 val files = ticket.candidateMembers.map { it.path to it.sizeBytes }
                 return engine.copyReviewedPayload(hash, folder, { false }, {}, source.owner(),

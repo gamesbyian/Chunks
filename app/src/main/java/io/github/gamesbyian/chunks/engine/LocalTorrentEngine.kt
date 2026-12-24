@@ -3541,7 +3541,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 effectiveMaps[key]?.let { record ->
                     pins = record.identities.entries.associate { (index, id) -> record.map.getValue(index) to id }
                 }
-                if (recut != null && recut.sources != paths)
+                if (recut != null && recut.sources.sorted() != paths.sorted())
                     return null to LocalPayloadCopy.Result.Refused("The reviewed files changed")
                 targets = if (recut != null) recut.files.map { it.first } else if (renamed == null) paths else paths.map {
                     renamed[it] ?: return null to LocalPayloadCopy.Result.Refused("The reviewed files changed")
@@ -3556,7 +3556,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 layout
             }
         }
-        val paths = layout.entries.map { it.path }
+        // A recut reads the same originals, in the order the review laid them end to end.
+        val entries = if (recut == null) layout.entries else layout.entries.associateBy { it.path }.let { named ->
+            recut.sources.map(named::getValue) }
+        val paths = entries.map { it.path }
         fun rollback(root: java.nio.file.Path, created: List<LocalPayloadCopy.Created>): Boolean {
             val verified = created.filter { LocalPayloadCopy.intact(root, it) }.toSet()
             synchronized(this) {
@@ -3570,7 +3573,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
             }
         }
-        val result = LocalPayloadCopy.copy(layout.saveFolder, destination, paths, layout.entries.map { it.length },
+        val result = LocalPayloadCopy.copy(layout.saveFolder, destination, paths, entries.map { it.length },
             targets = targets, targetLengths = recut?.files?.map { it.second }, cancelled = cancelled,
             progress = progress, rollback = ::rollback, reviewedBacking = pins)
         if (result !is LocalPayloadCopy.Result.Copied) return null to result

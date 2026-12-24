@@ -80,8 +80,8 @@ internal object LocalCrossSeedComparison {
         MATCHING_LAYOUT("Needs verification. The definitions agree on v1 piece hashes and file paths."),
         MAPPING_NEEDED("Needs verification. The v1 piece hashes agree, and the file mapping differs."),
         DIFFERENT_PIECE_LENGTH("Needs verification. The definitions use different v1 piece lengths."),
-        REARRANGED_LAYOUT("Needs verification. Review the rearranged files. Matching paths and lengths or complete v1 piece sequences suggest a mapping."),
-        RECUT_LAYOUT("Needs verification. The total size agrees, but the files are split or joined differently. The same bytes in the same order would match."),
+        REARRANGED_LAYOUT("Needs verification. Review the rearranged files. Matching paths, sizes or complete v1 piece sequences suggest a mapping."),
+        RECUT_LAYOUT("Needs verification. The total size agrees, but the files are split or joined differently. Review which bytes each file would use."),
         DIFFERENT_PAYLOAD("The definitions disagree on payload size or v1 piece hashes."),
         NO_MAPPING("No safe one-to-one mapping within the verification limits. No files checked."),
         REVIEW_MAPPING("Review the file mapping. Only a full check against the candidate can confirm the bytes."),
@@ -137,10 +137,12 @@ internal object LocalCrossSeedComparison {
         /** The exact reviewed torrent of a public pair, for a separately confirmed second Add. Memory only. */
         internal val definition: ByteArray? = null,
         /**
-         * The candidate holds the same bytes in the same order, cut into different files: split, joined or both.
+         * The candidate holds the same bytes cut into different files: split, joined or both.
          * [candidateSourceOrdinals] is then empty. A proposal like the others, until every candidate piece matches.
          */
-        internal val recut: Boolean = false
+        internal val recut: Arrangement? = null,
+        /** Another plausible arrangement of the same recut, to review if the bytes refuse this one. */
+        internal val next: VerificationTicket? = null
     ) {
         /** Part of one source file. */
         data class Part(val path: String, val offset: Long, val length: Long, val whole: Boolean) {
@@ -150,33 +152,25 @@ internal object LocalCrossSeedComparison {
         /** For a recut candidate: the source parts of each candidate file, in candidate order. Padding has none. */
         fun parts(): List<List<Part>> {
             val physical = members.filterNot { it.padding }
-            var index = 0
-            var offset = 0L
+            var next = 0
+            val cuts = requireNotNull(recut).cuts(physical.map { it.sizeBytes },
+                candidateMembers.filterNot { it.padding }.map { it.sizeBytes })
             return candidateMembers.map { member ->
-                if (member.padding) return@map emptyList()
-                var wanted = member.sizeBytes
-                buildList {
-                    while (wanted > 0L) {
-                        val source = physical[index]
-                        val take = minOf(wanted, source.sizeBytes - offset)
-                        if (take > 0L) add(Part(source.path, offset, take, offset == 0L && take == source.sizeBytes))
-                        wanted -= take
-                        offset += take
-                        if (offset == source.sizeBytes) { index++; offset = 0L }
-                    }
+                if (member.padding) emptyList() else cuts[next++].map {
+                    Part(physical[it.source].path, it.offset, it.length, it.length == physical[it.source].sizeBytes)
                 }
             }
         }
 
         fun accumulator() = if (candidateV2 != null && candidateV2.identity.v1 == null)
             PieceAccumulator.pureV2(length, candidateV2) else PieceAccumulator(length, pieceLength, hashes)
-        val mappingRequired: Boolean get() = recut || members != candidateMembers ||
+        val mappingRequired: Boolean get() = recut != null || members != candidateMembers ||
             candidateSourceOrdinals.filterNotNull().withIndex().any { (position, source) -> position != source }
 
         /** Each source file's path under the candidate's own layout, or null without a strict bijection. */
         fun candidatePaths(): Map<String, String>? {
             val physical = members.filterNot { it.padding }
-            if (recut || candidateSourceOrdinals.size != candidateMembers.size) return null
+            if (recut != null || candidateSourceOrdinals.size != candidateMembers.size) return null
             val named = HashMap<String, String>()
             for ((position, ordinal) in candidateSourceOrdinals.withIndex()) {
                 val member = candidateMembers[position]
@@ -188,6 +182,39 @@ internal object LocalCrossSeedComparison {
             return named.takeIf { it.size == physical.size && it.values.toSet().size == it.size }
         }
         override fun toString() = "CrossSeedVerificationTicket(private)"
+    }
+
+    /** [length] bytes of one source file, by its ordinal among the files on disk. */
+    internal data class Cut(val source: Int, val offset: Long, val length: Long)
+
+    /**
+     * Laid end to end, the source files in order [source] are the same bytes as the candidate's files in order
+     * [candidate]. Both are ordinals that leave out declared padding.
+     */
+    internal data class Arrangement(val source: List<Int>, val candidate: List<Int>) {
+        val candidateInOrder get() = candidate.withIndex().all { (at, ordinal) -> at == ordinal }
+
+        /** Each candidate file's bytes, listed by candidate ordinal. The totals must agree. */
+        fun cuts(from: List<Long>, to: List<Long>): List<List<Cut>> {
+            require(source.sorted() == from.indices.toList() && candidate.sorted() == to.indices.toList() && from.sum() == to.sum())
+            val result = MutableList(to.size) { emptyList<Cut>() }
+            var at = 0
+            var offset = 0L
+            for (file in candidate) {
+                var wanted = to[file]
+                result[file] = buildList {
+                    while (wanted > 0L) {
+                        val size = from[source[at]]
+                        val take = minOf(wanted, size - offset)
+                        if (take > 0L) add(Cut(source[at], offset, take))
+                        wanted -= take
+                        offset += take
+                        if (offset == size) { at++; offset = 0L }
+                    }
+                }
+            }
+            return result
+        }
     }
 
     enum class Verification(val message: String) {
@@ -261,6 +288,7 @@ internal object LocalCrossSeedComparison {
 
     private const val MAX_PREVIEW_ROWS = 8
     private const val MAX_VERIFY_MEMBERS = 256
+    private val NUMBER = Regex("[0-9]+")
 
     internal fun layoutSummary(preview: LocalMetainfoPreview): LayoutSummary {
         val files = layout(preview)
@@ -345,22 +373,28 @@ internal object LocalCrossSeedComparison {
                             candidateMembers, candidateHashes, imported.pieceLength)
                     else -> null
                 }
-            }
+            } ?: if (bounded && observed != Result.SAME_TORRENT && observed != Result.MAPPING_NEEDED &&
+                (preview.v2InfoHash == null || candidateV2 == null)) sizeMapping(members, candidateMembers) else null
             // Equal piece lengths without padding make the piece hashes comparable, and they already differ.
             val contradicted = observed == Result.DIFFERENT_PAYLOAD && preview.pieceLength == imported.pieceLength &&
                 (members + candidateMembers).none { it.padding }
-            val recut = ordinals == null && (candidateV2 != null || candidateHashes.isNotEmpty()) && !contradicted &&
+            val split = ordinals == null && (candidateV2 != null || candidateHashes.isNotEmpty()) &&
                 observed != Result.SAME_TORRENT && preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
                 imported.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
                 imported.pieceLength in 1L..Int.MAX_VALUE.toLong() && recutCompatible(members, candidateMembers,
                     sameStream = observed == Result.MAPPING_NEEDED)
-            val ticket = (ordinals ?: emptyList<Int?>().takeIf { recut })?.let {
-                VerificationTicket(source, members, candidateMembers, it, imported.sizeBytes, imported.pieceLength.toInt(),
+            fun ticket(order: List<Int?>, recut: Arrangement?, next: VerificationTicket?) =
+                VerificationTicket(source, members, candidateMembers, order, imported.sizeBytes, imported.pieceLength.toInt(),
                     candidateHashes, imported.identity, !imported.isPrivate && !preview.isPrivate, candidateV2,
-                    bytes.takeIf { !imported.isPrivate && !preview.isPrivate }, recut)
+                    bytes.takeIf { !imported.isPrivate && !preview.isPrivate }, recut, next)
+            val ticket = if (ordinals != null) ticket(ordinals, null, null) else if (!split) null else {
+                val roots = if (candidateV2 == null || preview.v2InfoHash == null) null else
+                    TorrentMetainfoReader.inspectV2(original).files.map { it.piecesRoot } to candidateV2.files.map { it.piecesRoot }
+                arrangements(members, candidateMembers, roots, declared = !contradicted, onlyDeclared = observed == Result.MAPPING_NEEDED)
+                    .foldRight(null as VerificationTicket?) { arrangement, next -> ticket(emptyList(), arrangement, next) }
             }
             val result = when {
-                recut -> Result.RECUT_LAYOUT
+                ticket?.recut != null -> Result.RECUT_LAYOUT
                 ticket != null && observed == Result.DIFFERENT_PAYLOAD -> Result.REARRANGED_LAYOUT
                 ticket == null && observed == Result.REVIEW_MAPPING -> Result.NO_MAPPING
                 else -> observed
@@ -403,7 +437,7 @@ internal object LocalCrossSeedComparison {
                 }) return Verification.CHANGED
             val root = copy ?: File(status.savePath)
             val disk = if (copy == null) files
-            else if (ticket.recut) ticket.candidateMembers.filterNot { it.padding }.mapIndexed { index, member ->
+            else if (ticket.recut != null) ticket.candidateMembers.filterNot { it.padding }.mapIndexed { index, member ->
                 LocalTransferFile(index, member.path, member.sizeBytes, member.sizeBytes, wanted = true)
             }
             else if (renamed == null) native
@@ -428,11 +462,31 @@ internal object LocalCrossSeedComparison {
             // Source native indexes and source identity checks remain unchanged.
             val order = ticket.candidateSourceOrdinals
             var payloadOrdinal = 0
-            if (ticket.recut) {
-                // The files on disk, source or copy, are read in their own order. Only the candidate's cuts and
+            val recut = ticket.recut
+            if (recut != null && copy == null && !recut.candidateInOrder) {
+                // The candidate's files start at different places in the source, so its pieces need every source at once.
+                val stream = RecutStream(ticket.candidateMembers, pieces, ticket.candidateV2)
+                val cuts = recut.cuts(disk.map { it.sizeBytes }, ticket.candidateMembers.filterNot { it.padding }.map { it.sizeBytes })
+                val read = LocalPinnedPayloadRead.withPinnedFiles(canonical, backing.zip(identities), cancelled) { sources ->
+                    cuts.flatten().all { cut ->
+                        var done = 0L
+                        while (done < cut.length) {
+                            if (cancelled()) return@all false
+                            val count = minOf(cut.length - done, buffer.size.toLong()).toInt()
+                            sources.read(cut.source, cut.offset + done, buffer, count)
+                            if (!stream.accept(buffer, count)) return@all false
+                            done += count
+                        }
+                        true
+                    } && stream.finish()
+                }
+                if (!read) return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
+                payloadOrdinal = stream.files
+            } else if (recut != null) {
+                // The files on disk, source or copy, are read end to end. Only the candidate's cuts and
                 // its declared zero padding decide where each piece falls.
                 val stream = RecutStream(ticket.candidateMembers, pieces, ticket.candidateV2)
-                for (index in disk.indices) {
+                for (index in if (copy == null) recut.source else disk.indices.toList()) {
                     if (cancelled()) return Verification.CANCELLED
                     if (current() == null) return Verification.CHANGED
                     if (!identities[index].matches(android.system.Os.lstat(backing[index].absolutePath)) ||
@@ -444,7 +498,7 @@ internal object LocalCrossSeedComparison {
                 payloadOrdinal = stream.files
             } else if (order.size != ticket.candidateMembers.size ||
                 order.filterNotNull().sorted() != files.indices.toList()) return Verification.CHANGED
-            if (!ticket.recut) for ((position, member) in ticket.candidateMembers.withIndex()) {
+            if (recut == null) for ((position, member) in ticket.candidateMembers.withIndex()) {
                 if (cancelled()) return Verification.CANCELLED
                 if (current() == null) return Verification.CHANGED
                 if (member.padding) {
@@ -777,6 +831,68 @@ internal object LocalCrossSeedComparison {
             from.sum() == to.sum() && from.sum() > 0L && (if (sameStream) from != to else from.sorted() != to.sorted())
     }
 
+    /**
+     * Plausible ways to lay the source's files end to end as the candidate's, most likely first. Files that name
+     * themselves, by v2 root or by path and size, stay whole. The others follow their declared order or their
+     * numbered names, as split volumes do. Nothing here is evidence about the bytes.
+     * [declared] is false when the piece hashes already refuse the plain declared order.
+     */
+    internal fun arrangements(source: List<TorrentMetainfoFile>, candidate: List<TorrentMetainfoFile>,
+                              roots: Pair<List<String?>, List<String?>>?, declared: Boolean = true,
+                              onlyDeclared: Boolean = false): List<Arrangement> {
+        val from = source.filterNot { it.padding }
+        val to = candidate.filterNot { it.padding }
+        val plain = Arrangement(from.indices.toList(), to.indices.toList())
+        if (onlyDeclared) return listOf(plain)
+        fun natural(files: List<TorrentMetainfoFile>, ordinals: List<Int>) = ordinals.sortedWith { a, b ->
+            io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.naturalCompare(files[a].path, files[b].path) }
+        // Only a pair unique on both sides names itself.
+        val whole = LinkedHashMap<Int, Int>()
+        fun pair(key: (List<TorrentMetainfoFile>, Int, Boolean) -> Any?) {
+            fun unique(files: List<TorrentMetainfoFile>, isSource: Boolean, used: Set<Int>) = files.indices
+                .filter { it !in used && files[it].sizeBytes > 0L }.groupBy { key(files, it, isSource) }
+                .filter { it.key != null && it.value.size == 1 }.mapValues { it.value.single() }
+            val left = unique(from, true, whole.values.toSet())
+            for ((name, target) in unique(to, false, whole.keys.toSet())) left[name]?.let { whole[target] = it }
+        }
+        roots?.takeIf { it.first.size == from.size && it.second.size == to.size }?.let { (left, right) ->
+            pair { files, at, isSource -> (if (isSource) left else right)[at]?.let { it to files[at].sizeBytes } }
+        }
+        pair { files, at, _ -> files[at].path.substringAfter('/', "").takeIf { it.isNotEmpty() }?.let { it to files[at].sizeBytes } }
+        pair { files, at, _ -> files[at].path.substringAfterLast('/') to files[at].sizeBytes }
+        val kept = whole.entries.sortedBy { it.key }
+        val restFrom = from.indices.filter { it !in whole.values }
+        val restTo = to.indices.filter { it !in whole.keys }
+        val named = listOf(
+            Arrangement(kept.map { it.value } + restFrom, kept.map { it.key } + restTo),
+            Arrangement(kept.map { it.value } + natural(from, restFrom), kept.map { it.key } + natural(to, restTo)))
+        val every = listOf(plain, Arrangement(natural(from, plain.source), natural(to, plain.candidate)))
+        // One file against several whose names differ only in their numbers: those say more than the listed order.
+        val sides = listOf(restFrom.map(from::get), restTo.map(to::get)).map { side -> side.filter { it.sizeBytes > 0L } }
+        val numbered = sides.any { it.size == 1 } && sides.any { side ->
+            side.size > 1 && side.map { it.path.replace(NUMBER, "#") }.distinct().size == 1 }
+        fun ranked(orders: List<Arrangement>) = if (numbered) orders.reversed() else orders
+        val sizes = from.map { it.sizeBytes } to to.map { it.sizeBytes }
+        val refused = plain.cuts(sizes.first, sizes.second).takeIf { !declared }
+        return (ranked(named).takeIf { whole.isNotEmpty() }.orEmpty() + ranked(every))
+            .distinctBy { it.cuts(sizes.first, sizes.second) }.filter { it.cuts(sizes.first, sizes.second) != refused }
+    }
+
+    /** Whole files paired by size alone, and by numbered name among equal sizes. The weakest proposal: only the bytes decide. */
+    internal fun sizeMapping(source: List<TorrentMetainfoFile>, candidate: List<TorrentMetainfoFile>): List<Int?>? {
+        fun ranked(files: List<TorrentMetainfoFile>) = files.indices.sortedWith { a, b ->
+            files[a].sizeBytes.compareTo(files[b].sizeBytes).takeIf { it != 0 }
+                ?: io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.naturalCompare(files[a].path, files[b].path) }
+        val from = source.filterNot { it.padding }
+        val to = candidate.filterNot { it.padding }
+        if (from.size != to.size || from.map { it.sizeBytes }.sorted() != to.map { it.sizeBytes }.sorted()) return null
+        val paired = ranked(to).zip(ranked(from)).toMap()
+        // The same files in the same order were already compared.
+        if (paired.all { (target, at) -> target == at }) return null
+        var next = 0
+        return candidate.map { if (it.padding) null else paired.getValue(next++) }
+    }
+
     // Same signatures are not sufficient when the ordered member boundaries
     // differ. No inferred split, join, reorder or change in padding semantics.
     internal fun ordinalMappingCompatible(source: List<TorrentMetainfoFile>,
@@ -1017,7 +1133,7 @@ internal fun LocalCrossSeedDefinitionPicker(
                     if (showMapping) {
                         val pairs = remember(ticket) {
                             val physical = ticket.members.filterNot { it.padding }
-                            val parts = if (ticket.recut) ticket.parts() else null
+                            val parts = if (ticket.recut != null) ticket.parts() else null
                             ticket.candidateMembers.mapIndexed { index, candidate ->
                                 val source = if (parts != null && !candidate.padding) parts[index].joinToString(" + ") {
                                     if (it.whole) it.path else "${it.path} (bytes ${it.offset}–${it.offset + it.length - 1})"
@@ -1080,6 +1196,11 @@ internal fun LocalCrossSeedDefinitionPicker(
                     }
                     Text(message, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    if (it == LocalCrossSeedComparison.Verification.MISMATCH) NextArrangement(ticket) { other ->
+                        result = observed.copy(verification = other)
+                        verification = null
+                        showMapping = true
+                    }
                     if (it == LocalCrossSeedComparison.Verification.MATCH && copyOwner != null && reviewed != null &&
                         ticket.source.displayed(reviewed) && LocalCandidateCopy.supported(ticket)) {
                         LocalCandidateCopyReview(ticket, copyOwner)
@@ -1092,7 +1213,7 @@ internal fun LocalCrossSeedDefinitionPicker(
             } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT ||
                 observed.result == LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH ||
                 observed.result == LocalCrossSeedComparison.Result.MAPPING_NEEDED) {
-                Text("Independent byte verification supports identical ordered layouts, one explicit file pair, unique v2 roots, renamed paths with matching piece signatures, or a complete exact relative-path mapping of multi-file layouts, or the same v1 bytes split or joined into other files, up to 256 declared entries and 64 GiB total.",
+                Text("Independent byte verification supports identical ordered layouts, one explicit file pair, unique v2 roots, renamed paths with matching piece signatures, or a complete exact relative-path mapping of multi-file layouts, files paired by size, or the same bytes split or joined into other files in either order, up to 256 declared entries and 64 GiB total.",
                     style = MaterialTheme.typography.bodySmall)
             }
             val selected = observed.selected
@@ -1115,6 +1236,15 @@ internal fun LocalCrossSeedDefinitionPicker(
             }
         }
     }
+}
+
+/** The bytes refused one arrangement of a recut candidate. Another plausible one gets its own review and check. */
+@Composable
+private fun NextArrangement(ticket: LocalCrossSeedComparison.VerificationTicket,
+                            review: (LocalCrossSeedComparison.VerificationTicket) -> Unit) {
+    val next = ticket.next ?: return
+    Text("The files may be split or joined in another order.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton({ review(next) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review another file order") }
 }
 
 @Composable

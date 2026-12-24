@@ -265,6 +265,36 @@ internal object LocalPinnedPayloadRead {
         }
     }
 
+    /** Exact ranges of several pinned files, by their position in the list. */
+    fun interface PinnedFiles { fun read(file: Int, offset: Long, into: ByteArray, count: Int) }
+
+    /** Random access to every reviewed file at once, each hashed twice first. A changed identity afterwards discards the result. */
+    fun <T> withPinnedFiles(root: File, files: List<Pair<File, LocalPinnedReadIdentity>>, cancelled: () -> Boolean,
+                            use: (PinnedFiles) -> T): T {
+        val open = ArrayList<java.io.FileDescriptor>()
+        fun next(at: Int): T {
+            if (at == files.size) return use(PinnedFiles { file, offset, into, count ->
+                if (offset < 0 || count < 0 || offset > files[file].second.size - count) throw IOException("Range outside the reviewed file")
+                var done = 0
+                while (done < count) {
+                    val n = android.system.Os.pread(open[file], into, done, count - done, offset + done)
+                    if (n <= 0 || n > count - done) throw IOException("Incomplete range read")
+                    done += n
+                }
+            })
+            val (file, expected) = files[at]
+            return readPinned(root, file, expected.size, 0, cancelled, false, {}, expected) { fd, _ ->
+                open += fd
+                val value = next(at + 1)
+                if (!expected.matches(android.system.Os.fstat(fd)) ||
+                    !expected.matches(android.system.Os.lstat(file.absolutePath)))
+                    throw IOException("Source was replaced or changed during read")
+                value
+            }
+        }
+        return next(0)
+    }
+
     /** The unchanged read-only descriptor stays pinned through piece checks and the publisher-verified pass. */
     fun <T> withVerifiedStream(
         sourceRoot: File, file: File, expectedLength: Long, cancelled: () -> Boolean,
