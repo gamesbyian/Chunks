@@ -86,6 +86,42 @@ class RemoteCreateSeedFormatsTest {
         override fun close() = Unit
     }
 
+    /** Against REAL qBittorrent 5 (tools/interop/start_full_identity_qbittorrent.sh): only whole v2 and hybrid uploads are started. */
+    @Test fun aRealQbittorrentSeedsV2AndHybridUploads() = runBlocking {
+        val root = File(env("INTEROP_QB5_PAYLOAD_DIR"))
+        assumeTrue("Only with the disposable qBittorrent 5", env("INTEROP_QB5_URL").isNotEmpty() && root.isDirectory)
+        val client = QBittorrentClient(RemoteCredentials(env("INTEROP_QB5_URL"), env("INTEROP_QB5_USER"), env("INTEROP_QB5_PASS")))
+        for (v2Only in listOf(false, true)) for (damage in listOf(false, true)) {
+            val request = TorrentMetainfoBuilder.Request("Full " + java.lang.Long.toString(System.nanoTime(), 36), listOf(
+                TorrentMetainfoBuilder.Entry(listOf("a.mkv"), main.size.toLong()) { main.inputStream() },
+                TorrentMetainfoBuilder.Entry(listOf("Subs", "b.srt"), small.size.toLong()) { small.inputStream() }),
+                listOf(listOf("http://127.0.0.1:9/announce")), pieceLength = 32768, hybrid = !v2Only)
+            val made = TorrentMetainfoBuilder.buildForShare(request, v2Only = v2Only)
+            val identity = TorrentMetainfoReader.inspectV2(made.torrent).identity
+            val name = "full-seed-" + java.lang.Long.toString(System.nanoTime(), 36)
+            val folder = File(root, name)
+            try {
+                val outcome = RemoteCreateSeed.run(request, made, root.path, name, { DiskUpload(folder.apply { mkdir() }, damage) },
+                    ClientOperations(client, 60, 500), { true }, pollMillis = 300) { _, _ -> }
+                val job = requireNotNull(client.fullJob(identity))
+                if (damage) {
+                    assertTrue("$outcome", outcome is RemoteCreateSeed.Outcome.Review)
+                    assertEquals("damaged bytes stay stopped", ClientRunState.STOPPED, job.runState)
+                } else {
+                    assertEquals(RemoteCreateSeed.Outcome.Started("${root.path}/$name", true), outcome)
+                    assertEquals(ClientRunState.SEEDING, job.runState)
+                    assertArrayEquals(main, File(folder, "${request.name}/a.mkv").readBytes())
+                }
+                println("CHUNKS_CREATE_SEED_FULL: v2_only=$v2Only damaged=$damage seeding=${!damage}")
+            } finally {
+                kotlinx.coroutines.withContext(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence { true }) {
+                    client.fullJob(identity)?.let { client.removeFullJob(it) {} }
+                }
+                folder.deleteRecursively()
+            }
+        }
+    }
+
     /** qBittorrent 5.1.0's WebUI for one single-file job. Its check reads the disk. */
     private inner class WebUi(val film: ByteArray, val version: String = "v5.1.0", val queueing: Boolean = false, val checksOnAdd: Boolean = false,
                               var checkingReads: Int = 0) {
