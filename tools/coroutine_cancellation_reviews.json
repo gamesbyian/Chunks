@@ -322,10 +322,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "2d45f87d1af8fbdd5aabf5c8",
+  "fingerprint": "6dfa563b815f391576d62910",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. Automatic feed intake runs in its own supervised job under the profile's write-owner fence; it rethrows cancellation and drops other failures until the rule is next due. Completion handoff follows in the same job with its own catch that also rethrows cancellation. A process-wide per-client gate skips the pass while a background check runs the same automation. The timed speed-mode switch-back in the same job also rethrows cancellation and keeps its override for a later try on other failures; aria2 handoffs run in their own job with the same handling."
+  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. The stall watch tick rethrows cancellation and saves each run before sending, so skipping cannot repeat one. Saved late job copies run in the supervised intake job, rethrow cancellation and are claimed on disk before sending. Automatic feed intake runs in its own supervised job under the profile's write-owner fence; it rethrows cancellation and drops other failures until the rule is next due. Completion handoff follows in the same job with its own catch that also rethrows cancellation. A process-wide per-client gate skips the pass while a background check runs the same automation. The timed speed-mode switch-back in the same job also rethrows cancellation and keeps its override for a later try on other failures; aria2 handoffs run in their own job with the same handling."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
@@ -734,5 +734,13 @@
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation; a possibly sent removal keeps its receipt. The inner handler rethrows cancellation outright."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LateRouteControl.kt",
+  "kind": "runCatching",
+  "fingerprint": "57ddb41ffc093600e877f51a",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "TimedSwitchTarget.saved is a blocking read of the saved client list and cannot suspend. A failure only hides the offer to save the permission."
  }
 ]
