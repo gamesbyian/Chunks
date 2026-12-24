@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -96,7 +95,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
     }
     // A large copy takes long enough for the screen to time out, which would end it.
     KeepScreenOnWhile(busy)
-    AlertDialog(onDismissRequest = close, title = { Text("SFTP delivery") }, text = {
+    ReviewableAlertDialog(onDismissRequest = close, title = { Text("SFTP delivery") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (dav != null) {
                 Text("Copy from WebDAV · ${dav.first().place.place.collection} · ${dav.first().place.place.principal}")

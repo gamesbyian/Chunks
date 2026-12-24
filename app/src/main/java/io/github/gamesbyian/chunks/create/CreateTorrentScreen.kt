@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -750,7 +751,7 @@ private fun CreatedShareActions(finished: CreatedTorrentReview, current: () -> B
     }
     val action = pending ?: return
     val verb = if (action == CreatedExport.COPY) "Copy" else "Share"
-    androidx.compose.material3.AlertDialog(onDismissRequest = { pending = null },
+    ReviewableAlertDialog(onDismissRequest = { pending = null },
         title = { Text(if (action == CreatedExport.FILE) "Review .torrent disclosure" else "Review magnet disclosure") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {

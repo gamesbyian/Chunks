@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -41,7 +40,7 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    AlertDialog(onDismissRequest = close, title = { Text(if (file.textEligible()) "Mapped text" else if (file.pictureEligible()) "Mapped picture" else "Mapped media") }, text = {
+    ReviewableAlertDialog(onDismissRequest = close, title = { Text(if (file.textEligible()) "Mapped text" else if (file.pictureEligible()) "Mapped picture" else "Mapped media") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(file.path)
             val checked = source

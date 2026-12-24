@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -144,7 +143,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
     var requested by remember(review, history, page, grantForeground, grantVisibility) { mutableStateOf<LocalWebDavReceiptJournal.Pending?>(null) }
     val shownRequest = requested
     if (shownRequest != null) {
-        AlertDialog(onDismissRequest = { requested = null }, title = { Text("Retrieve from WebDAV?") },
+        ReviewableAlertDialog(onDismissRequest = { requested = null }, title = { Text("Retrieve from WebDAV?") },
             text = { Text("Read up to ${shownRequest.size} bytes from ${shownRequest.name}. Verify SHA-256 " +
                 "${shownRequest.digest} before creating a new WebDAV-….bin file in Downloads/Chunks Exports. " +
                 "Other apps may see it. " + (if (shownRequest.size > MAX_DAV_UPLOAD_BYTES)
@@ -191,7 +190,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
             }, dismissButton = { OutlinedButton({ requested = null }) { Text("Cancel") } })
     }
 
-    AlertDialog(onDismissRequest = close, title = { Text("Deliver a completed file") }, text = {
+    ReviewableAlertDialog(onDismissRequest = close, title = { Text("Deliver a completed file") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val available = choices
             if (review == null && available != null) {

@@ -183,6 +183,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
         Surface(shape = MaterialTheme.shapes.large) {
             LazyColumn(state = list, modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { SelectTextAction() }
                 item {
                     Text("Queue full · $label", Modifier.semantics { heading() })
                     Text("Start · ${plan.target.name} · ${plan.target.hash}")

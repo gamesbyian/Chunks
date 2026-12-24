@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -241,7 +240,7 @@ internal fun AdditionalClientInspectionDialog(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = ::dismiss,
         title = { Text(if (queueMode) "Review aria2 queue" else "Read-only client inspection") },
         text = {
@@ -667,7 +666,7 @@ private fun RegistrationReports(registration: Any, row: ClientInventoryReview.Ro
         // Keep the Details row stable. Reports can extend past the lazy viewport,
         // but the dismiss action must stay reachable independently of their length.
         if (open != null && stillOpen()) {
-            AlertDialog(
+            ReviewableAlertDialog(
                 onDismissRequest = { report = null },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {

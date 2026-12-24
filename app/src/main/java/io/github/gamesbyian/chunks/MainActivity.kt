@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -1132,7 +1131,7 @@ internal fun ChunksApp(
     }
 
     connectionUi.verifiedConnectionNotice?.let { notice ->
-        AlertDialog(
+        ReviewableAlertDialog(
             onDismissRequest = {
                 connectionUi.verifiedConnectionNotice = null
                 section = Section.SERVER
@@ -1746,14 +1745,15 @@ internal fun ChunksApp(
             .semantics { this.paneTitle = paneTitle },
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (section == Section.TRANSFERS && server != null) {
-            CompactChunksHeader()
-        } else {
-            ChunksBrandHeader()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                if (section == Section.TRANSFERS && server != null) CompactChunksHeader() else ChunksBrandHeader()
+            }
+            SelectTextAction(Modifier.padding(end = 8.dp))
         }
         // One measured viewport and one shared footer for every destination.
         // Child routes must not each own competing bottom navigation bars.
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).semantics { selectTextRegion = true }) {
 
         val policyLifecycle = LocalLifecycleOwner.current.lifecycle
         fun policiesMayRun() = policyLifecycle.currentStateFlow.value.isAtLeast(Lifecycle.State.STARTED) &&

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,7 +87,7 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
     var expected by remember(ticket) { mutableStateOf("") }
     var baseline by remember(ticket) { mutableStateOf<PublicShareManifest.CollectionPreview?>(null) }
     val entries = rows
-    AlertDialog(onDismissRequest = { permission = null }, title = { Text("Shared collection") }, text = {
+    ReviewableAlertDialog(onDismissRequest = { permission = null }, title = { Text("Shared collection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             val digestInput = expected
             key(ticket, entries) {

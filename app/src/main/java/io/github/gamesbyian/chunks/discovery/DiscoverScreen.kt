@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
@@ -20,7 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -1249,7 +1249,7 @@ private fun SourceAlertFilter(source: FeedSubscription, sample: FeedRefreshState
         open = false
         if (value != selected) choose(value)
     }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Alert filter for $label") }, text = {
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Alert filter for $label") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("This feed starts a fresh alert baseline when you change its filter. Refresh and Discover still show the full feed.")
             Text(when {
@@ -1524,7 +1524,7 @@ private fun ListingPicker(row: DiscoverRow, current: Int, choose: (Int) -> Unit)
         Text("Jump to listing")
     }
     if (!open) return
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Compare sources") }, text = {
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Compare sources") }, text = {
         LazyColumn(Modifier.width(360.dp).heightIn(max = 400.dp)) {
             items(row.listings.size) { index ->
                 val listing = row.listings[index]

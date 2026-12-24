@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,7 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -448,7 +448,7 @@ internal fun ProwlarrConnectSection(
             }
         }
         val revoke = reviewDisconnect
-        if (revoke != null && disconnect != null) AlertDialog(onDismissRequest = { reviewDisconnect = null },
+        if (revoke != null && disconnect != null) ReviewableAlertDialog(onDismissRequest = { reviewDisconnect = null },
             title = { Text("Disconnect Prowlarr sign-in?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {

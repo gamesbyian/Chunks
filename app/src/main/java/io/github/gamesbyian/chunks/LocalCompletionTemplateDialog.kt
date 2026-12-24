@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -102,7 +101,7 @@ internal fun LocalCompletionTemplatePicker(
     val feedback = message
     val saved = rows
     val deletion = removing
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = { if (!busy) open = false },
         title = { Text("Saved download templates") },
         text = {

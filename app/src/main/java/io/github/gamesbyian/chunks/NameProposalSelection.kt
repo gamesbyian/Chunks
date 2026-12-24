@@ -30,7 +30,7 @@ internal fun NameProposalSelection(item: AliasReviewProposal, proposed: String, 
     val original = remember { current }
     if (!original()) return
     val clipboard = rememberInformationClipboard(item to proposed, sensitive = true) { open && original() && allowed() }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Display name review") }, text = {
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Display name review") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("Copying puts text on the system clipboard. Other apps or synced devices may see it.")
             SelectableInformation(clipboard) { Text(item.originalName) }
