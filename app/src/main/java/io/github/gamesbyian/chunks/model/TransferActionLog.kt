@@ -15,7 +15,7 @@ enum class TransferActionKind(val label: String) {
     TRACKERS("Edit trackers"), WEB_SEEDS("Edit web seeds"), ANNOUNCE("Ask trackers for peers"),
     LIMIT("Transfer limit"), QUEUE("Queue order"), COPY_JOB("Copy job"), RETIRE_SOURCE("Finish job move"),
     OPTION("Transfer option"), METADATA("Fetch metadata"), SMART_SEEDING("Smart Seeding"), FINISH_IN_ORDER("Finish in Order"),
-    DELIVER("Send files to your server"), PUBLISH("Copy files to Downloads"), EXTRACT("Extract archive files")
+    DELIVER("Deliver files"), PUBLISH("Copy files to Downloads"), EXTRACT("Extract archive files")
 }
 
 /** Verified means a fresh read showed the effect. Accepted means only that the client took the request. */
