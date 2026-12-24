@@ -238,6 +238,9 @@ internal interface LocalDetailsPort {
     fun inspectChecksum(review: LocalFileInspection.Review, file: LocalTransferFile,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit): LocalFileInspection.Outcome =
         LocalFileInspection.Outcome.Refused("Independent inspection is unavailable for this client.")
+    fun checksumSidecar(review: LocalFileInspection.Review, file: LocalTransferFile,
+        cancelled: () -> Boolean): LocalChecksumManifest.ReviewResult =
+        LocalChecksumManifest.ReviewResult.Refused("Independent inspection is unavailable for this client.")
     fun inspectChecksumManifest(review: LocalFileInspection.Review, plan: LocalChecksumManifest.Plan,
         cancelled: () -> Boolean, onProgress: (Long) -> Unit): LocalChecksumManifest.Outcome =
         LocalChecksumManifest.Outcome.Refused("Independent inspection is unavailable for this client.")
@@ -420,6 +423,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun inspectChecksum(review: LocalFileInspection.Review, file: LocalTransferFile,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit) =
         LocalFileInspection.inspect(engine, review, file, cancelled, includeLegacy, onProgress)
+    override fun checksumSidecar(review: LocalFileInspection.Review, file: LocalTransferFile,
+        cancelled: () -> Boolean) = LocalFileInspection.sidecar(engine, review, file, cancelled)
     override fun inspectChecksumManifest(review: LocalFileInspection.Review, plan: LocalChecksumManifest.Plan,
         cancelled: () -> Boolean, onProgress: (Long) -> Unit) =
         LocalFileInspection.inspectManifest(engine, review, plan, cancelled, onProgress)

@@ -1638,6 +1638,9 @@ internal fun CombinedTransfersScreen(
                         RemoteTrackerStatusCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             current = !operationsStale, client = peerClient, copyOwner = copyOwner)
+                        RemoteDetailsSources(boundRow.hash,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            serverId?.value, current = !operationsStale, client = peerClient)
                         RemoteAnnounceControl(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             focusedKey.environment.value, current = !operationsStale, client = peerClient,

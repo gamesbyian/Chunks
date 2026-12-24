@@ -177,6 +177,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
+            --tests io.github.gamesbyian.chunks.RemoteSourcesInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
             --tests io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest \
             --tests io.github.gamesbyian.chunks.snapshots.ClientBackupRestoreInteropTest \
@@ -268,6 +269,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest.xml", 4, "CHUNKS_PENDING_SEEDING:"),
                   # F08.11: each protocol daemon reports a real connected Local leecher in its read-only inventory.
                   ("TEST-io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest.xml", 3, "CHUNKS_REMOTE_SWARM:"),
+                  # O219/O220: each daemon takes and drops one exact tracker; qBittorrent 5.1 also one web seed.
+                  ("TEST-io.github.gamesbyian.chunks.RemoteSourcesInteropTest.xml", 4, "CHUNKS_REMOTE_SOURCES:"),
                   # F08.07: real rTorrent reports the Local leecher as one incoming private peer (p.is_incoming).
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
                   # O153: a saved permission copies one resolved magnet to real rTorrent once, stopped.
@@ -290,6 +293,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 6, "CHUNKS_CREATE_SEED:"),
                   # O075: a timed qBittorrent ban ends on its own and leaves the other bans.
                   ("TEST-io.github.gamesbyian.chunks.TimedPeerBansTest.xml", 5, "CHUNKS_TIMED_BAN:"),
+                  # O103: files and folders are renamed, undone, and never put onto an unrelated file.
+                  ("TEST-io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest.xml", 3, "CHUNKS_RENAME_INTEROP:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).
@@ -357,7 +362,7 @@ jobs:
           import pathlib, sys, xml.etree.ElementTree as ET
           path = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.RemotePathMappingInteropTest.xml")
           root = ET.parse(path).getroot() if path.is_file() else None
-          ran = root is not None and int(root.get("tests", 0)) == 3 and int(root.get("skipped", 0)) == 0 \
+          ran = root is not None and int(root.get("tests", 0)) == 4 and int(root.get("skipped", 0)) == 0 \
               and int(root.get("failures", 0)) == 0 and int(root.get("errors", 0)) == 0
           print("CHUNKS_REMOTE_PATH_MAPPING_REQUIRED", "ran" if ran else "missing-or-skipped")
           sys.exit(0 if ran else 1)
@@ -445,6 +450,7 @@ jobs:
           bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain :app:assembleDebug :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavRangedDeliveryTest \
+            --tests io.github.gamesbyian.chunks.storage.DeliveredNamesTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
             --tests io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest \
@@ -481,6 +487,9 @@ jobs:
           assert len(list(ranged.iter('testcase'))) == 2
           assert not any(case.find(tag) is not None for case in ranged.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_RANGED:' in (ranged.findtext('system-out') or '')
+          names = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.DeliveredNamesTest.xml')).getroot()
+          assert not any(case.find(tag) is not None for case in names.iter('testcase') for tag in ('skipped', 'failure', 'error'))
+          assert (names.findtext('system-out') or '').count('CHUNKS_DELIVERY_REPLACE:') == 3
           pieces = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest.xml')).getroot()
           assert len(list(pieces.iter('testcase'))) == 11
           assert not any(case.find(tag) is not None for case in pieces.iter('testcase') for tag in ('skipped', 'failure', 'error'))

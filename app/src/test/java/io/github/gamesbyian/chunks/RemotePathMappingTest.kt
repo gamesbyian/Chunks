@@ -213,6 +213,77 @@ class RemotePathMappingTest {
         }
     }
 
+    private fun listed(files: Map<String, ByteArray>, done: Set<String>, name: (String) -> String = { "Album/$it" }) =
+        files.entries.mapIndexed { index, (path, b) -> io.github.gamesbyian.chunks.rpc.ClientFile(index, name(path), b.size.toLong(),
+            if (path in done) b.size.toLong() else 5L, io.github.gamesbyian.chunks.rpc.ClientFilePriority.NORMAL) }
+
+    @Test fun oneFinishedFileOfAPackIsFoundAndItsSharedEndsAreDisclosed() = runBlocking {
+        val files = linkedMapOf("e1.mkv" to bytes(50_000), "e2.mkv" to bytes(100_000), "e3.mkv" to bytes(50_000), "note.txt" to bytes(40))
+        val row = { hash: String -> torrent(hash, files.values.sumOf { it.size.toLong() }, "/data", done = 100_020, state = ClientRunState.DOWNLOADING) }
+        val v1 = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Album",
+            files.map { (path, b) -> TorrentMetainfoBuilder.Entry(listOf(path), b.size.toLong()) { b.inputStream() } }, pieceLength = 16 * 1024))
+        val dir = temp.newFolder("pack")
+        write(dir, "Album", mapOf("e2.mkv" to files.getValue("e2.mkv"), "note.txt" to files.getValue("note.txt")))
+        val tree = FileMappedTree(dir)
+        val only = setOf("e2.mkv", "note.txt")
+        suspend fun check(list: List<io.github.gamesbyian.chunks.rpc.ClientFile>?, all: Boolean = false, selected: MappingCheck.Found? = null) =
+            RemotePathMapper.check("/data", tree, row(v1.infoHashV1), v1.torrent, allPieces = all, selected = selected, files = list)
+        val found = check(listed(files, only)) as MappingCheck.Verified
+        // The note shares its only piece with a missing file, so nothing here can prove it.
+        assertEquals(listOf("Album/e2.mkv"), found.files.map { it.path })
+        assertEquals(3, found.others)
+        val file = found.files.single()
+        // 50,000 is 848 bytes into piece 3, and 150,000 ends 2,544 bytes into piece 9.
+        assertEquals((4 * 16_384 - 50_000L) + (150_000L - 9 * 16_384), file.unproven)
+        val expected = files.getValue("e2.mkv")
+        fun read() = requireNotNull(file.checkedBytes)(tree) { true }.read(0, expected.size)
+        assertTrue(read().contentEquals(expected))
+        // The middle is always checked; only the disclosed ends pass unchecked.
+        val onDisk = File(dir, "Album/e2.mkv")
+        onDisk.writeBytes(expected.copyOf().also { it[60_000]++ })
+        assertTrue(runCatching { read() }.isFailure)
+        onDisk.writeBytes(expected)
+        fun reason(check: MappingCheck) = (check as MappingCheck.Refused).reason
+        assertEquals(MappingCheck.Reason.SOME_FILES, reason(check(listed(files, only), all = true)))
+        assertEquals(MappingCheck.Reason.SOME_FILES, reason(check(listed(files, only), selected = file)))
+        assertEquals(MappingCheck.Reason.NOT_COMPLETE, reason(check(listed(files, emptySet()))))
+        assertEquals(MappingCheck.Reason.NOT_COMPLETE, reason(check(null)))
+        assertEquals(MappingCheck.Reason.SOME_FILES, reason(check(listed(files, setOf("note.txt")))))
+        // The client says it is finished, but it is not here.
+        assertEquals(MappingCheck.Reason.MISSING, reason(check(listed(files, only + "e1.mkv"))))
+        onDisk.writeBytes(ByteArray(expected.size))
+        assertEquals(MappingCheck.Reason.HASH_DIFFERS, reason(check(listed(files, only))))
+        onDisk.writeBytes(expected)
+        // Two finished neighbours prove the piece they share.
+        write(dir, "Album", mapOf("e1.mkv" to files.getValue("e1.mkv")))
+        val two = check(listed(files, setOf("e1.mkv", "e2.mkv"))) as MappingCheck.Verified
+        assertEquals(listOf(0L, 150_000L - 9 * 16_384), two.files.map { it.unproven })
+        assertTrue(check(listed(files, setOf("e1.mkv", "e2.mkv")), selected = two.files.first()) is MappingCheck.Verified)
+
+        // v2 files never share a piece, so even the small one is proven.
+        val (typed, id) = typed(files, v2Only = true)
+        val v2 = RemotePathMapper.check("/data", tree, row(requireNotNull(id.v2).take(40)), typed, registered = id, files = listed(files, only))
+        assertEquals(listOf("Album/e2.mkv" to 0L, "Album/note.txt" to 0L), (v2 as MappingCheck.Verified).files.map { it.path to it.unproven })
+    }
+
+    @Test fun filesRenamedOnTheClientAreFoundUnderTheirPresentNames() = runBlocking {
+        val (fx, files) = fixture()
+        val row = torrent(fx.infoHashV1, fx.totalBytes, "/data")
+        suspend fun check(dir: File, list: List<io.github.gamesbyian.chunks.rpc.ClientFile>) =
+            RemotePathMapper.check("/data", FileMappedTree(dir), row, fx.torrent, allPieces = true, files = list)
+        val renamed = temp.newFolder("renamed")
+        files.forEach { (path, b) -> File(renamed, "Record/new ${path.substringAfterLast('/')}").apply { parentFile!!.mkdirs() }.writeBytes(b) }
+        val present = listed(files, files.keys) { "Record/new ${it.substringAfterLast('/')}" }
+        assertEquals(listOf("Record/new one.flac", "Record/new two.flac"), (check(renamed, present) as MappingCheck.Verified).files.map { it.path })
+        // Names that a client reports whole, or without the torrent's own folder, are the same files.
+        val plain = temp.newFolder("plain")
+        write(plain, "Album", files)
+        for (name in listOf<(String) -> String>({ it }, { "/data/Album/$it" }))
+            assertEquals(files.keys.map { "Album/$it" }, (check(plain, listed(files, files.keys, name)) as MappingCheck.Verified).files.map { it.path })
+        assertEquals(MappingCheck.Reason.METAINFO_MISMATCH,
+            (check(plain, listed(files, files.keys) { "../$it" }) as MappingCheck.Refused).reason)
+    }
+
     @Test fun aPieceTooLargeToHoldIsProvenOnceThenEveryBlockIsCheckedAgain() = runBlocking {
         val width = 32 * 1024 * 1024
         val lead = bytes(5)

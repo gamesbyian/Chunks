@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 import io.github.gamesbyian.chunks.RemoteFileRename
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -170,31 +171,30 @@ class ClientRenameTest {
         assertEquals("torrents/renameFolder|hash=$hash&oldPath=Show&newPath=Film", calls.last())
         assertTrue(qbittorrent("2.9.3", "[]", mutableListOf()).renameProblem()!!.contains("qBittorrent 5"))
     }
+}
 
-    /** 4.0 answers `free-space` for files too; 4.1 only for folders. Errors are in the server's own language. */
-    @Test fun transmissionTellsAFileFromAFreeNameOnBothServerGenerations() = runBlocking {
-        val folders = setOf("/srv", "/srv/Show", "/srv/Film")
-        val files = setOf("/srv/Show/a.mkv", "/srv/Show/taken.mkv", "/srv/Note")
-        for (foldersOnly in listOf(false, true)) {
-            val client = TransmissionClient(RemoteCredentials("https://example.invalid/transmission/rpc", "alice", "test"),
+/** Transmission 4.0 answers `free-space` for a file. 4.1 reports that it is not a folder. */
+class TransmissionPathProbeTest {
+    @Test fun anExistingFileIsToldApartFromAMissingNameInAnyLanguage() = kotlinx.coroutines.runBlocking {
+        for (fileProblem in listOf(null, "Not a directory", "Kein Verzeichnis")) {
+            val files = setOf("/data/Film/old.mkv", "/data/Film/theirs.mkv")
+            val client = TransmissionClient(RemoteCredentials("http://127.0.0.1:19091/transmission/rpc", "user", "fixture"),
                 TransmissionReadOnlyRpc.Wire { request ->
-                    val body = org.json.JSONObject(String(request.body))
+                    if (request.csrfSession == null) return@Wire TransmissionReadOnlyRpc.Response(409,
+                        mapOf("X-Transmission-Session-Id" to listOf("fixture-token")), "")
+                    val body = org.json.JSONObject(request.body.decodeToString())
                     assertEquals("free-space", body.getString("method"))
                     val path = body.getJSONObject("arguments").getString("path")
-                    val result = when {
-                        path in folders || path in files && !foldersOnly -> "success"
-                        path in files -> "Ist kein Verzeichnis"
-                        else -> "Datei oder Verzeichnis nicht gefunden"
-                    }
-                    TransmissionReadOnlyRpc.Response(200, emptyMap(), org.json.JSONObject().put("result", result).put("arguments",
-                        org.json.JSONObject().put("path", path).put("size-bytes", if (result == "success") 5 else -1)).toString())
+                    val problem = if (path in files) fileProblem else if (path == "/data/Film") null
+                        else if (path.startsWith("/locked/")) "Permission denied" else "No such file or directory"
+                    TransmissionReadOnlyRpc.Response(200, emptyMap(),
+                        """{"result":"${problem ?: "success"}","arguments":{"path":"$path","size-bytes":${if (problem == null) 9 else -1}}}""")
                 })
-            assertTrue(client.showsOnlyFirst("/srv/Show/a.mkv", "/srv/Show/b.mkv"))
-            assertEquals(false, client.showsOnlyFirst("/srv/Show/a.mkv", "/srv/Show/taken.mkv"))
-            assertEquals(false, client.showsOnlyFirst("/srv/Show/z.mkv", "/srv/Show/b.mkv"))
-            assertTrue(client.showsOnlyFirst("/srv/Show", "/srv/New"))
-            assertEquals(false, client.showsOnlyFirst("/srv/Show", "/srv/Film"))
-            assertEquals("a file holds the folder's new name", false, client.showsOnlyFirst("/srv/Show", "/srv/Note"))
+            assertTrue(client.showsOnlyFirst("/data/Film/old.mkv", "/data/Film/new.mkv"))
+            assertFalse(client.showsOnlyFirst("/data/Film/old.mkv", "/data/Film/theirs.mkv"))
+            assertFalse(client.showsOnlyFirst("/data/Film/gone.mkv", "/data/Film/new.mkv"))
+            assertFalse(client.showsOnlyFirst("/locked/old.mkv", "/locked/new.mkv"))
+            assertTrue(client.showsOnlyFirst("/data/Film", "/data/Film 2"))
         }
     }
 }

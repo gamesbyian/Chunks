@@ -49,6 +49,7 @@ internal object ChunksSemantics {
     const val PROTOCOL_PEER_DIRECTIONS = "chunks.protocol.peer_directions"
     const val PROTOCOL_PEER_BANS = "chunks.protocol.peer_bans"
     const val PROTOCOL_TRACKER_STATUS = "chunks.protocol.tracker_status"
+    const val PROTOCOL_SOURCES = "chunks.protocol.sources"
     const val PROTOCOL_ANNOUNCE = "chunks.protocol.announce"
     const val PROTOCOL_SWARM_HEALTH = "chunks.protocol.swarm_health"
     const val PROTOCOL_METAINFO_REVIEW = "chunks.protocol.metainfo_review"

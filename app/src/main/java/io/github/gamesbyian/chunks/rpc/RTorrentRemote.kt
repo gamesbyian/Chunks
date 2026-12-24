@@ -2753,6 +2753,33 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         call("add_peer", listOf(hash, peer))
     }
 
+    /** O219: each tracker address with its group. The built-in DHT entry has no address. Null without these getters. */
+    internal suspend fun readTrackerAddresses(hash: String): List<ClientSource>? {
+        guardPeerTransfer(hash)
+        val rows = try {
+            extractRows(call("t.multicall", listOf(hash, "", "t.type=", "t.group=", "t.url=")))
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            return null
+        }
+        guardPeerTransfer(hash)
+        return rows.mapNotNull { raw ->
+            val row = raw as? List<*> ?: error("Malformed rTorrent tracker row")
+            require(row.size == 3) { "Unsupported rTorrent tracker field layout" }
+            if (number(row[0]) == 3L) null
+            else ClientSource(row[2] as? String ?: error("Malformed rTorrent tracker row"), number(row[1]).toInt())
+        }
+    }
+
+    /** ONE write that adds one tracker to this transfer as [group]; never replayed. */
+    internal suspend fun addTracker(hash: String, group: Int, address: String) {
+        require(address.length in 1..2_048 && address.none { it <= ' ' }) { "Invalid tracker address" }
+        guardPeerTransfer(hash)
+        call("d.tracker.insert", listOf(hash, group.toString(), address))
+    }
+
     /** Bans exactly one listed peer from this transfer, then disconnects it. Neither write is replayed. */
     internal suspend fun dropPeer(hash: String, address: String, port: Int): Boolean {
         val id = readConnectedPeers(hash).singleOrNull { it.second.address == address && it.second.port == port }?.first ?: return false

@@ -16,6 +16,8 @@ import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.storage.SafFolderDelivery
+import io.github.gamesbyian.chunks.storage.SafRoute
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavFolderDelivery
@@ -31,7 +33,7 @@ import org.json.JSONObject
 
 /**
  * "Deliver when finished" (O094/O116): one confirmed rule per Local transfer. Once every wanted file is complete,
- * its verified bytes go to one new folder on an SFTP or WebDAV server, continue after interruptions and restarts, and are read
+ * its verified bytes go to one new folder on an SFTP or WebDAV server or in a folder chosen on this device, continue after interruptions and restarts, and are read
  * back in full. The transfer and its files on this device never change.
  */
 internal object LocalFolderDeliveries {
@@ -80,7 +82,11 @@ internal object LocalFolderDeliveries {
     private val retryAt = HashMap<String, Long>()
     /** Ready, but waiting for a phone condition. */
     private val held = HashSet<String>()
-    private var loaded = false
+    @Volatile private var loaded = false
+
+    /** Whether a delivery or standing rule still needs access to this Android folder. Until both were read, yes. */
+    internal fun usesTree(tree: String): Boolean = !loaded || StandingFolderDeliveries.usesTree(tree) ||
+        rules.values.any { SafRoute.of(it.route)?.tree == tree }
     @androidx.annotation.VisibleForTesting
     internal var keys: SealingKeys = AndroidKeystoreSealingKeys("chunks_folder_delivery_v1")
     @androidx.annotation.VisibleForTesting
@@ -122,11 +128,12 @@ internal object LocalFolderDeliveries {
         load(context)
         val place = SftpReadRoutes.place(rule.route)
         val davPlace = DavRoute.of(rule.route)?.place(password)
-        if (place == null && davPlace == null) return false
-        if (rules[rule.owner]?.let { it.unfinished || it.phase == Phase.ENDING } == true || password.length !in 1..512 || !RemotePaths.safeSegment(rule.folder) ||
+        val chosen = SafRoute.of(rule.route) != null
+        if (place == null && davPlace == null && !chosen) return false
+        if (rules[rule.owner]?.let { it.unfinished || it.phase == Phase.ENDING } == true || !chosen && password.length !in 1..512 || !RemotePaths.safeSegment(rule.folder) ||
             '/' in rule.folder) return false
-        if (keepPassword && !SavedPassword(context).keep(rule.owner, rule.id, password)) return false
-        if (!keepPassword) SavedPassword(context).forget(rule.owner)
+        if (!chosen && keepPassword && !SavedPassword(context).keep(rule.owner, rule.id, password)) return false
+        if (chosen || !keepPassword) SavedPassword(context).forget(rule.owner)
         save(context, rule)
         sessions.remove(rule.owner)?.close()
         davSessions.remove(rule.owner)
@@ -140,7 +147,7 @@ internal object LocalFolderDeliveries {
     @Synchronized internal fun arm(context: Context, rule: Rule, password: String): Boolean {
         load(context)
         if (rules[rule.owner]?.let { it.unfinished || it.phase == Phase.ENDING } == true || !RemotePaths.safeSegment(rule.folder) ||
-            '/' in rule.folder || !SavedPassword(context).keep(rule.owner, rule.id, password)) return false
+            '/' in rule.folder || SafRoute.of(rule.route) == null && !SavedPassword(context).keep(rule.owner, rule.id, password)) return false
         save(context, rule)
         return true
     }
@@ -191,6 +198,19 @@ internal object LocalFolderDeliveries {
     }
 
     /**
+     * Allows [chosen] files on the server to be replaced, each only while it is still the exact file in [presented].
+     * False when the delivery is no longer the one reviewed.
+     */
+    @Synchronized fun replace(context: Context, owner: String, id: String, presented: Map<String, SftpFolderDelivery.Held>,
+                              chosen: Set<String>): Boolean {
+        val rule = rules[owner]?.takeIf { it.id == id && it.phase == Phase.REVIEW && it.state.held == presented } ?: return false
+        if (chosen.isEmpty() || !presented.keys.containsAll(chosen)) return false
+        retryAt.remove(owner)
+        save(context, rule.copy(phase = Phase.WAITING, note = null, attempts = 0, state = rule.state.copy(replace = chosen)))
+        return true
+    }
+
+    /**
      * Brings an already delivered folder up to date: every wanted file is read back again, newly wanted or missing
      * ones are sent, and nothing there is replaced. A new confirmation, because the password was erased.
      */
@@ -210,7 +230,20 @@ internal object LocalFolderDeliveries {
         retryAt.remove(owner)
         held.remove(owner)
         sent.remove(owner)
-        rules.remove(owner)
+        rules.remove(owner)?.let { releaseTree(context, it.route) }
+    }
+
+    /** Gives an Android folder back once nothing uses it. */
+    internal fun releaseTree(context: Context, route: String) {
+        val tree = SafRoute.of(route)?.tree ?: return
+        if (usesTree(tree)) return
+        try {
+            context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(tree),
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            // Android already took the access back.
+        }
+        AndroidTreeReadGrants.releaseUnused(context, android.net.Uri.parse(tree))
     }
 
     /**
@@ -224,14 +257,14 @@ internal object LocalFolderDeliveries {
             val place = SftpReadRoutes.place(rule.route)
             if (place != null) sessions.put(owner, open(place, password))?.close()
             else davSessions[owner] = DavRoute.of(rule.route)?.place(password) ?: return null
-        } else if (session(context, rule) == null && davSession(context, rule) == null) return null
+        } else if (SafRoute.of(rule.route) == null && session(context, rule) == null && davSession(context, rule) == null) return null
         // A new id stops a step that is still running. Its last saved state names every file it can have started.
         val ending = rule.copy(phase = Phase.ENDING, note = null, id = java.util.UUID.randomUUID().toString())
         save(context, ending)
         return ending
     }
 
-    const val NOT_REMOVED = "The unfinished file may still be on the server."
+    const val NOT_REMOVED = "The unfinished file may still be there."
 
     /** Remembered sign-ins were turned off. Unfinished deliveries ask for the password again. */
     @Synchronized fun forgetPasswords(context: Context): Boolean = SavedPassword(context).clear()
@@ -290,6 +323,10 @@ internal object LocalFolderDeliveries {
         .put("partOf", rule.state.partOf ?: JSONObject.NULL)
         .put("appends", rule.state.appends).put("pieces", rule.state.pieces)
         .put("joining", rule.state.joining)
+        .put("held", JSONObject().apply { rule.state.held.forEach { (key, file) ->
+            put(key, JSONObject().put("size", file.size).put("sha256", file.sha256)) } })
+        .put("replace", JSONArray(rule.state.replace)).put("aside", rule.state.aside ?: JSONObject.NULL)
+        .put("asideOf", rule.state.asideOf ?: JSONObject.NULL)
         .put("sent", JSONObject(rule.state.sent as Map<*, *>)).put("verified", JSONArray(rule.state.verified))
 
     internal fun decode(json: JSONObject): Rule {
@@ -297,12 +334,18 @@ internal object LocalFolderDeliveries {
         fun text(name: String) = if (json.isNull(name)) null else json.getString(name)
         val sent = json.getJSONObject("sent")
         val verified = json.getJSONArray("verified")
+        val held = json.optJSONObject("held") ?: JSONObject()
+        val replace = json.optJSONArray("replace") ?: JSONArray()
         return Rule(json.getString("owner"), json.getString("hash"),
             if (json.isNull("added")) null else json.getLong("added"), json.getString("route"), json.getString("folder"),
             json.getBoolean("unmetered"), json.getBoolean("charging"), Phase.valueOf(json.getString("phase")),
             SftpFolderDelivery.State(SftpFolderDelivery.Folder.valueOf(json.getString("remote")), text("part"),
                 if (json.has("partOf")) text("partOf") else null, sent.keys().asSequence().associateWith(sent::getString),
-                (0 until verified.length()).map(verified::getString).toSet(), json.optBoolean("appends"), json.optBoolean("pieces"), json.optBoolean("joining")),
+                (0 until verified.length()).map(verified::getString).toSet(), json.optBoolean("appends"), json.optBoolean("pieces"), json.optBoolean("joining"),
+                held.keys().asSequence().associateWith { key ->
+                    held.getJSONObject(key).let { SftpFolderDelivery.Held(it.getLong("size"), it.getString("sha256")) } },
+                (0 until replace.length()).map(replace::getString).toSet(),
+                if (json.has("aside")) text("aside") else null, if (json.has("asideOf")) text("asideOf") else null),
             text("note"), json.getInt("attempts"), json.getString("id"), if (json.has("standing")) text("standing") else null)
     }
 
@@ -408,7 +451,10 @@ internal object LocalFolderDeliveryRunner {
             val current = { LocalFolderDeliveries.rules[owner]?.id == rule.id }
             try {
                 val place = SftpReadRoutes.place(rule.route)
-                if (place != null) {
+                val chosen = SafRoute.of(rule.route)
+                if (chosen != null) SafFolderDelivery(app.contentResolver, android.net.Uri.parse(chosen.tree), rule.folder, current) {}
+                    .discard(rule.state)
+                else if (place != null) {
                     val session = requireNotNull(LocalFolderDeliveries.session(app, rule))
                     SftpFolderDelivery({ session.connect(current) }, place.root, rule.folder, current) {}.discard(rule.state)
                 } else WebDavFolderDelivery(LocalFolderDeliveries.dav(), requireNotNull(LocalFolderDeliveries.davSession(app, rule)),
@@ -431,11 +477,12 @@ internal object LocalFolderDeliveryRunner {
     private fun deliver(app: Context, engine: LocalTorrentEngine, row: LocalTransferStatus, reviewed: LocalFolderDeliveries.Rule,
                         running: () -> Boolean) {
         val place = SftpReadRoutes.place(reviewed.route)
-        if (place == null && LocalFolderDeliveries.DavRoute.of(reviewed.route) == null)
+        val chosen = SafRoute.of(reviewed.route)
+        if (place == null && chosen == null && LocalFolderDeliveries.DavRoute.of(reviewed.route) == null)
             return stop(app, reviewed, "The saved server is not valid.")
         val session = if (place != null) LocalFolderDeliveries.session(app, reviewed) else null
-        val davPlace = if (place == null) LocalFolderDeliveries.davSession(app, reviewed) else null
-        if (session == null && davPlace == null) {
+        val davPlace = if (place == null && chosen == null) LocalFolderDeliveries.davSession(app, reviewed) else null
+        if (session == null && davPlace == null && chosen == null) {
             if (reviewed.phase != LocalFolderDeliveries.Phase.SIGN_IN)
                 LocalFolderDeliveries.update(app, reviewed.copy(phase = LocalFolderDeliveries.Phase.SIGN_IN, note = null))
             return
@@ -462,11 +509,14 @@ internal object LocalFolderDeliveryRunner {
                 val shown = LocalFolderDeliveries.sent[rule.owner] ?: -1L
                 if (bytes - shown !in 0L until PROGRESS_STEP) LocalFolderDeliveries.sent[rule.owner] = bytes
             }
-            if (place != null && session != null)
+            fun throttled() = throttled({ running() && LocalFolderDeliveries.rules[reviewed.owner]?.id == reviewed.id }, ::current)
+            if (chosen != null) SafFolderDelivery(app.contentResolver, android.net.Uri.parse(chosen.tree), rule.folder, throttled(), record)
+                .run(members, rule.state, progress)
+            else if (place != null && session != null)
                 SftpFolderDelivery({ session.connect(::current) }, place.root, rule.folder, ::current, record)
                     .run(members, rule.state, progress)
             else WebDavFolderDelivery(LocalFolderDeliveries.dav(), requireNotNull(davPlace), rule.folder,
-                throttled({ running() && LocalFolderDeliveries.rules[reviewed.owner]?.id == reviewed.id }, ::current), record).run(members, rule.state, progress)
+                throttled(), record).run(members, rule.state, progress)
             settle(LocalFolderDeliveries.Phase.DONE, "${members.size} files, ${members.sumOf { it.size }} bytes.")
             TransferActionLog.finished(EnvironmentSnapshots.LOCAL.value, row.localRecordIdentity(), TransferActionKind.DELIVER,
                 TransferActionResult.VERIFIED, TransferActionOrigin.DELIVERY)
@@ -487,10 +537,13 @@ internal object LocalFolderDeliveryRunner {
                 guard.stopped -> settle(LocalFolderDeliveries.Phase.WAITING, "Paused until the phone conditions are met.")
                 !running() || !live() -> settle(LocalFolderDeliveries.Phase.RETRY, "Paused.")
                 attempts >= MAX_ATTEMPTS -> settle(LocalFolderDeliveries.Phase.REVIEW,
-                    "It failed $attempts times without finishing another file. Check the server's address, fingerprint and free space.")
+                    "It failed $attempts times without finishing another file. " + if (chosen != null)
+                        "Check that the storage is connected, has free space and can hold files this large."
+                    else "Check the server's address, fingerprint and free space.")
                 else -> {
                     LocalFolderDeliveries.later(rule.owner, SystemClock.elapsedRealtime() + (15_000L shl attempts))
-                    settle(LocalFolderDeliveries.Phase.RETRY, "The connection or upload failed.", attempts)
+                    settle(LocalFolderDeliveries.Phase.RETRY,
+                        if (chosen != null) "The folder could not be written." else "The connection or upload failed.", attempts)
                 }
             }
         } finally { LocalFolderDeliveries.sent.remove(rule.owner) }

@@ -556,6 +556,35 @@ internal class TransmissionClient(
         return transmissionTrackerStatus(row)
     }
 
+    override val sourceKinds: Set<ClientSourceKind> get() = ClientSourceKind.entries.toSet()
+
+    /** Transmission reports web seeds but has no way to change them. */
+    override suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources? {
+        val field = if (kind == ClientSourceKind.TRACKER) "trackers" else "webseeds"
+        val rows = readFileRow(ClientHashes.requireHash(hash), listOf("hashString", field), searchBounded = false)
+            .optJSONArray(field) ?: return null
+        fun invalid(): Nothing = throw IOException("Invalid Transmission source row")
+        return if (kind == ClientSourceKind.WEB_SEED)
+            ClientSourceText.list(ClientSourceText.rows(rows) { ClientSource(it as? String ?: invalid()) }, adds = false, removes = false)
+        else ClientSourceText.list(ClientSourceText.rows(rows) { row ->
+            val value = row as? JSONObject ?: invalid()
+            ClientSource(value.opt("announce") as? String ?: invalid(), (value.opt("tier") as? Number)?.toInt() ?: invalid(),
+                (value.opt("id") as? Number)?.toLong() ?: invalid())
+        }, adds = true, removes = true)
+    }
+
+    /** `trackerAdd` and `trackerRemove` name one entry each, so the rest of the list is never rewritten. */
+    override suspend fun changeSource(
+        hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?
+    ) {
+        if (kind != ClientSourceKind.TRACKER) throw ClientRefusedException("Transmission does not change web seeds")
+        require((add == null) != (remove == null))
+        val args = ids(ClientHashes.requireHash(hash))
+        if (add != null) args.put("trackerAdd", JSONArray().put(add))
+        else args.put("trackerRemove", JSONArray().put(requireNotNull(remove?.nativeId)))
+        call("torrent-set", args, mutating = true)
+    }
+
     override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
 
     override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {
@@ -691,23 +720,26 @@ internal class TransmissionClient(
     override val renamesFiles: Boolean get() = true
     override suspend fun renameProblem(): String? = null
 
-    /** Null when `free-space` answers for [path], otherwise the system error it reports, in the server's own language. */
-    private suspend fun pathError(path: String): String? = try {
+    /** The system error `free-space` reports for [path], or null when it answers with a size. */
+    private suspend fun pathProblem(path: String): String? = try {
         val size = call("free-space", JSONObject().put("path", ClientHashes.requireDirectory(path)),
             mutating = false, exactResponse = true).opt("size-bytes") as? Number
-            ?: throw IOException("Transmission did not report this path")
-        if (size.toLong() < 0) throw IOException("Transmission did not report this path")
+        if (size == null || size.toLong() < 0) throw IOException("Transmission did not report this path")
         null
     } catch (missing: ClientNotFoundException) { missing.message.orEmpty() }
 
     /**
-     * Transmission 4.0 answers `free-space` for a file. 4.1 answers only for folders and reports "Not a directory" for a
-     * file, so an error alone does not say that nothing is there. The error for a name that cannot exist does.
+     * Some versions answer for a file, and others report that it is not a folder. That error differs from the one for
+     * a name nobody uses in the same folder, whatever language the server reports it in.
      */
     override suspend fun showsOnlyFirst(existing: String, absent: String): Boolean {
-        val nothing = pathError(absent.substringBeforeLast('/') + "/.chunks-" + java.util.UUID.randomUUID())
-            ?: throw IOException("Transmission reports a path that cannot exist")
-        return pathError(existing) != nothing && pathError(absent) == nothing
+        suspend fun shown(path: String): Boolean {
+            val problem = pathProblem(path) ?: return true
+            val unused = pathProblem(path.substringBeforeLast('/') + "/.chunks-" + java.util.UUID.randomUUID())
+                ?: throw IOException("Transmission did not report this path")
+            return problem != unused
+        }
+        return shown(existing) && !shown(absent)
     }
 
     override suspend fun rename(hash: String, change: ClientRename) {

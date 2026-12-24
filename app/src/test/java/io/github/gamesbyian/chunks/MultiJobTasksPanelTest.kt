@@ -59,7 +59,7 @@ class MultiJobTasksPanelTest {
         tap("Saved tasks and next steps")
         tap("Film night")
         tap("Choose required results for job 1…")
-        tap("Files delivered to your server")
+        tap("Files delivered")
         compose.waitUntil(5_000) { MultiJobStore(app.noBackupFilesDir).read().single().jobs.single().requirement }
         compose.onNodeWithText("Mark goal done myself").performScrollTo().assertIsNotEnabled()
         val record = "Record new receipts across all pages"

@@ -5162,16 +5162,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * refusal. An address carrying a user name or password is refused separately: Chunks would keep
      * and send that credential to the server, and could export it with the transfer.
      */
-    internal fun webSeedRefusal(url: String): LocalWebSeedEditOutcome? {
-        if (url.isEmpty() || url.length > 2_048 || url.any { it.isWhitespace() || it.isISOControl() })
-            return LocalWebSeedEditOutcome.INVALID
-        val uri = try { java.net.URI(url) } catch (_: Exception) { return LocalWebSeedEditOutcome.INVALID }
-        if (uri.rawUserInfo != null) return LocalWebSeedEditOutcome.CREDENTIALS
-        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
-        if (scheme !in setOf("http", "https") || uri.host.isNullOrEmpty() || uri.rawFragment != null)
-            return LocalWebSeedEditOutcome.INVALID
-        return null
-    }
+    internal fun webSeedRefusal(url: String): LocalWebSeedEditOutcome? = SourceAddresses.webSeedRefusal(url)
 
     /**
      * O220: add one BEP 19 web seed to one exact transfer whose file information is known. Refused for a
@@ -5705,12 +5696,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Scheme and host only; anything unreadable is named, never echoed. */
-    internal fun redactedTracker(url: String): Pair<String, String> = try {
-        val uri = java.net.URI(url.trim())
-        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT).orEmpty()
-        val host = uri.host?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
-        if (host == null || scheme !in setOf("http", "https", "udp")) "" to "unreadable address" else scheme to host
-    } catch (_: Exception) { "" to "unreadable address" }
+    internal fun redactedTracker(url: String): Pair<String, String> = SourceAddresses.label(url)
 
     /**
      * O219: ask this running transfer's trackers to announce now. The native request keeps each
@@ -9443,9 +9429,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * Add. The one exception is a person's explicit, session-only
      * [startBrowserSharing] (O108); Add, magnet, resume and repair stay here.
      */
-    internal fun nativeTrackerUrlAdmitted(url: String): Boolean =
-        url.length <= 2048 && url.none { it.isISOControl() || it == ' ' } &&
-            (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("udp://"))
+    internal fun nativeTrackerUrlAdmitted(url: String): Boolean = SourceAddresses.trackerAdmitted(url)
 
     /** Applies [nativeTrackerUrlAdmitted] to [params] in place, keeping tiers aligned. */
     internal fun admitNativeTrackersOnly(params: AddTorrentParams) {

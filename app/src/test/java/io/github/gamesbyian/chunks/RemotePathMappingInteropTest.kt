@@ -140,6 +140,57 @@ class RemotePathMappingInteropTest {
         journey("rtorrent", client, File(env("PAYLOAD_DIR")).canonicalPath) { _, added -> added }
     }
 
+    /** One finished episode of a pack whose other files were never downloaded, on each real client. */
+    @Test fun oneFinishedFileOfAPackIsReadFromEachRealClient() = runBlocking {
+        fun env(name: String) = System.getenv("CHUNKS_INTEROP_$name").orEmpty()
+        val clients = listOf<Pair<String, (RemoteCredentials) -> io.github.gamesbyian.chunks.rpc.TorrentClient>>(
+            "QBITTORRENT" to { QBittorrentClient(it) },
+            "TRANSMISSION" to { io.github.gamesbyian.chunks.rpc.TransmissionClient(it) },
+            "RTORRENT" to { io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(io.github.gamesbyian.chunks.rpc.RTorrentRemote(it)) }
+        ).filter { env("${it.first}_URL").isNotBlank() && env("${it.first}_PAYLOAD_DIR").isNotBlank() }
+        assumeTrue("Needs a local daemon", clients.isNotEmpty())
+        for ((label, make) in clients) {
+            val client = make(RemoteCredentials(env("${label}_URL"), env("${label}_USER"), env("${label}_PASS")))
+            val ops = ClientOperations(client, 60, 500)
+            val remoteDir = File(env("${label}_PAYLOAD_DIR")).canonicalPath
+            val name = "chunks-pack-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
+            val piece = 16 * 1024
+            val files = linkedMapOf("e1.bin" to 50_000, "e2.bin" to 100_000, "e3.bin" to 50_000)
+                .mapValues { ByteArray(it.value).also(SecureRandom()::nextBytes) }
+            val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+                files.map { (f, b) -> TorrentMetainfoBuilder.Entry(listOf(f), b.size.toLong()) { b.inputStream() } },
+                trackerTiers = env("TRACKER").takeIf { it.isNotBlank() }?.let { listOf(listOf(it)) } ?: emptyList(), pieceLength = piece))
+            val jobDir = File(remoteDir, "pack-" + fx.infoHashV1.take(8))
+            // What a client has after it downloaded only e2: its pieces, and their share of the files beside it.
+            val folder = File(jobDir, name).apply { mkdirs() }
+            File(folder, "e1.bin").writeBytes(ByteArray(50_000).also { files.getValue("e1.bin").copyInto(it, 3 * piece, 3 * piece) })
+            File(folder, "e2.bin").writeBytes(files.getValue("e2.bin"))
+            File(folder, "e3.bin").writeBytes(ByteArray(50_000).also { files.getValue("e3.bin").copyInto(it, 0, 0, 10 * piece - 150_000) })
+            try {
+                val added = ops.add(ClientAddRequest(ClientAddSource.TorrentFile(fx.torrent), jobDir.absolutePath, startNow = true))
+                assertTrue("$label add: $added", added is ClientOperationOutcome.Verified || added is ClientOperationOutcome.Pending)
+                var list = client.finishedFiles(fx.infoHashV1)
+                for (i in 0 until 60) {
+                    if (list.map { it.completedBytes == it.sizeBytes } == listOf(false, true, false) &&
+                        client.torrent(fx.infoHashV1)?.runState != ClientRunState.CHECKING) break
+                    delay(500); list = client.finishedFiles(fx.infoHashV1)
+                }
+                val row = requireNotNull(client.torrent(fx.infoHashV1))
+                val tree = FileMappedTree(File(remoteDir))
+                val check = RemotePathMapper.check(remoteDir, tree, row, fx.torrent, files = list)
+                assertTrue("$label $check $list $row", check is MappingCheck.Verified)
+                val found = (check as MappingCheck.Verified).files.single()
+                assertEquals("$name/e2.bin", found.path)
+                assertEquals((4 * piece - 50_000L) + (150_000L - 9 * piece), found.unproven)
+                assertTrue(requireNotNull(found.checkedBytes)(tree) { true }.read(0, 100_000).contentEquals(files.getValue("e2.bin")))
+                println("CHUNKS_REMOTE_PACK_FILE: client=${label.lowercase()} files=1 others=${check.others} read_back=true")
+            } finally {
+                runCatching { ops.remove(fx.infoHashV1, deleteData = false) }
+                jobDir.deleteRecursively()
+            }
+        }
+    }
+
     private suspend fun journey(label: String, client: io.github.gamesbyian.chunks.rpc.TorrentClient, remoteDir: String,
                                 exported: suspend (String, ByteArray) -> ByteArray?) {
         val ops = ClientOperations(client, 60, 500)

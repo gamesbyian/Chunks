@@ -919,6 +919,7 @@ internal fun ProtocolClientOperationsPanel(
             style = MaterialTheme.typography.bodySmall)
         if (!moveOnly && operations.client.reportsTrackerStatus)
             RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
+        if (!moveOnly) RemoteDetailsSources(hash, clientLabel, sourceClientId, current = current, client = operations.client)
         if (!moveOnly) RemoteAnnounceControl(hash, clientLabel, sourceClientId, enabled, operations.client,
             ownerCurrent = isOwnerCurrent)
         if (!moveOnly)

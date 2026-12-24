@@ -179,6 +179,25 @@ internal fun LocalFileInspectionPanel(
                     }
                 }
             }
+            ChecksumSidecarChoices(shown.files, !busy) { file ->
+                notice = null
+                selected = null
+                outcome = null
+                manifest = null
+                manifestOutcome = null
+                manifestPage = 0
+                runRead {
+                    val result = withContext(Dispatchers.IO) {
+                        val worker = currentCoroutineContext()[Job]
+                        engineProvider()?.checksumSidecar(shown, file) { worker?.isActive != true }
+                    }
+                    when (result) {
+                        is LocalChecksumManifest.ReviewResult.Ready -> manifest = result.plan
+                        is LocalChecksumManifest.ReviewResult.Refused -> notice = result.reason
+                        null -> notice = "The local client is unavailable."
+                    }
+                }
+            }
             manifest?.let { plan ->
                 val checked = manifestOutcome
                 val shownPage = manifestPage
@@ -317,6 +336,17 @@ internal fun LocalFileInspectionPanel(
     }
 }
 
+/** Checksum files that came with this transfer. */
+@Composable
+private fun ChecksumSidecarChoices(files: List<LocalTransferFile>, enabled: Boolean, choose: (LocalTransferFile) -> Unit) {
+    val sidecars = remember(files) { files.filter { ChecksumSidecar.readable(it.path, it.sizeBytes) }.take(8) }
+    sidecars.forEach { file ->
+        OutlinedButton({ choose(file) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) {
+            Text("Check files with ${file.path}…")
+        }
+    }
+}
+
 private fun manifestFormat(algorithm: LocalChecksumComparison.Algorithm) =
     (if (algorithm == LocalChecksumComparison.Algorithm.CRC32) "SFV / " else "GNU ") + algorithm.label
 
@@ -337,7 +367,7 @@ private fun ChecksumManifestReview(plan: LocalChecksumManifest.Plan, outcome: Lo
         }
         null -> null
     }
-    val attribution = "The manifest is supplied by you. A match neither verifies its origin nor checks BitTorrent pieces."
+    val attribution = "Anyone could have written the manifest. A match neither verifies its origin nor checks BitTorrent pieces."
     val pageSize = 8
     val start = page * pageSize
     val end = minOf(start + pageSize, plan.entries.size)

@@ -38,6 +38,22 @@ internal class MappedPieces private constructor(
         }
     }
 
+    /** Whether a piece holds bytes of files outside [ready], so this device cannot prove it. */
+    fun lacks(piece: Int, ready: Set<Int>): Boolean {
+        var at = 0L
+        for ((index, file) in layout.withIndex()) {
+            val start = at
+            at += file.sizeBytes
+            if (start >= (piece + 1) * pieceLength) break
+            if (at > piece * pieceLength && file.sizeBytes > 0 && !file.padding && index !in ready) return true
+        }
+        return false
+    }
+
+    /** The same files, under the names the client gave them. */
+    fun named(names: Map<Int, String>) = if (names.isEmpty()) this else
+        MappedPieces(layout.mapIndexed { index, file -> names[index]?.let { file.copy(path = it) } ?: file }, pieceLength, total, payload, sums)
+
     companion object {
         fun v1(metainfo: ByteArray, hash: String): MappedPieces? {
             val preview = TorrentMetainfoReader.preview(metainfo)
@@ -93,6 +109,8 @@ internal class MappedPieces private constructor(
  */
 internal fun MappedPieces.checkedReader(
     origin: Long, size: Long, allowed: () -> Boolean,
+    /** Pieces with bytes of files that are not there. Theirs pass unchecked, and the person was told so. */
+    unproven: (Int) -> Boolean = { false },
     read: (start: Long, count: Long, sum: ((ByteArray, Int) -> Unit)?, into: ByteArray?, check: () -> Unit) -> Unit
 ): MediaByteSource {
     val held = pieceLength <= RemotePathMapper.MAX_HELD_PIECE
@@ -108,7 +126,7 @@ internal fun MappedPieces.checkedReader(
                 val length = minOf(pieceLength, (count - at).toLong()).toInt()
                 sum.begin(((start + at) / pieceLength).toInt())
                 sum.update(bytes, at, length)
-                if (!sum.matches()) throw IOException("Mapped piece changed")
+                if (!sum.matches() && !unproven(((start + at) / pieceLength).toInt())) throw IOException("Mapped piece changed")
                 at += length
             }
         } else {
@@ -131,7 +149,7 @@ internal fun MappedPieces.checkedReader(
                     }
                 }, null, check)
                 if (position % block != 0L) fresh[position - position % block] = sha.digest()
-                if (!sum.matches()) throw IOException("Mapped piece changed")
+                if (!sum.matches() && !unproven(piece.toInt())) throw IOException("Mapped piece changed")
                 witnesses += fresh
             }
             read(start, count.toLong(), null, bytes, check)
