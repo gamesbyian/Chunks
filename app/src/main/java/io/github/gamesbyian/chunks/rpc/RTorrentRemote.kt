@@ -2040,6 +2040,19 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             (row[5] as? Long)?.takeIf { it > 0 } ?: return null)
     }
 
+    /** Where this registration looks for its files, whatever that is now. Null when it is not this exact job or it is being checked. */
+    internal suspend fun transferFolder(job: RemoteTransfer): RTorrentFolder? {
+        if (!Regex("[0-9a-fA-F]{40}").matches(job.hash) || !RTorrentFolder.plain(job.name)) return null
+        val row = pagedRows(listOf(job.hash), listOf("d.hash", "d.name", "d.size_bytes", "d.is_meta", "d.hashing", "d.directory",
+            "d.load_date", "d.state", "d.is_active", "d.is_multi_file")).single()
+        if (!(row[0] as? String).equals(job.hash, ignoreCase = true) ||
+            row.subList(1, 5) != listOf(job.name, job.sizeBytes, 0L, 0L)) return null
+        fun flag(value: Any?) = (value as? Long)?.takeIf { it in 0L..1L }?.let { it == 1L }
+        return RTorrentFolder((row[5] as? String)?.takeIf { it.startsWith("/") } ?: return null,
+            stopped = !(flag(row[7]) ?: return null) && !(flag(row[8]) ?: return null), multiFile = flag(row[9]) ?: return null,
+            job.name, job.sizeBytes, (row[6] as? Long)?.takeIf { it > 0 } ?: return null)
+    }
+
     /** This registration's priority among the client's transfers, in any run state. Null when it is not this exact job. */
     internal suspend fun transferPriority(job: RemoteTransfer): RTorrentTransferPriority? {
         if (!Regex("[0-9a-fA-F]{40}").matches(job.hash)) return null

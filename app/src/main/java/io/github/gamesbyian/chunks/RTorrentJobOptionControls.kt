@@ -22,6 +22,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rpc.RTorrentFolder
+import io.github.gamesbyian.chunks.rpc.RTorrentFolderEditor
 import io.github.gamesbyian.chunks.rpc.RTorrentPeerExchange
 import io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeEditor
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
@@ -125,7 +127,7 @@ private fun <S : Any> JobOptionReview(
                     withContext(RemoteWriteOwnerFence { owned() }) { write() }
                 }
                 message = when (result) {
-                    is SettingEditOutcome.Verified -> { shown = result.observed; "Verified. " + option.verified }
+                    is SettingEditOutcome.Verified -> { shown = result.observed; ("Verified. " + option.verified).trim() }
                     is SettingEditOutcome.Unchanged -> "Already set."
                     is SettingEditOutcome.ChangedSinceReview, is SettingEditOutcome.Refused -> "Nothing sent. Check it again."
                     else -> "Change unconfirmed. Check it again before retrying."
@@ -143,4 +145,60 @@ private fun <S : Any> JobOptionReview(
         }
         if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
+}
+
+/**
+ * F03: the files of one stopped rTorrent transfer are in another folder on the server, for example after a move in
+ * ruTorrent or over FTP. The person chooses that folder; rTorrent then checks what is there.
+ */
+@Composable
+internal fun RTorrentFolderControl(
+    remote: RTorrentRemote, job: RemoteTransfer, permitted: Boolean, acquire: () -> Boolean, settle: () -> Unit
+) {
+    // The new folder replaces the reviewed row, so what happened is kept outside that review.
+    var done by remember(remote, job.hash) { mutableStateOf("") }
+    RTorrentJobOptionReview(remote, job, permitted, acquire, settle) {
+        val editor = RTorrentFolderEditor(remote, job)
+        RTorrentJobOption("folder", "", editor::read) { now: RTorrentFolder, enabled, change ->
+            FolderChoice(remote, now, enabled) { chosen ->
+                done = ""
+                change {
+                    editor.set(now, chosen).also { result ->
+                        if (result is SettingEditOutcome.Verified) done = "This transfer now uses ${result.observed.directory}. " +
+                            if (editor.check(result.observed)) "rTorrent is checking the files there. Start the transfer when the check is done."
+                            else "The check of its files is not confirmed. Check the files before you start the transfer."
+                        else if (result is SettingEditOutcome.Refused) done = result.reason
+                    }
+                }
+            }
+        }
+    }
+    if (done.isNotEmpty()) Text(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+@Composable
+private fun FolderChoice(remote: RTorrentRemote, now: RTorrentFolder, enabled: Boolean, use: (String) -> Unit) {
+    var picking by remember(now) { mutableStateOf(false) }
+    var chosen by remember(now) { mutableStateOf<String?>(null) }
+    Text("rTorrent looks for this transfer’s files in ${now.directory}.")
+    val target = chosen
+    when {
+        !now.stopped -> Text("If the files are now in another folder on the server, stop the transfer first. Then check its folder again.")
+        target == null -> OutlinedButton({ picking = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("The files are in another folder…")
+        }
+        else -> {
+            val path = now.within(target)
+            Text(if (path == null) "This folder cannot be used. Choose another one."
+                else "rTorrent will look in $path and check every piece there. Nothing is moved, copied or deleted. " +
+                    "Pieces that are not there count as missing, and starting the transfer would download them again.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (path != null) OutlinedButton({ use(target) }, enabled = enabled && path != now.directory,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Use this folder and check") }
+                OutlinedButton({ picking = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose again") }
+            }
+        }
+    }
+    if (picking) RemoteFolderPicker(remote = remote, connectionName = "rTorrent", initialFolder = now.directory.substringBeforeLast('/').ifEmpty { "/" },
+        onChoose = { chosen = it; picking = false }, onDismiss = { picking = false })
 }
