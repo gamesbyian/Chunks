@@ -2008,9 +2008,11 @@ internal fun LocalEngineScreen(
                             })
                     }
                     if (pane == LocalPane.ADD && lastAddedMayCopyLater && lateCopyTargets.isNotEmpty())
-                        observedAdd?.takeIf { it.identity.v2 == null }?.let { added ->
-                            transfers.singleOrNull { it.infoHash == added.infoHash && !it.metadataKnown }
-                        }?.let { LateRouteAfterAdd(it, lateCopyTargets, enabled = !busy && !inventoryStale) }
+                        observedAdd?.let { added ->
+                            transfers.singleOrNull { it.infoHash == added.infoHash && !it.metadataKnown }?.let {
+                                LateRouteAfterAdd(it, lateCopyTargets, enabled = !busy && !inventoryStale)
+                            }
+                        }
                     restoreNotice?.let {
                         SelectableMessage(it, color = MaterialTheme.colorScheme.error)
                         LocalReturnedMagnetRecovery(!inventoryStale && !busy) { engine, review ->

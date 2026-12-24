@@ -32,11 +32,17 @@ internal class LateRoute(
     /** [files] is the complete layout the source must still have, all wanted, when the one Add is sent. */
     class Prepared(val source: ClientAddSource.TorrentFile, val evidence: Evidence, val files: List<TorrentMetainfoFile>)
 
+    /** The same for a v2 or hybrid job, whose [definition] holds nothing but the torrent itself. */
+    class PreparedFull(val definition: ByteArray, val evidence: Evidence, val files: List<TorrentMetainfoFile>)
+
+    private fun admits(destination: String, session: ClientSessionInfo) =
+        claimed.compareAndSet(false, true) && current() && destination == target &&
+            session.defaultDownloadDirectory == directory && ClientCapability.ADD_TO_DIRECTORY in session.capabilities &&
+            ClientCapability.ADD_STOPPED in session.capabilities && ClientCapability.ADD_TORRENT_FILE in session.capabilities
+
     fun prepare(source: ClientTorrent, exported: ClientAddSource, destination: String,
                 session: ClientSessionInfo): Prepared? {
-        if (!claimed.compareAndSet(false, true) || !current() || destination != target ||
-            session.defaultDownloadDirectory != directory || ClientCapability.ADD_TO_DIRECTORY !in session.capabilities ||
-            ClientCapability.ADD_STOPPED !in session.capabilities || ClientCapability.ADD_TORRENT_FILE !in session.capabilities ||
+        if (!admits(destination, session) ||
             source.hash != hash || source.localRegistration != registration || source.runState != ClientRunState.STOPPED ||
             exported !is ClientAddSource.TorrentFile || exported.infoHash != hash) return null
         return runCatching {
@@ -44,22 +50,36 @@ internal class LateRoute(
             val bytes = TorrentMetainfoReader.infoOnlyCopy(exported.bytes).bytes
             val plan = TorrentMetainfoReader.routedDefinition(bytes)
             require(plan.infoHashV1 == hash && source.totalBytes == plan.sizeBytes)
-            val paths = plan.files.map { file ->
-                val member = SmartRoutingPreview.classify(SmartRoutingPreview.Evidence(plan.name, listOf(file.path)))
-                // Subtitles and release notes travel with their film. Any other unknown file refuses the whole job.
-                require(if (member.kind == null) file.path.substringAfterLast('.', "").lowercase() in COMPANIONS
-                    else member.kind == rule.kind && member.confidence >= maxOf(90, rule.minimumConfidence))
-                file.path
-            }
-            val candidate = SmartRoutingAddSuggestion.candidateFor(target, target, session, false, false)
-            val suggestion = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, plan.name, false, "local",
-                listOf(candidate), paths, plan.sizeBytes)
-            require(suggestion?.ruleId == rule.id && suggestion.environmentId == target && suggestion.confidence >= 90)
-            fun digest(value: String) = io.github.gamesbyian.chunks.storage.sha256("$hash:$value".encodeToByteArray())
-            val evidence = Evidence(policy.revision, requireNotNull(rule.kind), suggestion.confidence,
-                digest(rule.id), digest(directory))
-            Prepared(ClientAddSource.TorrentFile(bytes), evidence, plan.files).takeIf { current() }
+            Prepared(ClientAddSource.TorrentFile(bytes), match(hash, plan.name, plan.files, plan.sizeBytes, session), plan.files)
+                .takeIf { current() }
         }.getOrNull()
+    }
+
+    /** [source] and [exported] were read together. Its short locator is never enough: [hash] only names the Local row. */
+    fun prepareFull(source: FullJob, exported: ByteArray, destination: String, session: ClientSessionInfo): PreparedFull? {
+        if (!admits(destination, session) || source.identity.v2 == null || source.identity.legacyLocator() != hash ||
+            source.registration != registration || source.runState != ClientRunState.STOPPED) return null
+        return runCatching {
+            val plan = TorrentMetainfoReader.routedV2Definition(exported, source.identity)
+            PreparedFull(plan.bytes, match(source.identity.storedIdentity(), plan.name, plan.files,
+                plan.files.sumOf { it.sizeBytes }, session), plan.files).takeIf { current() }
+        }.getOrNull()
+    }
+
+    /** Throws unless this rule, and no earlier one, matches every file. [key] is the torrent's own complete identity. */
+    private fun match(key: String, name: String, files: List<TorrentMetainfoFile>, size: Long, session: ClientSessionInfo): Evidence {
+        val paths = files.map { file ->
+            val member = SmartRoutingPreview.classify(SmartRoutingPreview.Evidence(name, listOf(file.path)))
+            // Subtitles and release notes travel with their film. Any other unknown file refuses the whole job.
+            require(if (member.kind == null) file.path.substringAfterLast('.', "").lowercase() in COMPANIONS
+                else member.kind == rule.kind && member.confidence >= maxOf(90, rule.minimumConfidence))
+            file.path
+        }
+        val candidate = SmartRoutingAddSuggestion.candidateFor(target, target, session, false, false)
+        val suggestion = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, name, false, "local", listOf(candidate), paths, size)
+        require(suggestion?.ruleId == rule.id && suggestion.environmentId == target && suggestion.confidence >= 90)
+        fun digest(value: String) = io.github.gamesbyian.chunks.storage.sha256("$key:$value".encodeToByteArray())
+        return Evidence(policy.revision, requireNotNull(rule.kind), suggestion.confidence, digest(rule.id), digest(directory))
     }
 
     companion object {

@@ -30,8 +30,11 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -86,6 +89,35 @@ internal suspend fun retireJournaledClientJob(
             else -> store.save(record.copy(stage = TransferMove.Stage.SOURCE_REMOVAL_UNCERTAIN))
         }
     }
+    return outcome
+}
+
+/**
+ * Removes only the [reviewed] original of a journaled v1 Move, once, under the caller's [ticket]. Shared by a batch the
+ * person confirmed and by a saved permission that names this removal.
+ */
+internal suspend fun finishJobMove(
+    store: TransferMoveStore, receipts: ProtocolOperationReceiptOwner, ticket: ProtocolOperationReceiptOwner.Ticket,
+    record: TransferMove.Record, reviewed: ClientTorrent, sourceClientId: String, targetClientId: String,
+    clients: () -> Pair<ClientOperations, ClientOperations>, ownerCurrent: () -> Boolean
+): ClientOperationOutcome {
+    val hash = record.infoHash
+    val outcome = withContext(RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary {
+        if (!ownerCurrent() || !receipts.possibleWrite(ticket))
+            throw ClientRefusedException("The selected connection changed; source kept")
+    }) {
+        val opened = try { clients() }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+        if (opened == null) ClientOperationOutcome.Refused(hash, "Could not open both clients; source kept")
+        else retireJournaledClientJob(store, record, sourceClientId, targetClientId) { journal ->
+            val (source, target) = opened
+            ClientJobTransfer(source, source.client, target, target.client, sourceClientId, targetClientId)
+                .retireReviewed(hash, reviewed, journal) {
+                    ownerCurrent() && !receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(targetClientId, hash))
+                }
+        }
+    }
+    receipts.complete(ticket, outcome)
     return outcome
 }
 

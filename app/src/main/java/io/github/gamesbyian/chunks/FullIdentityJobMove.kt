@@ -46,20 +46,28 @@ internal class FullCopyAttempt(val result: FullIdentityJobTransfer.CopyResult, v
  * One v2 or hybrid job Copy. The destination receipt is journaled before the Add,
  * under the complete identity, and the verified Copy is journaled so that its
  * Move can be finished later. [keepLookupChoice] runs before the one write.
+ * [approve] is set only for an automatic Copy: it must be recorded in [history] first,
+ * and it returns the exact definition to register or null to stop.
  */
 internal suspend fun performFullJobCopy(
     store: TransferMoveStore, receipts: ProtocolOperationReceiptOwner, ticket: ProtocolOperationReceiptOwner.Ticket,
     transfer: FullIdentityJobTransfer, identity: TorrentIdentity, sourceClientId: String, targetClientId: String,
-    keepLookupChoice: () -> Boolean, history: RoutingHistory? = null, ownerCurrent: () -> Boolean
+    keepLookupChoice: () -> Boolean, history: RoutingHistory? = null, approvedFolder: String? = null,
+    approve: (suspend (RoutingHistory.Entry, FullJob, ByteArray) -> ByteArray?)? = null, ownerCurrent: () -> Boolean
 ): FullCopyAttempt {
     val key = identity.storedIdentity()
-    val begun = withContext(Dispatchers.IO) { if (ownerCurrent()) history?.begin(RoutingHistory.Match.MANUAL) else null }
+    val begun = withContext(Dispatchers.IO) { if (ownerCurrent()) history?.begin(
+        if (approve == null) RoutingHistory.Match.MANUAL else RoutingHistory.Match.AUTOMATIC) else null }
     val result = try {
-        withContext(RemoteWriteOwnerFence(ownerCurrent)) {
+        if (approve != null && begun == null)
+            FullIdentityJobTransfer.CopyResult.Refused("The automatic copy could not be recorded, or it was sent before")
+        else withContext(RemoteWriteOwnerFence(ownerCurrent)) {
             transfer.copy(identity, beforeWrite = {
                 if (!ownerCurrent() || !keepLookupChoice() || !receipts.possibleWrite(ticket))
                     throw io.github.gamesbyian.chunks.rpc.ClientRefusedException("The copy could not be recorded")
-            }, stillAuthorized = ownerCurrent)
+            }, stillAuthorized = ownerCurrent, approvedFolder = approvedFolder, approve = { job, exported ->
+                if (approve == null || begun == null) exported else approve(begun, job, exported)
+            })
         }
     } catch (cancel: CancellationException) {
         throw cancel
@@ -123,12 +131,14 @@ private fun FullJobRoutingHistory(
 /** Removes only the reviewed original of a journaled full-identity Move, once. */
 internal suspend fun finishFullJobMove(
     store: TransferMoveStore, receipts: ProtocolOperationReceiptOwner, record: TransferMove.Record, reviewed: FullJob,
-    transfer: FullIdentityJobTransfer, sourceClientId: String, targetClientId: String, ownerCurrent: () -> Boolean
+    transfer: FullIdentityJobTransfer, sourceClientId: String, targetClientId: String,
+    rule: io.github.gamesbyian.chunks.model.TransferActionOrigin? = null, ownerCurrent: () -> Boolean
 ): ClientOperationOutcome {
     val key = ProtocolOperationReceiptOwner.Key(sourceClientId, record.infoHash)
     val ticket = receipts.begin(key, RemoteCredentialLock.capture().toString(),
         ProtocolOperationKind.FULL_RETIRE_SOURCE)
         ?: return ClientOperationOutcome.Refused(record.infoHash, "Check the previous operation first")
+    ticket.rule = rule
     return try {
         val outcome = if (record.fullIdentity != reviewed.identity)
             ClientOperationOutcome.Refused(record.infoHash, "This move changed; source kept")
@@ -385,7 +395,7 @@ internal fun FullIdentityJobMove(
                         val attempt = performFullJobCopy(store, receipts, ticket,
                             FullIdentityJobTransfer(source, destination.port), identity, sourceClientId, target.id,
                             { media.prepareJobCopy(identity, sourceClientId, target.id) },
-                            fullJobHistory(context, sourceAliasScope, target.aliasScope, stored), owner)
+                            fullJobHistory(context, sourceAliasScope, target.aliasScope, stored), ownerCurrent = owner)
                         // Presentation only; it never changes what the Copy reports.
                         val namesKept = attempt.result !is FullIdentityJobTransfer.CopyResult.Copied ||
                             carryFullJobNames(context, stored, sourceClientId, sourceAliasScope, target, owner)

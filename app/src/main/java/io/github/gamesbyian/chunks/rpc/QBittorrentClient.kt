@@ -1465,13 +1465,15 @@ internal class QBittorrentClient(
     }
 
     override suspend fun addFullStopped(
-        identity: TorrentIdentity, definition: ByteArray, beforeWrite: () -> Unit
+        identity: TorrentIdentity, definition: ByteArray, approvedFolder: String?, beforeWrite: () -> Unit
     ): ClientOperationOutcome {
         val key = identity.storedIdentity()
         val folder = try { session().defaultDownloadDirectory }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
             ?: return ClientOperationOutcome.Refused(key, "The destination's default folder could not be read")
+        if (approvedFolder != null && folder != approvedFolder)
+            return ClientOperationOutcome.Refused(key, "The destination's default folder changed; nothing was added")
         return when (val outcome = registerStoppedDefinition(null, definition, identity, folder,
                 prepare = { true }, beforeWrite = beforeWrite)) {
             is ClientOperationOutcome.Verified -> outcome.copy(hash = key)
