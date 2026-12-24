@@ -109,8 +109,8 @@ class RemoteMagnetDraftCheckTest {
             rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled()
             org.junit.Assert.assertFalse("Refusal retains the opt-out", automatic.value)
             org.junit.Assert.assertTrue("Preflight looked for the exact existing hash", "d.name" in methods)
-            org.junit.Assert.assertTrue("A failed preference may only have queried Place and exact absence",
-                methods.all { it in setOf("directory.default", "d.multicall2", "d.name") })
+            org.junit.Assert.assertTrue("A failed preference may only have read the Place, exact absence and whether DHT is on",
+                methods.all { it in setOf("directory.default", "d.multicall2", "d.name", "dht.statistics") })
             org.junit.Assert.assertTrue(mediaHttp.requests.isEmpty())
         } finally {
             server.stop(0)
