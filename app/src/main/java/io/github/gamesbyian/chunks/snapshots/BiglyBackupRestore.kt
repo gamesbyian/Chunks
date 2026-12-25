@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -18,6 +17,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.BiglyAccount
 import io.github.gamesbyian.chunks.BiglyMonitorClient
 import io.github.gamesbyian.chunks.ProtocolAliasScope
@@ -112,7 +112,7 @@ internal fun BiglyBackupRestoreDialog(account: BiglyAccount, archive: SnapshotMa
     val ticket = remember(account) { RemoteCredentialLock.capture() }
     val current = { RemoteCredentialLock.current(ticket) }
     val operations = remember(account) { ClientOperations(BiglyBackupClient(BiglyBtRpc(account.credentials), current)) }
-    AlertDialog(onDismissRequest = close, title = { Text("Restore to BiglyBT") }, text = {
+    ReviewableAlertDialog(onDismissRequest = close, title = { Text("Restore to BiglyBT") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Every transfer in BiglyBT must be stopped first. It takes public v1 .torrent definitions only, up to 1 MiB, with up to " +
                 "${BiglyBtRpc.MAX_FILES} files and plain names. File choices are not restored.")
