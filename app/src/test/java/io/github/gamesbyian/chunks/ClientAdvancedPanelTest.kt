@@ -60,6 +60,47 @@ class ClientAdvancedPanelTest {
         assertEquals(listOf("send_buffer_watermark" to 900L), client.writes)
     }
 
+    @Test fun aSavedSnapshotOpensTheSameReview() {
+        val section = PortableNativeSettings.Client.QBITTORRENT_ADVANCED
+        val client = Fake(AdvancedSetting.qBittorrent, mapOf("torrent_stop_condition" to "None", "send_buffer_watermark" to 500L, "disk_io_type" to 9L))
+        rule.setContent { Column(Modifier.verticalScroll(rememberScrollState())) {
+            ClientAdvancedPanel("Home", "qBittorrent", AdvancedSettingsEditor(client, 2, 1)) { true }
+        } }
+        fun await(text: String) = rule.waitUntil(5_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        await("Transfer advanced settings")
+        rule.onNodeWithText("Transfer advanced settings").performScrollTo().performClick()
+        // A value that the table does not know is left out of the snapshot.
+        rule.onNodeWithText("CHUNKS-NATIVE-SETTINGS-V1 qbittorrent-advanced\nsend_buffer_watermark=500\ntorrent_stop_condition=0").assertExists()
+        rule.onNodeWithText("Saved native settings text").performTextInput(
+            PortableNativeSettings.export(section, mapOf("torrent_stop_condition" to 2L, "send_buffer_watermark" to 500L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Stop a new transfer: After its files are checked").performScrollTo().performClick()
+        rule.onNodeWithText("Change this on Home from Never to After its files are checked?", substring = true).assertExists()
+        assertTrue("comparing writes nothing", client.writes.isEmpty())
+        rule.onNodeWithText("Apply advanced change").performScrollTo().performClick()
+        await("Changed: the client now reports the new advanced settings.")
+        assertEquals(listOf("torrent_stop_condition" to "FilesChecked"), client.writes)
+    }
+
+    @Test fun everySettingHasASnapshotNumberThatFitsTheFile() {
+        for (kind in listOf("Transmission", "qBittorrent", "Deluge", "rTorrent")) {
+            val section = requireNotNull(PortableNativeSettings.advancedSection(kind))
+            val table = when (kind) { "Transmission" -> AdvancedSetting.transmission; "qBittorrent" -> AdvancedSetting.qBittorrent
+                "Deluge" -> AdvancedSetting.deluge; else -> AdvancedSetting.rTorrent }
+            val largest = table.associate { setting -> setting.key to when (val shape = setting.shape) {
+                AdvancedSetting.Switch -> 1L
+                is AdvancedSetting.Number -> shape.range.last
+                is AdvancedSetting.Choice -> requireNotNull(setting.number(shape.options.keys.last()))
+            } }
+            for (setting in table) (setting.shape as? AdvancedSetting.Choice)?.options?.keys?.forEach {
+                assertEquals(setting.key, it, setting.value(requireNotNull(setting.number(it))))
+            }
+            val text = PortableNativeSettings.export(section, largest)
+            assertEquals(largest, PortableNativeSettings.parse(section, text))
+            assertTrue("$kind ${text.length}", text.length < PortableNativeSettings.MAX_CHARS * 3 / 5)
+        }
+    }
+
     @Test fun valuesOutsideTheTableSendNothing() = runBlocking {
         val client = Fake(AdvancedSetting.transmission, mapOf("utp-enabled" to true))
         val editor = AdvancedSettingsEditor(client, 2, 1)

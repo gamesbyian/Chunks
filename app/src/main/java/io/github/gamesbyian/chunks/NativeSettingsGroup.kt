@@ -27,7 +27,8 @@ internal object NativeSettingsGroup {
     fun sections(kind: String) = listOfNotNull(
         PortableBandwidthSettings.client(kind), PortableQueueSettings.client(kind),
         PortableSeedingLimits.client(kind), PortableNetworkSettings.client(kind),
-        PortableScheduleSettings.client(kind), PortableDownloadSettings.client(kind), PortableDiskSettings.client(kind)
+        PortableScheduleSettings.client(kind), PortableDownloadSettings.client(kind), PortableDiskSettings.client(kind),
+        PortableNativeSettings.advancedSection(kind)
     )
 
     fun encode(kind: String, reports: Map<Client, Map<String, Long>>): String {

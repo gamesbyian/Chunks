@@ -38,6 +38,21 @@ internal data class AdvancedSetting(val key: String, val group: Group, val label
         is Choice -> shape.options[value] ?: "Another value ($value)"
     }
 
+    /** The value as one number for a settings snapshot, or null when the table does not know it. A text choice is its place in the table. */
+    fun number(value: Any): Long? = when {
+        !accepts(value) -> null
+        value is Boolean -> if (value) 1L else 0L
+        value is Long -> value
+        else -> (shape as Choice).options.keys.indexOf(value).toLong()
+    }
+
+    /** The reverse of [number], or null for a number that is not one of this setting's values. */
+    fun value(number: Long): Any? = when {
+        shape is Switch -> when (number) { 0L -> false; 1L -> true; else -> null }
+        shape is Choice && shape.options.keys.first() is String -> shape.options.keys.elementAtOrNull(number.takeIf { it in 0L..99L }?.toInt() ?: -1)
+        else -> number.takeIf(::accepts)
+    }
+
     private fun whole(value: Any?): Long? = exactWireInteger(value)
         ?: (value as? kotlin.Number)?.toDouble()?.takeIf { it % 1.0 == 0.0 && it in -1e9..1e9 }?.toLong()
 

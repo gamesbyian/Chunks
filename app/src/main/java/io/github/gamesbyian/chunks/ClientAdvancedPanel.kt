@@ -27,6 +27,9 @@ import io.github.gamesbyian.chunks.rpc.ClientAdvancedSettings
 
 private val touch = Modifier.heightIn(min = 48.dp)
 
+/** One setting that is being reviewed, with a value from a saved snapshot when it was opened from one. */
+private class AdvancedDraft(val setting: AdvancedSetting, val saved: Any? = null)
+
 private fun line(setting: AdvancedSetting, reading: ClientAdvancedSettings) = "${setting.label} · ${setting.show(reading.values.getValue(setting.key))}"
 
 /** The less common native settings of one client, one group at a time and changed one reviewed setting at a time. */
@@ -35,8 +38,9 @@ internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSe
                                  ownerCurrent: () -> Boolean) {
     var group by rememberSaveable(editor) { mutableStateOf<AdvancedSetting.Group?>(null) }
     val setting = remember(editor, label, kind, restartNote) {
-        ReviewedClientSetting<ClientAdvancedSettings, AdvancedSetting, Any>(
-            title = "$kind · Advanced settings", noun = "advanced settings", read = editor::read, apply = editor::apply,
+        ReviewedClientSetting<ClientAdvancedSettings, AdvancedDraft, Any>(
+            title = "$kind · Advanced settings", noun = "advanced settings", read = editor::read,
+            apply = { reviewed, draft, target -> editor.apply(reviewed, draft.setting, target) },
             status = { reading -> "${reading.values.size} advanced settings confirmed by this client." },
             values = { reading, current ->
                 val present = editor.settings.filter { it.key in reading.values }
@@ -53,19 +57,29 @@ internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSe
             actions = { reading, edit ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     editor.settings.filter { it.group == group && it.key in reading.values }.forEach { setting ->
-                        OutlinedButton(onClick = { edit(setting) }, modifier = touch.fillMaxWidth()) { Text(line(setting, reading)) }
+                        OutlinedButton(onClick = { edit(AdvancedDraft(setting)) }, modifier = touch.fillMaxWidth()) { Text(line(setting, reading)) }
+                    }
+                    PortableNativeSettings.advancedSection(kind)?.let { section ->
+                        val byKey = editor.settings.associateBy { it.key }
+                        PortableNativeSettingsControls(section, editor,
+                            reading.values.mapNotNull { (key, value) -> byKey[key]?.number(value)?.let { key to it } }.toMap(),
+                            transferLabel = "Transfer advanced settings",
+                            reviewable = { key, number -> key in reading.values && byKey[key]?.value(number).let { it != null && it != reading.values[key] } },
+                            onReview = { saved -> byKey[saved.key]?.let { edit(AdvancedDraft(it, it.value(saved.value))) } },
+                            current = ownerCurrent)
                     }
                 }
             },
-            editor = { reading, field, cancel, apply -> AdvancedSettingEdit(label, reading, field, restartNote, cancel, apply) })
+            editor = { reading, field, cancel, apply -> AdvancedSettingEdit(label, reading, field.setting, field.saved, restartNote, cancel, apply) })
     }
     ReviewedClientSection(editor, setting, ownerCurrent)
 }
 
 @Composable
-private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, field: AdvancedSetting, restartNote: String?, cancel: () -> Unit, apply: (Any) -> Unit) {
+private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, field: AdvancedSetting, saved: Any?,
+                                restartNote: String?, cancel: () -> Unit, apply: (Any) -> Unit) {
     val now = reading.values.getValue(field.key)
-    var target by remember(reading, field) { mutableStateOf<Any?>(if (field.shape is AdvancedSetting.Switch) now != true else null) }
+    var target by remember(reading, field) { mutableStateOf<Any?>(if (field.shape is AdvancedSetting.Switch) now != true else saved) }
     Text(field.label, style = MaterialTheme.typography.titleSmall)
     when (val shape = field.shape) {
         is AdvancedSetting.Switch -> Unit
@@ -73,7 +87,7 @@ private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, 
             FilterChip(target == value, { target = value }, { Text(name) }, enabled = value != now, modifier = touch)
         }
         is AdvancedSetting.Number -> {
-            var text by remember(reading, field) { mutableStateOf("") }
+            var text by remember(reading, field) { mutableStateOf((saved as? Long)?.takeIf { it != shape.none }?.toString().orEmpty()) }
             OutlinedTextField(text, { text = it.filter(Char::isDigit).take(9); target = text.toLongOrNull() }, singleLine = true,
                 label = { Text("${shape.range.first} to ${shape.range.last}" + if (shape.unit.isEmpty()) "" else " ${shape.unit}") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
