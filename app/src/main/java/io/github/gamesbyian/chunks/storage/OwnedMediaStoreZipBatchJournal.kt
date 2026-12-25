@@ -13,7 +13,7 @@ import java.nio.file.StandardOpenOption
 import java.util.UUID
 
 /**
- * App-private, fsynced read-only recovery manifest for 2–8 independently published flat files.
+ * App-private, fsynced read-only recovery manifest for several independently published flat files.
  * This log is NEVER provider write/delete/retry authority. A crash after an
  * exact-row publication but before the corresponding batch ROW record leaves
  * the batch UNCERTAIN, not falsely complete. Per-file own-row logs remain.
@@ -31,15 +31,18 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
     }
     companion object {
         private const val MAX_HISTORY = 512
+        const val MAX_LIBRARY_FILES = 200
+        private fun counts(kind: Kind) = if (kind == Kind.LIBRARY) 2..MAX_LIBRARY_FILES else 2..8
         private val ID = Regex("[0-9a-f]{32}")
         private fun validName(name: String, kind: Kind): Boolean =
             when (kind) {
                 Kind.ZIP -> OwnedMediaStoreDocumentPublication.zipMemberMime(name) != null
-                Kind.LIBRARY -> OwnedMediaStoreDocumentPublication.flatMemberMime(name) != null
+                // "|" and tabs cannot be in a name that Downloads keeps.
+                Kind.LIBRARY -> OwnedMediaStoreDocumentPublication.zipMemberMime(name) != null
             }
 
         fun begin(context: Context, names: List<String>, kind: Kind = Kind.ZIP): OwnedMediaStoreZipBatchJournal {
-            require(names.size in 2..8 && names.all { validName(it, kind) } &&
+            require(names.size in counts(kind) && names.all { validName(it, kind) } &&
                 names.distinct().size == names.size)
             val dir = root(context, kind)
             try { Files.createDirectory(dir) }
@@ -71,7 +74,7 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
             val first = lines.first().split('\t')
             if (first.size != 5 || first[0] != kind.version ||
                 first[1] != "INTENT" || first[2] != id) return null
-            val count = first[3].toIntOrNull()?.takeIf { it in 2..8 } ?: return null
+            val count = first[3].toIntOrNull()?.takeIf { it in counts(kind) } ?: return null
             val names = first[4].split('|')
             if (names.size != count || names.any { !validName(it, kind) } ||
                 names.distinct().size != count) return null

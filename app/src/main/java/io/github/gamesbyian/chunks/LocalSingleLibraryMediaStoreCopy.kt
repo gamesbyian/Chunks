@@ -26,9 +26,7 @@ import java.security.MessageDigest
  * the production exact-hash flush and recheck before independently reading.
  */
 internal object LocalSingleLibraryMediaStoreCopy {
-    const val MAX_BYTES = OwnedMediaStoreDocumentPublication.MAX_BYTES
-    internal val supportedName =
-        Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
+    const val MAX_BYTES = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES
     private val reviewedPlexEdits = setOf("alternate-episode-notation", "multi-episode-notation", "bare-year")
 
     enum class State { COPIED, BLOCKED, NEEDS_ATTENTION }
@@ -52,7 +50,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
                 it.nativeReviewToken == reviewed.nativeReviewToken && ready(it)
         } ?: return null
         val folder = LocalLibraryCopySource.forDownloads(engine, current) ?: return null
-        val file = folder.files.singleOrNull()?.takeIf { it.sizeBytes in 1L..MAX_BYTES.toLong() } ?: return null
+        val file = folder.files.singleOrNull()?.takeIf { it.sizeBytes in 1L..MAX_BYTES } ?: return null
         val (name, mime) = plexTarget(file.outputPath) ?: return null
         return PlexReview(current.infoHash, current.nativeReviewToken, folder.sourceRoot, file, name, mime)
     }
@@ -108,24 +106,22 @@ internal object LocalSingleLibraryMediaStoreCopy {
         val source = try { LocalLibraryCopySource.forDownloads(engine, transfer) } catch (_: Exception) { null }
             ?: return blocked("The complete wanted files could not be enumerated.")
         val file = source.files.singleOrNull()
-            ?: return blocked("Multi-file library copies remain unavailable in this adapter.")
+            ?: return blocked("This transfer has several files. Use Copy multiple files to Downloads.")
         val relative = file.outputPath
         val (targetName, mime) = if (plex == null) {
-            if (!supportedName.matches(relative) || file.sizeBytes !in 1L..MAX_BYTES.toLong())
-                return blocked("Only one flat, completed .txt, .json, .bin, .torrent or .chunksnap file up to 64 MiB is supported.")
-            relative to when (relative.substringAfterLast('.')) {
-                "txt" -> "text/plain"
-                "json" -> "application/json"
-                "torrent" -> "application/x-bittorrent"
-                else -> "application/octet-stream"
-            }
+            val name = LocalDownloadsCopyNames.plan(source.files)[relative]
+                ?: return blocked("This file is empty or its name can't be used in Downloads.")
+            if (!LocalMultiLibraryMediaStoreCopy.inPlace(source, file))
+                return blocked("The file's folder could not be confirmed. No destination was created.")
+            name to requireNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name))
         } else {
             val planned = plex.proposedName to plex.mime
-            if (plex.sourceRoot != source.sourceRoot || plex.source != file || file.sizeBytes !in 1L..MAX_BYTES.toLong() ||
+            if (plex.sourceRoot != source.sourceRoot || plex.source != file || file.sizeBytes !in 1L..MAX_BYTES ||
                 plexTarget(relative) != planned) return blocked("The reviewed media file or suggested name changed.")
             planned
         }
         if (cancelled()) return blocked("Cancelled before reading completed bytes.")
+        LocalDownloadsCopyNames.shortage(context, file.sizeBytes)?.let { return blocked(it) }
 
         // A seeding/completed libtorrent snapshot may precede a durable on-disk
         // cache flush; do not trust a completed UI status as source-read proof.
@@ -157,7 +153,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
                     return@withVerifiedStream blocked("The reviewed source changed before destination creation.")
                 val outcome = try {
                     val receipt = OwnedMediaStoreDocumentPublication.publishVerified(
-                        context, targetName, mime, payload, file.sizeBytes, sha256, cancelled = cancelled)
+                        context, targetName, mime, payload, file.sizeBytes, sha256, cancelled = cancelled, maxBytes = MAX_BYTES)
                     Result(State.COPIED, "A distinct verified Downloads copy was created; the original file remains available for seeding.",
                         receipt.publishedName, receipt.uri)
                 } catch (_: Exception) {

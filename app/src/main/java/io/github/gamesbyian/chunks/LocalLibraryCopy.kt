@@ -99,8 +99,8 @@ internal class LocalLibraryCopySource(
             }
             // files() is a display-oriented read and may default a missing priority to wanted.
             // Plex pairing needs every sibling accounted for, even ones omitted in the dialog.
-            val complete = downloads && wanted.size == scanned.size && scanned.size in 2..8 &&
-                engine.readFilePriorities(transfer.infoHash, 8)?.let { exact ->
+            val complete = downloads && wanted.size == scanned.size && scanned.size in 2..LocalMultiLibraryMediaStoreCopy.MAX_FILES &&
+                engine.readFilePriorities(transfer.infoHash, LocalMultiLibraryMediaStoreCopy.MAX_FILES)?.let { exact ->
                     exact.size == scanned.size && exact.indices.all { index ->
                         val row = exact[index]
                         val registration = row.registration
@@ -148,16 +148,23 @@ internal fun LocalLibraryCopyPanel(
     var plexNotice by remember {
         mutableStateOf<String?>(null)
     }
+    var stopping by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf<String?>(null) }
+    KeepScreenOnWhile(busy)
     androidx.compose.material3.Card {
         androidx.compose.foundation.layout.Column(
             androidx.compose.ui.Modifier.padding(16.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
         ) {
             Text("Copy finished files", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            Text("Save up to 8 completed wanted .txt, .json, .bin, .torrent or .chunksnap files as new documents in Downloads/Chunks Exports. Batches also support .mp4, .mkv, .srt and .vtt. Total limit is 64 MiB. For verified v2 and hybrid batches, files in subfolders can be copied into one folder when their names are distinct. Originals keep seeding.")
+            Text("Save finished files as new documents in Downloads/Chunks Exports. Where Downloads would not keep a name or type, you see the plain name first. " +
+                "Files in subfolders go into the same folder. Originals keep seeding. Keep this screen open while files are copied. " +
+                "For a whole large download, Deliver when finished can use a folder on this device and continues in the background.")
             androidx.compose.material3.Button(
                 onClick = {
                     busy = true
+                    stopping = false
+                    copying = "Checking and saving the file"
                     batchOutcome = null
                     scope.launch {
                         val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -169,7 +176,7 @@ internal fun LocalLibraryCopyPanel(
                                 val copyJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
                                 LocalSingleLibraryMediaStoreCopy.copyNew(context, engine, transfer.infoHash,
                                     expectedNativeReviewToken = transfer.nativeReviewToken,
-                                    cancelled = { copyJob?.isActive == false })
+                                    cancelled = { stopping || copyJob?.isActive == false })
                             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
@@ -180,6 +187,7 @@ internal fun LocalLibraryCopyPanel(
                         }
                         outcome = result
                         onResult?.invoke(result)
+                        copying = null
                         busy = false
                     }
                 },
@@ -188,9 +196,11 @@ internal fun LocalLibraryCopyPanel(
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text(if (busy) "Checking completed file…" else "Copy single file to Downloads") }
             batchReview?.let { review ->
-                BatchDownloadsDialog(review, dismiss = { batchReview = null }) { skipped, plex ->
-                    if (busy || batchReview !== review) return@BatchDownloadsDialog
+                LocalDownloadsCopyDialog.Dialog(review.source, review.names, dismiss = { batchReview = null }) { skipped, plex ->
+                    if (busy || batchReview !== review) return@Dialog
                     busy = true
+                    stopping = false
+                    copying = "Checking the selected files"
                     batchReview = null
                     scope.launch {
                         val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -199,13 +209,14 @@ internal fun LocalLibraryCopyPanel(
                                 LocalMultiLibraryMediaStoreCopy.State.BLOCKED, "The local transfer engine is unavailable.")
                             else {
                                 val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                                LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review.copy(plex = plex), skipped) {
-                                    job?.isActive == false
+                                LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review.copy(plex = plex), skipped, { copying = it }) {
+                                    stopping || job?.isActive == false
                                 }
                             }
                         }
                         batchOutcome = result
                         onBatchResult?.invoke(result)
+                        copying = null
                         busy = false
                     }
                 }
@@ -219,13 +230,13 @@ internal fun LocalLibraryCopyPanel(
                         batchReview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             reviewedEngine()?.let {
                                 LocalMultiLibraryMediaStoreCopy.review(it, transfer.infoHash, transfer.nativeReviewToken,
-                                    flatten = transfer.verifiedV2Identity != null)
+                                    flatten = true)
                             }
                         }
                         if (batchReview == null) {
                             batchOutcome = LocalMultiLibraryMediaStoreCopy.Result(
                                 LocalMultiLibraryMediaStoreCopy.State.BLOCKED,
-                                "Could not confirm 2–8 supported completed files with distinct names within 64 MiB. Nothing was copied.")
+                                "Could not confirm 2 to 1,000 completed files of this transfer. Nothing was copied.")
                             batchOutcome?.let { onBatchResult?.invoke(it) }
                         }
                         busy = false
@@ -235,6 +246,11 @@ internal fun LocalLibraryCopyPanel(
                     (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED),
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text(if (busy) "Checking completed files…" else "Copy multiple files to Downloads") }
+            copying?.let { now ->
+                Text(if (stopping) "Stopping…" else "$now…")
+                OutlinedButton(onClick = { stopping = true }, enabled = !stopping,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop copying") }
+            }
             Text("Multiple-file copies are independent: if a later file fails, earlier verified copies remain and an uncertain file needs review.")
             val reviewed = plexReview
             if (reviewed != null) {
@@ -290,7 +306,7 @@ internal fun LocalLibraryCopyPanel(
                                 reviewedEngine()?.let { LocalSingleLibraryMediaStoreCopy.reviewPlexCopy(it, transfer) }
                             }
                             if (plexReview == null) plexNotice = "A suggested Downloads name is unavailable for this transfer. " +
-                                "This review supports one completed wanted MP4 or MKV file up to 64 MiB."
+                                "This review supports one completed wanted MP4 or MKV file."
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
@@ -311,8 +327,11 @@ internal fun LocalLibraryCopyPanel(
                         androidx.compose.material3.MaterialTheme.colorScheme.primary
                     else androidx.compose.material3.MaterialTheme.colorScheme.error,
                     modifier = androidx.compose.ui.Modifier.padding(top = 4.dp))
-                result.skipped.forEach { Text("Skipped · $it") }
-                result.published.forEach { Text("Created: " + it.publishedName) }
+                val shown = LocalDownloadsCopyDialog.RESULTS_SHOWN
+                result.skipped.take(shown).forEach { Text("Skipped · $it") }
+                if (result.skipped.size > shown) Text("${result.skipped.size - shown} more skipped.")
+                result.published.take(shown).forEach { Text("Created: " + it.publishedName) }
+                if (result.published.size > shown) Text("${result.published.size - shown} more created. See the Downloads export receipts in Options.")
             }
             outcome?.let { result ->
                 Text(result.message + (result.publishedName?.let { " Name: " + it } ?: ""),
@@ -323,62 +342,4 @@ internal fun LocalLibraryCopyPanel(
             LocalWebDavDeliveryEntry(transfer, engineProvider, enabled = !busy)
         }
     }
-}
-
-@Composable
-private fun BatchDownloadsDialog(
-    review: LocalMultiLibraryMediaStoreCopy.Review,
-    dismiss: () -> Unit,
-    confirm: (Set<String>, Boolean) -> Unit
-) {
-    var skipped by remember(review) { mutableStateOf(emptySet<String>()) }
-    val shownSkipped = skipped
-    val count = review.source.files.size - shownSkipped.size
-    val proposed = remember(review, shownSkipped) {
-        if (!review.source.allWanted) null else LocalMultiLibraryMediaStoreCopy.plexNames(review.source.sourceRoot.name, review.source.files.map { it.outputPath }.filterNot { it in shownSkipped }, review.source.files.map { it.outputPath })
-    }
-    var plex by remember(review, shownSkipped) { mutableStateOf(false) }
-    val shownPlex = plex
-    ReviewableAlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text("Keep both or skip files") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Checked files get unique names in Downloads/Chunks Exports. Uncheck a file to skip it. Existing files stay unchanged.")
-                if (review.source.files.any { '/' in it.outputPath }) {
-                    Text("All copies go into one folder. Subfolders are omitted. Review each source path and proposed name below.")
-                }
-                if (proposed != null) {
-                    Text("Subtitle tags such as .en and .eng.forced follow the shared suffix.")
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(shownPlex, role = Role.Checkbox) { plex = it },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = shownPlex, onCheckedChange = null)
-                        Text("Use Plex names and a shared unique suffix for matching videos and subtitles")
-                    }
-                }
-                review.source.files.forEach { file ->
-                    val name = file.outputPath
-                    val include = name !in shownSkipped
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(include, role = Role.Checkbox) { checked ->
-                            skipped = if (checked) skipped - name else skipped + name
-                        }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = include, onCheckedChange = null)
-                        val label = if (shownPlex && include) "$name\nCopy as ${proposed?.get(name)} with the shared suffix"
-                            else if ('/' in name) "$name\nCopy as ${name.substringAfterLast('/')} with a unique suffix" else name
-                        Text(label, Modifier.padding(start = 8.dp))
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            OutlinedButton(onClick = {
-                if (skipped == shownSkipped && plex == shownPlex) confirm(shownSkipped, shownPlex)
-            }, enabled = count > 0, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Copy selected ($count)")
-            }
-        },
-        dismissButton = { OutlinedButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } }
-    )
 }

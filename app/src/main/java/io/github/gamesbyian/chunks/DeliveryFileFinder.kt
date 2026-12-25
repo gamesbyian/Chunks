@@ -7,7 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 
-/** Finds one file among many by any part of its path, before it is chosen for a single delivery. */
+/** Finds files among many by any part of their paths. */
 internal object DeliveryFileFinder {
     /** Actions on a whole reviewed folder stay this small. Larger downloads use Deliver when finished. */
     const val MAX_TOGETHER = 32
@@ -16,9 +16,12 @@ internal object DeliveryFileFinder {
 
     fun offered(count: Int) = count >= SHOW_FROM
 
-    fun matching(sources: List<LocalWebDavDelivery.Source>, query: String): List<LocalWebDavDelivery.Source> {
+    fun matching(sources: List<LocalWebDavDelivery.Source>, query: String) = find(sources, query) { it.memberPath }
+    fun matchingPaths(paths: List<String>, query: String) = find(paths, query) { it }
+
+    private fun <T> find(rows: List<T>, query: String, path: (T) -> String): List<T> {
         val words = query.trim().split(' ').filter { it.isNotEmpty() }
-        return if (words.isEmpty()) sources else sources.filter { source -> words.all { source.memberPath.contains(it, ignoreCase = true) } }
+        return if (words.isEmpty()) rows else rows.filter { row -> words.all { path(row).contains(it, ignoreCase = true) } }
     }
 
     @Composable

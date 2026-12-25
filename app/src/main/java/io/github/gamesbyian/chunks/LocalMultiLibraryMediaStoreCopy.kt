@@ -13,11 +13,13 @@ import java.io.InputStream
  * Explicit, bounded Keep both publication of selected wanted files of a finished
  * Local transfer. All selected bytes are checked before any Downloads row is
  * inserted. Each new row and the batch intent use existing durable journals.
- * No generic SAF, nested output, Replace, payload deletion or automatic retry.
+ * All copies share one folder. No generic SAF, Replace, payload deletion or automatic retry.
  */
 internal object LocalMultiLibraryMediaStoreCopy {
-    const val MAX_FILES = 8
-    const val MAX_TOTAL_BYTES = OwnedMediaStoreDocumentPublication.MAX_BYTES
+    /** Every selected file stays open from its check until its copy is made. */
+    const val MAX_FILES = OwnedMediaStoreZipBatchJournal.MAX_LIBRARY_FILES
+    /** The most files one review lists. */
+    const val MAX_ROSTER = 1_000
     enum class State { COPIED, PARTIAL, BLOCKED, NEEDS_ATTENTION }
     data class Published(val originalName: String, val publishedName: String, val uri: Uri)
     data class Result(
@@ -30,30 +32,21 @@ internal object LocalMultiLibraryMediaStoreCopy {
     private data class Member(val original: String, val size: Long, val input: InputStream, val sha256: String,
                               val name: String = original.substringAfterLast('/'), val subtitleTag: String = "")
     private fun blocked(message: String) = Result(State.BLOCKED, message)
-    private val safeFolder = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,79}")
 
-    // Only the explicitly reviewed operation may flatten subfolders. A destination
-    // name is never a relative path. Ambiguous leaf aliases are refused as a set.
+    /** The exact file, below real folders only: no link, and no name that reads as another place. */
+    internal fun inPlace(source: LocalLibraryCopySource, file: io.github.gamesbyian.chunks.model.LibraryCopyFile): Boolean {
+        val parent = file.outputPath.substringBeforeLast('/', "")
+        val exact = LocalExclusiveRename.exactFolder(source.sourceRoot.toPath(), parent) ?: return false
+        return exact.resolve(file.outputPath.substringAfterLast('/')).toFile() == file.source &&
+            (source.proof == null || source.proof.member(file.source) != null)
+    }
+
+    // Only the explicitly reviewed operation may flatten subfolders. A destination name is never a relative path.
     private fun eligible(source: LocalLibraryCopySource, flatten: Boolean): Boolean {
-        if (source.files.size !in 2..MAX_FILES || source.bytes !in 1L..MAX_TOTAL_BYTES.toLong()) return false
-        val nested = source.files.any { '/' in it.outputPath }
-        val leaves = mutableSetOf<String>()
-        return source.files.all { file ->
-            val path = file.outputPath
-            val leaf = path.substringAfterLast('/')
-            val media = leaf.substringAfterLast('.') in setOf("mp4", "mkv", "srt", "vtt") &&
-                leaf.substringBeforeLast('.').length <= 140 && OwnedMediaStoreDocumentPublication.flatMemberMime(leaf) != null
-            if ((!media && !LocalSingleLibraryMediaStoreCopy.supportedName.matches(leaf)) ||
-                file.sizeBytes <= 0L || !leaves.add(if (nested) leaf.lowercase() else leaf)) return@all false
-            if ('/' !in path) return@all true
-            if (!flatten || source.proof == null || path.length > 512) return@all false
-            val parent = path.substringBeforeLast('/')
-            val folders = parent.split('/')
-            if (folders.size > 8 || folders.any { !safeFolder.matches(it) || it.endsWith('.') || it.endsWith(' ') })
-                return@all false
-            val exact = LocalExclusiveRename.exactFolder(source.sourceRoot.toPath(), parent) ?: return@all false
-            exact.resolve(leaf).toFile() == file.source && source.proof.member(file.source) != null
-        }
+        if (source.files.size !in 2..MAX_ROSTER) return false
+        if (!flatten && source.files.any { '/' in it.outputPath }) return false
+        val names = LocalDownloadsCopyNames.plan(source.files)
+        return names.isNotEmpty() && source.files.all { it.outputPath !in names || inPlace(source, it) }
     }
 
     private val language = Regex("[.][a-z]{2,3}([.](forced|sdh))?")
@@ -104,7 +97,10 @@ internal object LocalMultiLibraryMediaStoreCopy {
         val source: LocalLibraryCopySource,
         val flatten: Boolean = false,
         val plex: Boolean = false
-    )
+    ) {
+        /** The name in Downloads of each file that can be copied. */
+        val names: Map<String, String> by lazy { LocalDownloadsCopyNames.plan(source.files) }
+    }
 
     fun review(engine: LocalTorrentEngine, infoHash: String, expectedToken: String, flatten: Boolean = false): Review? = runCatching {
         val transfer = engine.status(infoHash) ?: return null
@@ -127,23 +123,26 @@ internal object LocalMultiLibraryMediaStoreCopy {
         if (cancelled()) return blocked("Cancelled before destination creation.")
         val token = expectedNativeReviewToken ?: runCatching { engine.status(infoHash)?.nativeReviewToken }.getOrNull()
         val reviewed = token?.let { review(engine, infoHash, it) } ?: return blocked("The completed batch is unavailable.")
-        return copyReviewed(context, engine, reviewed, emptySet(), cancelled)
+        return copyReviewed(context, engine, reviewed, emptySet(), cancelled = cancelled)
     }
 
     fun copyReviewed(
         context: Context, engine: LocalTorrentEngine, reviewed: Review, skipped: Set<String>,
+        progress: (String) -> Unit = {},
         cancelled: () -> Boolean
-    ): Result = copyFiles(context, engine, reviewed, skipped, cancelled).also {
+    ): Result = copyFiles(context, engine, reviewed, skipped, progress, cancelled).also {
         recordSavedFiles(engine, reviewed.infoHash, io.github.gamesbyian.chunks.model.TransferActionKind.PUBLISH, it.published.size,
             all = it.state == State.COPIED)
     }
 
     private fun copyFiles(
         context: Context, engine: LocalTorrentEngine, reviewed: Review, skipped: Set<String>,
-        cancelled: () -> Boolean
+        progress: (String) -> Unit, cancelled: () -> Boolean
     ): Result {
-        val exclusions = skipped.toSet()
+        val exclusions = skipped + reviewed.source.files.map { it.outputPath }.filterNot { it in reviewed.names }
         val source = reviewed.source.excluding(exclusions) ?: return blocked("Choose at least one reviewed file.")
+        if (source.files.size > MAX_FILES) return blocked("Choose up to $MAX_FILES files at a time.")
+        LocalDownloadsCopyNames.shortage(context, source.bytes)?.let { return blocked(it) }
         if (reviewed.plex && !source.allWanted) return blocked("Review Plex names with all torrent files wanted.")
         val roster = reviewed.source.files.map { it.outputPath }
         val videos = roster.filter { '/' !in it && it.substringAfterLast('.').lowercase() in setOf("mp4", "mkv") }
@@ -164,15 +163,16 @@ internal object LocalMultiLibraryMediaStoreCopy {
         var result: Result? = null
         var publicationStarted = false
         val response = try {
-            withVerifiedMembers(source, cancelled) { members ->
+            withVerifiedMembers(source, cancelled, progress) { members ->
                 val outcome = if (cancelled() || !sameInventory()) {
                     blocked("The source selection changed or was cancelled before creation.")
                 } else {
                     publicationStarted = true
                     publishBatch(context, members.map { member ->
-                        if (targets == null) member else member.copy(name = targets.getValue(member.original),
+                        if (targets == null) member.copy(name = reviewed.names.getValue(member.original))
+                        else member.copy(name = targets.getValue(member.original),
                             subtitleTag = requireNotNull(pairing(member.original, videos)).second)
-                    }, cancelled, ::sameInventory, if (targets == null) null else java.util.UUID.randomUUID())
+                    }, progress, cancelled, ::sameInventory, if (targets == null) null else java.util.UUID.randomUUID())
                 }
                 outcome.also { result = it }
             }
@@ -187,34 +187,38 @@ internal object LocalMultiLibraryMediaStoreCopy {
         return response.copy(skipped = exclusions.toList())
     }
 
-    // The roster is already bounded to eight members. Check all members before creating a row,
+    // The selection is already bounded. Check all members before creating a row,
     // keep the checked descriptors open, and stream the checked bytes to each owned publisher.
     private fun withVerifiedMembers(
         source: LocalLibraryCopySource,
         cancelled: () -> Boolean,
+        progress: (String) -> Unit,
         members: List<Member> = emptyList(),
         consume: (List<Member>) -> Result
     ): Result {
         val file = source.files.getOrNull(members.size) ?: return consume(members)
+        progress("Checking ${members.size + 1} of ${source.files.size}")
         return LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled, source.proof) { input, sha256 ->
-            withVerifiedMembers(source, cancelled, members + Member(file.outputPath, file.sizeBytes, input, sha256), consume)
+            withVerifiedMembers(source, cancelled, progress, members + Member(file.outputPath, file.sizeBytes, input, sha256), consume)
         }
     }
 
     private fun publishBatch(
         context: Context,
         members: List<Member>,
+        progress: (String) -> Unit,
         cancelled: () -> Boolean,
         sameInventory: () -> Boolean,
         group: java.util.UUID?
     ): Result {
         fun publish(member: Member): OwnedMediaStoreDocumentPublication.Receipt {
-            val mime = requireNotNull(OwnedMediaStoreDocumentPublication.flatMemberMime(member.name))
+            val mime = requireNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(member.name))
             return OwnedMediaStoreDocumentPublication.publishVerified(
-                context, member.name, mime, member.input, member.size, member.sha256, cancelled = cancelled, libraryGroup = group, subtitleTag = member.subtitleTag)
+                context, member.name, mime, member.input, member.size, member.sha256, cancelled = cancelled, maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES, libraryGroup = group, subtitleTag = member.subtitleTag)
         }
         // A single remaining selection already has a durable per-document journal.
         if (members.size == 1) {
+            progress("Saving 1 of 1")
             val receipt = publish(members.single())
             return Result(State.COPIED, "Created one verified Downloads copy.",
                 listOf(Published(members.single().original, receipt.publishedName, receipt.uri)))
@@ -234,6 +238,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
                         "Stopped after " + receipts.size + " verified copies. Earlier files and originals were preserved.",
                         receipts.toList(), members.size - index)
                 }
+                progress("Saving ${index + 1} of ${members.size}")
                 try {
                     val row = publish(member)
                     receipts += Published(member.original, row.publishedName, row.uri)
