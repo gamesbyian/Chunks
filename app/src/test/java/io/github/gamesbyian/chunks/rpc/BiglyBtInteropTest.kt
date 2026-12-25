@@ -5,7 +5,7 @@ import io.github.gamesbyian.chunks.RemoteAnnounce
 import io.github.gamesbyian.chunks.RemotePeerBans
 import io.github.gamesbyian.chunks.RemoteSources
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
-import java.io.File
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -28,6 +28,25 @@ class BiglyBtInteropTest {
         assumeTrue("Only with an explicitly configured real client", env("URL").isNotBlank())
         BiglyBtRpc(RemoteCredentials(env("URL"), env("USER"), env("PASS")))
     }
+    /** Needs no daemon: which jobs may be started after an error or have their files checked. */
+    @Test fun onlyAnErroredDownloadBesideStoppedJobsMayStartAgain() {
+        fun job(id: Long, state: Int, status: Int = 0, error: Boolean = false, done: Long = 0) = BiglyBtRpc.Job(
+            id.toString().padStart(40, '0'), id, "job$id", "/data", status, true, 100, 100, done, 0, 0,
+            catalogIdentity = TorrentIdentity(v1 = id.toString().padStart(40, '0'), v2 = null), registeredAt = 1, hasError = error,
+            nativeState = state, forced = false)
+        val failed = job(1, 100, error = true)
+        val stopped = job(2, 70)
+        val running = job(3, 50, status = 4)
+        fun restart(target: BiglyBtRpc.Job, vararg others: BiglyBtRpc.Job, instance: String? = "one") =
+            BiglyBtRpc.Snapshot("4.2.0.0", "1.3.3", others.toList() + target, instance).permitsRestart(target)
+        assertTrue(restart(failed) && restart(failed, stopped))
+        assertFalse(restart(failed, running) || restart(failed, stopped, instance = null) || restart(stopped))
+        assertFalse(restart(job(4, 100, error = true, done = 100)))
+        assertFalse(restart(job(5, 70, error = true)))
+        assertTrue(failed.notRunning && stopped.notRunning)
+        assertFalse(running.notRunning || job(6, 30, status = 2).notRunning || job(7, 40, status = 5).notRunning)
+    }
+
     private suspend fun client(hash: String) = rpc.transfers().let { now ->
         BiglyBtLifecycleClient(rpc.Reports(now), now.jobs.single { it.catalogIdentity?.v1 == hash })
     }
