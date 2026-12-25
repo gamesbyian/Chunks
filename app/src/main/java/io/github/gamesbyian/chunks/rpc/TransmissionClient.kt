@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal class TransmissionClient(
     credentials: RemoteCredentials,
     private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient {
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION, credentials) }
@@ -223,6 +223,31 @@ internal class TransmissionClient(
         val kib = (target as? DiskCacheTarget.Value)?.value?.takeIf { field == DiskCacheField.CACHE_SIZE }
             ?: throw ClientRefusedException("Transmission has only a cache size")
         call("session-set", JSONObject().put("cache-size-mb", kib / 1024), mutating = true)
+    }
+
+    override suspend fun peerFilter(): ClientPeerFilter? {
+        val args = call("session-get", JSONObject().put("fields",
+            JSONArray(listOf("blocklist-enabled", "blocklist-url", "blocklist-size"))), mutating = false)
+        return ClientPeerFilter(args.opt("blocklist-enabled") as? Boolean ?: return null,
+            args.opt("blocklist-url") as? String ?: return null, sourceIsFile = false, updates = true)
+            .loaded(exactWireInteger(args.opt("blocklist-size"))?.takeIf { it >= 0 })
+    }
+
+    /** One `session-set` of exactly one blocklist key. */
+    override suspend fun setPeerFilter(field: PeerFilterField, target: PeerFilterTarget) {
+        val change = JSONObject()
+        when {
+            field == PeerFilterField.ON && target is PeerFilterTarget.Switch -> change.put("blocklist-enabled", target.on)
+            field == PeerFilterField.SOURCE && target is PeerFilterTarget.Source -> change.put("blocklist-url", target.value)
+            else -> throw ClientRefusedException("Transmission has no such setting")
+        }
+        call("session-set", change, mutating = true)
+    }
+
+    /** Transmission answers when the download has ended, with the number of rules it now has. */
+    override suspend fun updatePeerFilter(reviewed: ClientPeerFilter): (ClientPeerFilter) -> Boolean {
+        val rules = exactWireInteger(call("blocklist-update", JSONObject(), mutating = true).opt("blocklist-size"))
+        return { it.rules != null && it.rules == rules }
     }
 
     /** Network settings from one projected `session-get`; Transmission peer limits are always numbers. */

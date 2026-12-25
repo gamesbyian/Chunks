@@ -56,7 +56,7 @@ internal class DelugeClient(
     wire: DelugeReadOnlyRpc.Wire = DelugeReadOnlyRpc.HttpWire,
     private val routing: DelugeRoutingOwner = DelugeRoutingOwner.forEndpoint(
         DelugeReadOnlyRpc.validateEndpoint(credentials.endpoint))
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient {
     private val core = DelugeClientCore(credentials, daemonHostId, wire, routing)
     private val host = daemonHostId
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE, credentials, daemonHostId) }
@@ -129,6 +129,10 @@ internal class DelugeClient(
     suspend fun weekSchedule(): DelugeWeekSchedule? = routed { core.weekSchedule() }
     suspend fun weekScheduleNow(): DelugeWeekSchedule.Mode? = routed { core.weekScheduleNow() }
     suspend fun setWeekSchedule(field: DelugeScheduleField, target: DelugeScheduleTarget) = routed { core.setWeekSchedule(field, target) }
+
+    override suspend fun peerFilter(): ClientPeerFilter? = routed { core.peerFilter() }
+    override suspend fun setPeerFilter(field: PeerFilterField, target: PeerFilterTarget) = routed { core.setPeerFilter(field, target) }
+    override suspend fun updatePeerFilter(reviewed: ClientPeerFilter) = routed { core.updatePeerFilter(reviewed) }
 
     override suspend fun nativeSeedingLimits() = routed { core.nativeSeedingLimits() }
     override suspend fun nativeNetwork() = routed { core.nativeNetwork() }
@@ -885,6 +889,47 @@ internal class DelugeClientCore(
                 ((target as? DelugeScheduleTarget.Limit) ?: throw ClientRefusedException("Choose a limit")).let { it.kib ?: -1L }
         }
         call("scheduler.set_config", JSONArray().put(JSONObject().put(key, value)), mutating = true, reauthenticate = false)
+    }
+
+    /** Deluge's bundled Blocklist plugin, or null when this Deluge does not have it. */
+    suspend fun peerFilter(): ClientPeerFilter? {
+        connect()
+        if (!daemonMethods.orEmpty().containsAll(setOf("core.get_enabled_plugins", "core.get_available_plugins"))) return null
+        val enabled = plugins("core.get_enabled_plugins") ?: throw IOException("Deluge did not report its plugins")
+        if (ClientPeerFilter.PLUGIN !in enabled) return ClientPeerFilter(false, null, sourceIsFile = false)
+            .takeIf { ClientPeerFilter.PLUGIN in plugins("core.get_available_plugins").orEmpty() }
+        val config = call("blocklist.get_config", JSONArray()) as? JSONObject ?: throw IOException("Deluge reported no list settings")
+        val status = call("blocklist.get_status", JSONArray()) as? JSONObject ?: throw IOException("Deluge reported no list state")
+        return ClientPeerFilter(true, config.opt("url") as? String ?: "", sourceIsFile = false,
+            onStart = config.opt("load_on_start") as? Boolean, updates = true)
+            .loaded(exactWireInteger(status.opt("num_blocked"))?.takeIf { it >= 0 },
+                (config.opt("last_update") as? Number)?.toDouble()?.takeIf { it.isFinite() })
+    }
+
+    /** One plugin switch, or one `blocklist.set_config` of exactly one key. */
+    suspend fun setPeerFilter(field: PeerFilterField, target: PeerFilterTarget) {
+        connect()
+        if (field == PeerFilterField.ON && target is PeerFilterTarget.Switch) {
+            val method = if (target.on) "core.enable_plugin" else "core.disable_plugin"
+            if (method !in daemonMethods.orEmpty()) throw ClientRefusedException("Deluge cannot change its plugins")
+            call(method, JSONArray().put(ClientPeerFilter.PLUGIN), mutating = true, reauthenticate = false)
+            return
+        }
+        val change = JSONObject()
+        when {
+            field == PeerFilterField.SOURCE && target is PeerFilterTarget.Source -> change.put("url", target.value)
+            field == PeerFilterField.ON_START && target is PeerFilterTarget.Switch -> change.put("load_on_start", target.on)
+            else -> throw ClientRefusedException("Deluge has no such setting")
+        }
+        call("blocklist.set_config", JSONArray().put(change), mutating = true, reauthenticate = false)
+    }
+
+    /** Deluge answers the same when the download failed. Only its own time of the last good download then stays as it was. */
+    suspend fun updatePeerFilter(reviewed: ClientPeerFilter): (ClientPeerFilter) -> Boolean {
+        connect()
+        val before = peerFilter()?.loadedAt ?: 0.0
+        call("blocklist.check_import", JSONArray().put(true), mutating = true, reauthenticate = false)
+        return { (it.loadedAt ?: 0.0) > before }
     }
 
     /** One `core.set_config` of exactly one network key. */

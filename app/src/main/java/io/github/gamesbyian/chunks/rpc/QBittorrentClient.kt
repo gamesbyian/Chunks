@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, FullIdentityJobPort, FullIdentitySeedPort {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, FullIdentityJobPort, FullIdentitySeedPort {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, credentials) }
@@ -528,6 +528,25 @@ internal class QBittorrentClient(
             }
         }
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString(), reauthenticate = false)
+    }
+
+    override suspend fun peerFilter(): ClientPeerFilter? {
+        val preferences = ExactRpcJson.objectBody(request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        return ClientPeerFilter(preferences.opt("ip_filter_enabled") as? Boolean ?: return null,
+            preferences.opt("ip_filter_path") as? String ?: return null, sourceIsFile = true,
+            trackers = preferences.opt("ip_filter_trackers") as? Boolean)
+    }
+
+    /** One `app/setPreferences` write of exactly one IP filter key. */
+    override suspend fun setPeerFilter(field: PeerFilterField, target: PeerFilterTarget) {
+        val change = JSONObject()
+        when {
+            field == PeerFilterField.ON && target is PeerFilterTarget.Switch -> change.put("ip_filter_enabled", target.on)
+            field == PeerFilterField.TRACKERS && target is PeerFilterTarget.Switch -> change.put("ip_filter_trackers", target.on)
+            field == PeerFilterField.SOURCE && target is PeerFilterTarget.Source -> change.put("ip_filter_path", target.value)
+            else -> throw ClientRefusedException("qBittorrent has no such setting")
+        }
+        form("app/setPreferences", "json" to change.toString(), reauthenticate = false)
     }
 
     /** Network settings from the same exact, allowlisted preferences read (-1 peers = unlimited). */

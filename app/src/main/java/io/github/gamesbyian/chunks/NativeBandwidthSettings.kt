@@ -210,6 +210,8 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                     presetJournalKey = boundWitness,
                     presetSavedKey = timed?.takeIf { it.profileId == profile.id }?.let { it.profileId + ":" + it.binding }) { client.nativeNetwork() }
                 if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
+                if (client is io.github.gamesbyian.chunks.rpc.PeerFilterClient) PeerFilterSettings(profile.label, kind,
+                    remember(client) { io.github.gamesbyian.chunks.rpc.PeerFilterEditor(client) }) { latestWitness.value == boundWitness }
                 ClientPortTestPanel(client, kind) { latestWitness.value == boundWitness }
                 ClientPortFromHere(profile.label, boundWitness, { latestWitness.value == boundWitness }) {
                     profile.host?.let { host -> client.nativeNetwork()?.listenPort?.let { RemotePeerSource.listener(host, it, profile.label) } }
