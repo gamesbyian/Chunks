@@ -145,6 +145,10 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                         Text("Check existing file only")
                     }
                 }
+                if (filename == null && plan != null) AtomWithdrawalPanel(plan.destination, enabled && !busy) {
+                    route.current() && open && authorized() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        TransferPrivacyPolicyStore.revision == revision
+                }
                 message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
             }
         })

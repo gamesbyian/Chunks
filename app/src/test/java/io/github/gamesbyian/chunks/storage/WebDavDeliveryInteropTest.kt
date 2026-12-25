@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.create.AtomDelivery
+import io.github.gamesbyian.chunks.create.AtomWithdrawal
 import io.github.gamesbyian.chunks.create.HostedAtom
 import io.github.gamesbyian.chunks.create.publicSnapshotAddress
 import com.sun.net.httpserver.HttpServer
@@ -75,6 +76,11 @@ class WebDavDeliveryInteropTest {
             override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String, current: () -> Boolean) =
                 send(uri, "PROPFIND", mapOf("Authorization" to authorization, "Depth" to "0", "Content-Type" to "application/xml"),
                     """<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>""".encodeToByteArray())
+            override fun davCommand(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String, method: String,
+                                    headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop {
+                check(current())
+                return send(uri, method, mapOf("Authorization" to authorization) + headers)
+            }
             override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                                          authorization: String, bytes: ByteArray, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop {
                 check(current())
@@ -203,6 +209,13 @@ class WebDavDeliveryInteropTest {
         } finally {
             server.stop(0)
         }
+        // O109: an older snapshot is found and taken down by its own digest. Everything else in the folder stays.
+        val bystanders = Files.list(Path.of(root)).use { it.map(Path::toString).toList() }.toSet()
+        val listed = AtomWithdrawal.list(review) { true }
+        assertEquals(setOf(first.name, next.name), listed.map { it.name }.toSet())
+        assertEquals(WebDavDelivery.Removal.REMOVED, AtomWithdrawal.remove(review, listed.single { it.name == first.name }) { true })
+        assertEquals(bystanders - Path.of(root).resolve(first.name).toString(),
+            Files.list(Path.of(root)).use { it.map(Path::toString).toList() }.toSet())
     }
 }
 
