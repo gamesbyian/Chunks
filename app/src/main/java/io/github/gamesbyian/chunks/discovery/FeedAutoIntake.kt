@@ -35,7 +35,8 @@ import org.json.JSONObject
  * backlog). Later new items that match the rule's saved filter and carry one exact v1 magnet, or one HTTPS .torrent
  * link whose downloaded v1-only file has the feed's stated hash, are added once each:
  * a journal record is committed before dispatch, a lost or interrupted reply is reconciled by reading the client
- * and is never sent again. Feed text and links are not stored; the journal keeps only the v1 hash and outcome.
+ * and is never sent again. Feed text and links are not stored; the journal keeps only the torrent's identity and outcome.
+ * A client that keeps complete identities ([FullIntakePort]) also gets v2 and hybrid items under both of their digests.
  */
 internal object FeedAutoIntake {
     const val MAX_PER_CHECK = 3
@@ -155,6 +156,12 @@ internal object FeedAutoIntake {
 
     fun binding(sub: FeedSubscription): String = sha256("auto-intake-v1\u0000${sub.id}\u0000${sub.url}\u0000${sub.addedAtMillis}")
 
+    /** The complete identity behind a stored v2 or hybrid key, or null for a v1 hash. */
+    internal fun fullIdentity(key: String): io.github.gamesbyian.chunks.model.TorrentIdentity? = try {
+        (if (key.length == 64) io.github.gamesbyian.chunks.model.TorrentIdentity(null, key)
+            else io.github.gamesbyian.chunks.model.TorrentIdentity.decode(key))?.takeIf { it.v2 != null && it.storedIdentity() == key }
+    } catch (_: IllegalArgumentException) { null }
+
     fun recordKey(feedId: String, hash: String): String = sha256("auto-intake-item-v1\u0000$feedId\u0000$hash")
 
     private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256")
@@ -179,7 +186,7 @@ internal object FeedAutoIntake {
         return fetched.bytes.takeIf { strict.v2InfoHash == null && strict.infoHashV1 == hash }
     }
 
-    /** One exact v1 magnet, as the feed states it. Hybrid, v2-only and conflicting items are left alone. */
+    /** One exact v1 magnet, as the feed states it. Conflicting items are left alone; [FullFeedItem] has v2 and hybrid ones. */
     internal fun exactV1(entry: FeedEntry): Pair<String, String>? {
         val identity = entry.magnetIdentity ?: return null
         val magnet = entry.magnet ?: return null
@@ -192,7 +199,8 @@ internal object FeedAutoIntake {
     private fun candidate(entry: FeedEntry, feed: FeedSubscription, links: Boolean) =
         exactV1(entry) ?: exactV1Link(entry)?.takeIf { links && sameSite(it.second, feed.url) }
 
-    data class Sample(val matches: Int, val magnets: Int, val documents: Int)
+    data class Sample(val matches: Int, val magnets: Int, val documents: Int,
+                      /** v2 and hybrid magnets, which only some clients can take. */ val fullMagnets: Int = 0)
 
     /** Offline eligibility only. No baseline, Add history, sign-in or network access. */
     fun preview(feed: FeedSubscription, snapshot: FeedRefreshState.Updated, filterText: String,
@@ -201,10 +209,12 @@ internal object FeedAutoIntake {
         if (filter.isEmpty || filter.invalid.isNotEmpty() || snapshot.fromCurrentSource(feed) == null) return null
         val magnets = mutableSetOf<String>()
         val documents = mutableSetOf<String>()
+        val full = mutableSetOf<String>()
         var matches = 0
         for (entry in snapshot.entries) {
             if (!filter.matches(entry, snapshot.atMillis, feed.host)) continue
             matches++
+            if (!local) FullFeedItem.magnet(entry)?.let { full += it.key }
             val (hash, value) = candidate(entry, feed, links) ?: continue
             if (entry.magnet != null) {
                 if (local) {
@@ -214,7 +224,7 @@ internal object FeedAutoIntake {
                 magnets += hash
             } else documents += hash
         }
-        return Sample(matches, magnets.size, documents.size).takeIf { snapshot.fromCurrentSource(feed) != null }
+        return Sample(matches, magnets.size, documents.size, full.size).takeIf { snapshot.fromCurrentSource(feed) != null }
     }
 
     /**
@@ -249,7 +259,7 @@ internal object FeedAutoIntake {
         private fun sentOrNull(): Map<String, List<String>>? = try {
             val json = JSONObject(prefs.getString(K_SENT, "{}") ?: "{}")
             json.keys().asSequence().toList().associateWith { id ->
-                json.getJSONArray(id).let { a -> (0 until a.length()).map { a.getString(it).also { h -> require(h.matches(V1)) } } }
+                json.getJSONArray(id).let { a -> (0 until a.length()).map { a.getString(it).also { h -> require(isIdentity(h)) } } }
             }
         } catch (_: Exception) { null }
 
@@ -457,7 +467,7 @@ internal object FeedAutoIntake {
             .apply { r.labelled?.let { put("labelled", it) } }
 
         private fun decodeRecord(o: JSONObject) = Record(o.getString("key"), o.getString("feed"), o.getString("profile"),
-            o.getString("hash").also { require(it.matches(V1)) },
+            o.getString("hash").also { require(isIdentity(it)) },
             State.entries.single { it.wire == o.getString("state") }, o.getLong("at"), o.getBoolean("started"),
             if (o.has("labelled")) o.get("labelled") as Boolean else null)
 
@@ -470,6 +480,7 @@ internal object FeedAutoIntake {
             const val MAX_OPEN = 100
             const val MAX_RULES = 50
             val V1 = Regex("[0-9a-f]{40}")
+            fun isIdentity(text: String) = text.matches(V1) || fullIdentity(text) != null
         }
     }
 
@@ -483,13 +494,19 @@ internal object FeedAutoIntake {
         val documentsOnly: Boolean = false
     )
 
-    interface Target {
+    internal interface Target {
         val limits: Limits get() = Limits()
         suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome
         suspend fun addFolder(request: ClientAddRequest, eligible: () -> Boolean,
                               beforeAdd: suspend () -> String?): ClientOperationOutcome =
             ClientOperationOutcome.Refused(request.source.infoHash, "Unsupported Local folder")
         suspend fun observe(hash: String): ObservedJob?
+        /** Whether v2 and hybrid items can be added here now. Throws when unsure. */
+        suspend fun acceptsFull(): Boolean = false
+        /** Registers one v2 or hybrid item under its complete identity. */
+        suspend fun addFull(item: FullFeedItem, folder: String?, start: Boolean, eligible: () -> Boolean,
+                            beforeAdd: () -> String?): ClientOperationOutcome =
+            ClientOperationOutcome.Refused(item.key, "This client does not keep complete v2 identities")
         /** True only when the client shows [label] on the job afterwards. */
         suspend fun label(hash: String, label: String, eligible: () -> Boolean): Boolean = false
     }
@@ -526,10 +543,12 @@ internal object FeedAutoIntake {
         private class IntakeRevoked : CancellationException("Intake authorization ended")
 
         /** One pass for [profileId]. Returns the number of Add requests sent. */
-        suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, exclusive: Exclusive = Exclusive.None,
+        internal suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, exclusive: Exclusive = Exclusive.None,
                          limits: Limits = Limits(),
                          /** For a client whose Add authority cannot read other jobs. */
                          observe: (suspend (hash: String) -> ObservedJob?)? = null,
+                         full: (io.github.gamesbyian.chunks.rpc.TorrentClient) -> FullIntakePort? = {
+                             (it as? io.github.gamesbyian.chunks.rpc.QBittorrentClient)?.let(::QBittorrentFullIntake) },
                          /** Asked again for every Add, so authority for one registration is never reused. */
                          operations: suspend () -> ClientOperations): Int {
             if (profileId == "local") return 0
@@ -537,8 +556,23 @@ internal object FeedAutoIntake {
                 object : Target {
                     override val limits = limits
                     override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome {
-                        val owner = currentCoroutineContext()[RemoteWriteOwnerFence]
                         var approved = false
+                        return recorded(request.source.infoHash, eligible, { approved }) { ops ->
+                            ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
+                        }
+                    }
+                    override suspend fun acceptsFull() = full(operations().client)?.ready() == true
+                    override suspend fun addFull(item: FullFeedItem, folder: String?, start: Boolean, eligible: () -> Boolean,
+                                                 beforeAdd: () -> String?): ClientOperationOutcome {
+                        var approved = false
+                        return recorded(item.key, eligible, { approved }) { ops ->
+                            full(ops.client)?.add(item, folder, start) { beforeAdd().also { approved = it == null } }
+                                ?: ClientOperationOutcome.Refused(item.key, STOPPED)
+                        }
+                    }
+                    private suspend fun recorded(hash: String, eligible: () -> Boolean, approved: () -> Boolean,
+                                                 command: suspend (ClientOperations) -> ClientOperationOutcome): ClientOperationOutcome {
+                        val owner = currentCoroutineContext()[RemoteWriteOwnerFence]
                         // Keep the account fence and check the rule on every protocol challenge, too.
                         return try {
                             withContext(RemoteWriteOwnerFence {
@@ -546,18 +580,16 @@ internal object FeedAutoIntake {
                                 if (!eligible()) throw IntakeRevoked()
                                 true
                             }) {
-                                io.github.gamesbyian.chunks.rpc.recordedRule(profileId, request.source.infoHash,
+                                io.github.gamesbyian.chunks.rpc.recordedRule(profileId, hash,
                                     io.github.gamesbyian.chunks.model.TransferActionKind.ADD,
                                     io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED) {
                                     val ops = operations()
-                                    exclusive.run {
-                                        ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
-                                    } ?: ClientOperationOutcome.Refused(request.source.infoHash, STOPPED)
+                                    exclusive.run { command(ops) } ?: ClientOperationOutcome.Refused(hash, STOPPED)
                                 }
                             }
                         } catch (_: IntakeRevoked) {
-                            if (approved) ClientOperationOutcome.Uncertain(request.source.infoHash, "Authorization ended during Add")
-                            else ClientOperationOutcome.Refused(request.source.infoHash, STOPPED)
+                            if (approved()) ClientOperationOutcome.Uncertain(hash, "Authorization ended during Add")
+                            else ClientOperationOutcome.Refused(hash, STOPPED)
                         }
                     }
                     override suspend fun label(hash: String, label: String, eligible: () -> Boolean): Boolean {
@@ -573,8 +605,11 @@ internal object FeedAutoIntake {
                                 // The Add itself asked for a fresh list first, which takes a moment.
                                 repeat(LABEL_TRIES) { attempt ->
                                     if (attempt > 0) kotlinx.coroutines.delay(LABEL_WAIT_MS)
-                                    exclusive.run { AddClientLabel.set(ops.client, profileId, hash, label, "The client", eligible) }
-                                        ?.let { return@withContext it.set }
+                                    val identity = fullIdentity(hash)
+                                    exclusive.run {
+                                        if (identity != null) full(ops.client)?.label(identity, profileId, label, eligible) == true
+                                        else AddClientLabel.set(ops.client, profileId, hash, label, "The client", eligible).set
+                                    }?.let { return@withContext it }
                                 }
                                 false
                             }
@@ -582,13 +617,16 @@ internal object FeedAutoIntake {
                             false
                         }
                     }
-                    override suspend fun observe(hash: String): ObservedJob? = if (observe != null) observe(hash) else operations().client.torrent(hash)
+                    override suspend fun observe(hash: String): ObservedJob? = fullIdentity(hash)?.let { identity ->
+                        // Without a port nothing can be read: an error leaves the record as it is.
+                        (full(operations().client) ?: throw java.io.IOException("Unsupported client")).observe(identity)
+                    } ?: if (fullIdentity(hash) != null) null else if (observe != null) observe(hash) else operations().client.torrent(hash)
                         ?.takeIf { it.hash.equals(hash, ignoreCase = true) && it.reportedBep52 == null }?.let { ObservedJob(it.runState.started) }
                 }
             }
         }
 
-        suspend fun tickLocal(ownerCurrent: () -> Boolean, target: Target, background: Boolean = false, closed: Boolean = false) =
+        internal suspend fun tickLocal(ownerCurrent: () -> Boolean, target: Target, background: Boolean = false, closed: Boolean = false) =
             pass("local", ownerCurrent, background || closed, closed) { target }
 
         private suspend fun pass(profileId: String, ownerCurrent: () -> Boolean, background: Boolean = false, closed: Boolean = false, operations: () -> Target): Int {
@@ -684,22 +722,34 @@ internal object FeedAutoIntake {
             val deferred = mutableSetOf<String>()
             var sent = 0
             var downloads = 0
+            // Asked once per check, and only when a new item needs it.
+            var acceptsFull: Boolean? = null
+            suspend fun fullAllowed(): Boolean? = acceptsFull ?: try {
+                ops.acceptsFull().also { acceptsFull = it }
+            } catch (cancel: CancellationException) { throw cancel
+            } catch (_: Exception) { null }
             for ((index, entry) in entries.withIndex()) {
                 val digest = digests[index]
                 if (digest in known) continue
                 val exact = candidate(entry, sub, if (rule.localDownloads) rule.localFiles else rule.links)
-                if (exact == null || !filter.matches(entry, result.fetchedAtMillis, sub.host)) continue
+                val fullMagnet = if (exact == null && !rule.localDownloads) FullFeedItem.magnet(entry) else null
+                if (exact == null && fullMagnet == null || !filter.matches(entry, result.fetchedAtMillis, sub.host)) continue
                 // A magnet or feed size cannot establish the exact payload before Add.
                 if (rule.maxPayloadMiB != null && entry.magnet != null) continue
                 if (ops.limits.documentsOnly && entry.magnet != null) continue
-                val hash = exact.first
-                val key = recordKey(rule.feedId, hash)
+                var hash = exact?.first ?: requireNotNull(fullMagnet).key
                 if (store.has(rule.feedId, hash)) continue
                 if (sent >= budget || !active()) {
                     deferred += digest
                     continue
                 }
-                val source = if (entry.magnet != null) ClientAddSource.Magnet(exact.second) else {
+                if (fullMagnet != null) when (fullAllowed()) {
+                    null -> { deferred += digest; continue }
+                    false -> continue
+                    true -> Unit
+                }
+                var full = fullMagnet
+                val source = if (exact == null) null else if (entry.magnet != null) ClientAddSource.Magnet(exact.second) else {
                     // Only the .torrent file is downloaded, from the link's own HTTPS site. A file that is not exactly
                     // this v1 torrent is never added; a network failure leaves the item for the next check.
                     if (downloads >= rule.perCheck || !selected()) { deferred += digest; continue }
@@ -708,19 +758,33 @@ internal object FeedAutoIntake {
                     if (!active()) { deferred += digest; continue }
                     val bytes = verifiedV1(fetched, hash)
                     if (bytes == null) {
-                        // A file that is not exactly this v1 torrent, or a final refusal, is left alone for good.
-                        val refusal = (fetched as? io.github.gamesbyian.chunks.TorrentLinkResult.Refused)?.message
-                        if (refusal != null && retryable(refusal, exact.second)) deferred += digest
-                        continue
-                    }
-                    ClientAddSource.TorrentFile(bytes)
+                        // A hybrid with exactly the stated v1 hash goes to a client that keeps both digests.
+                        full = if (rule.localDownloads) null else FullFeedItem.document(fetched, hash)
+                        if (full != null) when (fullAllowed()) {
+                            null -> { deferred += digest; continue }
+                            false -> continue
+                            true -> Unit
+                        } else {
+                            // A file that is not exactly this torrent, or a final refusal, is left alone for good.
+                            val refusal = (fetched as? io.github.gamesbyian.chunks.TorrentLinkResult.Refused)?.message
+                            if (refusal != null && retryable(refusal, exact.second)) deferred += digest
+                            continue
+                        }
+                        if (rule.maxPayloadMiB != null && (fetched as io.github.gamesbyian.chunks.TorrentLinkResult.Fetched)
+                                .preview.sizeBytes !in 1L..(rule.maxPayloadMiB * 1048576L)) continue
+                        hash = full.key
+                        if (store.has(rule.feedId, hash)) continue
+                        null
+                    } else ClientAddSource.TorrentFile(bytes)
                 }
                 val definition = (source as? ClientAddSource.TorrentFile)?.preview
-                if (rule.maxPayloadMiB != null &&
+                if (rule.maxPayloadMiB != null && full == null &&
                     (definition == null || definition.sizeBytes !in 1L..(rule.maxPayloadMiB * 1048576L))) continue
                 val folder = rule.localDownloads && definition != null && definition.files.isNotEmpty()
                 if (folder && (!rule.localFiles || !rule.localFolders)) continue
-                val start = !folder && !(ops.limits.magnetsStopped && source is ClientAddSource.Magnet) && rule.start && gate.autoStartAllowed &&
+                val key = recordKey(rule.feedId, hash)
+                // A v2 or hybrid magnet is always held stopped, as in Add: its files are not known yet.
+                val start = !folder && full?.magnet == null && !(ops.limits.magnetsStopped && source is ClientAddSource.Magnet) && rule.start && gate.autoStartAllowed &&
                     (!rule.localDownloads || source !is ClientAddSource.TorrentFile || (rule.localFiles && rule.localFileStart))
                 val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
                 if (!selected() || !store.begin(record)) {
@@ -732,9 +796,10 @@ internal object FeedAutoIntake {
                 var attempted = false
                 val outcome = try {
                     fun eligible() = selected() && (!start || gate.autoStartAllowed)
-                    val request = ClientAddRequest(source, rule.folder, startNow = start)
-                    suspend fun boundary(): String? = if (!eligible()) STOPPED else { attempted = true; null }
-                    if (folder) ops.addFolder(request, ::eligible, ::boundary) else ops.add(request, ::eligible, ::boundary)
+                    fun boundary(): String? = if (!eligible()) STOPPED else { attempted = true; null }
+                    val request = source?.let { ClientAddRequest(it, rule.folder, startNow = start) }
+                    if (request == null) ops.addFull(requireNotNull(full), rule.folder, start, ::eligible, ::boundary)
+                    else if (folder) ops.addFolder(request, ::eligible, ::boundary) else ops.add(request, ::eligible, ::boundary)
                 } catch (cancel: CancellationException) {
                     if (attempted) store.settle(key, State.UNCERTAIN, clock()) else store.withdraw(record)
                     throw cancel

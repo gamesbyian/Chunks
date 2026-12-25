@@ -112,7 +112,8 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         Text("Add new matching feed items to a saved client without opening Add. Checks run at the chosen interval or later, only while " +
             "Chunks is open and that client is connected, or in background checks you allow for that client. The first check records the feed without adding anything. " +
             "Only items with one exact v1 magnet, or, where a rule allows it, an HTTPS .torrent link whose file matches the " +
-            "feed's v1 hash, are added, each once. During later checks Chunks can read up to three pending states per client for 24 hours. It never resends the request.", style = MaterialTheme.typography.bodySmall)
+            "feed's v1 hash, are added, each once. qBittorrent ${io.github.gamesbyian.chunks.rpc.QBittorrentClient.FULL_IDENTITY_VERSIONS_TEXT} also takes v2 and hybrid items; " +
+            "their magnets stay stopped. During later checks Chunks can read up to three pending states per client for 24 hours. It never resends the request.", style = MaterialTheme.typography.bodySmall)
         SwitchRow("Allow automatic intake", settings.automaticIntake) { on ->
             if (on) confirmIntake = true
             else save({ gate.setAutomaticIntake(false) }, "Could not save. Automatic intake is off for now.")
@@ -230,7 +231,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         title = { Text("Allow automatic intake?") },
         text = { Text("Feeds you set up can add transfers to your clients without a review in Add. A feed or filter " +
             "can be wrong or change. Added transfers can download data and reveal your IP address to peers once started. " +
-            "Chunks keeps the v1 hash of each automatic add on this device to avoid repeats.") },
+            "Chunks keeps the torrent hash of each automatic add on this device to avoid repeats.") },
         confirmButton = { TextButton(onClick = {
             confirmIntake = false
             save({ gate.setAutomaticIntake(true) }, "Could not save. Automatic intake stays off.")
@@ -327,7 +328,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(links, onCheckedChange = null)
                     Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
-                        "The file is added only if it is a v1 torrent with the hash the feed states.")
+                        "The file is added only if it has the v1 hash the feed states. A hybrid file needs a client that takes v2 torrents.")
                 }
                 if (!links && limitsOf(client).documentsOnly) Text("Allow .torrent links to use this client.")
                 if (client == "local" && links) {
@@ -446,7 +447,7 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
     var page by remember(selected, outcome, query) { mutableIntStateOf(0) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = refresh, modifier = button) { Text("Refresh saved records") }
-    OutlinedTextField(query, { query = it.take(120) }, label = { Text("Find a feed, client or v1 hash") }, singleLine = true)
+    OutlinedTextField(query, { query = it.take(120) }, label = { Text("Find a feed, client or torrent hash") }, singleLine = true)
     IntakeOutcome.entries.forEach { option ->
         val count = records.count(option::accepts)
         if (count > 0) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -486,7 +487,7 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
                         record in FeedAutoIntake.Store(context).journal() }
                     if (present) clipboard.copy(record.hash) else stale = true
                 }
-            }, enabled = !stale, modifier = button) { Text("Copy v1 hash · ${record.hash.take(8)}…") }
+            }, enabled = !stale, modifier = button) { Text(if (record.hash.length == 40) "Copy v1 hash · ${record.hash.take(8)}…" else "Copy full torrent identity") }
             if (stale) Text("This record changed. Refresh saved records.")
         }
     }
@@ -572,5 +573,6 @@ private fun IntakeSample(feed: FeedSubscription, filter: String, local: Boolean,
         if (snapshot.truncated) " · partial feed" else "")
     Text("${counts.matches} of ${snapshot.entries.size} entries matched the filter. " +
         "Distinct v1 candidates per format · ${if (capped) 0 else counts.magnets} magnets · ${counts.documents} same-site .torrent links. " +
+        (if (counts.fullMagnets > 0 && !capped) "${counts.fullMagnets} v2 or hybrid magnets, for a client that takes them. " else "") +
         "Formats can overlap. Files, duplicates, client and device conditions are checked at run time. No Adds from this preview.")
 }

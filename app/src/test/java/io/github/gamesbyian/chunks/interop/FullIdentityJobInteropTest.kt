@@ -400,6 +400,66 @@ class FullIdentityJobInteropTest {
         }
     }
 
+    /** The real automatic intake runner against a real daemon; only the feed itself is made up. */
+    @Test fun aFeedAddsV2AndHybridItemsOnceUnderTheirCompleteIdentity() = runBlocking {
+        val url = env("QB5_URL")
+        assumeTrue("A real qBittorrent 5.x daemon is not configured", url.isNotEmpty())
+        val a = QBittorrentClient(RemoteCredentials(url, env("QB5_USER"), env("QB5_PASS")))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("chunks_feed_auto_intake_v1", 0).edit().clear().commit()
+        val store = io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Store(context)
+        val saved = object : io.github.gamesbyian.chunks.discovery.DiscoveryGate.Store {
+            var value = io.github.gamesbyian.chunks.discovery.DiscoveryGate.Settings(enabled = true, automaticIntake = true)
+            override fun read() = value
+            override fun write(settings: io.github.gamesbyian.chunks.discovery.DiscoveryGate.Settings): Boolean { value = settings; return true }
+        }
+        val gate = io.github.gamesbyian.chunks.discovery.DiscoveryGate(saved)
+        gate.setAutoStart(true)
+        val feed = io.github.gamesbyian.chunks.discovery.FeedSubscription("feed-1", "Releases", "https://feeds.example/rss", 1000L)
+        fun id(bytes: ByteArray) = TorrentMetainfoReader.inspectV2(bytes).identity
+        val file = definition(v2Only = false)
+        val fileId = id(file)
+        val pure = id(definition(v2Only = true))
+        val both = id(definition(v2Only = false))
+        fun entry(key: String, magnet: String?, v1: String?, link: String? = null) =
+            io.github.gamesbyian.chunks.discovery.FeedEntry(key, "ubuntu $key", magnet, link, v1, null, null, null)
+        var entries = emptyList<io.github.gamesbyian.chunks.discovery.FeedEntry>()
+        var now = 10_000_000L
+        suspend fun check(): Int {
+            now += io.github.gamesbyian.chunks.discovery.FeedAutoIntake.INTERVAL_MS + 1
+            return withContext(RemoteWriteOwnerFence { true }) {
+                io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf("ubuntu") },
+                    { _, _, _ -> io.github.gamesbyian.chunks.discovery.FeedFetch.Fetched(
+                        io.github.gamesbyian.chunks.discovery.FeedParse.Parsed("Feed", entries, false), now) }, clock = { now },
+                    fetchLink = { _, _ -> io.github.gamesbyian.chunks.TorrentLinkResult.Fetched(file,
+                        TorrentMetainfoReader.reviewLocalFile(file), "x") })
+                    .tick("client-1", { true }) { ClientOperations(a) }
+            }
+        }
+        try {
+            assertTrue(store.setRule(io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Rule(feed.id,
+                io.github.gamesbyian.chunks.discovery.FeedAutoIntake.binding(feed),
+                io.github.gamesbyian.chunks.discovery.DiscoveryWatchPolicy.filterIdentity("ubuntu"), "client-1", start = true,
+                links = true, label = "chunks-feed"), feed.id))
+            assertEquals(0, check())
+            entries = listOf(entry("file", null, fileId.v1, "https://feeds.example/x.torrent"),
+                entry("pure", "magnet:?xt=urn:btmh:1220${pure.v2}", null),
+                entry("both", "magnet:?xt=urn:btih:${both.v1}&xt=urn:btmh:1220${both.v2}", both.v1))
+            assertEquals(3, check())
+            val states = store.journal().associate { it.hash to (it.state.wire to it.labelled) }
+            assertEquals(setOf(fileId, pure, both).associate { it.storedIdentity() to ("added" to true) }, states)
+            assertEquals(ClientRunState.DOWNLOADING, requireNotNull(a.fullJob(fileId)).runState)
+            assertFalse(requireNotNull(a.fullJob(pure)).runState.started == true)
+            assertFalse(requireNotNull(a.fullJob(both)).runState.started == true)
+            assertEquals(0, check())
+            println("CHUNKS_FULL_FEED: file=started magnets=stopped labels=true once=true")
+        } finally {
+            withContext(RemoteWriteOwnerFence { true }) {
+                for (id in listOf(fileId, pure, both)) a.fullJob(id)?.let { a.removeFullJob(it) {} }
+            }
+        }
+    }
+
     /** qBittorrent's queue is on by default. A free place needs no review; a full queue never displaces a job by itself. */
     @Test fun aFullQueueIsReviewedBeforeAV2OrHybridJobStarts() = runBlocking {
         val url = env("QB5_URL")
