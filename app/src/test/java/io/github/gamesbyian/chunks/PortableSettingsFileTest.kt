@@ -131,6 +131,30 @@ class PortableSettingsFileTest {
         wait("No differences. 1 settings are the same.")
     }
 
+    @Test fun downloadTemplatesMoveWithoutSelectionsAndAreAddedOnce() {
+        val plain = LocalCompletionWatches.Rule(LocalCompletionWatches.Rule.SUGGESTED_NAME, requireCharging = true)
+        val bound = LocalCompletionWatches.Rule(LocalCompletionWatches.Rule.SUGGESTED_NAME, requireWifi = true)
+        val export = requireNotNull(PortableSettingsFile.export(null, null, null, null, emptyList(), templates = listOf(
+            LocalCompletionTemplates.Template(java.util.UUID.randomUUID(), plain),
+            LocalCompletionTemplates.Template(java.util.UUID.randomUUID(), bound, "d".repeat(64)))))
+        assertEquals(listOf("1 download templates limited to one file selection were left out."), export.notes)
+        assertEquals(listOf(plain), PortableSettingsFile.parse(export.text)?.templates)
+        assertFalse("d".repeat(64) in export.text)
+        rule.setContent { ChunksTheme { CompositionLocalProvider(LocalPortableClients provides PortableClients(emptyList(), targets, null)) {
+            Column(Modifier.verticalScroll(rememberScrollState())) { PortableSettingsFilePanel() }
+        } } }
+        fun press(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        fun wait(label: String) = rule.waitUntil(10_000) { rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        press("Import a settings file")
+        rule.onNodeWithText("Or paste a settings file").performTextReplacement(export.text)
+        press("Read settings")
+        wait("Add download templates")
+        assertEquals(emptyList<LocalCompletionTemplates.Template>(), LocalCompletionTemplates.read(context))
+        press("Add download templates")
+        wait("Added 1 download templates.")
+        assertEquals(listOf(plain), LocalCompletionTemplates.read(context)?.map { it.rule })
+    }
+
     @Test fun exportShowsOnlyTheChosenParts() {
         rule.setContent { ChunksTheme { CompositionLocalProvider(LocalPortableClients provides PortableClients(clients, targets, null)) {
             Column(Modifier.verticalScroll(rememberScrollState())) { PortableSettingsFilePanel() }
