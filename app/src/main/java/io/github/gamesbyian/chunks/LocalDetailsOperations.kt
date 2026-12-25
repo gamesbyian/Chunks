@@ -223,6 +223,8 @@ internal interface LocalDetailsPort {
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
     fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
         group: SevenZipVolumeReview.Group, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
+    fun checkSplitZipCleanup(context: android.content.Context, root: LocalArchiveRoot.SplitZip,
+        cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
     /** O054: confirmed deletions of this transfer's archives that did not finish. */
     fun interruptedArchiveCleanups(context: android.content.Context, infoHash: String):
         List<LocalArchiveSourceCleanup.Origin.Interrupted> = emptyList()
@@ -404,6 +406,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
         group: SevenZipVolumeReview.Group, cancelled: () -> Boolean) =
         LocalArchiveSourceCleanup.checkSevenZip(context, engine, review, group, cancelled)
+    override fun checkSplitZipCleanup(context: android.content.Context, root: LocalArchiveRoot.SplitZip, cancelled: () -> Boolean) =
+        LocalArchiveSourceCleanup.checkSplitZip(context, engine, root, cancelled)
     override fun interruptedArchiveCleanups(context: android.content.Context, infoHash: String) =
         LocalArchiveCleanupIntents.interrupted(LocalArchiveCleanupIntents.root(context), engine, infoHash)
     override fun checkInterruptedCleanup(context: android.content.Context, origin: LocalArchiveSourceCleanup.Origin.Interrupted,

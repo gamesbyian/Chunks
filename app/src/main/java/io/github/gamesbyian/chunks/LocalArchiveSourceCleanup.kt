@@ -36,7 +36,7 @@ internal object LocalArchiveSourceCleanup {
     data class Volume(val index: Int, val path: String, val sha256: String, val identity: LocalExclusiveRename.Identity,
         val parent: LocalExclusiveRename.Folder? = null)
 
-    /** What was extracted: a RAR volume or volume group, one complete ZIP, or a 7z volume group. */
+    /** What was extracted: a RAR volume or volume group, one complete ZIP, a split ZIP, or a 7z volume group. */
     sealed interface Origin {
         val full: TorrentIdentity?
         val infoHash: String
@@ -59,6 +59,12 @@ internal object LocalArchiveSourceCleanup {
             override val infoHash get() = review.hash
             override val nativeToken get() = review.token
             override val savePath get() = review.place
+        }
+        data class SplitZip(val root: LocalArchiveRoot.SplitZip) : Origin {
+            override val full get() = root.full
+            override val infoHash get() = root.hash
+            override val nativeToken get() = root.token
+            override val savePath get() = root.place
         }
         /** A confirmed deletion that did not finish: the archive is skipped, but some of it is still here. */
         data class Interrupted(
@@ -135,6 +141,24 @@ internal object LocalArchiveSourceCleanup {
         current()
         if (cancelled()) fail("Check stopped")
         Check.Eligible(Origin.Zip(review, file), listOf(volume), key, outputName, outputBytes)
+    } catch (stop: Stop) { Check.NotEligible(stop.reason) }
+
+    /** Every volume of a split ZIP, after every file it holds was saved and verified. */
+    fun checkSplitZip(
+        context: Context, engine: LocalTorrentEngine, root: LocalArchiveRoot.SplitZip,
+        cancelled: () -> Boolean = { Thread.currentThread().isInterrupted }
+    ): Check = try {
+        fun current() { if (!root.current(engine)) fail("The transfer changed since review") }
+        current()
+        if (!root.ready()) fail("Only a complete split ZIP can be checked")
+        owned(root.files, root.full, root.token, root.place)
+        stopped(engine, root.hash, root.token, root.place, root.full)
+        val volumes = root.files.map { hashVolume(File(root.place), it, cancelled) }
+        val key = root.groupId(context, volumes.map { it.sha256 })
+        val (outputName, outputBytes) = groupOutputs(context, key, cancelled)
+        current()
+        if (cancelled()) fail("Check stopped")
+        Check.Eligible(Origin.SplitZip(root), volumes, key, outputName, outputBytes)
     } catch (stop: Stop) { Check.NotEligible(stop.reason) }
 
     /** A complete 7z group, after every file it holds was saved and verified (one record per exact volume set). */
@@ -282,6 +306,7 @@ internal object LocalArchiveSourceCleanup {
         val fresh = when (origin) {
             is Origin.Rar -> check(context, engine, origin.review, origin.candidate, cancelled)
             is Origin.Zip -> checkZip(context, engine, origin.review, origin.file, cancelled)
+            is Origin.SplitZip -> checkSplitZip(context, engine, origin.root, cancelled)
             is Origin.SevenZip -> checkSevenZip(context, engine, origin.review, origin.group, cancelled)
             is Origin.Interrupted -> checkInterrupted(context, engine, origin, cancelled)
         }

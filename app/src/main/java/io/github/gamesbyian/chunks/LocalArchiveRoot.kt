@@ -8,7 +8,7 @@ import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 
 /**
- * A transfer's own RAR or 7z archive, reviewed as a ZIP is so that the archives inside it open too. Files directly in
+ * A transfer's own RAR, 7z or split ZIP archive, reviewed as a ZIP is so that the archives inside it open too. Files directly in
  * it keep the receipts, and the archive keeps the record, that its ordinary extraction uses: a file saved either way is
  * saved once, and the archive can be cleaned up after either.
  */
@@ -79,7 +79,30 @@ internal sealed interface LocalArchiveRoot {
             LocalZipTransferExtraction.digest("local-zip-pack-member-v1", groupId(context, hashes), member.path, member.size.toString(), member.sha256)
     }
 
+    /** A ZIP cut into volumes. They are joined into one private copy, which is then read as any ZIP is. */
+    data class SplitZip(val hash: String, val token: String, val place: String, val full: TorrentIdentity?,
+                        override val files: List<LocalTransferFile>) : LocalArchiveRoot {
+        override val set get() = LocalZipInnerSets.Set(LocalZipInnerSets.Kind.ZIP, files.map { it.path })
+        override val copiedBytes get() = files.sumOf { it.sizeBytes }
+        override val review get() = review(hash, token, place, full, this)
+        override fun ready() = files.all { it.wanted && it.priority > 0 && it.sizeBytes > 0 && it.doneBytes == it.sizeBytes } &&
+            files.sumOf { it.sizeBytes } <= LocalZipTransferExtraction.MAX_ZIP_BYTES
+        override fun current(engine: LocalTorrentEngine) = LocalZipTransferExtraction.review(engine, hash)?.let {
+            it.token == token && it.place == place && it.full == full && files in it.splits
+        } == true
+        override fun groupId(context: Context, hashes: List<String>) =
+            LocalZipTransferExtraction.digest("local-split-zip-v1", context.packageName, full?.encode() ?: hash, place,
+                *files.flatMap { listOf(it.index.toString(), it.path) }.toTypedArray(), *hashes.toTypedArray())
+        override fun operationId(context: Context, hashes: List<String>, contents: List<LocalArchiveOutputManifest.Member>,
+                                 member: LocalArchiveOutputManifest.Member) =
+            LocalZipTransferExtraction.digest("local-split-zip-member-v1", groupId(context, hashes), member.path, member.size.toString(), member.sha256)
+    }
+
     companion object {
+        /** Each split ZIP of a reviewed transfer. */
+        fun splitZips(reviewed: LocalZipTransferExtraction.Review): List<SplitZip> =
+            reviewed.splits.map { SplitZip(reviewed.hash, reviewed.token, reviewed.place, reviewed.full, it) }
+
         private fun review(hash: String, token: String, place: String, full: TorrentIdentity?, root: LocalArchiveRoot) =
             LocalZipTransferExtraction.Review(hash, token, place, full, listOf(root.files.first()), root)
     }
