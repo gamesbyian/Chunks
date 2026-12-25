@@ -90,6 +90,9 @@ class CompletionHandoffTest {
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority>) = error("unused")
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
         override suspend fun recheck(hash: String) = error("unused")
+        val labelled = mutableMapOf<String, List<String>?>()
+        override suspend fun labels(hash: String) = labelled.getOrDefault(hash, emptyList())?.let {
+            listOf(io.github.gamesbyian.chunks.rpc.ClientLabelField("category", true, it, it)) }
         fun put(n: Int, done: Long = 100, state: ClientRunState = ClientRunState.SEEDING, dir: String = "/srv/dl") {
             listed[hash(n)] = ClientTorrent(hash(n), "Show $n", state, 100, done, 0, 0, dir)
         }
@@ -700,6 +703,74 @@ class CompletionHandoffTest {
         assertEquals(1, pass())
         assertEquals(0, pass())
         assertEquals("remote_transfer_error", JSONObject(receiver.bodies.single()).getString("event"))
+    }
+
+    private fun hereRunner(notices: MutableList<String>, members: MutableList<String>, posts: () -> Boolean = { true }) =
+        CompletionHandoff.Runner(store, { error("Nothing is sent") }, clock = { now },
+            notify = { rule -> posts().also { if (it) notices += rule.label } },
+            collect = { rule, identity, current -> current().also { if (it) members += "${rule.label}:$identity" } })
+
+    @Test fun aClientRuleNotifiesOrCollectsOnlyTransfersWithItsNameAndLabelOnce() = runBlocking {
+        assertTrue(store.remove(rule.id))
+        val base = CompletionHandoff.Rule("notice", "client-1", "binding-1", null, "", "", "", label = "TV is ready",
+            here = CompletionHandoff.Here.NOTICE, match = CompletionHandoff.Match("show 2", "TV"))
+        assertTrue(store.add(base, ""))
+        assertTrue(store.add(base.copy(id = "shelf", label = "Watch later", here = CompletionHandoff.Here.COLLECTION,
+            clientRoot = "/srv/dl", match = null), ""))
+        val reopened = CompletionHandoff.Store(context, keys)
+        assertEquals(store.rules(), reopened.rules())
+        val notices = mutableListOf<String>(); val members = mutableListOf<String>()
+        var shown = false
+        suspend fun tick(client: Client) = hereRunner(notices, members) { shown }.tick("client-1", "binding-1", { true }) { client }
+        val client = Client().apply { put(1); put(2, 10, ClientRunState.DOWNLOADING); put(3, 10, ClientRunState.DOWNLOADING)
+            put(20, 10, ClientRunState.DOWNLOADING, "/srv/other") }
+        tick(client)
+        assertTrue(notices.isEmpty() && members.isEmpty())
+        client.labelled[hash(2)] = listOf("tv"); client.labelled[hash(20)] = listOf("Films")
+        client.put(2); client.put(3); client.put(20, dir = "/srv/other")
+        tick(client)
+        assertTrue("notifications are off", notices.isEmpty())
+        assertTrue(store.rules().first { it.id == "notice" }.lastIssue!!.contains("notifications"))
+        shown = true
+        now += 60 * 60_000L
+        repeat(3) { tick(client) }
+        assertEquals(listOf("TV is ready"), notices)
+        assertEquals(listOf("Watch later:${hash(2)}", "Watch later:${hash(3)}"), members)
+        assertEquals(setOf(State.NOTIFIED, State.COLLECTED, State.UNMAPPED), store.journal().map { it.state }.toSet())
+        assertTrue("nothing to send", store.journal().all { it.webhookAt == null && it.reservedBody() == null })
+    }
+
+    @Test fun anUnreportedLabelWaitsAndAnErrorRuleChecksTheMatchToo() = runBlocking {
+        assertTrue(store.remove(rule.id))
+        val base = CompletionHandoff.Rule("a", "client-1", "binding-1", null, "", "", "", label = "Films",
+            here = CompletionHandoff.Here.NOTICE, match = CompletionHandoff.Match(label = "Films"))
+        assertTrue(store.add(base, ""))
+        assertTrue(store.add(base.copy(id = "b", label = "Broken films", onError = true), ""))
+        val notices = mutableListOf<String>()
+        suspend fun tick(client: Client) = hereRunner(notices, mutableListOf()).tick("client-1", "binding-1", { true }) { client }
+        val client = Client()
+        tick(client)
+        client.put(1); client.labelled[hash(1)] = null
+        client.put(2, 5, ClientRunState.ERROR); client.put(3, 5, ClientRunState.ERROR); client.labelled[hash(3)] = listOf("Films")
+        tick(client)
+        assertEquals(listOf("Broken films"), notices)
+        assertTrue(store.rules().first { it.id == "a" }.lastIssue!!.contains("did not report labels"))
+        client.labelled[hash(1)] = listOf("Films")
+        now += 60 * 60_000L
+        repeat(2) { tick(client) }
+        assertEquals(listOf("Broken films", "Films"), notices)
+    }
+
+    @Test fun aDeviceRuleCollectsVerifiedDownloadsByNameUnderTheirOwnIdentity() {
+        assertTrue(store.remove(rule.id))
+        assertTrue(store.add(CompletionHandoff.Rule("d", CompletionHandoff.DEVICE, CompletionHandoff.DEVICE, null, "", "", "",
+            label = "Music", here = CompletionHandoff.Here.COLLECTION, match = CompletionHandoff.Match("flac")), ""))
+        val members = mutableListOf<String>()
+        fun row(n: Int, name: String, done: Boolean) = CompletionHandoff.Runner.DeviceTransfer(hash(n), done, !done, 1, name = name, identity = "id$n")
+        fun tick(done: Boolean) = hereRunner(mutableListOf(), members).tickDevice(listOf(row(1, "Album FLAC", done), row(2, "Album MP3", done)), { true }) { true }
+        tick(false); tick(true); tick(true)
+        assertEquals(listOf("Music:id1"), members)
+        assertThrows(IllegalArgumentException::class.java) { store.rules().single().copy(match = CompletionHandoff.Match(label = "x")) }
     }
 
     @Test fun savedConditionsHoldBackAHandoffForGoodAndSurviveReopening() {

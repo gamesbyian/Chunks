@@ -75,13 +75,30 @@ internal object CompletionHandoff {
         /** Checked once when a completion is seen, as for notices. An unmet or unknown condition uses the event up. */
         val conditions: LocalCompletionWatches.Rule? = null,
         /** Webhook only: announce transfers that stop with an error. [known] then holds the ones already failing. */
-        val onError: Boolean = false
+        val onError: Boolean = false,
+        /** O113: something Chunks does on this device instead of sending. [label] is then its name or the Collection. */
+        val here: Here? = null,
+        /** Only transfers with this name or label. Others are passed over without a record. */
+        val match: Match? = null
     ) {
-        init { require((conditions == null || supported(conditions)) && (!onError || kind == null && plexSection == null)) }
-        val webhook get() = kind == null && plexSection == null
-        /** Webhook only, for every download on this device. It has no client folder. */
+        init {
+            require((conditions == null || supported(conditions)) && (!onError || kind == null && plexSection == null))
+            require(here == null || kind == null && plexSection == null && label.isNotBlank())
+            require(match?.label == null || profileId != DEVICE)
+        }
+        val webhook get() = kind == null && plexSection == null && here == null
+        /** For every download on this device, a webhook or [here]. It has no client folder. */
         val device get() = profileId == DEVICE
         override fun toString() = "Completion handoff rule (redacted)"
+    }
+
+    enum class Here { NOTICE, COLLECTION }
+
+    /** Every word of [words] is in the transfer's name, and the client gives it exactly [label] as category, tag or label. */
+    data class Match(val words: String? = null, val label: String? = null) {
+        init { require((words != null || label != null) && listOfNotNull(words, label).all { it.isNotBlank() && it.length <= 100 }) }
+        fun name(name: String) = words == null || words.trim().split(Regex("\\s+")).all { name.contains(it, ignoreCase = true) }
+        override fun toString() = "Transfer match (redacted)"
     }
 
     enum class State(val wire: String, val description: String, val open: Boolean = false) {
@@ -96,6 +113,8 @@ internal object CompletionHandoff {
         UNMAPPED("unmapped", "Not sent: outside the mapped folder"),
         CONDITIONS("conditions", "Not sent: the conditions were not met"),
         UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the manager", open = true),
+        NOTIFIED("notified", "Notified on this device"),
+        COLLECTED("collected", "Added to the Collection"),
         PLEX_ACCEPTED("plex_accepted", "Plex accepted the scan request. Plex does not report its result")
     }
 
@@ -206,6 +225,17 @@ internal object CompletionHandoff {
         return parts
     }
 
+    /** Whether [t] is in the rule's folder. A rule that only acts here may cover the whole client. */
+    private fun covers(rule: Rule, t: ClientTorrent) = rule.here != null && rule.clientRoot.isEmpty() || relativeParts(rule, t) != null
+
+    /** Null when the client did not say which labels the transfer has. */
+    private suspend fun matches(rule: Rule, t: ClientTorrent, client: TorrentClient): Boolean? {
+        val match = rule.match ?: return true
+        if (!match.name(t.name)) return false
+        val label = match.label ?: return true
+        return client.labels(t.hash)?.any { field -> field.values.any { it.equals(label, ignoreCase = true) } }
+    }
+
     /** One process-wide lock for every read-modify-write; any unreadable part blocks dispatch until reset. */
     class Store internal constructor(context: Context, private val keys: SealingKeys) {
         constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(ALIAS))
@@ -253,9 +283,9 @@ internal object CompletionHandoff {
         fun add(rule: Rule, apiKey: String): Boolean = synchronized(LOCK) {
             if (!readable()) return@synchronized false
             val all = rules()
-            if (rule.device && !rule.webhook || rule.onError && !rule.webhook) return@synchronized false
+            if ((rule.device || rule.onError) && !rule.webhook && rule.here == null) return@synchronized false
             if (rule.id in rejected || all.size >= MAX_RULES || all.any { it.id == rule.id }) return@synchronized false
-            val sealed = try {
+            val sealed = if (rule.here != null) null else try {
                 Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), apiKey.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
             } catch (_: Exception) { return@synchronized false }
             val fresh = rule.copy(known = null, nextDueMillis = 0, failures = 0, lastIssue = null)
@@ -279,7 +309,7 @@ internal object CompletionHandoff {
             fun setup(rule: Rule) = rule.copy(known = null, nextDueMillis = 0, failures = 0, lastIssue = null)
             if (setup(saved) != setup(reviewed) || next.id != saved.id || next.profileId != saved.profileId ||
                 next.kind != saved.kind || (next.plexSection == null) != (saved.plexSection == null) ||
-                next.onError != saved.onError) return@synchronized false
+                next.onError != saved.onError || next.here != saved.here) return@synchronized false
             // A saved key goes only to the address it was entered for.
             if (apiKey == null && next.address != saved.address) return@synchronized false
             // Another account's transfers, or failures in another folder, are first recorded as they are.
@@ -287,7 +317,7 @@ internal object CompletionHandoff {
             val changed = setup(next).copy(known = if (restart) null else saved.known)
             val wanted = all.map { if (it == saved) changed else it }
             val packed = prefs.getString(K_KEY + saved.id, null)
-            val sealed = if (apiKey == null) packed else try {
+            val sealed = if (apiKey == null || next.here != null) packed else try {
                 Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), apiKey.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
             } catch (_: Exception) { return@synchronized false }
             if (write { putString(K_KEY + saved.id, sealed).putString(K_RULES, encodeRules(wanted)) } && rulesOrNull() == wanted)
@@ -388,12 +418,14 @@ internal object CompletionHandoff {
         private fun encodeRules(rules: List<Rule>) = JSONArray().apply {
             rules.forEach { r ->
                 put(JSONObject().put("id", r.id).put("profile", r.profileId)
-                    .put("kind", r.kind?.name ?: if (r.plexSection != null) PLEX else WEBHOOK).put("address", r.address)
+                    .put("kind", r.kind?.name ?: r.here?.name ?: if (r.plexSection != null) PLEX else WEBHOOK).put("address", r.address)
                     .put("binding", r.clientBinding).put("client", r.clientRoot).put("manager", r.managerRoot).put("due", r.nextDueMillis)
                     .put("failures", r.failures).apply {
                         r.known?.let { put("known", JSONArray(it)) }
                         r.lastIssue?.let { put("issue", it) }
                         if (r.webhook) put("label", r.label).put("pins", JSONArray(r.pins)).put("omitTime", r.omitTime)
+                        if (r.here != null) put("label", r.label)
+                        r.match?.let { put("match", JSONObject().put("words", it.words).put("label", it.label)) }
                         r.plexSection?.let { put("section", it) }
                         r.conditions?.let { put("conditions", PortableCompletionTemplate.encode(it)) }
                         if (r.onError) put("onError", true)
@@ -402,7 +434,7 @@ internal object CompletionHandoff {
         }.toString()
 
         private fun decodeRule(o: JSONObject) = Rule(o.getString("id"), o.getString("profile"), o.getString("binding"),
-            o.getString("kind").let { if (it == WEBHOOK || it == PLEX) null else MediaManagerKind.valueOf(it) }, o.getString("address"),
+            o.getString("kind").let { kind -> if (kind == WEBHOOK || kind == PLEX || Here.entries.any { it.name == kind }) null else MediaManagerKind.valueOf(kind) }, o.getString("address"),
             o.getString("client"), o.getString("manager"),
             o.optJSONArray("known")?.let { a -> (0 until a.length()).map { a.getString(it) } },
             o.getLong("due"), o.getInt("failures"), if (o.has("issue")) o.getString("issue") else null,
@@ -410,7 +442,9 @@ internal object CompletionHandoff {
             if (o.getString("kind") == PLEX) o.getInt("section") else null,
             if (o.has("omitTime")) o.get("omitTime") as Boolean else false,
             if (o.has("conditions")) requireNotNull(PortableCompletionTemplate.decode(o.getString("conditions"))) else null,
-            if (o.has("onError")) o.get("onError") as Boolean else false)
+            if (o.has("onError")) o.get("onError") as Boolean else false,
+            Here.entries.firstOrNull { it.name == o.getString("kind") },
+            o.optJSONObject("match")?.let { Match(it.opt("words") as? String, it.opt("label") as? String) })
 
         private fun encodeJournal(records: List<Record>) = JSONArray().apply {
             records.forEach { r ->
@@ -467,8 +501,14 @@ internal object CompletionHandoff {
         private val clock: () -> Long = System::currentTimeMillis,
         private val webhook: io.github.gamesbyian.chunks.CompletionWebhook = io.github.gamesbyian.chunks.CompletionWebhook(),
         private val plex: PlexLibraryScan = PlexLibraryScan(),
-        private val device: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) }
+        private val device: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) },
+        /** Posts one notice for a [Here.NOTICE] rule. False when Android or a privacy lock keeps it back. */
+        private val notify: (Rule) -> Boolean = { false },
+        /** Adds one transfer to the Collection of a [Here.COLLECTION] rule. Adding again changes nothing. */
+        private val collect: (Rule, String, () -> Boolean) -> Boolean = { _, _, _ -> false }
     ) {
+        /** A rule that only acts here keeps no secret. */
+        private fun secretOf(rule: Rule) = if (rule.here != null) "" else store.apiKey(rule.id)
         private fun unmet(rule: Rule, bytes: Long?) = rule.conditions?.permits(bytes, device) == false
 
         /**
@@ -496,10 +536,14 @@ internal object CompletionHandoff {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
                 if (!current()) return attempted
                 if (rule.onError) {
-                    attempted += failures(rule, listed.filter { it.hash.matches(HASH) && relativeParts(rule, it) != null }.map {
-                        DeviceTransfer(it.hash, finished = false, running = it.runState in WORKING, it.totalBytes,
-                            failing = it.runState == ClientRunState.ERROR)
-                    }, ownerCurrent) { true }
+                    val rows = mutableListOf<DeviceTransfer>()
+                    for (row in listed.filter { it.hash.matches(HASH) && covers(rule, it) }) {
+                        val failing = row.runState == ClientRunState.ERROR
+                        // A first check records every failure. Later a transfer that does not match stays unknown.
+                        if (failing && rule.known != null && row.hash !in rule.known && matches(rule, row, torrentClient) != true) continue
+                        rows += DeviceTransfer(row.hash, finished = false, running = row.runState in WORKING, row.totalBytes, failing)
+                    }
+                    attempted += failures(rule, rows, ownerCurrent) { true }
                     continue
                 }
                 val known = rule.known
@@ -516,8 +560,11 @@ internal object CompletionHandoff {
                 for (row in completeNow) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
                     if (row.hash in knownSet || store.sent(rule.id, row.hash)) continue
+                    val matched: Boolean?
                     val t = try {
-                        placed(rule, row, torrentClient) ?: continue
+                        val found = if (rule.clientRoot.isEmpty()) row else placed(rule, row, torrentClient) ?: continue
+                        matched = matches(rule, found, torrentClient)
+                        found
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
@@ -525,11 +572,13 @@ internal object CompletionHandoff {
                         break
                     }
                     // The client did not report a folder: nothing is known yet, so nothing is recorded.
-                    if (t.downloadDirectory == null) continue
+                    if (t.downloadDirectory == null && rule.clientRoot.isNotEmpty()) continue
+                    if (matched == null) { issue = "The client did not report labels, so nothing was done. Chunks tries again later."; break }
+                    if (!matched) { handled += t.hash; continue }
                     val at = clock()
                     val initial = Record(recordKey(rule.id, t.hash), rule.id, t.hash, State.SENDING, at,
                         webhookAt = at.takeIf { rule.webhook }, omitTime = rule.webhook && rule.omitTime)
-                    val path = if (rule.webhook) relativeParts(rule, t)?.let { "" } else mapPath(rule, t)
+                    val path = if (rule.webhook || rule.here != null) "".takeIf { covers(rule, t) } else mapPath(rule, t)
                     if (path == null) {
                         if (store.begin(initial.copy(state = State.UNMAPPED))) handled += t.hash
                         else issue = OPEN_LIMIT
@@ -540,8 +589,8 @@ internal object CompletionHandoff {
                         else issue = OPEN_LIMIT
                         continue
                     }
-                    val apiKey = store.apiKey(rule.id)
-                    if (apiKey == null) { issue = "The saved API key cannot be opened. Change this handoff and enter it again."; break }
+                    val apiKey = secretOf(rule)
+                    if (apiKey == null) { issue = "The saved API key cannot be opened. Change this rule and enter it again."; break }
                     // Zero is outside the command ID space. This only permits comparing an unacknowledged path.
                     val record = if (rule.kind == null) initial else initial.copy(
                         scanBinding = scanBinding(rule, initial.key, 0, path))
@@ -553,7 +602,7 @@ internal object CompletionHandoff {
                             rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path, ::current)
                             rule.plexSection != null -> scan(rule, rule.plexSection, record, apiKey,
                                 plexFolder(torrentClient, rule, t, path), path, ::current)
-                            else -> deliver(rule, record, apiKey) {
+                            else -> act(rule, record, apiKey, t.hash) {
                                 current() && record in store.journal() && current()
                             }
                         }
@@ -577,7 +626,7 @@ internal object CompletionHandoff {
 
         /** One of this device's transfers. [running] is positive evidence that it is downloading, not just unfinished. */
         class DeviceTransfer(val hash: String, val finished: Boolean, val running: Boolean, val selectedBytes: Long? = null,
-                             val failing: Boolean = false)
+                             val failing: Boolean = false, val name: String = "", /** Where its Collections are kept. */ val identity: String = hash)
 
         /**
          * One pass over one [Rule.onError] rule. The first check records what is already failing and announces nothing.
@@ -609,7 +658,7 @@ internal object CompletionHandoff {
                 val at = clock()
                 val key = failureKey(row.hash, at)
                 val record = Record(recordKey(rule.id, key), rule.id, key, State.SENDING, at,
-                    webhookAt = at, omitTime = rule.omitTime, device = rule.device, error = true)
+                    webhookAt = at.takeIf { rule.webhook }, omitTime = rule.webhook && rule.omitTime, device = rule.device, error = true)
                 known += row.hash
                 if (store.sent(rule.id, key)) continue
                 if (unmet(rule, row.selectedBytes)) {
@@ -618,7 +667,7 @@ internal object CompletionHandoff {
                     save(known, OPEN_LIMIT)
                     return attempted
                 }
-                val secret = store.apiKey(rule.id)
+                val secret = secretOf(rule)
                 if (secret == null) {
                     known -= row.hash
                     save(known, "The saved signing secret cannot be opened. Change this webhook and enter it again.")
@@ -628,7 +677,7 @@ internal object CompletionHandoff {
                 if (!inFlight.add(record.key)) continue
                 val issue = try {
                     if (!store.begin(record)) OPEN_LIMIT
-                    else { attempted++; deliver(rule, record, secret) { current() && record in store.journal() && current() } }
+                    else { attempted++; act(rule, record, secret, row.identity) { current() && record in store.journal() && current() } }
                 } finally {
                     inFlight -= record.key
                 }
@@ -650,7 +699,7 @@ internal object CompletionHandoff {
         fun tickDevice(rows: List<DeviceTransfer>, ownerCurrent: () -> Boolean, failed: (DeviceTransfer) -> Boolean = { false },
                        verified: (DeviceTransfer) -> Boolean): Int {
             if (!ownerCurrent() || !store.readable()) return 0
-            val due = store.rules().filter { it.device && it.webhook && clock() >= it.nextDueMillis }
+            val due = store.rules().filter { it.device && (it.webhook || it.here != null) && clock() >= it.nextDueMillis }
             if (due.isEmpty()) return 0
             store.settleStale()
             val full = store.fullHistories()
@@ -661,7 +710,8 @@ internal object CompletionHandoff {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
                 if (!current()) return attempted
                 if (rule.onError) {
-                    attempted += failures(rule, rows.filter { it.hash.matches(HASH) }, ownerCurrent, failed)
+                    attempted += failures(rule, rows.filter { it.hash.matches(HASH) &&
+                        (!it.failing || rule.known == null || it.hash in rule.known || rule.match?.name(it.name) != false) }, ownerCurrent, failed)
                     continue
                 }
                 if (rule.known == null) {
@@ -673,21 +723,23 @@ internal object CompletionHandoff {
                 var issue: String? = null
                 for (row in finished) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
-                    if (row.hash in known || store.sent(rule.id, row.hash) || !verified(row)) continue
+                    if (row.hash in known || store.sent(rule.id, row.hash)) continue
+                    if (rule.match?.name(row.name) == false) { known += row.hash; continue }
+                    if (!verified(row)) continue
                     val at = clock()
                     val record = Record(recordKey(rule.id, row.hash), rule.id, row.hash, State.SENDING, at,
-                        webhookAt = at, omitTime = rule.omitTime, device = true)
+                        webhookAt = at.takeIf { rule.webhook }, omitTime = rule.webhook && rule.omitTime, device = true)
                     if (unmet(rule, row.selectedBytes)) {
                         if (store.begin(record.copy(state = State.CONDITIONS))) known += row.hash else issue = OPEN_LIMIT
                         continue
                     }
-                    val secret = store.apiKey(rule.id)
+                    val secret = secretOf(rule)
                     if (secret == null) { issue = "The saved signing secret cannot be opened. Change this webhook and enter it again."; break }
                     if (!inFlight.add(record.key)) continue
                     try {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
                         attempted++
-                        issue = deliver(rule, record, secret) { current() && record in store.journal() && current() }
+                        issue = act(rule, record, secret, row.identity) { current() && record in store.journal() && current() }
                         if (issue == null) known += row.hash
                         if (issue == STOPPED) { issue = null; break }
                     } finally {
@@ -830,6 +882,19 @@ internal object CompletionHandoff {
         }
 
         /** One webhook POST: only an event name, optional time and ID leave the device. */
+        /** Sends to the webhook, or does what [Rule.here] asks on this device. Returns a problem after which it is tried again. */
+        private fun act(rule: Rule, record: Record, secret: String, identity: String, current: () -> Boolean): String? {
+            val here = rule.here ?: return deliver(rule, record, secret, current)
+            val done = current() && if (here == Here.NOTICE) notify(rule) else collect(rule, identity, current)
+            if (done) {
+                store.settle(record.key, if (here == Here.NOTICE) State.NOTIFIED else State.COLLECTED, clock(), null)
+                return null
+            }
+            val stopped = !current()
+            store.withdraw(record)
+            return if (stopped) STOPPED else if (here == Here.NOTICE) NOTICE_BLOCKED else COLLECTION_FAILED
+        }
+
         private fun deliver(rule: Rule, record: Record, secret: String, current: () -> Boolean): String? {
             val review = try {
                 io.github.gamesbyian.chunks.CompletionWebhook.Review(rule.label, URI(rule.address),
@@ -864,16 +929,19 @@ internal object CompletionHandoff {
     }
 
     private const val STOPPED = "\u0000stopped"
+    private const val NOTICE_BLOCKED = "Android is not showing Chunks notifications now. Allow them in Options, Notifications."
+    private const val COLLECTION_FAILED = "The Collection could not be saved. Chunks tries again later."
     private const val NO_ANSWER = "The receiver's address could not be resolved now. Chunks tries again later."
     private const val BLOCKED = "The request was blocked before sending. Chunks tries again later."
     private val IPV4 = Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")
     private const val ADDRESS_CHANGED = "The receiver's address changed or is no longer public. Remove and set up this webhook again."
-    private const val CLIENT_CHANGED = "The saved client now points at a different address or account. Change this handoff to confirm it, or remove it."
+    private const val CLIENT_CHANGED = "The saved client now points at a different address or account. Change this rule to confirm it, or remove it."
     private const val OPEN_LIMIT = "Could not reserve a handoff. Check unconfirmed records and the history limit."
 
     fun runner(context: Context) = Runner(Store(context), { kind ->
         MediaManagerImport(kind, receipts = MediaManagerImport.Receipts.forApp(context))
-    }, device = { DeviceTransferConditions.read(context) })
+    }, device = { DeviceTransferConditions.read(context) }, notify = { io.github.gamesbyian.chunks.CompletionRuleHere.notify(context, it) },
+        collect = { rule, identity, current -> io.github.gamesbyian.chunks.CompletionRuleHere.collect(context, rule, identity, current) })
 
     /** A rule's manager address must normalize like the import request's own. */
     fun validAddress(address: String) = ProwlarrClient.normalBase(address) != null

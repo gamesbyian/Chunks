@@ -22,6 +22,7 @@ internal class InventoryReadClient(
     /** Exact reads for a client whose list does not say where each payload is (rTorrent). */
     private val exact: (suspend (String) -> ClientTorrent?)? = null,
     private val exactFiles: (suspend (String) -> List<ClientFile>)? = null,
+    private val exactLabels: (suspend (String) -> List<io.github.gamesbyian.chunks.rpc.ClientLabelField>?)? = null,
     private val read: suspend () -> List<UnifiedTransferObservation>
 ) : TorrentClient {
     override suspend fun torrents(): List<ClientTorrent> = read().mapNotNull(::row)
@@ -29,6 +30,7 @@ internal class InventoryReadClient(
     override suspend fun torrent(hash: String): ClientTorrent? =
         if (exact != null) exact.invoke(hash) else torrents().firstOrNull { it.hash == hash }
     override suspend fun trafficTotals() = traffic()
+    override suspend fun labels(hash: String) = exactLabels?.invoke(hash)
     override suspend fun session(): ClientSessionInfo = refuse()
     override suspend fun files(hash: String): List<ClientFile> = (exactFiles ?: refuse())(hash)
     override suspend fun add(request: ClientAddRequest): Unit = refuse()

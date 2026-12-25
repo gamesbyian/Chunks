@@ -251,7 +251,8 @@ internal object RemoteBackgroundMonitor {
             io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.RTORRENT,
                 traffic = { remote.throttleCounters().takeIf { signedIn() } },
                 exact = { hash -> adapter.torrent(hash).also { if (!signedIn()) throw java.io.IOException("The client did not ask for this login") } },
-                exactFiles = { hash -> adapter.files(hash).also { if (!signedIn()) throw java.io.IOException("The client did not ask for this login") } }) {
+                exactFiles = { hash -> adapter.files(hash).also { if (!signedIn()) throw java.io.IOException("The client did not ask for this login") } },
+                exactLabels = { hash -> adapter.labels(hash).also { if (!signedIn()) throw java.io.IOException("The client did not ask for this login") } }) {
                 val listed = remote.listCompleteSessionTransfers(withMetadata = true)
                 // An open server cannot show that this saved account is the one that answered.
                 if (!signedIn()) throw java.io.IOException("The client did not ask for this login")

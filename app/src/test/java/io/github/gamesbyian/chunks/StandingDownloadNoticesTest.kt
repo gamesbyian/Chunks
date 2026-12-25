@@ -18,6 +18,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
+import io.github.gamesbyian.chunks.media.CompletionHandoff
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -229,10 +231,41 @@ class StandingDownloadNoticesTest {
         assertEquals(0, shadowOf(manager).size())
     }
 
-    @Test fun aDeviceWebhookIsOfferedWithoutAnySavedClient() {
+    @Test fun aDeviceRuleIsOfferedWithoutAnySavedClient() {
         rule.setContent { Column { MediaCompletionHandoffSection(deviceOnly = true) } }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Set up a webhook…").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Set up a rule…").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(rule.onAllNodesWithText("Sonarr", substring = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun aRuleThatOnlyNotifiesNeedsNoSecretIsShownAndPostsItsNameWithACount() {
+        val saved = CompletionHandoff.Rule("own", CompletionHandoff.DEVICE, CompletionHandoff.DEVICE, null, "", "", "", label = "Linux is here",
+            here = CompletionHandoff.Here.NOTICE, match = CompletionHandoff.Match("linux iso"))
+        assertTrue(CompletionHandoff.Store(context).add(saved, ""))
+        rule.setContent { Column { MediaCompletionHandoffSection(deviceOnly = true) } }
+        fun await(text: String) = rule.waitUntil(5_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        await("Notify “Linux is here” · This device")
+        await("the name has “linux iso”")
+        assertTrue(CompletionRuleHere.notify(context, saved) && CompletionRuleHere.notify(context, saved))
+        val shown = shadowOf(manager).allNotifications.single()
+        assertEquals("Linux is here", shown.extras.getCharSequence("android.title").toString())
+        assertEquals("2 transfers finished on this device", shown.extras.getCharSequence("android.text").toString())
+        rule.onNodeWithText("Remove this rule").performClick()
+        rule.waitUntil(5_000) { CompletionHandoff.Store(context).rules().isEmpty() }
+    }
+
+    @Test fun aClientRulePutsTheTransferInTheCollectionThatItsOwnListShows() {
+        val credentials = io.github.gamesbyian.chunks.rpc.RemoteCredentials("https://box.example/", "me", "pass")
+        val id = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
+            io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, credentials.endpoint, "me").value
+        val profile = RememberedRemoteProtocolProfiles.Profile(id, io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, "Box", credentials, null, 1000L)
+        val own = CompletionHandoff.Rule("own", id, CompletionHandoff.clientBinding(profile), null, "", "", "", label = "Films",
+            here = CompletionHandoff.Here.COLLECTION)
+        val hash = "a".repeat(40)
+        val scope = CompletionRuleHere.scope(listOf(profile), own)
+        assertEquals("the same place as in Transfers", ProtocolAliasScope.of(id), scope)
+        assertNull("another account", CompletionRuleHere.scope(listOf(profile), own.copy(clientBinding = "other")))
+        assertTrue(TransferCollectionStore(context).add(scope!!, hash, own.label))
+        assertEquals(listOf("Films"), TransferCollectionStore(context).forTransfer(scope, hash))
     }
 
     @Test fun switchingItOnInAutomationPostsOneAnonymousAndroidNotification() {
