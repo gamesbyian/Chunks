@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientCapability
@@ -43,6 +47,7 @@ class RemoteCreateSeedTest {
     /** Its folder is [disk]; a check hashes whatever is there. */
     private inner class DiskClient(val seen: String, val disk: File) : TorrentClient {
         override val kind = TorrentClientKind.TRANSMISSION
+        override val actionEnvironment = "saved-client"
         override val verifiesPayloadDeletionOnReturn = false
         override val provesNoSharedPayloadBeforeDelete = false
         override val observesRecheckCompletionOnReturn = false
@@ -129,7 +134,21 @@ class RemoteCreateSeedTest {
                 RemoteCreateSeed.run(request, made, "/downloads", name, server.upload(disk, name, current), ops(client), current,
                     pollMillis = 5, progress = progress)
 
-            assertEquals(RemoteCreateSeed.Outcome.Started("/downloads/one", true), run("one"))
+            val recorded = mutableListOf<Pair<TransferActionKind, TransferActionResult?>>()
+            TransferActionLog.sink = object : TransferActionLog.Sink {
+                override fun requested(environment: String, identity: String, kind: TransferActionKind, origin: TransferActionOrigin): Long {
+                    assertEquals(listOf("saved-client", made.infoHashV1, TransferActionOrigin.PERSON), listOf(environment, identity, origin))
+                    recorded += kind to null
+                    return recorded.lastIndex.toLong()
+                }
+                override fun settled(id: Long, result: TransferActionResult) { recorded[id.toInt()] = recorded[id.toInt()].first to result }
+            }
+            try { assertEquals(RemoteCreateSeed.Outcome.Started("/downloads/one", true), run("one")) }
+            finally { TransferActionLog.sink = null }
+            assertEquals("each command is in the command history once", listOf(TransferActionKind.ADD, TransferActionKind.RECHECK,
+                TransferActionKind.START), recorded.map { it.first })
+            assertTrue("$recorded", recorded.all { it.second != null })
+            assertEquals(TransferActionResult.VERIFIED, recorded.last().second)
             assertArrayEquals(first, File(disk, "one/My show/a.mkv").readBytes())
             assertArrayEquals(second, File(disk, "one/My show/Extras/b.srt").readBytes())
             assertEquals(0L, File(disk, "one/My show/Extras/empty").length())

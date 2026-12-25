@@ -19,6 +19,9 @@ import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.storage.SeedUpload
 import java.io.IOException
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.rpc.recordedRule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -71,18 +74,23 @@ internal object RemoteCreateSeed {
             operations.client.torrent(hash) != null -> "This torrent is already in that client."
             else -> null
         }
-        override suspend fun add(folder: String) = operations.add(ClientAddRequest(source, folder, startNow = false))
-        override suspend fun check() = operations.recheck(hash)
+        private suspend fun recorded(kind: TransferActionKind, command: suspend () -> ClientOperationOutcome) =
+            recordedRule(operations.client.actionEnvironment, hash, kind, TransferActionOrigin.PERSON, command)
+        override suspend fun add(folder: String) =
+            recorded(TransferActionKind.ADD) { operations.add(ClientAddRequest(source, folder, startNow = false)) }
+        override suspend fun check() = recorded(TransferActionKind.RECHECK) { operations.recheck(hash) }
         override suspend fun row() = operations.client.torrent(hash)?.takeIf { it.hash.equals(hash, ignoreCase = true) }
-        override suspend fun start(folder: String) = (operations.setStarted(hash, true, folder) as? ClientOperationOutcome.Verified)
+        override suspend fun start(folder: String) = (recorded(TransferActionKind.START) { operations.setStarted(hash, true, folder) } as? ClientOperationOutcome.Verified)
             ?.observed?.takeIf { it.hash.equals(hash, ignoreCase = true) }
     }
 
-    private class FullJob(private val client: FullIdentitySeedPort, private val created: TorrentMetainfoBuilder.Created) : Job {
+    private class FullJob(private val client: FullIdentitySeedPort, private val environment: String?, private val created: TorrentMetainfoBuilder.Created) : Job {
         private val identity = TorrentMetainfoReader.inspectV2(created.torrent).identity
         private var registered: QBittorrentReportedIdentity? = null
         override suspend fun refusal(folder: String) = client.seedRefusal(folder, identity, created.torrent)
-        override suspend fun add(folder: String) = client.addStoppedIn(folder, identity, created.torrent).also {
+        private suspend fun recorded(kind: TransferActionKind, command: suspend () -> ClientOperationOutcome) =
+            recordedRule(environment, requireNotNull(identity.v1 ?: identity.v2), kind, TransferActionOrigin.PERSON, command)
+        override suspend fun add(folder: String) = recorded(TransferActionKind.ADD) { client.addStoppedIn(folder, identity, created.torrent) }.also {
             registered = ((it as? ClientOperationOutcome.Verified)?.observed ?: (it as? ClientOperationOutcome.Pending)?.observed)
                 ?.reportedBep52?.takeIf { row -> row.identity == identity }
         }
@@ -93,11 +101,12 @@ internal object RemoteCreateSeed {
             if (now?.runState == ClientRunState.STOPPED && whole(now, created)) return ClientOperationOutcome.Verified(expected.receiptHash, now)
             // Its own check of large files outlasts the Add; the caller waits for it instead of asking for another.
             if (now?.runState == ClientRunState.CHECKING) return ClientOperationOutcome.Pending(expected.receiptHash, now, "Checking")
-            return client.checkExistingData(expected)
+            return recorded(TransferActionKind.RECHECK) { client.checkExistingData(expected) }
         }
         override suspend fun row() = registered?.let { client.reportedTransfer(it) }
         override suspend fun start(folder: String) =
-            if (client.startReported(requireNotNull(registered), created.torrent) is ClientOperationOutcome.Verified) row() else null
+            if (recorded(TransferActionKind.START) { client.startReported(requireNotNull(registered), created.torrent) }
+                is ClientOperationOutcome.Verified) row() else null
     }
 
     /** The files as a client expects them inside its download folder. */
@@ -147,7 +156,7 @@ internal object RemoteCreateSeed {
         val client = operations.client
         val job = try { when {
             created.infoHashV2 == null -> V1Job(operations, ClientAddSource.TorrentFile(created.torrent))
-            client is FullIdentitySeedPort -> FullJob(client, created)
+            client is FullIdentitySeedPort -> FullJob(client, client.actionEnvironment, created)
             else -> return@withContext Outcome.Refused("This client cannot seed a v2 or hybrid torrent from here.")
         } } catch (_: IllegalArgumentException) { return@withContext Outcome.Refused("This torrent could not be read back.") }
         val folder = "$clientRoot/$name"
