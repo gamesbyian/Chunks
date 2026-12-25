@@ -499,7 +499,7 @@ internal fun LocalEngineScreen(
             if (sourceReadJob !== read) return null
             val error = if (shared)
                 "The shared file was unavailable, invalid or not supported .torrent metadata. No torrent was added."
-            else "This document is not a supported .torrent file, was inaccessible or exceeds 2 MiB."
+            else "This document is not a supported .torrent file, was inaccessible or exceeds 10 MiB."
             noteProblem(error + if (pending != null) " Your previous .torrent remains selected." else "")
             return false
         } finally {
@@ -1295,7 +1295,7 @@ internal fun LocalEngineScreen(
                     }
                     val session = localAddAttemptSession
                     val frozenIntent = if (session == null) null else try {
-                        // Read-only validation can parse up to 2 MiB of metainfo.
+                        // Read-only validation can parse up to 10 MiB of metainfo.
                         // Keep it off the UI thread; authorization remains on
                         // the UI lane after one immutable byte snapshot is ready.
                         withContext(Dispatchers.Default) {

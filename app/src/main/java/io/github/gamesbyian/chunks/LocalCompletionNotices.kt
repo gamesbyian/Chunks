@@ -69,7 +69,7 @@ internal fun LocalTorrentEngine.observeDownloadFailure(infoHash: String, token: 
         if (token.isBlank()) return@synchronized null
         val before = exactStatus(infoHash)?.takeIf { it.nativeReviewToken == token && it.retryableError }
             ?: return@synchronized null
-        val files = readFilePriorities(infoHash, 10_000)?.filter { it.wanted }?.map { it.index }
+        val files = readFilePriorities(infoHash, io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_FILES)?.filter { it.wanted }?.map { it.index }
             ?.takeIf { it.isNotEmpty() } ?: return@synchronized null
         val after = exactStatus(infoHash)?.takeIf {
             it.nativeReviewToken == token && it.wantedBytes == before.wantedBytes && it.retryableError && it.error == before.error

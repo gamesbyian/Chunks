@@ -45,7 +45,7 @@ internal object LocalWebDavDelivery {
         internal val pieces: LocalLibraryPieceProof? = null,
         internal val inventory: List<LibraryCopyFile> = listOf(file)
     ) {
-        val name get() = file.outputPath
+        val name = file.outputPath.substringAfterLast('/')
         val size get() = file.sizeBytes
         val canIncludeName get() = fileName.matches(name)
 
@@ -63,14 +63,20 @@ internal object LocalWebDavDelivery {
                 if (suffix.isEmpty()) "" else ".$suffix"
         }
         private val identity = transfer.verifiedV2Identity?.encode() ?: transfer.infoHash
-        val memberPath = if (root == File(transfer.savePath)) name else root.name + "/" + name
+        val memberPath = if (root == File(transfer.savePath)) file.outputPath else root.name + "/" + file.outputPath
         internal val scope = sha256((identity + "\u0000" + memberPath).toByteArray())
     }
 
     fun reviewSource(engine: LocalTorrentEngine, previous: LocalTransferStatus): Source? =
         reviewSources(engine, previous).singleOrNull()?.takeIf { it.memberPath == it.name }
 
-    /** Direct children only. Bind the entire wanted inventory before choosing one member. */
+    /** The most wanted files offered one at a time. A larger download can still be delivered whole. */
+    internal const val MAX_ROSTER = 1_000
+
+    /** Folders inside the torrent's own folder are allowed; every segment must be an ordinary name. */
+    internal fun localPath(path: String): Boolean = path.split('/').let { it.size <= 16 && it.all(::localName) }
+
+    /** Bind the entire wanted inventory before choosing one member. */
     fun reviewSources(engine: LocalTorrentEngine, previous: LocalTransferStatus,
                       limit: Long = MAX_DAV_UPLOAD_BYTES.toLong()): List<Source> = runCatching {
         if (!engine.registrationCurrent(previous)) return emptyList()
@@ -78,11 +84,11 @@ internal object LocalWebDavDelivery {
         val source = LocalLibraryCopySource.of(engine, current) ?: return emptyList()
         val root = source.sourceRoot
         val save = File(current.savePath)
-        fun eligible(file: LibraryCopyFile) = localName(file.outputPath) &&
+        fun eligible(file: LibraryCopyFile) = localPath(file.outputPath) &&
             file.source == File(root, file.outputPath) && file.sizeBytes in 1..limit
         if (current.verifiedV2Identity != null) {
             val pieces = source.proof ?: return emptyList()
-            if (pieces.identity != current.verifiedV2Identity || source.files.size !in 1..32 ||
+            if (pieces.identity != current.verifiedV2Identity || source.files.size !in 1..MAX_ROSTER ||
                 !engine.registrationCurrent(current)) return emptyList()
             if (root == save) {
                 if (engine.files(current.infoHash, 2)?.size != 1) return emptyList()
@@ -96,8 +102,9 @@ internal object LocalWebDavDelivery {
         val definitionPreview = TorrentMetainfoReader.preview(proof)
         if (definitionPreview.infoHashV1 != current.infoHash || !engine.registrationCurrent(current)) return emptyList()
         if (root != save) {
-            if (!safeFolder(save, root) || !v1Roster(definitionPreview, root, source.files)) return emptyList()
-            return source.files.filter { eligible(it) && firstPiece(definitionPreview, it, root) != null }.map {
+            if (!safeFolder(save, root)) return emptyList()
+            val layout = V1Layout.of(definitionPreview, root, source.files) ?: return emptyList()
+            return source.files.filter { eligible(it) && layout.window(it) != null }.map {
                 Source(engine, current, root, it, proof, inventory = source.files)
             }
         }
@@ -107,31 +114,71 @@ internal object LocalWebDavDelivery {
         listOf(Source(engine, current, root, file, proof))
     }.getOrDefault(emptyList())
 
-    /** V1 file offsets include every preceding byte. Require the entire non-padded wanted layout in order. */
-    private fun v1Roster(preview: TorrentMetainfoPreview, root: File, files: List<LibraryCopyFile>): Boolean =
-        preview.name == root.name && files.size in 1..32 && preview.files.size == files.size &&
-            files.map { it.outputPath.lowercase() }.distinct().size == files.size &&
-            files.indices.all { index ->
-                val declared = preview.files[index]
-                val file = files[index]
-                !declared.padding && declared.sizeBytes > 0 && declared.sizeBytes == file.sizeBytes &&
-                    localName(file.outputPath) && file.source == File(root, file.outputPath) &&
-                    declared.path == root.name + "/" + file.outputPath
-            }
+    /**
+     * Where each completed wanted file lies in a v1 torrent. Offsets include every preceding byte, padding and skipped
+     * files too. A piece at either end of a file can also hold bytes of its neighbours: those are read only to check
+     * that piece's hash and are never sent. A file whose neighbour there was skipped cannot be proven, so it has no window.
+     */
+    internal class V1Layout private constructor(private val preview: TorrentMetainfoPreview,
+                                                private val offsets: LongArray, private val present: Array<LibraryCopyFile?>) {
+        /** Bytes of a neighbour, or of padding when [file] is null. */
+        data class Part(val file: LibraryCopyFile?, val offset: Long, val length: Long)
+        data class Window(val firstPiece: Int, val before: List<Part>, val after: List<Part>)
+        private val index = present.indices.filter { present[it] != null }.associateBy { present[it]!! }
 
-    /** Never read adjacent files to fill a shared piece. Only the final torrent piece may be short. */
-    private fun firstPiece(preview: TorrentMetainfoPreview, file: LibraryCopyFile, root: File): Int? {
-        var offset = 0L
-        for (declared in preview.files) {
-            if (declared.path == root.name + "/" + file.outputPath) {
-                val end = offset + declared.sizeBytes
-                if (offset % preview.pieceLength != 0L ||
-                    (end != preview.sizeBytes && end % preview.pieceLength != 0L)) return null
-                return (offset / preview.pieceLength).toInt()
-            }
-            offset += declared.sizeBytes
+        fun window(file: LibraryCopyFile): Window? {
+            val at = index[file] ?: return null
+            val start = offsets[at]
+            val end = start + file.sizeBytes
+            if (file.sizeBytes <= 0) return null
+            val first = start / preview.pieceLength
+            val last = (end - 1) / preview.pieceLength
+            val before = parts(first * preview.pieceLength, start) ?: return null
+            val after = parts(end, minOf((last + 1) * preview.pieceLength, preview.sizeBytes)) ?: return null
+            return if (first > Int.MAX_VALUE) null else Window(first.toInt(), before, after)
         }
-        return null
+
+        private fun parts(from: Long, to: Long): List<Part>? {
+            if (from == to) return emptyList()
+            // The last file that starts at or before [from], past any empty files at the same offset.
+            var at = offsets.binarySearch(from).let { if (it >= 0) it else -it - 2 }
+            while (at + 1 < offsets.size && offsets[at + 1] <= from) at++
+            val found = ArrayList<Part>()
+            var position = from
+            while (position < to) {
+                val declared = preview.files.getOrNull(at) ?: return null
+                val length = minOf(offsets[at] + declared.sizeBytes, to) - position
+                if (length > 0) {
+                    val file = if (declared.padding) null else present[at] ?: return null
+                    found += Part(file, position - offsets[at], length)
+                    position += length
+                }
+                at++
+            }
+            return found
+        }
+
+        companion object {
+            fun of(preview: TorrentMetainfoPreview, root: File, files: List<LibraryCopyFile>): V1Layout? {
+                if (preview.name != root.name || files.size !in 1..MAX_ROSTER || preview.pieceLength <= 0 ||
+                    files.map { it.outputPath.lowercase() }.distinct().size != files.size) return null
+                val wanted = files.associateBy { root.name + "/" + it.outputPath }
+                val present = arrayOfNulls<LibraryCopyFile>(preview.files.size)
+                val offsets = LongArray(preview.files.size)
+                var offset = 0L
+                var matched = 0
+                for ((at, declared) in preview.files.withIndex()) {
+                    offsets[at] = offset
+                    offset = Math.addExact(offset, declared.sizeBytes)
+                    if (declared.padding) continue
+                    val file = wanted[declared.path] ?: continue
+                    if (file.sizeBytes != declared.sizeBytes || file.source != File(root, file.outputPath)) return null
+                    present[at] = file
+                    matched++
+                }
+                return V1Layout(preview, offsets, present).takeIf { matched == files.size && offset == preview.sizeBytes }
+            }
+        }
     }
 
     private fun safeFolder(save: File, root: File) = root.parentFile == save && localName(root.name) &&
@@ -467,29 +514,60 @@ internal object LocalWebDavDelivery {
         val pieceHashes = TorrentMetainfoReader.v1PieceHashes(proof)
         val preview = TorrentMetainfoReader.preview(proof)
         if (preview.infoHashV1 != source.transfer.infoHash) return false
-        val first = if (preview.files.isEmpty()) {
+        val window = if (preview.files.isEmpty()) {
             if (source.memberPath != preview.name || source.size != preview.sizeBytes) return false
-            0
-        } else {
-            if (source.file !in source.inventory || !v1Roster(preview, source.root, source.inventory)) return false
-            firstPiece(preview, source.file, source.root) ?: return false
-        }
+            V1Layout.Window(0, emptyList(), emptyList())
+        } else V1Layout.of(preview, source.root, source.inventory)?.window(source.file) ?: return false
         val sha = MessageDigest.getInstance("SHA-1")
-        val countPieces = (1 + (source.size - 1) / preview.pieceLength).toInt()
-        if (first < 0 || countPieces > pieceHashes.size / 20 - first) return false
-        val block = ByteArray(64 * 1024)
-        for (relative in 0 until countPieces) {
-            val index = first + relative
-            var left = minOf(preview.pieceLength, source.size - relative.toLong() * preview.pieceLength)
-            while (left > 0) {
-                if (!current()) return false
-                val count = input.read(block, 0, minOf(left, block.size.toLong()).toInt())
-                if (count <= 0) return false
-                sha.update(block, 0, count)
-                left -= count
-            }
-            if (!MessageDigest.isEqual(sha.digest(), pieceHashes.copyOfRange(index * 20, (index + 1) * 20))) return false
+        var piece = window.firstPiece
+        var filled = 0L
+        fun check(): Boolean {
+            if (piece < 0 || piece >= pieceHashes.size / 20) return false
+            val same = MessageDigest.isEqual(sha.digest(), pieceHashes.copyOfRange(piece * 20, (piece + 1) * 20))
+            piece++
+            filled = 0
+            return same
         }
+        fun add(block: ByteArray, count: Int): Boolean {
+            var at = 0
+            while (at < count) {
+                val next = minOf((count - at).toLong(), preview.pieceLength - filled).toInt()
+                sha.update(block, at, next)
+                at += next
+                filled += next
+                if (filled == preview.pieceLength && !check()) return false
+            }
+            return true
+        }
+        val block = ByteArray(64 * 1024)
+        fun neighbours(parts: List<V1Layout.Part>): Boolean {
+            for (part in parts) {
+                var matches = true
+                if (part.file == null) {
+                    block.fill(0)
+                    var left = part.length
+                    while (left > 0 && matches) {
+                        val count = minOf(left, block.size.toLong()).toInt()
+                        matches = add(block, count)
+                        left -= count
+                    }
+                } else LocalPinnedPayloadRead.readRange(source.root, part.file.source, part.file.sizeBytes, part.offset,
+                    part.length, { !current() }) { bytes, count -> matches = matches && add(bytes, count) }
+                if (!matches) return false
+            }
+            return true
+        }
+        if (!neighbours(window.before)) return false
+        var left = source.size
+        while (left > 0) {
+            if (!current()) return false
+            val count = input.read(block, 0, minOf(left, block.size.toLong()).toInt())
+            if (count <= 0 || !add(block, count)) return false
+            left -= count
+        }
+        if (!neighbours(window.after)) return false
+        // Only the torrent's last piece may be short.
+        if (filled > 0 && (piece != pieceHashes.size / 20 - 1 || !check())) return false
         return current()
     }
 }

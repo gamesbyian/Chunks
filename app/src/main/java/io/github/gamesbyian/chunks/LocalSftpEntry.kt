@@ -195,7 +195,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                     current() && !busy && !finished && batch === rows && engine() === rows.first().review.source.engine
                 })
             } else if (!finished && review == null) {
-                if (members != null && members.size > 1) OutlinedButton(enabled = !busy, onClick = {
+                if (members != null && members.size in 2..DeliveryFileFinder.MAX_TOGETHER) OutlinedButton(enabled = !busy, onClick = {
                     if (!busy && current()) {
                         busy = true
                         scope.launch {
@@ -213,10 +213,18 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                     }
                 }) { Text("Review folder sync…") }
                 Text("Choose one completed file. The local copy stays in place.")
-                DeliverySelection(members.orEmpty().map { it.source }, !busy) {
+                var find by remember(members) { mutableStateOf("") }
+                val found = remember(members, find) {
+                    val kept = DeliveryFileFinder.matching(members.orEmpty().map { it.source }, find).toSet()
+                    members.orEmpty().filter { it.source in kept }
+                }
+                DeliveryFileFinder.Field(members.orEmpty().size, find, !busy) { find = it }
+                val listed = found.take(FILES_LISTED)
+                DeliverySelection(listed.map { it.source }, !busy) {
                     current() && !busy && selected == null && choices === members && engine() === members?.firstOrNull()?.source?.engine
                 }
-                members.orEmpty().forEach { item ->
+                if (found.size > listed.size) Text("${listed.size} of ${found.size} files shown. Type part of a name to find another.")
+                listed.forEach { item ->
                     OutlinedButton(enabled = !busy, onClick = { if (!busy && batch == null) selected = item }) { Text(item.source.memberPath) }
                 }
             } else if (!finished && earlier != null) {
@@ -557,3 +565,6 @@ private fun SiblingApproval(rows: List<LocalSftpDelivery.Member>, busy: Boolean,
         if (sole && secret.length in 1..512 && current() && plan === targets) approve(secret.also { secret = "" }, targets)
     }) { Text("Copy or recheck ${rows.size} files on this account") }
 }
+
+/** Files offered at once for one SFTP copy. The rest are found by name. */
+private const val FILES_LISTED = 30

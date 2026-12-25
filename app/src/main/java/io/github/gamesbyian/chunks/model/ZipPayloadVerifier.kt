@@ -20,7 +20,7 @@ data class ZipPayloadVerification(
 
 object ZipPayloadVerifier {
     const val DEFAULT_MAX_EXPANDED_BYTES: Long = 64L * 1024 * 1024
-    private const val MAX_ACCEPTED_EXPANDED_BYTES: Long = 1024L * 1024 * 1024
+    const val MAX_ACCEPTED_EXPANDED_BYTES: Long = 1024L * 1024 * 1024
 
     fun verify(
         stagedZip: File,

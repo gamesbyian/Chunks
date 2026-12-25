@@ -9,7 +9,7 @@ import java.util.Locale
  * or authorizes extraction. Exact paths and native indices are retained.
  */
 internal object RarVolumeCandidates {
-    const val MAX_FILES = 10_000
+    const val MAX_FILES = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_FILES
     const val MAX_GROUPS = 512
     private const val MAX_ORDINAL = 10_000
 

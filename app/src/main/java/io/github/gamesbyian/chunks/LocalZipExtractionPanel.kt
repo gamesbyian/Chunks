@@ -75,9 +75,10 @@ internal fun LocalZipExtractionPanel(
             Text("Extract", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() })
             if (!eligible && !multiEligible) {
-                Text("Flat ZIP files can be saved here as one file up to 64 MiB, or 2–8 verified files up to 16 MiB in total. To check a nested ZIP for a supported file, use Inspect nested ZIPs in the review.")
+                Text("Up to ${LocalMultiZipMediaStoreExport.MAX_FILES} verified files, 1 GiB in total, can be saved from a ZIP here. To check a ZIP inside this ZIP, use Inspect nested ZIPs in the review.")
             } else if (multiEligible) {
-                Text("Save this ZIP's verified flat files as distinct NEW documents in Downloads/Chunks Exports. Every member gets a unique name. A batch is not atomic: if a later file fails, earlier verified files stay published and an uncertain item must be reviewed. The original ZIP is preserved. Replace and other destinations remain disabled.")
+                Text("Save this ZIP's ${review.inventory?.fileCount} verified files as NEW documents in Downloads/Chunks Exports. They share one folder there, and each gets a unique name. If a later file fails, earlier verified files stay and the uncertain one must be reviewed. The original ZIP is kept and nothing is replaced.")
+                ZipCopyNames(review)
                 Button(
                     onClick = {
                         running = true
@@ -104,13 +105,15 @@ internal fun LocalZipExtractionPanel(
                         color = if (result.state == LocalMultiZipMediaStoreExport.State.EXPORTED)
                             MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    result.published.forEach {
+                    result.published.take(NAMES_SHOWN).forEach {
                         Text("Created: " + it.publishedName,
                             style = MaterialTheme.typography.bodySmall)
                     }
+                    if (result.published.size > NAMES_SHOWN) Text("${result.published.size - NAMES_SHOWN} more created. See the Downloads export receipts in Options.")
                 }
             } else {
-                Text("Save this ZIP's single file as a NEW document in Downloads/Chunks Exports. Chunks gives it a unique name, keeps the original ZIP, and never replaces an existing file. Other destinations and multi-file archives remain unavailable.")
+                Text("Save this ZIP's single file as a NEW document in Downloads/Chunks Exports. Chunks gives it a unique name, keeps the original ZIP, and never replaces an existing file.")
+                ZipCopyNames(review)
                 Button(
                     onClick = {
                         running = true
@@ -140,6 +143,20 @@ internal fun LocalZipExtractionPanel(
             }
         }
     }
+}
+
+private const val NAMES_SHOWN = 20
+
+/** Files whose name in Downloads differs from their path in the ZIP. The unique suffix is added when they are saved. */
+@Composable
+private fun ZipCopyNames(review: LocalZipReview) {
+    val changed = remember(review) {
+        val names = review.inventory?.names.orEmpty()
+        val folders = names.mapNotNull { it.substringBeforeLast('/', "").ifEmpty { null } }.toSet()
+        LocalDownloadsCopyNames.planPaths(names.filter { it !in folders }).filter { (path, name) -> path != name }.toList()
+    }
+    changed.take(NAMES_SHOWN).forEach { (path, name) -> Text("$path → $name", style = MaterialTheme.typography.bodySmall) }
+    if (changed.size > NAMES_SHOWN) Text("${changed.size - NAMES_SHOWN} more change names in the same way.")
 }
 
 @Composable

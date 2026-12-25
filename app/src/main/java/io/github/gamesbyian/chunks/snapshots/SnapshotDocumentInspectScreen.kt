@@ -59,7 +59,7 @@ internal sealed interface SnapshotAddDraft {
             fun matchInventory(source: SnapshotManifestV1.Verified, bytes: ByteArray,
                 item: SnapshotManifestV1.Item? = null, row: SnapshotManifestV1.Bep52Inventory? = null): Definition {
                 require((item == null) != (row == null))
-                require(bytes.size in 1..2 * 1024 * 1024)
+                require(bytes.size in 1..TorrentMetainfoReader.MAX_BYTES)
                 val frozen = bytes.copyOf()
                 val preview = TorrentMetainfoReader.reviewLocalFile(frozen)
                 if (item != null) {
@@ -474,7 +474,7 @@ private fun MatchInventoryDocument(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = "Choose a readable .torrent up to 2 MiB with the same original name and full hashes."
+                notice = "Choose a readable .torrent up to 10 MiB with the same original name and full hashes."
             } finally { reading = false }
         }
     }

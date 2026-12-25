@@ -72,8 +72,13 @@ data class TorrentMetainfoFile(val path: String, val sizeBytes: Long, val paddin
  * remote URLs, creates server directories or sends RPC commands.
  */
 object TorrentMetainfoReader {
-    const val MAX_BYTES = 2_097_152
-    private const val MAX_NODES = 100_000
+    /** The size libtorrent itself accepts by default. Holds about 500,000 v1 piece hashes. */
+    const val MAX_BYTES = 10 * 1024 * 1024
+    const val TOO_LARGE = "Torrent metadata must be at most 10 MiB"
+    const val MAX_FILES = 20_000
+    // Five elements for each of 20,000 files, twice over in a hybrid, and v2 piece layers.
+    private const val MAX_NODES = 500_000
+    private val INTEGER = Regex("(0|-?[1-9][0-9]*)")
     private const val MAX_DEPTH = 32
 
     /**
@@ -386,7 +391,7 @@ object TorrentMetainfoReader {
     }
 
     fun preview(bytes: ByteArray): TorrentMetainfoPreview {
-        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
+        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { TOO_LARGE }
         val reader = Reader(bytes)
         val root = reader.readRoot()
         val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
@@ -399,7 +404,7 @@ object TorrentMetainfoReader {
 
     /** Whether the info dictionary declares BEP 52 metainfo. Bounded; validates nothing else. */
     internal fun declaresV2(bytes: ByteArray): Boolean {
-        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
+        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { TOO_LARGE }
         val info = Reader(bytes).readRoot()["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
         return info["meta version"] != null
     }
@@ -461,7 +466,7 @@ object TorrentMetainfoReader {
 
     /** Independently inspect BEP 52 before enabling any adapter or storage operation. */
     internal fun inspectV2(bytes: ByteArray): TorrentV2Definition {
-        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
+        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { TOO_LARGE }
         val reader = Reader(bytes, canonicalBinaryKeys = true)
         val root = reader.readRoot()
         val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
@@ -506,7 +511,7 @@ object TorrentMetainfoReader {
             total = nonnegative(info["length"])
         } else {
             val list = files as? List<*> ?: error("Invalid file list")
-            require(list.isNotEmpty() && list.size <= 20_000) { "Unsupported torrent file count" }
+            require(list.isNotEmpty() && list.size <= MAX_FILES) { "Unsupported torrent file count" }
             var sum = 0L
             // Repeated files or a file that is also another file's parent
             // cannot map to a unique safe backing-file layout. Refuse such
@@ -744,7 +749,7 @@ object TorrentMetainfoReader {
                     while (index < source.size && source[index].toInt().toChar() != 'e') index++
                     require(index < source.size) { "Unterminated torrent integer" }
                     val raw = source.copyOfRange(start, index).toString(Charsets.US_ASCII)
-                    require(Regex("(0|-?[1-9][0-9]*)").matches(raw) && raw != "-0") {
+                    require(INTEGER.matches(raw) && raw != "-0") {
                         "Noncanonical torrent integer"
                     }
                     index++

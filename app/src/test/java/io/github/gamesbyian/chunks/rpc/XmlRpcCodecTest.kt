@@ -41,7 +41,7 @@ class XmlRpcCodecTest {
             fail("Must refuse non-base64 binary data")
         } catch (_: IllegalArgumentException) { }
         try {
-            XmlRpcCodec.request("load.raw_verbose", listOf(ByteArray(2_097_153)))
+            XmlRpcCodec.request("load.raw_verbose", listOf(ByteArray(TorrentMetainfoReader.MAX_BYTES + 1)))
             fail("Must refuse oversized torrent metainfo")
         } catch (_: IllegalArgumentException) { }
     }

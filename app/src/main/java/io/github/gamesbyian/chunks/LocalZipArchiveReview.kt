@@ -105,7 +105,7 @@ internal object LocalZipDocumentInspector {
             val inventory = ZipArchiveInventory.inspect(stagedFile, maxInputBytes = maxInputBytes)
             if (inventory.status == ZipPreflightStatus.BLOCKED)
                 return@use LocalZipReview(safeLabel, owned.copiedBytes, inventory = inventory)
-            val verified = ZipPayloadVerifier.verify(stagedFile)
+            val verified = ZipPayloadVerifier.verify(stagedFile, maxExpandedBytes = LocalSingleZipMediaStoreExport.MAX_STREAMED_BYTES)
             val fingerprint = owned.sha256?.takeIf {
                 verified.status == ZipPayloadStatus.VERIFIED_READ_ONLY &&
                     owned.copiedBytes <= LocalNestedZipReview.MAX_ROOT_BYTES &&

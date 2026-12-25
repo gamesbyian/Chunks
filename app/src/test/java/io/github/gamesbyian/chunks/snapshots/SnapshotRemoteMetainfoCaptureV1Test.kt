@@ -66,7 +66,7 @@ class SnapshotRemoteMetainfoCaptureV1Test {
     @Test fun oversizedValidRemoteOriginalRemainsInventoryOnlyWithoutKillingOtherExports() = runBlocking {
         // The remote source may return a perfectly valid, very large
         // non-info dictionary field. Its infohash stays correct, but the
-        // transport cannot embed an original larger than 2 MiB.
+        // transport cannot embed an original larger than 10 MiB.
         val comment = "x".repeat(SnapshotArchiveV1.MAX_TORRENT_BYTES)
         val oversized = ("d8:announce14:http://ignored7:comment" +
             "${comment.length}:" + comment + "4:info" + info + "e")

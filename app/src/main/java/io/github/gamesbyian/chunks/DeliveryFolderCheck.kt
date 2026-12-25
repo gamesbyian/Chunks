@@ -31,7 +31,7 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
     }
 
     fun plan(members: List<Member>): List<Plan> {
-        require(members.size in 1..32 && members.distinctBy { it.scope }.size == members.size)
+        require(members.size in 1..DeliveryFileFinder.MAX_TOGETHER && members.distinctBy { it.scope }.size == members.size)
         return members.map { member ->
             require(member.size in 1L..MAX_DAV_STREAM_BYTES)
             val saved = journal.verified(member.scope, place)
@@ -135,7 +135,7 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
 
 /** Only the shown selection. Unknown and refused reads give no evidence of a byte conflict. */
 internal fun folderReviewSummary(plan: List<DeliveryFolderCheck.Plan>, results: List<DeliveryFolderCheck.Result>): String {
-    require(plan.size == results.size && plan.size in 1..32)
+    require(plan.size == results.size && plan.size in 1..DeliveryFileFinder.MAX_TOGETHER)
     val matched = results.indices.filter { results[it].matched }
     val verifiedBytes = matched.sumOf { plan[it].member.size }
     val conflicts = results.count { it.status == DeliveryFolderCheck.Status.CONFLICT }

@@ -70,7 +70,7 @@ internal object RuTorrentSourceMetainfo {
      * Some broken or adversarial response streams return zero immediately
      * instead of blocking until data, EOF or the socket's read timeout.
      * Bound consecutive zero-length reads so they cannot spin forever.
-     * A later positive read resets the allowance; the usual 2 MiB cap remains.
+     * A later positive read resets the allowance; the usual 10 MiB cap remains.
      */
     internal fun readBoundedSource(input: InputStream): ByteArray {
         val output = ByteArrayOutputStream()
@@ -116,7 +116,7 @@ internal object RuTorrentSourceMetainfo {
                 else emptyList()
             if (code != 200 || authorization == null) return Reply(code, null, challenges)
             // Never allocate an unbounded response or a ZIP/HTML body from an
-            // untrusted plugin. The .torrent parser has the same 2 MiB cap.
+            // untrusted plugin. The .torrent parser has the same 10 MiB cap.
             if (connection.contentLengthLong > TorrentMetainfoReader.MAX_BYTES)
                 return Reply(code, null, emptyList())
             val data = connection.inputStream.use(::readBoundedSource)

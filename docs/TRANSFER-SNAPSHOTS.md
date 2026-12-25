@@ -35,7 +35,7 @@ readers may reject these source kinds or files with several records.
 ## Matching an inventory or magnet entry to a separate torrent
 
 In Inspect backup, choose **Choose matching .torrent for Add** beside the
-record. Supply a trusted file up to 2 MiB. Chunks checks the exact name and
+record. Supply a trusted file up to 10 MiB. Chunks checks the exact name and
 all recorded topics offline. A v1 entry cannot stand in for a hybrid. The
 inventory cannot verify outer fields such as tracker addresses or passkeys.
 The separate document alone supplies the draft. It replaces the entire magnet, including all tracker addresses. The backup stays unchanged.
@@ -480,7 +480,7 @@ The plugin endpoint is derived solely from the authenticated, numbered
 account, `execute.*`, payload filesystem read, remote mutation or direct
 HTTP credential-in-URL. It is queried only after a successfully challenged
 RPC read on the same connected transport and through its own constrained
-Basic/Digest read challenge. Every response is independently bounded to 2 MiB
+Basic/Digest read challenge. Every response is independently bounded to 10 MiB
 and checked by the existing strict v1 metainfo reader. The resulting archive is validated through the strict manifest/ZIP/SHA-256
 pipeline; the separate optional settings export selects manifest v2 as described
 above. The owner

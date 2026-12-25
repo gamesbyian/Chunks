@@ -10,6 +10,6 @@ internal data class LocalStoppedFilePriorityReview(
     val verifiedV2Identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null
 ) {
     companion object {
-        const val MAX_FILES = 1_024
+        const val MAX_FILES = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_FILES
     }
 }

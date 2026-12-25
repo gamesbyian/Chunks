@@ -99,7 +99,7 @@ class SnapshotArchiveV1Test {
         }
         expectRejected { SnapshotArchiveV1.decode(bomb.toByteArray()) }
         expectRejected { SnapshotArchiveV1.encode(manifest,
-            mapOf(hash to ByteArray(2 * 1024 * 1024 + 1))) }
+            mapOf(hash to ByteArray(SnapshotArchiveV1.MAX_TORRENT_BYTES + 1))) }
     }
 
     @Test fun boundedArchiveMemberReaderNeverSpinsOnZeroProgress() {

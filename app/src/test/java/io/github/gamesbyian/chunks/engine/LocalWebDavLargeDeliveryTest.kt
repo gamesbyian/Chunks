@@ -38,6 +38,49 @@ class LocalWebDavLargeDeliveryTest {
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
     @After fun stop() { engines.forEach { runCatching { it.close() } } }
 
+    /** An ordinary v1 pack: files in folders, with pieces that hold the end of one file and the start of the next. */
+    @Test fun oneFileOfAnOrdinaryV1PackIsDelivered() {
+        val root = System.getenv("CHUNKS_WEBDAV_LOCAL_ROOT").orEmpty()
+        val key = System.getenv("CHUNKS_WEBDAV_KEY").orEmpty()
+        assumeTrue("Only with the disposable WebDAV process", root.isNotEmpty() && key.isNotEmpty())
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder())).also { it.start(); engines += it }
+        val save = temp.newFolder()
+        val pack = File(save, "Show (2026)")
+        val entries = listOf("Season 1/e01.srt" to 1_237, "Season 1/e02.mkv" to MAX_DAV_UPLOAD_BYTES + 70_001, "Season 2/e01.mkv" to MAX_DAV_UPLOAD_BYTES + 90_011,
+            "note.txt" to 13).mapIndexed { n, (path, size) ->
+            val file = File(pack, path).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(size).also { Random(n + 20L).nextBytes(it) }) }
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(path.split('/'), size.toLong()) { file.inputStream() }
+        }
+        val torrent = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request("Show (2026)", entries, pieceLength = 262144)).torrent
+        val added = (engine.addStoppedChecked(torrent, save) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
+        val sources = LocalWebDavDelivery.reviewSources(engine, requireNotNull(engine.exactStatus(added.infoHash)), MAX_DAV_STREAM_BYTES)
+        assertEquals(4, sources.size)
+        val transport = io.github.gamesbyian.chunks.storage.WebDavLoopback()
+        val pin = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val delivery = WebDavDelivery({ listOf(pin) }, transport)
+        val place = delivery.inspect(requireNotNull(
+            WebDavPlace.review("https://dav.interop.example/collection/", "fixture", key))) { true }
+        // Both share pieces at both ends.
+        for (name in listOf("Season 1/e02.mkv", "Season 2/e01.mkv")) {
+            val source = sources.single { it.memberPath == "Show (2026)/$name" }
+            val sent = LocalWebDavDelivery.send(context, source, delivery, place, true, { true })
+            assertTrue("$sent", sent is LocalWebDavDelivery.Outcome.Verified)
+            assertArrayEquals("Only this file's bytes are sent", File(pack, name).readBytes(),
+                File(root, (sent as LocalWebDavDelivery.Outcome.Verified).name).readBytes())
+        }
+        // With a damaged neighbour the shared piece cannot be proven, so nothing is sent.
+        File(pack, "note.txt").writeBytes(ByteArray(13))
+        val held = File(root).list().orEmpty().size
+        assertTrue(LocalWebDavDelivery.send(context, sources.single { it.memberPath.endsWith("Season 2/e01.mkv") }, delivery, place, true,
+            { true }) is LocalWebDavDelivery.Outcome.Refused)
+        assertEquals(held, File(root).list().orEmpty().size)
+        println("CHUNKS_WEBDAV_SHARED_PIECES: delivered=2 damaged_neighbour=refused")
+    }
+
     @Test fun aLargeFileIsStreamedReadBackAndCompared() {
         val root = System.getenv("CHUNKS_WEBDAV_LOCAL_ROOT").orEmpty()
         val key = System.getenv("CHUNKS_WEBDAV_KEY").orEmpty()

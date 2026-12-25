@@ -18,6 +18,9 @@ internal object LocalNestedZipReview {
     const val MAX_MEMBER_INPUT = 8L * 1024 * 1024
     const val MAX_INFLATED = 24L * 1024 * 1024
     const val MAX_ENTRIES = 96
+    /** Chosen files are held in memory together. */
+    const val MAX_SELECTED = 8
+    const val MAX_SELECTED_BYTES = 16 * 1024 * 1024
     const val MAX_LEVELS = 3
     private const val MAX_ARCHIVES = 12
     private const val MAX_RATIO = 200L
@@ -50,9 +53,9 @@ internal object LocalNestedZipReview {
 
     fun readSelection(staged: File, cache: File, selection: List<FileChoice>, cancelled: () -> Boolean): List<ByteArray>? {
         val distinct = selection.toSet()
-        if (distinct.size != selection.size || selection.size !in 1..LocalMultiZipMediaStoreExport.MAX_FILES ||
-            selection.any { it.archives.isEmpty() || it.bytes !in 0L..LocalMultiZipMediaStoreExport.MAX_EACH_BYTES.toLong() } ||
-            selection.sumOf { it.bytes } > LocalMultiZipMediaStoreExport.MAX_TOTAL_BYTES) return null
+        if (distinct.size != selection.size || selection.size !in 1..MAX_SELECTED ||
+            selection.any { it.archives.isEmpty() || it.bytes !in 0L..LocalSingleZipMediaStoreExport.MAX_MEMBER_BYTES.toLong() } ||
+            selection.sumOf { it.bytes } > MAX_SELECTED_BYTES) return null
         val (report, bytes) = traverse(staged, cache, distinct, cancelled)
         if (!report.complete || bytes.keys != distinct) return null
         return selection.map { bytes.getValue(it) }
@@ -82,7 +85,7 @@ internal object LocalNestedZipReview {
         val levels = mutableListOf<Level>()
         val choices = mutableListOf<FileChoice>()
         val selectedBytes = mutableMapOf<FileChoice, ByteArray>()
-        val selectionBudget get() = minOf(bytes, LocalMultiZipMediaStoreExport.MAX_TOTAL_BYTES.toLong())
+        val selectionBudget get() = minOf(bytes, MAX_SELECTED_BYTES.toLong())
 
         fun availableChoices(): List<FileChoice> = choices.filter { it.bytes <= bytes }
 

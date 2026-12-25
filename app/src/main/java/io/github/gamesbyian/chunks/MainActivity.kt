@@ -931,7 +931,7 @@ internal fun ChunksApp(
         }
     }
     // Android's granted document URI is read only in this process, validated
-    // by the existing 2 MiB/bencode intake. A failed replacement keeps the
+    // by the existing 10 MiB/bencode intake. A failed replacement keeps the
     // original selected draft and never reaches either Add executor.
     LaunchedEffect(incomingDocumentRead) {
         val document = incomingDocumentRead ?: return@LaunchedEffect
@@ -981,7 +981,7 @@ internal fun ChunksApp(
         } catch (_: Exception) {
             intakeTrace("document_read_failed")
             if (incomingDocumentRead == document) sharedTorrentError =
-                "The shared .torrent could not be verified (maximum 2 MiB). Choose This device or a supported qBittorrent client for v2. The previous draft was kept."
+                "The shared .torrent could not be verified (maximum 10 MiB). Choose This device or a supported qBittorrent client for v2. The previous draft was kept."
         } finally {
             if (shouldConsumeReviewedSourceOnExit(
                     isCurrentDocument = incomingDocumentRead == document,

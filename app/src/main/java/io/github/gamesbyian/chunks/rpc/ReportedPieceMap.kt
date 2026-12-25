@@ -15,7 +15,7 @@ internal data class ReportedPieceMap(
     )
 
     companion object {
-        const val MAX_PIECES = 65_536
+        const val MAX_PIECES = 524_288
         private const val MAX_RANGES = 64
 
         fun group(pieceCount: Int, reportsAvailability: Boolean = false, read: (Int) -> Int): ReportedPieceMap {

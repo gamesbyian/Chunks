@@ -214,7 +214,7 @@ internal class TransmissionReadOnlyRpc(
                     continue
                 }
                 in 200..299 -> {
-                    if (response.body.length > MAX_BODY) throw IOException("Transmission reply too large")
+                    if (response.body.length > CLIENT_REPLY_MAX) throw IOException("Transmission reply too large")
                     val root = try { JSONObject(response.body) } catch (_: Exception) {
                         throw IOException("Invalid Transmission RPC response")
                     }
@@ -342,7 +342,7 @@ internal class TransmissionReadOnlyRpc(
                         val count = reader.read(buffer)
                         if (count == -1) break
                         builder.append(buffer, 0, count)
-                        if (builder.length > MAX_BODY) throw IOException("Transmission reply too large")
+                        if (builder.length > CLIENT_REPLY_MAX) throw IOException("Transmission reply too large")
                     }
                     builder.toString()
                 }

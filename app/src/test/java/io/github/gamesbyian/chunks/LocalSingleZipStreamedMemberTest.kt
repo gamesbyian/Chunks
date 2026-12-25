@@ -48,12 +48,29 @@ class LocalSingleZipStreamedMemberTest {
             val read = LocalSingleZipMediaStoreExport.checkedStream(zip, entry, limit) { false }.use { it.readBytes() }
             assertArrayEquals(bytes, read)
         }
-        // The buffered reader used by batches and nested review keeps its own limit.
+        // The buffered reader used by nested review keeps its own limit.
         ZipFile(file).use { zip ->
             assertThrows(IOException::class.java) {
                 LocalSingleZipMediaStoreExport.readChecked(zip, zip.getEntry("episode.mkv")) { false }
             }
         }
+    }
+
+    @Test fun filesInFoldersAreFoundByTheirReviewedPath() {
+        val file = temp.newFile()
+        ZipOutputStream(file.outputStream()).use { zip ->
+            for (name in listOf("Season 1/", "Season 1/e01.srt", "Season 2/e01.srt", "read me.nfo")) {
+                zip.putNextEntry(ZipEntry(name)); if (!name.endsWith('/')) zip.write(name.toByteArray()); zip.closeEntry()
+            }
+        }
+        val inventory = io.github.gamesbyian.chunks.model.ZipArchiveInventory.inspect(file)
+        val verified = io.github.gamesbyian.chunks.model.ZipPayloadVerifier.verify(file)
+        assertTrue(LocalMultiZipMediaStoreExport.eligible(LocalZipReview("pack.zip", file.length(), inventory, verified)))
+        val paths = ZipFile(file).use { zip -> LocalSingleZipMediaStoreExport.files(zip).map { it.first } }
+        assertTrue(inventory.names.containsAll(paths))
+        assertEquals(mapOf("Season 1/e01.srt" to "Season 1 - e01.srt", "Season 2/e01.srt" to "Season 2 - e01.srt",
+            "read me.nfo" to "read me.bin"), LocalMultiZipMediaStoreExport.names(paths))
+        assertEquals(null, LocalMultiZipMediaStoreExport.names(listOf("a?.txt", "a*.txt")))
     }
 
     @Test fun aChangedByteFailsAtTheEndAndNeverCompletes() {

@@ -186,7 +186,7 @@ internal class QBittorrentReadOnlyRpc(
             throw if (response.status in 100..599) RpcHttpStatusException(response.status)
             else IOException("Invalid qBittorrent HTTP response")
         }
-        if (response.body.length > MAX_BODY) throw IOException("qBittorrent reply too large")
+        if (response.body.length > CLIENT_REPLY_MAX) throw IOException("qBittorrent reply too large")
         return response.body
     }
 
@@ -310,7 +310,7 @@ internal class QBittorrentReadOnlyRpc(
                         val count = input.read(buffer)
                         if (count == -1) break
                         out.write(buffer, 0, count)
-                        if (out.size() > MAX_BODY) throw IOException("qBittorrent reply too large")
+                        if (out.size() > CLIENT_REPLY_MAX) throw IOException("qBittorrent reply too large")
                     }
                     out.toByteArray()
                 }

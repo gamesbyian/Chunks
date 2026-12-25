@@ -217,7 +217,7 @@ internal class SourceTorrentArchive(
         Files.newDirectoryStream(directory).use { items ->
             for (item in items) {
                 // A crash loop can leave .pending entries. Do not let an
-                // unbounded catalog turn a 2 MiB Add into a filesystem scan.
+                // unbounded catalog turn one Add into a filesystem scan.
                 entries++
                 require(entries <= MAX_ARCHIVED_FILES + 16) {
                     "Too many incomplete private archive entries"
