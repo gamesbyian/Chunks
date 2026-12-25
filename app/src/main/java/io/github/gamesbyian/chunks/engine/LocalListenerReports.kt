@@ -11,8 +11,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** The engine's latest listen and port-mapping reports for this run. No address is kept, only its family. */
 internal class LocalListenerReports {
-    private data class Socket(val port: Int, val report: LocalReachability.Listener)
-    private val sockets = ConcurrentHashMap<String, Socket>()
+    private data class Reported(val port: Int, val report: LocalReachability.Listener)
+    private val sockets = ConcurrentHashMap<String, Reported>()
     private val mappings = ConcurrentHashMap<String, LocalReachability.Mapping>()
 
     fun clear() {
@@ -39,7 +39,7 @@ internal class LocalListenerReports {
             else -> return
         }
         val family = if (v6) "IPv6" else "IPv4"
-        sockets["$transport $family"] = Socket(port, LocalReachability.Listener(transport, family, error))
+        sockets["$transport $family"] = Reported(port, LocalReachability.Listener(transport, family, error))
     }
 
     private fun mapping(method: String, protocol: String?, port: Int?, error: String?) {
