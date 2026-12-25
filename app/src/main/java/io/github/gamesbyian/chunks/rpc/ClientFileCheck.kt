@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 /**
  * O102: follows a client's own piece check to its end with exact reads. The client hashes the files in the folder it
  * reports, so a finished check says which bytes are really there, also right after it moved them. It never writes.
+ * Reads must be further apart than a client refreshes what it reports: 1.5 seconds on qBittorrent.
  */
 internal object ClientFileCheck {
     sealed interface Result {
@@ -24,6 +25,7 @@ internal object ClientFileCheck {
         var settled = 0
         var lost = 0
         var least: Long? = null
+        var last: Long? = null
         var waited = 0L
         while (current() && waited <= limitMillis) {
             val row = try { client.torrent(hash).also { lost = 0 } }
@@ -39,6 +41,9 @@ internal object ClientFileCheck {
                 if (least?.let { done > it } == true) seen = true
                 least = minOf(least ?: done, done)
             }
+            // Without a download, a count that still moves is a check still at work, whatever state the client names.
+            if (row != null && row.runState != ClientRunState.DOWNLOADING && row.completedBytes != last) settled = 0
+            last = row?.completedBytes
             when {
                 row == null -> return Result.Gone
                 row.runState == ClientRunState.CHECKING -> { seen = true; settled = 0; checking(row) }

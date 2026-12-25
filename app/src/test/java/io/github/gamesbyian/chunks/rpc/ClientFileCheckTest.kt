@@ -36,6 +36,10 @@ class ClientFileCheckTest {
         assertTrue("a download is not a check", follow(row(ClientRunState.DOWNLOADING, 1), row(ClientRunState.DOWNLOADING, 9)) is ClientFileCheck.Result.NotSeen)
         val part = follow(row(ClientRunState.CHECKING, 0), row(ClientRunState.STOPPED, 40))
         assertTrue(ClientFileCheck.text(part, "Box").startsWith("Box checked every piece in /new: 40% is there and correct."))
+        val moving = follow(row(ClientRunState.STOPPED), *(0L..100L step 20).map { row(ClientRunState.STOPPED, it) }.toTypedArray())
+        assertEquals("a moving count is not a result", ClientFileCheck.Result.Finished(row(ClientRunState.STOPPED)), moving)
+        val resumed = follow(row(ClientRunState.CHECKING, 0), *(1L..99L).map { row(ClientRunState.DOWNLOADING, it) }.toTypedArray())
+        assertTrue("a download that goes on is not waited for", resumed is ClientFileCheck.Result.Finished)
         val failed = follow(row(ClientRunState.CHECKING, 0), row(ClientRunState.ERROR, 0))
         assertTrue(ClientFileCheck.text(failed, "Box").contains("finished the check with an error"))
     }
