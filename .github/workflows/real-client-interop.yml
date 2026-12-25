@@ -208,6 +208,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.LocalToClientFillInteropTest \
             --tests io.github.gamesbyian.chunks.LocalToClientFillFullIdentityInteropTest \
             --tests io.github.gamesbyian.chunks.interop.FullIdentityJobInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.FullIdentityDeleteInteropTest \
             --tests io.github.gamesbyian.chunks.LateRouteFullIdentityTest \
             --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedTest \
             --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedFormatsTest.aRealQbittorrentSeedsV2AndHybridUploads \

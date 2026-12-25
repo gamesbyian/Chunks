@@ -130,7 +130,7 @@ private suspend fun removeOneJob(
             val job = port.fullJob(row.key.identity)
             if (job == null || job.name != row.originalName || !sameLocalRegistration(row, job))
                 return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
-            performFullJobRemove(receipts, clientId, port, job, owner)
+            performFullJobRemove(receipts, clientId, port, job, ownerCurrent = owner)
         } else {
             val hash = row.key.infoHash
             if (operations.client.torrent(hash)?.name != row.originalName)

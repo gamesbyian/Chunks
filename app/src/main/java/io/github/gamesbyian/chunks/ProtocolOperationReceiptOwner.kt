@@ -27,7 +27,8 @@ internal enum class ProtocolOperationKind(val label: String) {
     RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit"),
     TRANSFER_SEQUENTIAL("Sequential download"), BIGLY_SEQUENTIAL("Sequential download"),
     FIRST_LAST_PRIORITY("First and last piece priority"),
-    FULL_COPY_TARGET("Copy job"), FULL_RETIRE_SOURCE("Finish move"), FULL_REMOVE_JOB("Remove job")
+    FULL_COPY_TARGET("Copy job"), FULL_RETIRE_SOURCE("Finish move"), FULL_REMOVE_JOB("Remove job"),
+    FULL_REMOVE_DATA("Remove and delete files")
 }
 
 internal val ProtocolOperationKind.action: TransferActionKind
@@ -47,7 +48,7 @@ internal val ProtocolOperationKind.action: TransferActionKind
         ProtocolOperationKind.MOVE_FILES -> TransferActionKind.MOVE_FILES
         ProtocolOperationKind.RENAME_FILES, ProtocolOperationKind.QBITTORRENT_RENAME -> TransferActionKind.RENAME_FILE
         ProtocolOperationKind.REMOVE, ProtocolOperationKind.FULL_REMOVE_JOB -> TransferActionKind.REMOVE
-        ProtocolOperationKind.REMOVE_DATA -> TransferActionKind.REMOVE_DATA
+        ProtocolOperationKind.REMOVE_DATA, ProtocolOperationKind.FULL_REMOVE_DATA -> TransferActionKind.REMOVE_DATA
         ProtocolOperationKind.COPY_TARGET, ProtocolOperationKind.FULL_COPY_TARGET -> TransferActionKind.COPY_JOB
         ProtocolOperationKind.RETIRE_SOURCE, ProtocolOperationKind.FULL_RETIRE_SOURCE -> TransferActionKind.RETIRE_SOURCE
         ProtocolOperationKind.QUEUE_ORDER, ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER, ProtocolOperationKind.RETURN_TO_QUEUE -> TransferActionKind.QUEUE
@@ -76,7 +77,7 @@ private val ProtocolOperationKind.queueOrder: Boolean
 /** Job Copy/Move of a v2 or hybrid job, journaled under its complete identity on either side. */
 internal val ProtocolOperationKind.fullJob: Boolean
     get() = this == ProtocolOperationKind.FULL_COPY_TARGET || this == ProtocolOperationKind.FULL_RETIRE_SOURCE ||
-        this == ProtocolOperationKind.FULL_REMOVE_JOB
+        this == ProtocolOperationKind.FULL_REMOVE_JOB || this == ProtocolOperationKind.FULL_REMOVE_DATA
 
 internal val ProtocolOperationKind.localQueueReadback: Boolean
     get() = this == ProtocolOperationKind.START || this == ProtocolOperationKind.STOP ||
@@ -129,7 +130,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
                 Phase.REGISTRATION_ABSENT -> "Transfer removed. Downloaded-file deletion was requested but could not be independently verified. Check the files on the remote client."
                 Phase.RECONCILED_PRESENT, Phase.RECONCILED_ABSENT -> {
                     val registration = if (phase == Phase.RECONCILED_PRESENT) "still registered" else "not registered"
-                    val payload = if (ticket.kind == ProtocolOperationKind.REMOVE_DATA)
+                    val payload = if (ticket.kind.action == TransferActionKind.REMOVE_DATA)
                         " Downloaded-file deletion is still not independently verified." else ""
                     "$action: read-only check found the transfer $registration. Earlier effects may remain unverified. Nothing was retried.$payload"
                 }
@@ -164,6 +165,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     private fun valid(key: Key, kind: ProtocolOperationKind) = when {
         kind.reportedQBittorrent ->
             remoteId.matches(key.profileId) && key.fullIdentity() != null
+        kind == ProtocolOperationKind.FULL_REMOVE_DATA -> remoteId.matches(key.profileId) && key.fullIdentity() != null
         kind.fullJob -> key.fullIdentity() != null
         v1Hash.matches(key.hash) -> true
         // Only the Local hybrid queue workflow can journal a full-key delete.

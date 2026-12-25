@@ -192,9 +192,27 @@ class RecoveryFileTest {
         }
     }
 
+    @Test fun aRestoredWebDavSignInIsCheckedOnARealServer() = runBlocking {
+        val key = System.getenv("CHUNKS_WEBDAV_KEY").orEmpty()
+        assumeTrue("Only with the disposable WebDAV process", key.isNotEmpty())
+        WebDavReadRoutes.server = { io.github.gamesbyian.chunks.storage.WebDavDelivery(
+            { listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))) }, io.github.gamesbyian.chunks.storage.WebDavLoopback()) }
+        try {
+            fun server(folder: String, password: String = key) = RecoveryFile.Server(
+                LocalFolderDeliveries.DavRoute("https://dav.interop.example/$folder", "fixture").encode(), password)
+            val device = Device()
+            assertFalse(device.signIns.restore(server("collection/", "not the password")).saved)
+            assertFalse(device.signIns.restore(server("collection/missing/")).saved)
+            assertTrue(device.signIns.restore(server("collection/")).saved)
+            assertEquals(listOf(server("collection/")), device.restored.list())
+            println("CHUNKS_RECOVERY_FILE: WEBDAV moved=true wrong_password_saved=false")
+        } finally { WebDavReadRoutes.server = { io.github.gamesbyian.chunks.storage.WebDavDelivery() } }
+    }
+
     /** A real client behind HTTPS with a certificate only this person trusts moves to another device, choice included. */
     @Test fun realClientsMoveToAnotherDeviceWithTheirCertificateChoice() = runBlocking {
-        val kinds = listOf(RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE, RemoteBackendKind.RTORRENT)
+        val kinds = listOf(RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE, RemoteBackendKind.RTORRENT,
+            RemoteBackendKind.ARIA2, RemoteBackendKind.BIGLYBT)
             .filter { System.getenv("CHUNKS_INTEROP_${it.name}_URL").orEmpty().isNotEmpty() }
         assumeTrue("Needs disposable clients", kinds.isNotEmpty())
         val keys = File(temp.root, "server.p12")
@@ -208,7 +226,8 @@ class RecoveryFileTest {
             fun env(name: String) = System.getenv("CHUNKS_INTEROP_${kind.name}_$name").orEmpty()
             val upstream = URI(env("URL"))
             relay(store, upstream) { port ->
-                val credentials = RemoteCredentials("https://127.0.0.1:$port${upstream.path}", env("USER"), env("PASS"))
+                val credentials = RemoteCredentials("https://127.0.0.1:$port${upstream.path}", env("USER"),
+                    env(if (kind == RemoteBackendKind.ARIA2) "SECRET" else "PASS"))
                 val account = requireNotNull(ClientAccount.of(credentials.endpoint, credentials.username))
                 val daemon = if (kind == RemoteBackendKind.DELUGE) runBlocking { certificates.save(account, trust); RemoteProtocolConnect.resolveDelugeDaemon(credentials, "") } else null
                 forgetDevice()

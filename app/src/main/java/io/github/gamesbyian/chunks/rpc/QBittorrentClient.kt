@@ -1575,7 +1575,15 @@ internal class QBittorrentClient(
         }
     }
 
-    override suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit): ClientOperationOutcome {
+    override suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit) =
+        removeFull(job, deleteFiles = false, beforeWrite)
+
+    override val deletesFullJobFiles get() = true
+
+    override suspend fun removeFullJobAndFiles(job: FullJob, beforeWrite: () -> Unit) =
+        removeFull(job, deleteFiles = true, beforeWrite)
+
+    private suspend fun removeFull(job: FullJob, deleteFiles: Boolean, beforeWrite: () -> Unit): ClientOperationOutcome {
         val key = job.identity.storedIdentity()
         var sent = false
         return try {
@@ -1583,8 +1591,13 @@ internal class QBittorrentClient(
                 fullJob(job.identity)?.registration != job.registration)
                 return ClientOperationOutcome.Refused(key, "The source job changed; source kept")
             val generation = loginGeneration
+            if (deleteFiles) {
+                val row = reportedTransfer(job.registration as QBittorrentReportedIdentity)
+                    ?: return ClientOperationOutcome.Refused(key, "The source job changed; source kept")
+                ClientPayloadOverlap.refusal(this, row)?.let { return ClientOperationOutcome.Refused(key, it) }
+            }
             RemoteWriteOwnerFence.check()
-            form("torrents/delete", "hashes" to requireNotNull(job.identity.v2).take(40), "deleteFiles" to "false",
+            form("torrents/delete", "hashes" to requireNotNull(job.identity.v2).take(40), "deleteFiles" to "$deleteFiles",
                 reauthenticate = false, beforeWrite = {
                     if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
                     beforeWrite()
@@ -1593,7 +1606,9 @@ internal class QBittorrentClient(
             repeat(4) { attempt ->
                 if (attempt > 0) kotlinx.coroutines.delay(500)
                 if (reportedMagnet(job.identity) == null && generation === loginGeneration)
-                    return ClientOperationOutcome.Verified(key, null)
+                    return if (deleteFiles) ClientOperationOutcome.Pending(key, null,
+                        "Downloaded-file deletion is not independently verified", registrationAbsent = true)
+                    else ClientOperationOutcome.Verified(key, null)
             }
             ClientOperationOutcome.Pending(key, null, "Still registered")
         } catch (cancel: CancellationException) {

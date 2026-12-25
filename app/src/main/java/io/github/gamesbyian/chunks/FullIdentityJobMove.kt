@@ -3,9 +3,13 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -19,19 +23,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TransferMove
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobPort
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobTransfer
 import io.github.gamesbyian.chunks.rpc.FullJob
+import io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredView
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -183,28 +191,30 @@ internal suspend fun carryFullJobNames(
         ?.first != TransferAliasStore.MoveAliasCarry.FAILED
 } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
 
-/** Removes only the reviewed job, keeping its files, once, under the complete identity. */
+/** Removes only the reviewed job, once, under the complete identity. Its files are kept unless [deleteFiles]. */
 internal suspend fun performFullJobRemove(
     receipts: ProtocolOperationReceiptOwner, clientId: String, port: FullIdentityJobPort, reviewed: FullJob,
-    ownerCurrent: () -> Boolean
+    deleteFiles: Boolean = false, ownerCurrent: () -> Boolean
 ): ClientOperationOutcome {
     val stored = reviewed.identity.storedIdentity()
     val ticket = receipts.begin(ProtocolOperationReceiptOwner.Key(clientId, stored),
-        RemoteCredentialLock.capture().toString(), ProtocolOperationKind.FULL_REMOVE_JOB)
+        RemoteCredentialLock.capture().toString(),
+        if (deleteFiles) ProtocolOperationKind.FULL_REMOVE_DATA else ProtocolOperationKind.FULL_REMOVE_JOB)
         ?: return ClientOperationOutcome.Refused(stored, "Check the previous operation first")
     return try {
         val outcome = withContext(RemoteWriteOwnerFence(ownerCurrent)) {
-            port.removeFullJob(reviewed) {
+            val beforeWrite = {
                 if (!ownerCurrent() || !receipts.possibleWrite(ticket))
                     throw io.github.gamesbyian.chunks.rpc.ClientRefusedException("The connection changed; job kept")
             }
+            if (deleteFiles) port.removeFullJobAndFiles(reviewed, beforeWrite) else port.removeFullJob(reviewed, beforeWrite)
         }
         receipts.complete(ticket, outcome)
         outcome
     } finally { receipts.cancel(ticket) }
 }
 
-/** Plain removal of one v2 or hybrid job from a remote client. Its downloaded files are never deleted here. */
+/** Removal of one v2 or hybrid job from a remote client. Its files stay unless the person asks for their deletion. */
 @Composable
 internal fun FullIdentityJobRemove(
     clientId: String, clientLabel: String, identity: TorrentIdentity, createPort: () -> FullIdentityJobPort?,
@@ -219,6 +229,9 @@ internal fun FullIdentityJobRemove(
     val latest by rememberUpdatedState(ownerCurrent)
     val scope = rememberCoroutineScope()
     var reviewed by remember(clientId, stored) { mutableStateOf<FullJob?>(null) }
+    var deletable by remember(clientId, stored) { mutableStateOf<FullIdentityJobPort?>(null) }
+    var deleteFiles by remember(reviewed) { mutableStateOf(false) }
+    val confirmSensitive = rememberSensitiveActionGate()
     var busy by remember(clientId, stored) { mutableStateOf(false) }
     var notice by remember(clientId, stored) { mutableStateOf("") }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -236,27 +249,52 @@ internal fun FullIdentityJobRemove(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val job = reviewed
         if (job == null) OutlinedButton(onClick = { work {
-            reviewed = createPort()?.fullJob(identity)?.takeIf { latest() }
+            val port = createPort()
+            deletable = port?.takeIf { it.deletesFullJobFiles }
+            reviewed = port?.fullJob(identity)?.takeIf { latest() }
             if (reviewed == null) "Could not read this job on $clientLabel. Nothing was changed." else ""
         } }, enabled = current && !busy && receipt?.blocksWrites != true,
-            modifier = button.testTag(ChunksSemantics.FULL_JOB_REMOVE)) { Text("Remove job (keep files)…") }
+            modifier = button.testTag(ChunksSemantics.FULL_JOB_REMOVE)) { Text("Remove job…") }
         else {
-            Text("Removes ${job.name} from $clientLabel." + (job.directory?.let { " Its files stay in $it." } ?: "") +
+            if (!deleteFiles) Text("Removes ${job.name} from $clientLabel." +
+                (job.directory?.let { " Its files stay in $it." } ?: "") +
                 " Nothing is deleted from storage.", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = {
-                reviewed = null
-                work {
-                    val port = createPort() ?: return@work "$clientLabel is not available."
-                    val outcome = performFullJobRemove(receipts, clientId, port, job) { latest() }
-                    onChanged()
-                    ProtocolOperationText.describe("Remove job", outcome, clientLabel)
+            val counted = deletable as? io.github.gamesbyian.chunks.rpc.QBittorrentClient
+            val registration = job.registration as? io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
+            if (counted != null && registration != null && job.directory != null) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = deleteFiles, enabled = !busy,
+                    role = Role.Checkbox, onValueChange = { deleteFiles = it }).testTag(FULL_JOB_DELETE_FILES),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = deleteFiles, onCheckedChange = null)
+                    Text("Also delete its downloaded files on $clientLabel", Modifier.padding(start = 8.dp))
                 }
+                if (deleteFiles) {
+                    Text("Permanently deletes the files of ${job.name} in ${job.directory}. This cannot be undone.",
+                        style = MaterialTheme.typography.bodySmall)
+                    RemoteDeleteSpace(registration.locator, clientLabel,
+                        remember(counted, registration) { QBittorrentRegisteredView(counted, registration) })
+                }
+            }
+            Button(onClick = {
+                val withFiles = deleteFiles
+                val remove = {
+                    reviewed = null
+                    work {
+                        val port = createPort() ?: return@work "$clientLabel is not available."
+                        val outcome = performFullJobRemove(receipts, clientId, port, job, withFiles) { latest() }
+                        onChanged()
+                        ProtocolOperationText.describe(if (withFiles) "Remove and delete files" else "Remove job",
+                            outcome, clientLabel)
+                    }
+                }
+                if (withFiles) confirmSensitive("Delete this transfer's files", remove) else remove()
             }, enabled = current && !busy, modifier = button.testTag(ChunksSemantics.FULL_JOB_REMOVE_CONFIRM)) {
-                Text("Remove from $clientLabel (keep files)")
+                Text(if (deleteFiles) "Remove and delete files" else "Remove from $clientLabel (keep files)")
             }
             OutlinedButton(onClick = { reviewed = null }, enabled = !busy, modifier = button) { Text("Keep job") }
         }
-        if (receipt != null && receipt.ticket.kind == ProtocolOperationKind.FULL_REMOVE_JOB) {
+        if (receipt != null && (receipt.ticket.kind == ProtocolOperationKind.FULL_REMOVE_JOB ||
+                receipt.ticket.kind == ProtocolOperationKind.FULL_REMOVE_DATA)) {
             Text(receipt.description(), style = MaterialTheme.typography.bodySmall)
             if (receipt.canReconcile) OutlinedButton(onClick = { work {
                 val port = createPort() as? io.github.gamesbyian.chunks.rpc.QBittorrentClient
@@ -273,6 +311,8 @@ internal fun FullIdentityJobRemove(
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
+
+internal const val FULL_JOB_DELETE_FILES = "chunks.full-job.delete-files"
 
 private class FullDestination(val target: ProtocolMoveTarget, val port: FullIdentityJobPort)
 
