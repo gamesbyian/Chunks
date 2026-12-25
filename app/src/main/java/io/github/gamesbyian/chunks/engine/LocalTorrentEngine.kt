@@ -786,6 +786,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Volatile internal var sessionStatistics: LocalSessionStatistics? = null
         private set
 
+    private val listenerReports = LocalListenerReports()
+
     // SessionManager retains its Java listener list across stop/start. Register
     // once, on the first start after native initialization, under this monitor.
     private var engineListenerAttached = false
@@ -796,11 +798,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             AlertType.TORRENT_DELETE_FAILED.swig(), AlertType.TORRENT_FINISHED.swig(),
             AlertType.FILE_ERROR.swig(), AlertType.TORRENT_CHECKED.swig(), AlertType.URL_SEED.swig(),
             AlertType.PEER_CONNECT.swig(), AlertType.PEER_DISCONNECTED.swig(), AlertType.TORRENT_NEED_CERT.swig(),
-            AlertType.EXTERNAL_IP.swig())
+            AlertType.EXTERNAL_IP.swig(), AlertType.LISTEN_SUCCEEDED.swig(), AlertType.LISTEN_FAILED.swig(),
+            AlertType.PORTMAP.swig(), AlertType.PORTMAP_ERROR.swig())
         override fun alert(alert: Alert<*>) {
             // Removed handles disappear from handles[] before the async alert.
             // Consume exactly the matching v1 infohash without acquiring the
             // engine monitor (close() may be joining the dispatcher).
+            if (listenerReports.take(alert)) return
             when (alert) {
                 is org.libtorrent4j.alerts.SessionStatsAlert -> {
                     sessionStatistics?.deliver(alert.timestamp(), alert::value)
@@ -1501,6 +1505,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             engineListenerAttached = true
         }
         nativeStopping = false
+        listenerReports.clear()
         session.start(params)
         alertLoopGuardInstallation = alertLoopShutdownGuard.install(session)
         val limitLan = config.rateLimitLocalPeers || effectivePeers.limitLan
@@ -2176,11 +2181,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 peers.sumOf { it.downSpeed().toLong() }, peers.sumOf { it.upSpeed().toLong() })
         }
         val listening = session.swig()?.let { it.is_listening() && it.listen_port() in 1..65535 } == true
+        val boundPort = if (listening) listenPort() else null
+        val mapping = settings.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) ||
+            settings.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue())
         return io.github.gamesbyian.chunks.model.LocalReachability(
-            listenPort = if (listening) listenPort() else null,
+            listenPort = boundPort,
+            listeners = listenerReports.listeners(boundPort),
+            mappings = if (mapping) listenerReports.mappings() else emptyList(),
             incomingAllowed = transports.acceptTcp || transports.acceptUtp,
-            portMappingEnabled = settings.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) ||
-                settings.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()),
+            portMappingEnabled = mapping,
             connectedPeers = traffic.sumOf { it.incoming + it.outgoing },
             traffic = traffic,
             externalAddresses = listOfNotNull(externalV4, externalV6),

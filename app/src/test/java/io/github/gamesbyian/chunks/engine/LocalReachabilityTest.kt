@@ -42,6 +42,20 @@ class LocalReachabilityTest {
         throw AssertionError("Timed out")
     }
 
+    @Test fun listenerAndRouterReportsAreShownWithoutAClaimOfReachability() {
+        val lines = localReachabilityLines(LocalReachability(6881, true, 0, 0, 0, 0, false,
+            listeners = listOf(LocalReachability.Listener("TCP", "IPv4"), LocalReachability.Listener("uTP", "IPv6", "address in use")),
+            mappings = listOf(LocalReachability.Mapping("UPnP", "TCP", 6881),
+                LocalReachability.Mapping("NAT-PMP", null, null, "unsupported"))))
+        assertTrue("Listening sockets the engine opened: TCP IPv4." in lines)
+        assertTrue("The engine could not open a uTP IPv6 socket: address in use" in lines)
+        assertTrue("The router reported UPnP mapping of TCP port 6881." in lines)
+        assertTrue("NAT-PMP port mapping failed: unsupported" in lines)
+        assertTrue("A router mapping does not prove that the internet can reach this device." in lines)
+        assertTrue("Automatic port mapping (UPnP/NAT-PMP) is on. No router answer has been reported." in
+            localReachabilityLines(LocalReachability(6881, true, 0, 0, 0, 0, false)))
+    }
+
     @Test fun startupFailureStillRetiresTheAcquiredNativeListener() {
         val startupFailure = IllegalStateException("Fixture setup failed after native startup")
         var startedEngine: LocalTorrentEngine? = null
@@ -125,6 +139,7 @@ class LocalReachabilityTest {
         assertEquals(0, alone.incomingNow)
         assertFalse("no peer has connected in yet", alone.acceptedIncomingBefore)
         assertEquals(seeder.listenPort(), alone.listenPort)
+        wait(30_000) { seeder.reachability(hash)?.listeners.orEmpty().any { it.transport == "TCP" && it.family == "IPv4" && it.error == null } }
 
         val leecher = engine()
         leecher.addStopped(torrent, temp.newFolder("leech"), listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())))
