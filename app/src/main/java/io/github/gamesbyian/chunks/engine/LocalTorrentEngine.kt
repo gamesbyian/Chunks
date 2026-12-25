@@ -571,6 +571,9 @@ data class LocalDeleteDataReceipt(
     }
 }
 
+/** The longest one file check is waited for. */
+private const val MAX_CHECK_MS = 24L * 3_600_000L
+
 sealed class LocalAddResult {
     data class AddedStopped(val status: LocalTransferStatus) : LocalAddResult()
     /** A magnet is fetching only its metadata; it stops by itself before any payload download. */
@@ -3286,7 +3289,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return row.matchesRegistration(live) && !row.stopped && !live.stopped &&
             live.state == LocalTransferState.SEEDING && live.error == null &&
             !live.automaticallyManaged && !live.waitingForSlot && !live.stopsAfterCheck &&
-            live.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
+            live.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT &&
             live.doneBytes == live.wantedBytes && live.progressPpm == 1_000_000 &&
             // A running seed can contribute one complete independently verifiable
             // member. Keep every sibling in the collision and hard-link survey.
@@ -4053,7 +4056,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         expected: Map<Int, LocalBackingIdentity>, rename: LocalRenameRequest?, drainTimeoutMs: Long,
         checkTimeoutMs: Long, reviewCurrent: () -> Boolean
     ): LocalFileRelink {
-        require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..600_000L)
+        require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..MAX_CHECK_MS)
         val key = normal(infoHash)
         if (config.stateDirectory == null) return LocalFileRelink.Refused("Reattachment needs saved engine state")
         if (rename == null && (requested.isEmpty() || expected.keys != requested.keys))
@@ -4548,6 +4551,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun recheckStopped(infoHash: String, timeoutMs: Long = 60_000): LocalCommandResult =
         recheckStopped(infoHash, timeoutMs, null)
 
+    /** How long to wait for a check of this many bytes, allowing for storage as slow as 5 MB/s. */
+    internal fun checkTime(bytes: Long, base: Long = 60_000L) = minOf(base + bytes / 5_000L, MAX_CHECK_MS)
+
     internal fun recheckRegistration(reviewed: LocalTransferStatus, timeoutMs: Long = 60_000): LocalCommandResult =
         recheckStopped(reviewed.infoHash, timeoutMs, reviewed)
 
@@ -4627,7 +4633,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun recheckStoppedNow(
         infoHash: String, timeoutMs: Long, registration: LocalTransferStatus?
     ): LocalCommandResult {
-        require(timeoutMs in 0L..600_000L)
+        require(timeoutMs in 0L..MAX_CHECK_MS)
         val key = normal(infoHash)
         val returning: Boolean
         val handle = synchronized(this) {
@@ -8056,7 +8062,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Return a detached, untrusted info section. Never hold a native handle during file hashing. */
     @Synchronized
-    internal fun stoppedLayerInput(row: LocalTransferStatus, lengths: List<Int>): LocalPeerLayers? {
+    internal fun stoppedLayerInput(row: LocalTransferStatus, lengths: List<Long>): LocalPeerLayers? {
         if (!LocalDefinitionBinding.eligible(row) || !registrationCurrent(row)) return null
         val handle = handles[row.infoHash]?.takeIf { it.isValid } ?: return null
         val live = snapshot(row.infoHash, handle) ?: return null
@@ -8634,9 +8640,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         fun flush() = pendingFlushes.flush(key, 20_000L, currentHandle = ::current,
             isComplete = { eligible() }, requireFresh = true, invokeNative = { it.flushCache() })
         if (!flush()) return refused
-        // A flush and a resume save after every piece would take hours for a large file.
-        val checkpoint = plan.size / 128
-        var unsaved = 0
+        // A flush and a resume save after every piece would take hours for a large file. One flush still has to fit its time.
+        val checkpoint = minOf(plan.size / 128, 64L * 1024 * 1024)
+        var unsaved = 0L
         try {
             for ((index, piece) in gaps.withIndex()) {
                 // Pause only between native writes, outside the engine monitor. Revalidate on return.

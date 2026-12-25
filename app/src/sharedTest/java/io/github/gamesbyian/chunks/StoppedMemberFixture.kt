@@ -100,7 +100,7 @@ internal object StoppedMemberFixture {
             val job = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, row, member, sourceHash = filter) { true }).single().source
             val verified = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, row, member,
                 verify = listOf(job)) { true }).single()
-            assertEquals(gain, verified.additional)
+            assertEquals(gain.toLong(), verified.additional)
             assertEquals(verified.coverage.missing, verified.coverage.matched)
             fun checkFile() = requireNotNull(LocalMemberRecovery.check(engine, row, member, listOf(job)) { true })
             if (missing) {

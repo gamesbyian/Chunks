@@ -24,21 +24,21 @@ internal object LocalStoppedSwarmReview {
     data class Job(val key: UnifiedTransferKey, val token: String, val place: String, val name: String, val size: Long,
                    val member: LocalTransferFile? = null, val complete: Boolean = false, val seeding: Boolean = false) {
         val readSize: Long get() = member?.sizeBytes ?: size
-        fun matches(row: LocalTransferStatus) = readSize in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
+        fun matches(row: LocalTransferStatus) = readSize in 1L..StoppedPieceComparison.SEARCH_LIMIT &&
             copy(member = null) == candidate(row, complete, StoppedPieceComparison.SEARCH_LIMIT, seeding)
         override fun toString() = "Stopped Local job"
     }
 
     fun job(row: LocalTransferStatus): Job? = candidate(row, allowComplete = false)
 
-    private fun candidate(row: LocalTransferStatus, allowComplete: Boolean, limit: Int = StoppedPieceComparison.SEARCH_LIMIT, allowSeed: Boolean = false): Job? {
+    private fun candidate(row: LocalTransferStatus, allowComplete: Boolean, limit: Long = StoppedPieceComparison.SEARCH_LIMIT, allowSeed: Boolean = false): Job? {
         val complete = allowComplete && row.doneBytes == row.wantedBytes && row.progressPpm == 1_000_000 &&
             row.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
         if (!row.stopped && (!allowSeed || !complete || row.state != LocalTransferState.SEEDING ||
                 row.wantedBytes > StoppedPieceComparison.SEARCH_LIMIT)) return null
         if (row.identityUnresolved || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
             (!complete && row.state != LocalTransferState.DOWNLOADING) || row.nativeReviewToken.isBlank() ||
-            row.wantedBytes !in 1L..limit.toLong() || !File(row.savePath).isAbsolute ||
+            row.wantedBytes !in 1L..limit || !File(row.savePath).isAbsolute ||
             (!complete && row.doneBytes !in 0 until row.wantedBytes))
             return null
         return Job(UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row), row.nativeReviewToken,
@@ -87,14 +87,14 @@ internal object LocalStoppedSwarmReview {
         }
     }
 
-    class Suggestion(val source: Job, val bytes: Int, val additional: Int, val coverage: StoppedPieceComparison.Coverage,
+    class Suggestion(val source: Job, val bytes: Long, val additional: Long, val coverage: StoppedPieceComparison.Coverage,
                      val related: Boolean = false,
-                     val inProgressPieces: Int? = null, val suggestedGain: Int = 0, val stopEvidence: StopEvidence? = null,
+                     val inProgressPieces: Int? = null, val suggestedGain: Long = 0, val stopEvidence: StopEvidence? = null,
                      /** False when the destination has too many pieces for a journaled copy. Matching still works. */
                      val rebuildable: Boolean = true) {
-        fun summary() = if (bytes == 0) "No match from metadata alone"
+        fun summary() = if (bytes == 0L) "No match from metadata alone"
             else (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
-            0 -> "all also listed above"
+            0L -> "all also listed above"
             bytes -> "no overlap with earlier matches"
             else -> "$additional bytes beyond earlier matches"
         } + (inProgressPieces?.let { " · Matching pieces with block activity · $it" } ?: "")
@@ -144,7 +144,7 @@ internal object LocalStoppedSwarmReview {
             (!now.stopped || !now.automaticallyManaged) && !now.waitingForSlot && !now.identityUnresolved &&
             now.error == null && now.metadataKnown && !now.stopsAfterCheck && now.state == LocalTransferState.DOWNLOADING &&
             now.nativeReviewToken == token && now.savePath == expected.reportedSaveFolder &&
-            now.wantedBytes == row.wantedBytes && now.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
+            now.wantedBytes == row.wantedBytes && now.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT &&
             now.doneBytes in 0 until now.wantedBytes && UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, now) == key
         if (!matches(row)) return null
         return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member, sourceHash = sourceHash, verify = verify,
@@ -192,7 +192,7 @@ internal object LocalStoppedSwarmReview {
         val preferred = links?.similar.orEmpty()
         val related = mutableSetOf<UnifiedTransferKey>()
         val destination = if (member == null) {
-            StoppedPieceComparison.searchMetadata(targetBytes, key.identity)?.takeIf { it.size.toLong() == size }
+            StoppedPieceComparison.searchMetadata(targetBytes, key.identity)?.takeIf { it.size == size }
         } else {
             if (!metadataOnly) return null
             val roster = engine.readVerifiedFileInventory(locator, StoppedPieceComparison.MAX_MEMBERS) ?: return null
@@ -263,7 +263,7 @@ internal object LocalStoppedSwarmReview {
             // Re-rank only selectable files: a large search-only hit must not mask a
             // smaller readable alternative. Prefer less I/O for an equal match.
             val gains = if (verify != null || !metadataOnly) emptyMap() else destination.rank(
-                ranked.map { it.first }.filter { it.readSize in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() }
+                ranked.map { it.first }.filter { it.readSize in 1L..StoppedPieceComparison.SEARCH_LIMIT }
                     .sortedBy { it.readSize }.map { it to byJob.getValue(it) }
             ).take(MAX_BYTE_CHECKS).associate { it.first to it.third }
             val coverage = destination.coverage(have, ranked.map { byJob.getValue(it.first) }, active)
@@ -277,13 +277,13 @@ internal object LocalStoppedSwarmReview {
                 val evidence = if (running && bytes > 0) {
                     samples.singleOrNull { it.job == job }?.let { StopEvidence(it, key, token, have, byJob.getValue(job), member, destination.firstNativePiece) }
                 } else null
-                Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0, evidence, destination.reconstructible)
+                Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0L, evidence, destination.reconstructible)
             }
         }
         if (verify != null) {
             if (!metadataOnly || sourceHash != null || verify.size !in 1..MAX_BYTE_CHECKS ||
                 !distinctFiles(verify) || verify.any {
-                    it.key == key || it.readSize !in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong()
+                    it.key == key || it.readSize !in 1L..StoppedPieceComparison.SEARCH_LIMIT
                 }) return null
             val samples = verify.map {
                 if (!valid() || it.seeding && (!flushSeed(engine, it) || !valid())) return null
@@ -353,7 +353,7 @@ internal object LocalStoppedSwarmReview {
     fun source(engine: LocalTorrentEngine, digest: String): Job? =
         sourceAtLimit(engine, digest, StoppedPieceComparison.SEARCH_LIMIT)
 
-    private fun sourceAtLimit(engine: LocalTorrentEngine, digest: String, limit: Int, allowSeed: Boolean = false): Job? {
+    private fun sourceAtLimit(engine: LocalTorrentEngine, digest: String, limit: Long, allowSeed: Boolean = false): Job? {
         val expected = sourceTopics(digest) ?: return null
         val rows = engine.list().filter { row ->
             if (row.identityUnresolved || !row.metadataKnown) return@filter false
@@ -560,7 +560,7 @@ internal object LocalStoppedSwarmReview {
         if (target?.infoHash == source.key.identity.legacyLocator()) return emptyList()
         return choices(engine, source).mapNotNull { job ->
             if (!current()) return emptyList()
-            if (target != null && engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
+            if (target != null && engine.stoppedLayerInput(target, listOf(job.readSize)) == null) return@mapNotNull null
             sample(engine, job, pending = pending)?.takeIf { it.have.any { present -> present } }
         }
     }
@@ -643,13 +643,13 @@ internal object LocalStoppedSwarmReview {
         fun cancelled() = !current() || !fence.isCurrent(revision) || fence.blocksMutations()
         if (cancelled() || selected.size !in 1..StoppedPieceComparison.MAX_MEMBERS ||
             documents.size > StoppedPieceComparison.MAX_MEMBERS - selected.size) return null
-        val sizes = selected.map { it.job.readSize.toInt() } + documents.map { it.size }
+        val sizes = selected.map { it.job.readSize } + documents.map { it.size.toLong() }
         if (selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || it.job.seeding || it.have.none { bit -> bit } } ||
             selected.distinctBy { it.physical.dev to it.physical.inode }.size != selected.size ||
             !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(sizes)) return null
         val (whole, partial) = selected.partition { sample -> sample.have.all { it } }
         val groups = partialGroups(partial) ?: return null
-        val lengths = whole.map { it.plan.size } + groups.map { it.first().plan.size } + documents.map { it.size }
+        val lengths = whole.map { it.plan.size } + groups.map { it.first().plan.size } + documents.map { it.size.toLong() }
         if (target != null && engine.stoppedLayerInput(target, lengths) == null) return null
         fun reviewed(opened: Map<Sample, PieceBytes>): T? {
             val copies = whole.map { source ->
@@ -672,7 +672,7 @@ internal object LocalStoppedSwarmReview {
             LocalPinnedPayloadRead.withPinnedBytes(source.root, source.backing, source.physical, ::cancelled, {}) { bytes, _ ->
                 pinned(index + 1, opened + (source to object : PieceBytes(bytes.size) {
                     // Later checks have no cancellation of their own.
-                    override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+                    override fun read(offset: Long, into: ByteArray, at: Int, length: Int) {
                         if (cancelled()) throw Stopped()
                         bytes.read(offset, into, at, length)
                     }
@@ -709,7 +709,7 @@ internal object LocalStoppedSwarmReview {
         val recoverable get() = evidence.recoverable
         val expected = b.have.mapIndexed { index, present -> present || index in evidence.pieces }
         val remaining get() = evidence.missing - evidence.compatible
-        val completeTarget: Boolean get() = recoverable && remaining == 0
+        val completeTarget: Boolean get() = recoverable && remaining == 0L
         fun same(other: Review) = b.unchanged(other.b) && evidence == other.evidence && targetDigest == other.targetDigest &&
             donors.size == other.donors.size && donors.indices.all { donors[it].same(other.donors[it]) }
     }
@@ -720,7 +720,7 @@ internal object LocalStoppedSwarmReview {
         val first = donors.first().evidence
         if (donors.size == 1) return first
         val pieces = linkedSetOf<Int>()
-        val shifted = mutableMapOf<Int, Int>()
+        val shifted = mutableMapOf<Int, Long>()
         for (entry in donors) {
             val before = pieces.size
             for (piece in entry.evidence.pieces) {
@@ -787,7 +787,7 @@ internal object LocalStoppedSwarmReview {
         engine: LocalTorrentEngine, sources: List<Job>, target: Job, cancelled: () -> Boolean,
         progress: (Long) -> Unit, accept: (Review, List<PieceBytes>, PieceBytes) -> T?
     ): T? {
-        if (target.complete || target.readSize !in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() ||
+        if (target.complete || target.readSize !in 1L..StoppedPieceComparison.SEARCH_LIMIT ||
             sources.size !in 1..MAX_BYTE_CHECKS || !distinctFiles(sources) || sources.any { it.key == target.key } ||
             sources.sumOf { it.readSize } > 2L * StoppedPieceComparison.SEARCH_LIMIT || cancelled()) return null
         return try {

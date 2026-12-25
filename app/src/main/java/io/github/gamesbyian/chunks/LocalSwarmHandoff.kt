@@ -39,7 +39,7 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     val uncertain = LocalSwarmHandoff.UNCERTAIN
     val member = proofs.first().member
     if (!current() || target.started != true || sources.any { target.key == it.key } || target.localIdentityUnresolved ||
-        (target.sizeBytes ?: 0L) !in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong()) return refused
+        (target.sizeBytes ?: 0L) !in 1L..StoppedPieceComparison.SEARCH_LIMIT) return refused
     val hash = target.key.identity.legacyLocator()
     fun eligible(row: LocalTransferStatus) = target.matchesLocalLifecycle(row) &&
         row.state == LocalTransferState.DOWNLOADING && row.error == null && !row.stopsAfterCheck &&
@@ -50,7 +50,7 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     if (!eligible(roster.status) || !stillEligible()) return refused
     val definition = comparisonMetainfo(hash) ?: return refused
     val file = member ?: roster.files.singleOrNull() ?: return refused
-    if (!file.wanted || file.sizeBytes !in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong()) return refused
+    if (!file.wanted || file.sizeBytes !in 1L..StoppedPieceComparison.SEARCH_LIMIT) return refused
     val plan = if (member == null) {
         if (file.sizeBytes != target.sizeBytes) return refused
         StoppedPieceComparison.recovery(definition, target.key.identity)?.takeIf { it.name == file.path }

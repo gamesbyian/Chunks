@@ -165,11 +165,11 @@ internal object LocalActiveMerge {
     sealed interface Recovery {
         data class Verified(val bytes: Long) : Recovery
         data object CompleteUnattributed : Recovery
-        data class Partial(val remaining: Int) : Recovery
+        data class Partial(val remaining: Long) : Recovery
         data object NeedsRecheck : Recovery
         /** A large file is not read again just to show its history. These two rest on the native piece map alone. */
         data class Recorded(val bytes: Long) : Recovery
-        data class Unread(val remaining: Int) : Recovery
+        data class Unread(val remaining: Long) : Recovery
     }
 
     fun recover(root: File, engine: LocalTorrentEngine, target: UnifiedTransferObservation,
@@ -197,9 +197,9 @@ internal object LocalActiveMerge {
                 ?: return Recovery.NeedsRecheck, owner) ?: return Recovery.NeedsRecheck
             val have = engine.swarmSearchPieces(owner, token, place) ?: return Recovery.NeedsRecheck
             val remaining = plan.missingBytes(have) ?: return Recovery.NeedsRecheck
-            if (large && settled) return if (remaining == 0 && gained != null) Recovery.Recorded(gained) else Recovery.NeedsRecheck
+            if (large && settled) return if (remaining == 0L && gained != null) Recovery.Recorded(gained) else Recovery.NeedsRecheck
             val originalGaps = gaps(fields[2]) ?: return Recovery.NeedsRecheck
-            if (remaining == 0 && !large || originalGaps.any { it !in have.indices } ||
+            if (remaining == 0L && !large || originalGaps.any { it !in have.indices } ||
                 have.indices.any { !have[it] && it !in originalGaps }) return Recovery.NeedsRecheck
             val physical = pin(file)
             if (backingScope(target, file, physical) != scope || physical.size != entry.sizeBytes)

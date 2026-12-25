@@ -35,7 +35,7 @@ class LocalStoppedMergeReceiptTest {
         for (bad in listOf(partial.replace("101", "111"), partial.replace("101", "1?1"),
             partial.replace("49152", "32768"), partial.replace("16384", "-1"),
             partial.replace(owner.encode(), source.encode()), partial.replace(digest, "bad"),
-            full.replace(source.encode(), "unknown"), full.replace("65536", "1073741825"))) {
+            full.replace(source.encode(), "unknown"), full.replace("65536", "68719476737"))) {
             assertNull(read(bad, "SWITCH"))
         }
     }
@@ -92,8 +92,8 @@ class LocalStoppedMergeReceiptTest {
             file.writeBytes(ByteArray(65_539) { it.toByte() })
             val bytes = TorrentBuilder().path(file).pieceSize(32_768).generate().entry().bencode()
             val plan = requireNotNull(StoppedPieceComparison.review(bytes, LocalResumeIdentity.read(TorrentInfo.bdecode(bytes))))
-            assertEquals(3, plan.missingBytes(listOf(true, true, false)))
-            assertEquals(32_768, plan.missingBytes(listOf(true, false, true)))
+            assertEquals(3L, plan.missingBytes(listOf(true, true, false)))
+            assertEquals(32_768L, plan.missingBytes(listOf(true, false, true)))
             assertNull(plan.missingBytes(listOf(true, true)))
         } finally { check(file.delete()) }
     }

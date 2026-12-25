@@ -319,7 +319,7 @@ internal object LocalStoppedReconstruction {
                 val moved = requireNotNull(engine.status(hash))
                 check(moved.nativeReviewToken == target.token && moved.savePath == folder.path && moved.stopped)
                 // A full check of a large copy takes proportionally longer.
-                val checked = engine.recheckRegistration(moved, 60_000 + image.size / 5_000L)
+                val checked = engine.recheckRegistration(moved, engine.checkTime(image.size))
                 check(checked.outcome == LocalCommandOutcome.VERIFIED)
                 val row = requireNotNull(checked.status)
                 val expectedState = if (review.completeTarget) row.progressPpm == 1_000_000 &&

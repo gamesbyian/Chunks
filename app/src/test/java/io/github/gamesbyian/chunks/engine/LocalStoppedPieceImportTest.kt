@@ -41,15 +41,15 @@ class LocalStoppedPieceImportTest {
             val last = target.suggestedPieces(source, listOf(false, false, false, false, true), missing)
             val busyTail = requireNotNull(target.coverage(missing, listOf(first, first, last), last))
             assertEquals(16385, busyTail.matched)
-            assertEquals(1, busyTail.activeMatched)
+            assertEquals(1L, busyTail.activeMatched)
             assertEquals(0, busyTail.gapCount)
             assertNull(target.coverage(all, listOf(first), null))
             assertNull(target.coverage(missing, listOf(java.util.BitSet().apply { set(5) }), null))
             val ranked = target.rank(List(33) { it to first } + listOf(33 to last))
             assertEquals(32, ranked.size)
-            assertEquals(Triple(0, 16384, 16384), ranked.first())
-            assertEquals(Triple(33, 1, 1), ranked[1])
-            assertEquals(Triple(1, 16384, 0), ranked[2])
+            assertEquals(Triple(0, 16384L, 16384L), ranked.first())
+            assertEquals(Triple(33, 1L, 1L), ranked[1])
+            assertEquals(Triple(1, 16384L, 0L), ranked[2])
             assertEquals(16385, ranked.sumOf { it.third })
             val prefix = bytes.copyOf().apply { fill(0, 16384) }
             val suffix = bytes.copyOf().apply { fill(0, 0, lastIndex) }
@@ -61,7 +61,7 @@ class LocalStoppedPieceImportTest {
                 0 to requireNotNull(target.donorMatches(source, prefix, prefixMap, missing) { false }),
                 1 to requireNotNull(target.donorMatches(extraSource, prefix, prefixMap, missing) { false }),
                 2 to requireNotNull(target.donorMatches(lastSource, suffix, suffixMap, missing) { false })))
-            assertEquals(listOf(Triple(0, 16384, 16384), Triple(2, 1, 1), Triple(1, 16384, 0)), confirmed)
+            assertEquals(listOf(Triple(0, 16384L, 16384L), Triple(2, 1L, 1L), Triple(1, 16384L, 0L)), confirmed)
             assertEquals(16385, target.suggestedBytes(source, all, missing))
             assertEquals(1, target.suggestedBytes(source, listOf(false, true, true, true, true), missing))
             assertEquals(0, target.suggestedBytes(source, all, all))
@@ -98,7 +98,7 @@ class LocalStoppedPieceImportTest {
             for (gap in 4..7) assertEquals(0, target.suggestedBytes(source, List(8) { it != gap }, missing))
             val existing = ByteArray(wanted.size)
             val review = requireNotNull(target.compare(source, data, all, existing, missing) { false })
-            assertEquals(mapOf(0 to 65536), review.shiftedOffsets)
+            assertEquals(mapOf(0 to 65536L), review.shiftedOffsets)
             assertArrayEquals(wanted, target.reconstruct(data, existing, missing, review) { false })
         }
     }
@@ -147,9 +147,9 @@ class LocalStoppedPieceImportTest {
             assertNull(target.donorMatches(donor, bytes, all, have) { true })
             assertNull(target.donorMatches(donor, bytes, all, all) { false })
             val approved = requireNotNull(target.compare(donor, bytes, listOf(true, true), existing, have) { false })
-            assertEquals(mapOf(0 to 65_536), approved.shiftedOffsets)
+            assertEquals(mapOf(0 to 65_536L), approved.shiftedOffsets)
             assertArrayEquals(wanted, target.reconstruct(bytes, existing, have, approved) { false })
-            for (offset in listOf(-1, 0, 65_537, 131_072, Int.MAX_VALUE))
+            for (offset in listOf(-1L, 0L, 65_537L, 131_072L, Long.MAX_VALUE))
                 assertNull(target.reconstruct(bytes, existing, have,
                     approved.copy(shiftedOffsets = mapOf(0 to offset))) { false })
             val broken = bytes.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }

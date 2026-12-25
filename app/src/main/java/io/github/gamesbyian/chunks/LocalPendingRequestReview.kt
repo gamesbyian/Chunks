@@ -160,7 +160,7 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
         Text(if (reading) "Checking definition…" else "Check a matching .torrent offline")
     }
     if (proposal == null) {
-        Text("If a hybrid .torrent lacks piece layers, choose the matching files first. Chunks reads up to 32 files: 1 GiB total from other transfers, 8 MiB from the file picker, without changing them.")
+        Text("If a hybrid .torrent lacks piece layers, choose the matching files first. Chunks reads up to 32 files: 64 GiB total from other transfers, 8 MiB from the file picker, without changing them.")
         OutlinedButton(onClick = {
             if (allowed()) {
                 choosingCopies = true

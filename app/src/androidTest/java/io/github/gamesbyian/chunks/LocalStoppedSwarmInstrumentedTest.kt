@@ -680,17 +680,17 @@ class LocalStoppedSwarmInstrumentedTest {
                     review = requireNotNull(compareAll())
                 }
                 if (reordered) {
-                    assertEquals(if (noTargetPieces) mapOf(0 to 32_768, 1 to 0) else mapOf(0 to 32_768),
+                    assertEquals(if (noTargetPieces) mapOf(0 to 32_768L, 1 to 0L) else mapOf(0 to 32_768L),
                         review.evidence.shiftedOffsets)
                 }
                 if (noTargetPieces) {
                     assertEquals(0, review.evidence.present)
-                    assertEquals(bytes.size, review.evidence.compatible)
+                    assertEquals(bytes.size.toLong(), review.evidence.compatible)
                     assertTrue(review.b.have.none { it })
                 }
                 assertEquals(!partial, review.completeTarget)
                 assertTrue(review.recoverable)
-                assertEquals(if (partial) 32_768 else 0, review.remaining)
+                assertEquals(if (partial) 32_768L else 0L, review.remaining)
                 if (identity != null) {
                     val full = requireNotNull(identity.v2)
                     if (source.seeding) assertNull(LocalStoppedSwarmReview.source(engine, full))

@@ -10,7 +10,7 @@ import org.libtorrent4j.TorrentInfo
 /** Untrusted BEP 9 bytes only. Do the expensive hashing after retiring the scratch handle. */
 internal class LocalPeerLayers private constructor(
     private val owner: TorrentIdentity, private val raw: ByteArray, private val pieceSize: Int,
-    private val lengths: List<Int>, private val document: TorrentMetainfoReader.LayerInput? = null
+    private val lengths: List<Long>, private val document: TorrentMetainfoReader.LayerInput? = null
 ) {
     companion object {
         /** Sources are read a block at a time from their files. */
@@ -18,27 +18,28 @@ internal class LocalPeerLayers private constructor(
         /** Documents from the system picker are held in memory. */
         const val DOCUMENT_LIMIT = 8 * 1024 * 1024
         const val MAX_COPIES = 32
+        private const val MAX_PIECE = 1 shl 30
 
-        fun validSizes(sizes: List<Int>) = sizes.size in 1..MAX_COPIES &&
-            sizes.all { it in 1..LIMIT } && sizes.sumOf { it.toLong() } <= LIMIT
+        fun validSizes(sizes: List<Long>) = sizes.size in 1..MAX_COPIES &&
+            sizes.all { it in 1..LIMIT } && sizes.sum() <= LIMIT
 
         fun repair(input: TorrentMetainfoReader.LayerInput, copies: List<PieceBytes>): ByteArray? {
             val sizes = copies.map { it.size }
-            if (!validSizes(sizes) || input.pieceSize > LIMIT) return null
+            if (!validSizes(sizes) || input.pieceSize > MAX_PIECE) return null
             return LocalPeerLayers(input.identity, input.raw, input.pieceSize, sizes.sorted(), input).rebuild(copies)
         }
 
-        fun capture(info: TorrentInfo, digest: String, sizes: List<Int>): LocalPeerLayers? {
+        fun capture(info: TorrentInfo, digest: String, sizes: List<Long>): LocalPeerLayers? {
             val owner = LocalResumeIdentity.read(info)
             val storage = info.files()
             val pieceSize = storage.pieceLength()
             if (owner.v2 != digest || info.isPrivate || !validSizes(sizes) ||
-                pieceSize !in 16_384..LIMIT || pieceSize.countOneBits() != 1 ||
+                pieceSize !in 16_384..MAX_PIECE || pieceSize.countOneBits() != 1 ||
                 storage.numFiles() !in 1..2 * MAX_COPIES) return null
             val members = (0 until storage.numFiles()).filterNot { storage.padFileAt(it) }
             if (members.size !in 1..MAX_COPIES || storage.fileOffset(members.first()) != 0L) return null
             val available = members.map { storage.fileSize(it) }.toMutableList()
-            for (size in sizes) if (!available.remove(size.toLong())) return null
+            for (size in sizes) if (!available.remove(size)) return null
             val raw = LocalResumeIdentity.rawInfoSection(info) ?: return null
             return LocalPeerLayers(owner, raw, pieceSize, sizes.sorted())
         }
@@ -54,7 +55,7 @@ internal class LocalPeerLayers private constructor(
         for (copy in copies) {
             val hasher = TorrentMetainfoBuilder.V2FileHasher(pieceSize)
             copy.chunks(0, copy.size, block) { _, count -> hasher.update(block, count) }
-            val (root, layer) = hasher.finish(copy.size.toLong()) ?: return null
+            val (root, layer) = hasher.finish(copy.size) ?: return null
             val key = root.toHexString()
             if (sources.put(key, copy) != null) return null
             if (layer != null) {
@@ -77,11 +78,11 @@ internal class LocalPeerLayers private constructor(
             val key = file.piecesRoot ?: continue
             val copy = sources[key] ?: continue
             // Repeated roots can have distinct hybrid v1 hashes at different offsets.
-            if (file.length != copy.size.toLong() || copy.size > remaining) return null
+            if (file.length != copy.size || copy.size > remaining) return null
             remaining -= copy.size
-            var offset = 0
+            var offset = 0L
             while (offset < copy.size) {
-                val piece = definition.piece(index, (offset / pieceSize).toLong()) ?: return null
+                val piece = definition.piece(index, offset / pieceSize) ?: return null
                 if (!piece.matchesBlocks { start, block, count ->
                         copy.read(offset + start, block, 0, count)
                     }) return null
