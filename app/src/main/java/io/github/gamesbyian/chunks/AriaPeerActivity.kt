@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.remoteTrackerLines
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import java.text.DateFormat
 import java.util.Date
@@ -41,8 +42,24 @@ internal fun BiglyPeerActivity(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job,
     }
 }
 
+/** Asked once per press. Only counts of the latest announce results are shown, never a tracker address. */
 @Composable
-private fun ConnectedPeerActivity(registration: Any, torrent: Any, ownerCurrent: () -> Boolean, load: suspend () -> String) {
+internal fun BiglyTrackerResults(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job, ownerCurrent: () -> Boolean) {
+    ConnectedPeerActivity(reports, job, ownerCurrent, TRACKER_CHECK) {
+        remoteTrackerLines(reports.trackers(job), "BiglyBT").joinToString("\n")
+    }
+}
+
+private class CheckWords(val check: String, val busy: String, val timeout: String, val failed: String, val copy: String)
+private val PEER_CHECK = CheckWords("Check connected peers", "Checking peers…", "Peer check timed out. Refresh this transfer.",
+    "Peer activity unavailable. Refresh the active transfer.", "Copy peer activity")
+private val TRACKER_CHECK = CheckWords("Check tracker results", "Checking trackers…",
+    "Tracker check timed out. Refresh this transfer.",
+    "BiglyBT did not give complete tracker results. Refresh this transfer, or look in BiglyBT.", "Copy tracker results")
+
+@Composable
+private fun ConnectedPeerActivity(registration: Any, torrent: Any, ownerCurrent: () -> Boolean,
+    words: CheckWords = PEER_CHECK, load: suspend () -> String) {
     val owner = RemoteAddPlaceCopyOwner(registration to torrent, ownerCurrent)
     key(owner.generation) {
         val scope = rememberCoroutineScope()
@@ -56,24 +73,24 @@ private fun ConnectedPeerActivity(registration: Any, torrent: Any, ownerCurrent:
                 scope.launch {
                     try {
                         val peers = withTimeoutOrNull(39_000) { load() }
-                        if (current()) report = peers ?: "Peer check timed out. Refresh this transfer."
+                        if (current()) report = peers ?: words.timeout
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        if (current()) report = "Peer activity unavailable. Refresh the active transfer."
+                        if (current()) report = words.failed
                     } finally {
                         reading = false
                     }
                 }
             }
-        }) { Text(if (reading) "Checking peers…" else "Check connected peers") }
+        }) { Text(if (reading) words.busy else words.check) }
         report?.let {
             val clipboard = rememberInformationClipboard(owner.generation to it, sensitive = true) {
                 current() && report == it && !reading
             }
             SelectableInformation(clipboard) { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
             OutlinedButton(onClick = { clipboard.copy(it) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Copy peer activity")
+                Text(words.copy)
             }
         }
     }

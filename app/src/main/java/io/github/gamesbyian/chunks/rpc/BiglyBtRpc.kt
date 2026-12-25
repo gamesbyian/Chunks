@@ -587,6 +587,18 @@ internal class BiglyBtRpc(
             PeerActivity(peers.length(), totals[0], totals[1], totals[2], totals[3])
         }
 
+        /**
+         * The outcome of each tracker's latest announce, as counts. Addresses in the reply are never read and no
+         * announce is sent. A field BiglyBT leaves out or malforms makes the whole read fail instead of counting zero.
+         */
+        suspend fun trackers(row: Job): io.github.gamesbyian.chunks.model.TrackerFacts = withContext(Dispatchers.IO) {
+            val session = authenticate()
+            require(confirm(session, exact(row)) != null)
+            val facts = transmissionTrackerStatus(selectedRow(session, row, 40L, SELECTED_FIELDS + "trackerStats"))
+            require(confirm(session, row) != null)
+            facts
+        }
+
         suspend fun files(row: Job) = inspectFiles(exact(row))
         suspend fun pieces(row: Job) = inspectPieces(exact(row))
         private suspend fun confirm(session: Session, reviewed: Job, allowRemoval: Boolean = false,

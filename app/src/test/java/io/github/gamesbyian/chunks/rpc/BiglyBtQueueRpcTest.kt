@@ -401,6 +401,20 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    @Test fun trackerResultsAreCountsForTheExactRegistrationAndNeverAGuess() = runBlocking {
+        for (case in listOf("ok", "missing", "malformed", "replaced")) {
+            val fixture = Fixture()
+            fixture.trackerCase = case
+            val rpc = fixture.client()
+            val snapshot = rpc.transfers()
+            fixture.changedDuringSelectedRead = case == "replaced"
+            val result = runCatching { rpc.Reports(snapshot).trackers(snapshot.jobs.first()) }
+            if (case == "ok") assertEquals(io.github.gamesbyian.chunks.model.TrackerFacts(3, 1, 0, 1), result.getOrThrow())
+            else assertTrue(case, result.isFailure)
+            assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
     @Test fun publicSnapshotRechecksTheSelectedMagnetAndExactRegistration() = runBlocking {
         val fixture = Fixture()
         fixture.alterSibling = { row ->
@@ -1083,6 +1097,7 @@ class BiglyBtQueueRpcTest {
         var accepts = false
         val accepted = LinkedHashMap<Char, ClientAddSource.TorrentFile>()
         var peerCase = "ok"
+        var trackerCase = "ok"
         var alterSibling: (JSONObject) -> Unit = {}
         var changedDuringSelectedRead = false
         var challenge = "fixture-challenge"
@@ -1189,6 +1204,13 @@ class BiglyBtQueueRpcTest {
                             if (peerCase == "extra") peer.put("address", "fixture")
                             rows.single().put("peers", JSONArray().put(peer)).put("seeders", 1)
                                 .put("leechers", 0).put("peersConnected", if (peerCase == "count") 2 else 1)
+                        }
+                        if ("trackerStats" in args.getJSONArray("fields").toString() && trackerCase != "missing") {
+                            fun tracker(announced: Any, succeeded: Boolean) = JSONObject().put("announceState", 1)
+                                .put("hasAnnounced", announced).put("lastAnnounceSucceeded", succeeded)
+                                .put("announce", "https://tracker.invalid/announce")
+                            rows.single().put("trackerStats", JSONArray().put(tracker(true, true)).put(tracker(true, false))
+                                .put(tracker(if (trackerCase == "malformed") "no" else false, false)))
                         }
                         val document = accepted[rows.singleOrNull()?.getLong("id")?.toInt()?.toChar()]
                         if (ids != null && document != null && args.getJSONArray("fields").toString().contains("fileStats")) {
