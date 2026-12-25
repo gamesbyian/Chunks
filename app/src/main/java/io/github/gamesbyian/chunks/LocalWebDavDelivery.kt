@@ -440,8 +440,9 @@ internal object LocalWebDavDelivery {
     }
 
     internal fun read(source: Source, current: () -> Boolean): LocalPinnedPayloadRead.Result? {
-        if (!current() || !matches(source) || !source.engine.flushCompletedForLibraryRead(source.transfer.infoHash, 30_000L) ||
-            !matches(source)) return null
+        // Larger files are never held in memory: they are streamed from their pinned descriptor.
+        if (source.size > MAX_DAV_UPLOAD_BYTES || !current() || !matches(source) ||
+            !source.engine.flushCompletedForLibraryRead(source.transfer.infoHash, 30_000L) || !matches(source)) return null
         val captured = LocalPinnedPayloadRead.read(source.root, source.file.source, source.size, source.size.toInt(),
             cancelled = { !current() })
         return captured.takeIf { verifyCapture(source, it, current) && current() && matches(source) }
