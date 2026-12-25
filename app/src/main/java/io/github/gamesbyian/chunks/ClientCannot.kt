@@ -46,6 +46,7 @@ internal object ClientCannot {
                 "Set it in rTorrent's own configuration file."),
             Answer("Lift a ban", "rTorrent keeps no list of the peers it dropped. It forgets them when it restarts."),
             Answer("Web seeds", "rTorrent does not support them."),
+            Answer("Remove a tracker", "rTorrent can only turn one off. Details can do that."),
             portTest)
         RemoteBackendKind.ARIA2 -> listOf(
             Answer("Incoming port, DHT and disk cache", "aria2 reads these only when it starts. It accepts a change while running, but does not apply it."),

@@ -101,6 +101,38 @@ class RemoteSourcesTest {
         assertEquals("a tier moves whole", listOf(listOf(two, three), listOf(one)), shared.promoted(3)?.map { t -> t.map { it.address } })
     }
 
+    @Test fun aTrackerIsTurnedOffAndOnWithoutLosingItsAddress(): Unit = runBlocking {
+        val states = mutableMapOf(one to true, two to true)
+        var writes = 0
+        var other = false
+        val base = Client(one, two)
+        val client = object : TorrentClient by base {
+            override suspend fun sources(hash: String, kind: ClientSourceKind) = ClientSources(
+                states.keys.mapIndexed { index, it -> ClientSource(it, index, enabled = states[it]) }, adds = true, removes = false, switches = true)
+            override suspend fun switchSource(hash: String, fresh: ClientSource, on: Boolean) {
+                writes++
+                states[if (other) one else fresh.address] = on
+            }
+        }
+        suspend fun list() = client.sources(hash, ClientSourceKind.TRACKER)
+        suspend fun switch(shown: ClientSources, address: String, to: Boolean) =
+            RemoteSources.switch(client, null, hash, shown, shown.entries.first { it.address == address }, to, waitMs = 1)
+        val first = list()
+        assertEquals(Result.Verified, switch(first, two, false))
+        assertEquals(mapOf(one to true, two to false), states)
+        assertTrue("the shown list is old", switch(first, two, false) is Result.Refused)
+        assertTrue("already off", switch(list(), two, false) is Result.Refused)
+        assertEquals(Result.Verified, switch(list(), two, true))
+        base.private = null
+        assertTrue(switch(list(), two, false) is Result.Refused)
+        assertEquals(2, writes)
+        base.private = false
+        other = true
+        assertTrue("another tracker changed", switch(list(), two, false) is Result.NotConfirmed)
+        assertTrue("no such command", RemoteSources.switch(base, null, hash, base.sources(hash, ClientSourceKind.TRACKER),
+            ClientSource(one), false, waitMs = 1) is Result.Refused)
+    }
+
     @Test fun nothingIsSentForAPrivateChangedDuplicateOrInvalidRequest() {
         val client = Client(one, two)
         fun refused(add: String? = null, remove: String? = null, shown: List<String> = client.listed.toList()) =

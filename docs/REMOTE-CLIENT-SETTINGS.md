@@ -366,6 +366,7 @@ The editor also offers the following settings when XMWebUI reports them.
 - Details can check the files of a job that is stopped or stopped by an error (`torrent-verify`). Checking a running job would leave it stopped, so that is not offered.
 - A download that an error stopped (native state 100) can be started again while every other job is stopped. The stall watch offers the same after consent.
 - Details lists real tracker addresses and web seeds. XMWebUI reports DHT, local discovery and web seeds as trackers too; those are left out. A tracker can be added while the transfer has no limit of its own, because XMWebUI clears both limits in the same edit. XMWebUI cannot remove one.
+- Details can check the tracker results, and the slow-download diagnosis reads them with the connected peers, checking state and free space. XMWebUI always says a tracker was announced to and has no failure field. A tracker therefore counts as failing only when BiglyBT asked it for a running job and it neither works nor gave a peer count.
 - The client settings show the IP filter: `blocklist-enabled`, `blocklist-url` and `blocklist-size`. BiglyBT downloads a new address at once; `blocklist-update` answered without loading it again.
 - `torrent-rename-path` on one file renamed the job's whole folder, so no rename is offered.
 
@@ -584,6 +585,12 @@ rTorrent has no download queue, so there is no order to move a transfer in. Its 
 - With transfers selected in the combined list, **Download limit for each** and **Upload limit for each** set or remove one limit on qBittorrent, Transmission and Deluge transfers. This includes registered v2 and hybrid transfers on qBittorrent 5. qBittorrent 4.6.3 accepts it only for a stopped, unfinished transfer. The other clients' transfers are passed over and named. Transmission stores whole kB/s, so its value is rounded down. The first unconfirmed result ends the batch.
 - rTorrent has no speed limit for one transfer, only named throttle groups; its transfer priority above shares bandwidth instead.
 
+## Turning a tracker off, and checking v2 and hybrid files (O219)
+
+- rTorrent cannot remove a tracker, but Details can turn one off and on again (`t.is_enabled.set`). The write goes to the exact place in the list only while the same address is still there, and a fresh list must show only that change.
+- A registered v2 or hybrid qBittorrent transfer can have its files checked, from Details or in a batch. The exact registration is read before the one request and after it.
+- The slow-download diagnosis reads tracker results and free space for these transfers too.
+
 ## Phone rules for a client's limits (O040/F05.07)
 
 Remote clients never follow the phone's state by themselves. A person can add a rule for one saved client: while this phone is on Wi-Fi, on a metered connection or charging, keep the download or upload limit at a chosen rate.
@@ -594,6 +601,8 @@ Remote clients never follow the phone's state by themselves. A person can add a 
 - The earlier limit is saved before the request leaves, so a lost reply is put right too.
 - If the person changes the limit meanwhile, the rule leaves the client alone until the phone's state ends. A limit set for a chosen time is also left alone.
 - If Android does not say what the phone's state is, nothing changes.
+- aria2 and BiglyBT have the same rules on their own settings screens, through `OverallRateClient` (2026-12-25).
+- Rules follow the kind of network, never its name. Android gives a Wi-Fi name only to an app that may read the device's precise location, and Chunks does not ask for that. This settles the "named networks" part of F05.07, which allows per-network choices only with network state that Android already grants.
 - The client's speed page shows whether each rule is holding, waiting or not active. The command history names these changes "phone rule".
 
 ## Finish, add and peer facts in the transfer list (O096)

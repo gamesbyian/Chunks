@@ -42,7 +42,10 @@ class LargeDefinitionInteropTest {
         val hash = requireNotNull(TorrentMetainfoReader.preview(torrent).infoHashV1)
         val ops = ClientOperations(client, readbackAttempts = 40, readbackDelayMillis = 250)
         try {
+            val started = System.nanoTime()
             val added = ops.add(ClientAddRequest(ClientAddSource.TorrentFile(torrent), null, startNow = false))
+            println("CHUNKS_DIAGNOSTIC: large_definition ${kind.name} ${"$added".replace(hash, "job").replace(name, "name").take(300)} " +
+                "ms=${(System.nanoTime() - started) / 1_000_000}")
             assertTrue("$added".replace(hash, "job"), added is ClientOperationOutcome.Verified)
             assertEquals(FILES, client.files(hash).size)
             println("CHUNKS_LARGE_DEFINITION: ${kind.name} bytes_over=4000000 files=$FILES verified")

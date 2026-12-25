@@ -313,7 +313,7 @@ internal class TransmissionReadOnlyRpc(
         override suspend fun exchange(request: Request): Response {
             val connection = ClientTrusts.open(request.endpoint.toURL(), account)
             connection.connectTimeout = 8_000
-            connection.readTimeout = 15_000
+            connection.readTimeout = clientReplyTimeoutMs(request.body.size)
             connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.doOutput = true
