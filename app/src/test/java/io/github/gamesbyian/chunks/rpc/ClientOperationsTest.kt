@@ -258,6 +258,23 @@ class ClientOperationsTest {
         assertEquals(1, fake.writes)
     }
 
+    @Test fun theDeleteReviewNamesWhatIsSharedAndWhatCouldNotBeCompared() = runBlocking {
+        val alone = requireNotNull(ClientPayloadOverlap.space(sharedFake(sibling("/elsewhere", "n/a.bin")), hash))
+        assertEquals(ClientPayloadOverlap.Space(2, 0, 0, emptyList(), complete = true, free = null), alone)
+        val fake = sharedFake(sibling("/d/n", "b.bin")).apply {
+            files = listOf(file("n/a.bin", 0).copy(completedBytes = 700), file("n/b.bin", 1).copy(completedBytes = 300))
+        }
+        val shared = requireNotNull(ClientPayloadOverlap.space(fake, hash))
+        assertEquals(ClientPayloadOverlap.Space(2, 1000, 300, listOf("other"), complete = true, free = null), shared)
+        assertTrue(io.github.gamesbyian.chunks.remoteDeleteSpaceLines(shared, "studio").any { "300 B" in it && "“other”" in it })
+        fake.failFilesFor = otherHash
+        val unknown = requireNotNull(ClientPayloadOverlap.space(fake, hash))
+        assertTrue(!unknown.complete && unknown.users.isEmpty())
+        assertEquals(0, fake.writes)
+        assertEquals(null, ClientPayloadOverlap.space(sharedFake().apply { present = null }, hash))
+        assertTrue("unknown" in io.github.gamesbyian.chunks.remoteDeleteSpaceLines(null, "studio").single())
+    }
+
     @Test fun reviewedPayloadDeletionRefusesWhenAnySiblingCannotBeInterpreted() = runBlocking {
         val cases = listOf<Pair<String, (Fake) -> Unit>>(
             "unreported folder" to { it.siblings = mapOf(sibling(null, "x")) },
