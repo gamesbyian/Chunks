@@ -34,14 +34,22 @@ class ResumeHostOsShadow {
             return fd.also { channels[it] = target to channel }
         }
 
+        /** A descriptor a document provider opened is not in [channels]; the host still knows which file it is. */
+        private fun opened(fd: FileDescriptor): Pair<Path, FileChannel> = channels[fd] ?: run {
+            val number = FileDescriptor::class.java.getDeclaredField("fd").apply { isAccessible = true }.getInt(fd)
+            val path = Path.of("/proc/self/fd/$number").toRealPath()
+            path to FileChannel.open(path, StandardOpenOption.READ).also { provided += it }
+        }
+        private val provided = ArrayList<FileChannel>()
+
         @Implementation @JvmStatic fun fsync(fd: FileDescriptor) { channels.getValue(fd).second.force(true) }
         @Implementation @JvmStatic fun close(fd: FileDescriptor) { reserved.remove(fd); channels.remove(fd)!!.second.close() }
         @Implementation @JvmStatic fun pread(fd: FileDescriptor, bytes: ByteArray, offset: Int, count: Int,
                                             position: Long): Int =
-            channels.getValue(fd).second.read(ByteBuffer.wrap(bytes, offset, count), position).let { if (it == -1) 0 else it } // POSIX pread returns zero at EOF.
+            opened(fd).second.read(ByteBuffer.wrap(bytes, offset, count), position).let { if (it == -1) 0 else it } // POSIX pread returns zero at EOF.
 
         @Implementation @JvmStatic fun fstat(fd: FileDescriptor): StructStat {
-            val (path, channel) = channels.getValue(fd)
+            val (path, channel) = opened(fd)
             val created = reserved[fd] ?: return stat(path)
             // A replaced reservation has no name left: report the open file itself, unlinked.
             return stat(path).takeIf { it.st_ino == created.st_ino } ?: StructStat(created.st_dev, created.st_ino,
