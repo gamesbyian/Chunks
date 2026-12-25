@@ -2851,7 +2851,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     internal suspend fun readTrackerAddresses(hash: String): List<ClientSource>? {
         guardPeerTransfer(hash)
         val rows = try {
-            extractRows(call("t.multicall", listOf(hash, "", "t.type=", "t.group=", "t.url=")))
+            extractRows(call("t.multicall", listOf(hash, "", "t.type=", "t.group=", "t.url=", "t.is_enabled=")))
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (fault: RpcFault) {
@@ -2859,15 +2859,17 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             return null
         }
         guardPeerTransfer(hash)
-        return rows.mapNotNull { raw ->
+        return rows.mapIndexedNotNull { index, raw ->
             val row = raw as? List<*> ?: error("Malformed rTorrent tracker row")
-            require(row.size == 3) { "Unsupported rTorrent tracker field layout" }
+            require(row.size == 4) { "Unsupported rTorrent tracker field layout" }
+            val enabled = number(row[3])
+            require(enabled in 0L..1L) { "Invalid rTorrent tracker enabled flag" }
             if (number(row[0]) == 3L) null
-            else ClientSource(row[2] as? String ?: error("Malformed rTorrent tracker row"), number(row[1]).toInt())
+            else ClientSource(row[2] as? String ?: error("Malformed rTorrent tracker row"), number(row[1]).toInt(),
+                nativeId = index.toLong(), enabled = enabled == 1L)
         }
     }
 
-    /** ONE write that adds one tracker to this transfer as [group]; never replayed. */
     /**
      * Free bytes on the disk of this transfer's folder. rTorrent keeps a transfer active when that disk is full. For a
      * closed transfer it answers 0 whatever the disk holds, so only an open transfer has an answer.
@@ -2896,6 +2898,15 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         call("d.custom1.set", listOf(hash, ClientLabelText.toRuTorrent(label)))
     }
 
+    /** ONE write to the tracker at the place it was listed, sent only while that place still holds the same address. */
+    internal suspend fun switchTracker(hash: String, listed: ClientSource, on: Boolean) {
+        guardPeerTransfer(hash)
+        val tracker = "$hash:t${requireNotNull(listed.nativeId)}"
+        if (call("t.url", listOf(tracker)) != listed.address) throw ClientRefusedException("The trackers changed")
+        call("t.is_enabled.set", listOf(tracker, if (on) 1L else 0L))
+    }
+
+    /** ONE write that adds one tracker to this transfer as [group]; never replayed. */
     internal suspend fun addTracker(hash: String, group: Int, address: String) {
         require(address.length in 1..2_048 && address.none { it <= ' ' }) { "Invalid tracker address" }
         guardPeerTransfer(hash)

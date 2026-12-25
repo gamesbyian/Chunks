@@ -47,6 +47,13 @@ internal class BiglyBtLifecycleClient(
         reports.reannounce(target)
     }
 
+    override val reportsTrackerStatus get() = true
+    override suspend fun trackerStatus(hash: String) = if (this.hash == hash) reports.trackerStatus(target) else null
+    override suspend fun connectedPeerCount(hash: String) = if (this.hash == hash) reports.connectedPeers(target) else null
+    override suspend fun checkingData(hash: String) =
+        if (this.hash == hash) reports.observe(target)?.let { it.lifecycleState == ClientRunState.CHECKING } else null
+    override suspend fun freeSpaceFor(hash: String) = if (this.hash == hash) reports.freeSpace(target) else null
+
     /** XMWebUI adds a tracker but has no way to remove one or to change web seeds. It shows every tracker in one tier. */
     override val sourceKinds: Set<ClientSourceKind> get() = ClientSourceKind.entries.toSet()
     override suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources {

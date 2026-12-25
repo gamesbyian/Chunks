@@ -331,6 +331,10 @@ internal interface TorrentClient {
     /** A fresh complete list, or null when this client version does not report it. */
     suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources? = null
 
+    /** Stop or resume using one listed address, exactly as [fresh] shows it. Sent once, never replayed. */
+    suspend fun switchSource(hash: String, fresh: ClientSource, on: Boolean): Unit =
+        throw ClientRefusedException("This client does not turn single addresses on or off")
+
     /** One write of the same trackers in this tier order. The client takes only a whole list, read just before. */
     suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>): Unit =
         throw ClientRefusedException("This client does not reorder tracker tiers")

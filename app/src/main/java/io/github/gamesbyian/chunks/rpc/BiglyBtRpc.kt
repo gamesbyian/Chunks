@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.RemoteTrackerStatus
+import io.github.gamesbyian.chunks.model.TrackerFacts
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.SwarmHealthFacts
@@ -685,6 +687,50 @@ internal class BiglyBtRpc(
             ClientSourceText.rows(requireNotNull(reply.optJSONArray("trackers"))) { entry ->
                 (entry as JSONObject).getString("announce").takeIf { TRACKER_ADDRESS.containsMatchIn(it) && it !in seeds }
             }.distinct().map { ClientSource(it) }
+        }
+
+        /**
+         * The plugin always says it has announced and has no field for a failure, so a tracker counts as failing only when
+         * BiglyBT asked it for a running job and it neither works nor gave a peer count.
+         */
+        suspend fun trackerStatus(row: Job): TrackerFacts = withContext(Dispatchers.IO) {
+            val session = authenticate()
+            val running = requireNotNull(sameRegistration(session, row)).lifecycleState.started == true
+            val reply = selectedRow(session, row, 44L, SELECTED_FIELDS + listOf("trackerStats", "webseeds"))
+            val seeds = ClientSourceText.rows(requireNotNull(reply.optJSONArray("webseeds"))) { it as String }
+            val builder = RemoteTrackerStatus.Builder()
+            ClientSourceText.rows(requireNotNull(reply.optJSONArray("trackerStats"))) { it as JSONObject }
+                .filter { entry -> entry.getString("announce").let { TRACKER_ADDRESS.containsMatchIn(it) && it !in seeds } }
+                .distinctBy { it.getString("announce") }.forEach { entry ->
+                    val state = requireNotNull(entry.exactFileInteger("announceState"))
+                    val peers = requireNotNull(entry.exactFileInteger("lastAnnouncePeerCount"))
+                    val asked = requireNotNull(entry.exactFileInteger("lastAnnounceTime")) > 0
+                    builder.tracker(when {
+                        state == 3L -> RemoteTrackerStatus.Outcome.UPDATING
+                        peers >= 0 || state == 1L -> RemoteTrackerStatus.Outcome.WORKING
+                        running && asked && state == 0L -> RemoteTrackerStatus.Outcome.FAILING
+                        else -> RemoteTrackerStatus.Outcome.NOT_CONTACTED
+                    })
+                }
+            builder.build()
+        }
+
+        suspend fun connectedPeers(row: Job): Int = withContext(Dispatchers.IO) {
+            val session = authenticate()
+            requireNotNull(sameRegistration(session, row))
+            val count = selectedRow(session, row, 45L, SELECTED_FIELDS + "peersConnected").exactFileInteger("peersConnected")
+            requireNotNull(count?.takeIf { it in 0..Int.MAX_VALUE }).toInt()
+        }
+
+        /** Free bytes on the disk that holds this job's folder. */
+        suspend fun freeSpace(row: Job): Long? = withContext(Dispatchers.IO) {
+            val folder = row.reportedDirectory ?: return@withContext null
+            val session = authenticate()
+            requireNotNull(sameRegistration(session, row))
+            val request = JSONObject().put("method", "free-space").put("tag", 46L)
+                .put("arguments", JSONObject().put("path", folder)).toString().toByteArray(Charsets.UTF_8)
+            val reply = arguments(exchange(request, session.authorization, session.csrf), 46L)
+            if (reply.opt("path") != folder) null else reply.exactFileInteger("size-bytes")?.takeIf { it >= 0 }
         }
 
         suspend fun refreshOrAbsent(row: Job) = withContext(Dispatchers.IO) {

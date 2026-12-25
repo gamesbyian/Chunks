@@ -65,6 +65,13 @@ class BiglyBtInteropTest {
         assertTrue("$again", again is ClientOperationOutcome.Verified)
         val announced = asOwner { RemoteAnnounce.ask(BiglyStallClient(rpc), "bigly", hash, { true }) }
         assertEquals(RemoteAnnounce.Result.Accepted, announced)
+        var facts = requireNotNull(client(hash).trackerStatus(hash))
+        for (i in 1..60) { if (facts.working > 0) break; delay(500); facts = requireNotNull(client(hash).trackerStatus(hash)) }
+        assertTrue("$facts", facts.total == 2 && facts.working > 0)
+        assertEquals(0, client(hash).connectedPeerCount(hash))
+        assertEquals(false, client(hash).checkingData(hash))
+        assertTrue(requireNotNull(client(hash).freeSpaceFor(hash)) > 0)
+        println("CHUNKS_BIGLYBT_FACTS: $facts")
         // Another job runs now, so this one offers no Start, but its file check and trackers still work.
         val beside = client(env("DOWNLOAD"))
         assertEquals(setOf(ClientCapability.RECHECK), beside.session().capabilities)

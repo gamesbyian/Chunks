@@ -1459,7 +1459,8 @@ internal fun CombinedTransfersScreen(
         Box(Modifier.weight(1f)) {
         UnifiedTransferDetailPanel(
             detail = details,
-            connection = (protocolMoveTargets + listOfNotNull(rtorrentMoveConnection)).firstOrNull { it.id == focusedKey.environment.value },
+            connection = (protocolMoveTargets + listOfNotNull(rtorrentMoveConnection)).firstOrNull { it.id == focusedKey.environment.value }
+                ?: biglyRead?.let { profile -> biglyReadConnection(profile, protocolSources, focusedKey.infoHash) { protocolOwnerCurrent(profile) } },
             privateOwnerScope = renameScope,
             rename = if (renameScope == null || details.observation?.aliasOwner != focusedKey) null else ({ transfer ->
                 val media by io.github.gamesbyian.chunks.media.rememberTransferMedia(
@@ -2783,6 +2784,16 @@ private fun availableMoveTargets(
             connectionWitness = it.identityWitness, ownerCurrent = { protocolOwnerCurrent(it) },
             host = it.host, createOperations = requireNotNull(it.operations))
     }
+
+/** Read-only facts of one listed BiglyBT job. Its reports are bound to the read that listed it. */
+private fun biglyReadConnection(profile: CombinedReadOnlyProtocolProfile, sources: CombinedProtocolSources, hash: String,
+                                ownerCurrent: () -> Boolean): ProtocolMoveTarget? {
+    val reports = sources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness }?.biglyReports ?: return null
+    val job = reports.snapshot.jobs.singleOrNull { it.catalogIdentity?.v1 == hash } ?: return null
+    return ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness, ownerCurrent = ownerCurrent) {
+        io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job))
+    }
+}
 
 private fun CombinedServerSource?.staleOrMissing() = this == null || stale
 

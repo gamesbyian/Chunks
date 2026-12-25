@@ -398,11 +398,13 @@ internal class QBittorrentClient(
     }
 
     /** qBittorrent reports one disk, the one of its default save folder, so any other folder has no answer. */
-    override suspend fun freeSpaceFor(hash: String): Long? {
+    override suspend fun freeSpaceFor(hash: String): Long? = torrent(hash)?.let { freeSpaceOf(it) }
+
+    internal suspend fun freeSpaceOf(job: ClientTorrent): Long? {
         val downloads = nativeDownloads() ?: return null
         val root = downloads.defaultDirectory?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return null
         if (downloads.incompleteDirectory?.enabled != false) return null
-        val folder = torrent(hash)?.downloadDirectory?.trimEnd('/') ?: return null
+        val folder = job.downloadDirectory?.trimEnd('/') ?: return null
         if (folder != root && !folder.startsWith("$root/")) return null
         val state = JSONObject(request("GET", "sync/maindata")).optJSONObject("server_state") ?: return null
         return (state.opt("free_space_on_disk") as? Number)?.toLong()?.takeIf { it >= 0 }

@@ -91,6 +91,21 @@ class QBittorrentRegisteredViewInteropTest {
                 note("peer=$unreachable")
                 assertTrue("$unreachable", unreachable is RemotePeerBans.Result.NotConfirmed || unreachable is RemotePeerBans.Result.Refused)
 
+                val checked = view.checkFiles()
+                note("check=$checked")
+                assertTrue("$checked", checked is ClientOperationOutcome.Pending && checked.hash == registration.receiptHash)
+                // The check starts after the reply, so only several complete reads in a row are its end.
+                var complete = 0
+                for (i in 0 until 80) {
+                    delay(250)
+                    complete = if (job()?.let { it.completedBytes == data.size.toLong() && it.runState != ClientRunState.CHECKING } == true &&
+                        view.files(locator).all { it.completedBytes == it.sizeBytes }) complete + 1 else 0
+                    if (complete == 6) break
+                }
+                assertEquals(data.size.toLong(), job()?.completedBytes)
+                assertEquals(registration, job()?.reportedBep52)
+                note("free_space=${view.freeSpaceFor(locator) != null}")
+
                 val files = view.files(locator)
                 val change = ClientRename(files.single().index, name, "$name.renamed")
                 val renamed = view.renameFiles(files, listOf(change))
@@ -108,6 +123,7 @@ class QBittorrentRegisteredViewInteropTest {
                 assertNull(other.torrent(locator))
                 assertNull(other.privateTorrent(locator))
                 assertTrue(runCatching { other.files(locator) }.isFailure)
+                assertTrue(other.checkFiles() is ClientOperationOutcome.Refused)
                 assertTrue(runCatching { other.addPeer(locator, "127.0.0.1", 9) }.exceptionOrNull() is ClientRefusedException)
                 assertTrue(runCatching { view.remove(locator, true) }.exceptionOrNull() is ClientRefusedException)
                 println("CHUNKS_REGISTERED_VIEW: identity=${if (v2Only) "v2" else "hybrid"} trackers=true " +
