@@ -100,7 +100,7 @@ internal fun RemoteBackgroundMonitorSection() {
     fun setPhone(row: MonitorRow, unmetered: Boolean, charging: Boolean) {
         scope.launch {
             notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).setPhone(row.id, unmetered, charging) }) ""
-                else "Could not save the phone conditions."
+                else "Could not save the device conditions."
             refresh++
         }
     }
@@ -249,8 +249,8 @@ private fun MonitorAlerts(alerts: RemoteBackgroundMonitor.Alerts, listsErrors: B
 private fun MonitorPhoneConditions(entry: RemoteBackgroundMonitor.Entry, enabled: Boolean, save: (Boolean, Boolean) -> Unit) {
     Column {
         listOf(
-            Triple("Only while this phone is on an unmetered network", entry.phoneUnmetered) { on: Boolean -> save(on, entry.phoneCharging) },
-            Triple("Only while this phone is charging", entry.phoneCharging) { on: Boolean -> save(entry.phoneUnmetered, on) }
+            Triple("Only while this device is on an unmetered network", entry.phoneUnmetered) { on: Boolean -> save(on, entry.phoneCharging) },
+            Triple("Only while this device is charging", entry.phoneCharging) { on: Boolean -> save(entry.phoneUnmetered, on) }
         ).forEach { (label, on, change) ->
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
@@ -259,7 +259,7 @@ private fun MonitorPhoneConditions(entry: RemoteBackgroundMonitor.Entry, enabled
                 Switch(on, onCheckedChange = null)
             }
         }
-        if (entry.phone.enabled) Text("This depends on this phone and on Android running the check. The client's own " +
+        if (entry.phone.enabled) Text("This depends on this device and on Android running the check. The client's own " +
             "transfers continue either way." + (entry.waitingFor?.let { " At the last check, automation waited for $it." } ?: ""),
             style = MaterialTheme.typography.bodySmall)
     }

@@ -206,7 +206,7 @@ internal class ClientJobTransfer(
         return source.removeJob(exact, sourceOwner, sourceReviewed) {
             if (!stillAuthorized()) throw ClientRefusedException(connectionChanged)
             // A protocol challenge can dispatch twice; the durable record is written once.
-            if (!journaled && !journal().also { journaled = it }) throw ClientRefusedException("The move could not be saved on this phone; source job kept")
+            if (!journaled && !journal().also { journaled = it }) throw ClientRefusedException("The move could not be saved on this device; source job kept")
         }
     }
 }

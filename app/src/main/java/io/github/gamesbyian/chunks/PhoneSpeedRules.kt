@@ -258,11 +258,11 @@ internal fun PhoneSpeedRuleSection(target: TimedSwitchTarget, refresh: Int, rate
             local++
         }
     }
-    Text("Phone rules", style = MaterialTheme.typography.titleSmall)
+    Text("Device rules", style = MaterialTheme.typography.titleSmall)
     if (rules == null) {
-        Text("Saved phone rules could not be read, so none runs. Clearing them changes no client.")
+        Text("Saved device rules could not be read, so none runs. Clearing them changes no client.")
         OutlinedButton(onClick = { change("They could not be cleared.") { PhoneSpeedRules.Store(context).reset() } },
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear phone rules") }
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear device rules") }
         return
     }
     for (rule in rules) {
@@ -271,7 +271,7 @@ internal fun PhoneSpeedRuleSection(target: TimedSwitchTarget, refresh: Int, rate
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove ${limitName(rule.field)} rule") }
     }
     problem?.let { Text(it) }
-    if (!adding) OutlinedButton(onClick = { adding = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add a phone rule") }
+    if (!adding) OutlinedButton(onClick = { adding = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add a device rule") }
     else PhoneSpeedRuleForm(target, rules, onCancel = { adding = false }) { rule ->
         adding = false
         change("The rule could not be saved.") {
@@ -286,14 +286,14 @@ private fun limitName(field: BandwidthField) = if (field == BandwidthField.DOWNL
 private fun ruleText(rule: PhoneSpeedRules.Rule, phone: DeviceTransferConditions, rate: (Long) -> String): String {
     val now = when (rule.state) {
         PhoneSpeedRules.State.HOLDING -> "Holding it now."
-        PhoneSpeedRules.State.WAITING -> "${rule.note.orEmpty()} It can apply again after this phone is no longer ${rule.during.label}."
+        PhoneSpeedRules.State.WAITING -> "${rule.note.orEmpty()} It can apply again after this device is no longer ${rule.during.label}."
         PhoneSpeedRules.State.IDLE -> when (rule.during.holds(phone)) {
             true -> "It applies at the next check."
-            false -> "Not active: this phone is not ${rule.during.label}."
-            null -> "Not active: Android does not say whether this phone is ${rule.during.label}."
+            false -> "Not active: this device is not ${rule.during.label}."
+            null -> "Not active: Android does not say whether this device is ${rule.during.label}."
         }
     }
-    return "While this phone is ${rule.during.label}: ${limitName(rule.field)} ${rate(rule.bytesPerSecond)}. $now"
+    return "While this device is ${rule.during.label}: ${limitName(rule.field)} ${rate(rule.bytesPerSecond)}. $now"
 }
 
 @Composable
@@ -303,7 +303,7 @@ private fun PhoneSpeedRuleForm(target: TimedSwitchTarget, existing: List<PhoneSp
     var field by remember { mutableStateOf(BandwidthField.DOWNLOAD) }
     var draft by remember { mutableStateOf("") }
     val rate = draft.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
-    Text("While this phone is")
+    Text("While this device is")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PhoneSpeedRules.While.entries.forEach { one -> FilterChip(during == one, { during = one }, { Text(one.label) },
             modifier = Modifier.heightIn(min = 48.dp)) }
@@ -313,7 +313,7 @@ private fun PhoneSpeedRuleForm(target: TimedSwitchTarget, existing: List<PhoneSp
             { Text(limitName(one)) }, modifier = Modifier.heightIn(min = 48.dp)) }
     }
     OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(10) },
-        label = { Text("Limit for the phone rule (KiB/s)") }, singleLine = true,
+        label = { Text("Limit for the device rule (KiB/s)") }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
     Text("This changes the client itself, for every transfer on it. It works only while Chunks is open and connected to this client. " +
         "Afterwards the earlier limit goes back, unless something else changed it. If Chunks is closed first, " +
@@ -323,7 +323,7 @@ private fun PhoneSpeedRuleForm(target: TimedSwitchTarget, existing: List<PhoneSp
         style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { onSave(PhoneSpeedRules.Rule(target.profileId, target.binding, field, during, requireNotNull(rate) * 1024)) },
-            enabled = rate != null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save phone rule") }
+            enabled = rate != null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save device rule") }
         OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
     }
 }

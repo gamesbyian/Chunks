@@ -39,7 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** O040/F05.07: a client's limit follows this phone's state only as a lease that always goes back the read-first way. */
+/** O040/F05.07: a client's limit follows this device's state only as a lease that always goes back the read-first way. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h2000dp-xxhdpi")
 class PhoneSpeedRulesTest {
@@ -184,12 +184,12 @@ class PhoneSpeedRulesTest {
             }
         } } }
         fun wait(text: String) = rule.waitUntil(10_000) { rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
-        wait("Add a phone rule")
-        rule.onNodeWithText("Add a phone rule").performScrollTo().performClick()
+        wait("Add a device rule")
+        rule.onNodeWithText("Add a device rule").performScrollTo().performClick()
         rule.onNodeWithText("charging").performScrollTo().performClick()
-        rule.onNodeWithText("Limit for the phone rule (KiB/s)").performScrollTo().performTextInput("100")
-        rule.onNodeWithText("Save phone rule").performScrollTo().performClick()
-        wait("While this phone is charging: download limit")
+        rule.onNodeWithText("Limit for the device rule (KiB/s)").performScrollTo().performTextInput("100")
+        rule.onNodeWithText("Save device rule").performScrollTo().performClick()
+        wait("While this device is charging: download limit")
         assertEquals(PhoneSpeedRules.While.CHARGING, rules.rulesOrNull()!!.single().during)
         rule.onNodeWithText("Remove download limit rule").performScrollTo().performClick()
         rule.waitUntil(10_000) { rules.rulesOrNull()!!.isEmpty() }

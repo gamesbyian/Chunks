@@ -50,7 +50,7 @@ private fun PortTest(client: TorrentClient, kind: String, service: String, guard
     var report by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("$kind asks $service to connect to its incoming port. That service sees the address of the " +
-            "computer $kind runs on. This does not test this phone.", style = MaterialTheme.typography.bodySmall)
+            "computer $kind runs on. This does not test this device.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
             val witness = guard.capture()
             if (!busy && witness.current()) {

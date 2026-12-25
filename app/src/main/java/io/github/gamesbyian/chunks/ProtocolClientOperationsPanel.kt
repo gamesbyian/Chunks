@@ -608,7 +608,7 @@ internal fun ProtocolClientOperationsPanel(
                 if (localSource) {
                     androidx.compose.material3.FilterChip(carryNames, { carryNames = !carryNames }, enabled = enabled && !busy,
                         label = { Text("Keep supported Local filename changes for review") })
-                    Text("Manual job copies can keep up to 32 original and preferred filenames on this phone in the latest copy record for these accounts. No destination files change.")
+                    Text("Manual job copies can keep up to 32 original and preferred filenames on this device in the latest copy record for these accounts. No destination files change.")
                 }
                 val dispatchCopy: (LateRoute?) -> Unit = send@{ late ->
                     val key = targetKey ?: return@send

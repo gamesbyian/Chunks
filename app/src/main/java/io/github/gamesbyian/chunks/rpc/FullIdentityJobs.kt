@@ -119,7 +119,7 @@ internal class FullIdentityJobTransfer(private val source: FullIdentityJobPort, 
         return source.removeFullJob(current) {
             if (!stillAuthorized()) throw ClientRefusedException(changed)
             if (!journaled && !journal().also { journaled = it })
-                throw ClientRefusedException("The move could not be saved on this phone; source job kept")
+                throw ClientRefusedException("The move could not be saved on this device; source job kept")
         }
     }
 

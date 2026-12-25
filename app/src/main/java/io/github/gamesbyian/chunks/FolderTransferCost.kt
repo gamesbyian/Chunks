@@ -31,7 +31,7 @@ internal fun FolderNetworkReview(cost: FolderTransferCost? = null) {
         phone = value
     }
     cost?.let {
-        Text("One pass through this phone · ${it.total} payload bytes. " +
+        Text("One pass through this device · ${it.total} payload bytes. " +
             "Upload ${it.upload} · verify ${it.readback} · source download ${it.relay}. " +
             "Overhead and retries can add traffic. Destination quota unknown.")
     }
@@ -47,7 +47,7 @@ internal fun FolderNetworkReview(cost: FolderTransferCost? = null) {
             false -> "On battery"
             null -> "Charging unknown"
         }
-        Text("Last phone check · $network · $power · " +
+        Text("Last device check · $network · $power · " +
             (sample.batteryPercent?.let { "$it%" } ?: "Battery unknown") +
             ". The connection can change during a copy.")
         OutlinedButton({ refresh++ }) { Text("Recheck network and battery") }
@@ -79,7 +79,7 @@ internal class FolderGuard(private val policy: FolderRequirements, private val s
         return !stopped
     }
 
-    fun explanation() = if (stopped) " A required phone condition was missing or unknown. Check receipts before trying again." else ""
+    fun explanation() = if (stopped) " A required device condition was missing or unknown. Check receipts before trying again." else ""
 }
 
 @Composable
