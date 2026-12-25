@@ -169,6 +169,45 @@ class LateRouteGrantsTest {
         }
     }
 
+    /** BiglyBT 4 with XMWebUI from CHUNKS_INTEROP_BIGLYBT_URL/USER/PASS, with the same factory a saved BiglyBT client uses. */
+    @Test fun aLiveBiglyBtGetsTheJobStoppedOnceAndItIsThenRemovedHere() = runBlocking {
+        fun env(name: String) = System.getenv("CHUNKS_INTEROP_BIGLYBT_$name").orEmpty()
+        org.junit.Assume.assumeTrue("Only with an explicitly configured real client", env("URL").isNotBlank())
+        val profile = AdditionalFeedRig.profile(io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT,
+            io.github.gamesbyian.chunks.rpc.RemoteCredentials(env("URL"), env("USER"), env("PASS")))
+        val rpc = io.github.gamesbyian.chunks.rpc.BiglyBtRpc(profile.credentials)
+        val source = device("source")
+        val hash = (source.engine.addStopped(song(), source.place) as LocalAddResult.AddedStopped).status.infoHash
+        source.observe()
+        val policies = SmartRoutingPolicyStore(context)
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, policies.save((policies.read() as SmartRoutingPolicyStore.Read.Ready).revision,
+            SmartRoutingPolicyStore.Policy(true, rules = listOf(SmartRoutingPreview.Rule("music", 0, SmartRoutingPreview.Kind.MUSIC, 90, profile.id)))))
+        val store = LateRouteGrantStore(context)
+        val target = requireNotNull(AdditionalClientFeedIntake.copyTarget(profile) { true })
+        val row = requireNotNull(source.engine.status(hash))
+        assertTrue(store.add(LateRouteGrants.grant(hash, row.savePath, requireNotNull(row.addedAtEpochMillis), profile.id, "account",
+            requireNotNull(target.createOperations().session().defaultDownloadDirectory),
+            (policies.read() as SmartRoutingPolicyStore.Read.Ready).revision, "music", removeHere = true)))
+        suspend fun tick() = LateRouteGrants.tick(context, target, "account", { true }, { true }, engine = { source.engine },
+            source = { source.ops }, store = store, policies = policies, receipts = ProtocolOperationReceiptOwner())
+        try {
+            assertEquals(1, tick())
+            assertEquals(LateRouteGrant.State.MOVED, store.read()?.single()?.state)
+            assertNull(source.engine.status(hash))
+            val added = rpc.transfers().jobs.single { it.catalogIdentity?.v1 == hash }
+            assertEquals(0L, added.selectedCompletedBytes)
+            assertEquals(io.github.gamesbyian.chunks.rpc.ClientRunState.STOPPED, target.createOperations().client.torrent(hash)?.runState)
+            assertEquals(0, tick())
+            println("CHUNKS_BIGLYBT_LATE_ROUTE: copied=stopped removed_here=true repeated=false")
+        } finally {
+            val now = rpc.transfers()
+            now.jobs.singleOrNull { it.catalogIdentity?.v1 == hash }?.let { job ->
+                kotlinx.coroutines.withContext(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence { true } +
+                    io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary {}) { rpc.Reports(now).removeStopped(job) }
+            }
+        }
+    }
+
     /** The automatic choice for later magnets: one grant each, only for enrolled ones, and never after a rule change. */
     @Test fun aStandingPermissionCopiesEachLaterMagnetOnceWhenItsRuleMatchesFirst() = runBlocking {
         val source = device("source"); val target = device("target"); val seeder = device("seeder")

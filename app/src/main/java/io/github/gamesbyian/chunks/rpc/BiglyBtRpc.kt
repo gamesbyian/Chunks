@@ -416,7 +416,10 @@ internal class BiglyBtRpc(
     }
 
     /** Only this ticket's acknowledged registration may satisfy later observation. */
-    inner class AddClient(private val instance: String, private val authorized: () -> Boolean) : TorrentClient {
+    /** Bound to one BiglyBT session: the [reviewed] one, or without it the one that the first read here finds. */
+    inner class AddClient(reviewed: String?, private val authorized: () -> Boolean) : TorrentClient {
+        @Volatile private var instance: String? = reviewed
+
         private suspend fun authorizedSession(): Session {
             if (!authorized()) throw ClientRefusedException("Reopen this BiglyBT account")
             return authenticate()
@@ -430,7 +433,8 @@ internal class BiglyBtRpc(
 
         private suspend fun inventoryForAdd(session: Session): Snapshot {
             val roster = transfers(session)
-            if (instance != roster.instance) throw IOException("Reopen BiglyBT Add")
+            if (instance == null) instance = roster.instance
+            if (instance == null || instance != roster.instance) throw IOException("Reopen BiglyBT Add")
             // Each job's folder is needed to see an overlap with the new one. Running jobs keep running.
             if (roster.jobs.any { it.reportedDirectory == null })
                 throw IOException("BiglyBT did not report where every job is")

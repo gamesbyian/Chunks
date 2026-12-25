@@ -62,7 +62,7 @@ internal object AddRouting {
         localPlaceKnown: Boolean = false
     ): List<SmartRoutingAddSuggestion.Candidate> = buildList {
         add(SmartRoutingAddSuggestion.Candidate(EnvironmentSnapshots.LOCAL.value, "This device", true, true, localPlaceKnown))
-        val writable = protocolProfiles.filter { it.operations != null }
+        val writable = protocolProfiles.filter { it.addOperations != null }
         val roster = listOfNotNull(connectedRTorrentId) + writable.map { it.id }
         connectedRTorrentId?.let {
             add(SmartRoutingAddSuggestion.Candidate(it,
@@ -91,7 +91,7 @@ internal object AddRouting {
         suggestedId == null -> null
         suggestedId == EnvironmentSnapshots.LOCAL.value -> Target.Local
         suggestedId == connectedRTorrentId -> Target.AuthenticatedRTorrent
-        protocolProfiles.any { it.id == suggestedId && it.operations != null } &&
+        protocolProfiles.any { it.id == suggestedId && it.addOperations != null } &&
             (!protocolAddBusy || protocolAddProfileId == suggestedId) -> Target.Protocol(suggestedId)
         else -> null
     }

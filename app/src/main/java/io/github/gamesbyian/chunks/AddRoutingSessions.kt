@@ -20,7 +20,7 @@ internal fun rememberAddRoutingSessions(
     enabled: Boolean,
     profiles: List<CombinedReadOnlyProtocolProfile>
 ): Map<String, ClientSessionInfo> {
-    val readable = profiles.filter { it.operations != null }
+    val readable = profiles.filter { it.addOperations != null }
     val identities = readable.map { it.identityWitness }
     // Reset in composition so an old positive read cannot participate in even
     // one frame of preselection while the new account's check is outstanding.
@@ -30,7 +30,7 @@ internal fun rememberAddRoutingSessions(
         readable.forEach { profile ->
             launch {
                 val session = readRoutingTarget {
-                    requireNotNull(profile.operations).invoke().session()
+                    requireNotNull(profile.addOperations).invoke().session()
                 }
                 if (session != null) sessions[profile.id] = session
             }

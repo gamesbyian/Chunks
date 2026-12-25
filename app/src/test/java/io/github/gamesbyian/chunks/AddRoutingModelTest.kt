@@ -85,6 +85,17 @@ class AddRoutingModelTest {
         assertTrue(list[1].live && list[1].acceptsAdd && list[1].placeKnown)
     }
 
+    /** aria2 and BiglyBT have an Add of their own and no general operations. A rule that names one is usable in Add. */
+    @Test fun aClientThatOnlyTakesAddsIsACandidateAndATarget() {
+        val aria = profile("a1", writable = false).copy(backend = RemoteBackendKind.ARIA2, addOnly = { error("not used by the decision") })
+        val sessions = mapOf("a1" to ClientSessionInfo(TorrentClientKind.ARIA2, "1.37.0", "/dl",
+            setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED)))
+        val found = AddRouting.candidates(null, null, false, false, listOf(aria), sessions, magnetSource = true, startNow = false)
+            .single { it.environmentId == "a1" }
+        assertTrue(found.live && found.acceptsAdd && found.placeKnown)
+        assertEquals(Target.Protocol("a1"), AddRouting.targetFor("a1", null, listOf(aria), false, null))
+    }
+
     @Test fun aProtocolClientWithoutALiveSessionIsACandidateButNeverLive() {
         val list = AddRouting.candidates(null, null, false, false, listOf(profile("t1")), emptyMap(),
             magnetSource = true, startNow = true)

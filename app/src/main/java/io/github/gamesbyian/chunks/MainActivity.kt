@@ -1558,14 +1558,19 @@ internal fun ChunksApp(
                         TransferMoveObservations.server(connectedRemote, hash)
                     },
                 lateCopyTargets = if (pane != LocalPane.ADD || routingPolicy?.enabled != true) emptyList() else
-                    combinedProtocolProfiles.filter {
-                        it.operations != null || it.backend == RemoteBackendKind.ARIA2 && it.addOperations != null }.map { profile ->
+                    combinedProtocolProfiles.mapNotNull { profile ->
                         val saved = profilesById(savedProtocolProfiles)[profile.id]
-                        ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness, ownerCurrent = {
+                        val current = {
                             saved != null && saved.lastVerifiedAtMillis == profile.verifiedAtMillis &&
                                 savedProtocolProfiles.firstOrNull { it.id == profile.id } == saved
-                        }, createOperations = requireNotNull(profile.addOperations))
-                    } + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
+                        }
+                        // The same Add that a saved permission uses later, read from BiglyBT as it runs now.
+                        if (profile.backend == RemoteBackendKind.BIGLYBT) saved?.let { AdditionalClientFeedIntake.copyTarget(it, current) }
+                        else profile.addOperations?.let { create ->
+                            ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness,
+                                ownerCurrent = current, createOperations = create)
+                        }
+                    }.distinctBy { it.id } + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
                     else ProtocolMoveTarget(connectedRTorrentId, "rTorrent", connectionWitness = connectedRemote,
                         ownerCurrent = { server === connectedRemote }) {
                         io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(connectedRemote))
@@ -3563,7 +3568,8 @@ private fun configuredRoutingTargets(
 ) =
     buildList {
         add(SmartRoutingTargetChoice(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, "Local"))
-        val eligible = combinedProtocolProfiles.filter { it.addOperations != null && it.backend != RemoteBackendKind.BIGLYBT }
+        val eligible = combinedProtocolProfiles.filter { it.addOperations != null || it.backend == RemoteBackendKind.BIGLYBT }
+            .distinctBy { it.id }
         val roster = savedProfiles.map { it.id } + eligible.map { it.id }
         savedProfiles.forEach {
             add(SmartRoutingTargetChoice(it.id, AddRouting.accountLabel(it.id, it.label, "rTorrent", roster)))
