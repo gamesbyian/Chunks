@@ -211,7 +211,7 @@ private fun RemoteSeedChoice(created: TorrentMetainfoBuilder.Created, target: Re
     if (!(if (sftp != null) SftpReadRoutes.signedIn(rule.treeUri) else WebDavReadRoutes.signedIn(rule.treeUri))) return
     Text("Chunks uploads ${created.totalBytes} bytes to a new folder there as $account. It adds the torrent stopped, " +
         "${target.label} checks every piece, and only a complete result starts seeding. Nothing already on the server is " +
-        "replaced. Trackers and peers will see that server's address.", style = MaterialTheme.typography.bodySmall)
+        "replaced. Trackers and peers will see that client's address.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = start, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("Upload, verify and seed on ${target.label}")
     }

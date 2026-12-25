@@ -88,7 +88,7 @@ internal fun DelugeScheduleSettings(label: String, editor: DelugeScheduleEditor,
 @Composable
 private fun DelugeScheduleValues(owner: Any, schedule: DelugeWeekSchedule, now: Mode?, current: () -> Boolean) {
     val hours = schedule.hours ?: return
-    Text("Deluge applies this itself, on its server's clock. Normal hours use the limits above. Slow hours use the slow " +
+    Text("Deluge applies this itself, on its own device's clock. Normal hours use the limits above. Slow hours use the slow " +
         "limits here. Stopped hours pause every transfer.", style = MaterialTheme.typography.bodySmall)
     CopyableClientSettingValues(owner, listOfNotNull(now?.let { "This hour · ${it.label}" }) + delugeScheduleLines(hours) +
         schedule.slow?.let(::delugeSlowLines).orEmpty(), "Copy schedule settings", current = current)
@@ -152,7 +152,7 @@ private fun DelugeHoursChoice(reviewed: DelugeWeekSchedule, cancel: () -> Unit, 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Mode.entries.forEach { option -> FilterChip(selected = mode == option, onClick = { mode = option }, label = { Text(option.label) }, modifier = touch) }
     }
-    HourField("From hour (0–23, server time)", from) { from = it }
+    HourField("From hour (0–23, client time)", from) { from = it }
     HourField("To hour (1–24)", to) { to = it }
     Text("Deluge schedules whole hours. An end at or before the start runs into the next day. Other hours keep their setting.",
         style = MaterialTheme.typography.bodySmall)

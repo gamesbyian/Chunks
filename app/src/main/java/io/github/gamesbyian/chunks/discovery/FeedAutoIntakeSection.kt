@@ -530,7 +530,7 @@ private fun IntakeInterval(hours: Int, choose: (Int) -> Unit) {
 
 @Composable
 private fun IntakeConditions(current: LocalTransferConditions, update: (LocalTransferConditions) -> Unit) {
-    Text("Require on this device before an automatic feed check and Add. Unknown conditions delay intake. These checks do not control the remote server or pause downloads.")
+    Text("Require on this device before an automatic feed check and Add. Unknown conditions delay intake. These checks do not control the remote client or pause downloads.")
     SwitchRow("Wi-Fi", current.requireWifi) { update(current.copy(requireWifi = it)) }
     SwitchRow("Unmetered connection", current.requireUnmetered) { update(current.copy(requireUnmetered = it)) }
     SwitchRow("Charging", current.requireCharging) { update(current.copy(requireCharging = it)) }

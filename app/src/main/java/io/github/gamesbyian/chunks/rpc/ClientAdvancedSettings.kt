@@ -65,7 +65,7 @@ internal data class AdvancedSetting(val key: String, val group: Group, val label
             // Transmission 4.0.5 also reports tcp-enabled, but it accepts a change of that key and ignores it.
             AdvancedSetting("utp-enabled", Group.PEERS, "Use uTP", Switch, "uTP gives way to other traffic on the network. Without it, only TCP is used."),
             AdvancedSetting("trash-original-torrent-files", Group.TRANSFERS, "Delete a .torrent file after adding it", Switch,
-                "This is about .torrent files that the server itself is given, not downloaded files."))
+                "This is about .torrent files that the client itself is given, not downloaded files."))
 
         val qBittorrent = listOf(
             AdvancedSetting("bittorrent_protocol", Group.PEERS, "Protocol for peers", Choice(mapOf(0L to "TCP and uTP", 1L to "TCP only", 2L to "uTP only"))),

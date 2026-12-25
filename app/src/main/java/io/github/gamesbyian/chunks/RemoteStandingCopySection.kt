@@ -73,9 +73,9 @@ internal fun RemoteStandingCopySection(sources: (android.content.Context) -> Lis
     }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Column(Modifier.fillMaxWidth().testTag(STANDING_COPY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Copy every finished transfer from a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text("Copy every finished transfer from a remote client", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         Text("While Chunks is open, each transfer that finishes in a client's folder is copied to its own new folder on this device. " +
-            "Every piece is checked against the torrent and every file is read back. Nothing changes on the server, and nothing here is " +
+            "Every piece is checked against the torrent and every file is read back. Nothing changes on the client, and nothing here is " +
             "replaced. A copy that has begun continues while its notification is showing.", style = MaterialTheme.typography.bodySmall)
         val rules = RemoteStandingCopies.rules
         val from = known

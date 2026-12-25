@@ -339,8 +339,8 @@ internal fun listingFailure(failure: Throwable): String = when (failure) {
     // rejection and a gateway without its rTorrent need different actions.
     is io.github.gamesbyian.chunks.rpc.RpcHttpStatusException -> when (failure.status) {
         401, 403 -> "sign-in rejected; check this saved login"
-        502, 503, 504 -> "server reached but rTorrent did not answer (HTTP ${failure.status})"
-        else -> "server returned HTTP ${failure.status}"
+        502, 503, 504 -> "web gateway reached but rTorrent did not answer (HTTP ${failure.status})"
+        else -> "client returned HTTP ${failure.status}"
     }
     is java.io.IOException -> "network error"
     else -> "unexpected reply"

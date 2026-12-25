@@ -42,7 +42,7 @@ internal fun RTorrentDailyLimitsSettings(label: String, editor: RTorrentDailyLim
             status = { if (it.window == null) "No daily limits set by Chunks." else "Daily limits confirmed by this client." },
             values = { limits, current ->
                 limits.window?.let { CopyableClientSettingValues(editor, rTorrentDailyLimitsLines(it), "Copy daily limits", current = current) }
-                Text("rTorrent changes its limits itself at these times, on its server's clock, even when Chunks is closed. It forgets " +
+                Text("rTorrent changes its limits itself at these times, on its own device's clock, even when Chunks is closed. It forgets " +
                     "them when it restarts. Schedules in its configuration file are separate and Chunks cannot see them.",
                     style = MaterialTheme.typography.bodySmall)
             },
@@ -95,10 +95,10 @@ private fun RTorrentDailyLimitsEdit(label: String, existing: Window?, cancel: ()
     }
     val next = parseTime(from)?.let { start -> parseTime(to)?.let { end ->
         rates(duringDown, duringUp)?.let { during -> rates(afterDown, afterUp)?.let { Window(start, end, during, it) } } } }?.takeIf { it.valid }
-    DailyField("First time (HH:MM, server time)", from, false) { from = it }
+    DailyField("First time (HH:MM, client time)", from, false) { from = it }
     DailyField("Download limit from then (KiB/s)", duringDown, true) { duringDown = it }
     DailyField("Upload limit from then (KiB/s)", duringUp, true) { duringUp = it }
-    DailyField("Second time (HH:MM, server time)", to, false) { to = it }
+    DailyField("Second time (HH:MM, client time)", to, false) { to = it }
     DailyField("Download limit after that (KiB/s)", afterDown, true) { afterDown = it }
     DailyField("Upload limit after that (KiB/s)", afterUp, true) { afterUp = it }
     Text("Leave a limit empty for unlimited. The two times must have different limits.", style = MaterialTheme.typography.bodySmall)

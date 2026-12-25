@@ -335,7 +335,7 @@ internal object RemoteBackgroundMonitor {
             val problem = when {
                 !eligible(profile) -> "This client is no longer verified."
                 CompletionHandoff.clientBinding(profile) != entry.binding ->
-                    "This client now points at a different server or account. Turn monitoring off and on again."
+                    "This client now points at a different address or account. Turn monitoring off and on again."
                 locked(profile) -> "This client has a transfer lock, so it is not read in the background."
                 else -> null
             }

@@ -53,7 +53,7 @@ internal object RemoteStandingCopies {
     const val MAX_RULES = 8
     const val PASSWORD_NEEDED = "Enter the server's password to copy more transfers."
     const val REFUSED = "The server refused the sign-in. Enter the password again."
-    const val CLIENT_CHANGED = "The saved client now points at a different server or account. Stop this rule and set it up again."
+    const val CLIENT_CHANGED = "The saved client now points at a different address or account. Stop this rule and set it up again."
     const val NOT_MAPPED = "The client's folder is no longer set up under Files on this device."
     const val UNREACHABLE = "The folder that holds the client's files could not be reached. It is tried again later."
     private const val FIRST_CHECKS = 2

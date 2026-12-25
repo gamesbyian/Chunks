@@ -40,7 +40,7 @@ internal data class ClientPeerFilter(
         fun sourceProblem(value: String, file: Boolean): String? {
             if (value.length !in 1..MAX_SOURCE || value.any(Char::isISOControl)) return "Enter where the list is"
             if (file) return if ((value.startsWith("/") || Regex("[A-Za-z]:[/\\\\].+").matches(value)) &&
-                files.any { value.endsWith(it, ignoreCase = true) }) null else "Enter the full path of a .dat, .p2p or .p2b file on that server"
+                files.any { value.endsWith(it, ignoreCase = true) }) null else "Enter the full path of a .dat, .p2p or .p2b file on the device that runs that client"
             val uri = try { URI(value) } catch (_: Exception) { null }
             return if (uri?.scheme?.lowercase() in setOf("http", "https") && !uri?.host.isNullOrBlank() && uri?.fragment == null) null
                 else "Enter a full http or https address"

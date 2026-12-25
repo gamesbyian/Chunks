@@ -105,7 +105,7 @@ After **Find on this device** in the Details of a transfer on a connected client
 
 ### Copying every finished server transfer
 
-**Options → Automation → Copy every finished transfer from a server** keeps one rule for each client folder that is already set up under **Files on this device**. The person chooses the folder here, the kind of files and the phone conditions; "Only on an unmetered network" starts on.
+**Options → Automation → Copy every finished transfer from a remote client** keeps one rule for each client folder that is already set up under **Files on this device**. The person chooses the folder here, the kind of files and the phone conditions; "Only on an unmetered network" starts on.
 
 - The rule runs with the other saved-client checks while Chunks is open, for Transmission, qBittorrent, Deluge and rTorrent. It only reads the client. Two first checks record what is finished already, and those transfers are not copied.
 - Each later finished transfer that is in that folder, or is moved into it, is found and piece-checked as in Details, then becomes one ordinary copy as above, in its own new folder. Finished, stopped and ended copies are settled and never start again. A copy that Android interrupted continues.

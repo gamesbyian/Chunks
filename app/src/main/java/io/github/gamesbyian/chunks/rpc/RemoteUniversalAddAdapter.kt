@@ -42,14 +42,14 @@ internal class RemoteUniversalAddAdapter(private val remote: RTorrentRemote) {
     fun planFor(ticket: UniversalAddCoordinator.Ticket): StoppedRemoteAddPlan {
         val intent = ticket.intent
         val account = intent.target as? UniversalAddTarget.AuthenticatedRemoteClient
-            ?: throw IllegalArgumentException("Remote Add requires an authenticated server target")
+            ?: throw IllegalArgumentException("Remote Add requires an authenticated remote client")
         check(account.accountScope == remote.addAccountScope()) {
             "The rTorrent account or exact numbered route changed; reconnect before Add or readback"
         }
         val (destination, serverDefault) = when (val place = intent.place) {
             is UniversalAddPlace.RemoteCustom -> place.absolutePath to false
             is UniversalAddPlace.RemoteDefault -> place.observedDefaultPath to true
-            else -> throw IllegalArgumentException("Remote Add requires a server Place")
+            else -> throw IllegalArgumentException("Remote Add requires a Place on that client")
         }
         val source = intent.source
         val link = when (source.kind) {
