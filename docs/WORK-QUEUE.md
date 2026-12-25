@@ -83,7 +83,7 @@ Complete media lookup, artwork/category aspect ratios and overrides, settings wi
 
 ## Unified current-specification closure audit (2026-12-09)
 
-Use the [outcome register](audits/V1-COMPLETION-REGISTER.md) to record actual changed outcome dispositions and the [trace crosswalk](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md) only when a requirement/owner mapping is needed. Existing register is authoritative; no new census, recurring estimate, or duplicate tracker. Qualify changes in proportion to actual risk and integrate safe completed work.
+Use the [outcome register](audits/V1-COMPLETION-REGISTER.md) to record actual changed outcome dispositions and the [trace crosswalk](audits/V1-REQUIREMENTS-CROSSWALK.md) only when a requirement/owner mapping is needed. Existing register is authoritative; no new census, recurring estimate, or duplicate tracker. Qualify changes in proportion to actual risk and integrate safe completed work.
 
 
 <!-- Compatibility for existing citations. These anchors identify reference material, not active tasks. -->
