@@ -76,13 +76,13 @@ Specialist features remain in dedicated, independently permissioned contracts: [
 
 Typed adapters enforce exact permissions and strong authentication; negotiated method existence is not proof of service privilege, byte visibility or action postcondition. Saving a remote host profile does not install an app, start an rTorrent daemon, create a file manager or grant SSH rights. TLS errors cannot be repaired by bypassing validation. Import/export is local, redacted, cancellable, versioned, bounded and subject to privacy lock; an exported secret-bearing backup requires independent cryptographic/security review before activation. Audit log and rules preservation are covered in [FILES-PROTOCOL-AND-DIAGNOSTICS](FILES-PROTOCOL-AND-DIAGNOSTICS.md) and [SMART-SEEDING-RULES](SMART-SEEDING-RULES.md).
 
-## Encrypted recovery file (proposed; not approved, not built)
+## Encrypted recovery file
 
-This is the design that the optional **encrypted recovery backup** in F10.13 (O087, O098) needs an owner decision on. Nothing in the app implements it. Until it is approved, saved sign-ins do not leave the device and a new phone needs a fresh sign-in.
+The owner approved this design for the optional **encrypted recovery backup** in F10.13 (O087, O098) on 2026-12-25. It is in Connections → More offline tools → **Move your sign-ins to another device** (`RecoveryFile`, `RecoverySignIns`, `RecoveryPanel`). Changing any value below needs a new owner decision.
 
 **What it is.** One file, made only when asked for, that lets a new phone sign in to the same clients. There is no schedule, no cloud upload and no background copy.
 
-| Question | Proposal |
+| Question | Rule |
 |---|---|
 | What goes in | Client sign-ins the person ticks, each with its type, name, HTTPS address and any certificate the person already trusted for it. WebDAV, SFTP and source keys are separate ticks, off at first. |
 | What never goes in | The transfer lock and its policy, web session cookies, torrent definitions, history, transfer names and approvals to change or delete anything. |
@@ -95,7 +95,15 @@ This is the design that the optional **encrypted recovery backup** in F10.13 (O0
 | Wrong passphrase or damaged file | One message for both, because they cannot be told apart. Nothing changes. |
 | What it cannot do | It cannot protect a weak passphrase, and changing a password on the server is still the only way to end access from a copy that leaked. The screen says both. |
 
-**The decision needed:** whether sign-ins may leave the device in such a file at all, and if so, whether these values are accepted. A no is also a complete answer: O087 and O098 would then rest on the nonsecret file that exists today.
+**How it is applied:**
+
+- Every saved sign-in is off at first. One that cannot go in is counted on the screen: a web cookie, an address that is not plain HTTPS, or one this device cannot read. Sign-ins for download sites and proxies are not part of the file.
+- Android can hand over a file that already exists, so Chunks writes only to an empty one and reads it back.
+- The opened file is dropped when Chunks leaves the screen. Opening it also asks for the transfer lock.
+- A certificate choice from the file is saved only together with its sign-in. A different choice already on this device is kept, and that client is not restored.
+- A Deluge sign-in restores only for the same daemon.
+- An SFTP or WebDAV sign-in is checked on its server and then kept encrypted by `RestoredServerSignIns`. It fills in the forms for deliveries and server folders on request. No delivery rule comes back. Turning off remembered sign-ins erases these too.
+- A Discover source is saved without a check, like one that is typed in. Discover reads it when it next uses it. Approvals for private addresses do not travel.
 
 ## Acceptance matrix
 

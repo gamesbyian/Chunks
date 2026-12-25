@@ -177,6 +177,15 @@ internal object RemoteStandingCopies {
     private fun mapping(context: Context, rule: Rule) =
         (RemotePathRuleStore(context).read(rule.profileId) as? RemotePathRuleStore.Read.Rules)?.rules?.singleOrNull { it.remoteRoot == rule.remoteRoot }
 
+    /** Every SFTP or WebDAV address these rules sign in to by themselves, with its kept password. Off main. */
+    internal fun signIns(context: Context): List<Pair<String, String>> {
+        load(context)
+        return rules.orEmpty().flatMap { rule ->
+            listOfNotNull(mapping(context, rule)?.treeUri?.takeIf(::isServerRoute)?.let { it to LocalFolderDeliveries.standingPassword(context, rule.id) },
+                rule.target.takeIf { toServer(rule) }?.let { it to targetPassword(context, rule.id) })
+        }.mapNotNull { (route, password) -> password?.let { route to it } }
+    }
+
     /** An unreachable server or a full device is tried again later, at most every half hour. */
     private fun failed(context: Context, rule: Rule, now: Long, note: String) = change(context, rule.id) {
         it.copy(failures = it.failures + 1, nextDue = now + minOf(30 * 60_000L, 60_000L shl minOf(it.failures, 5)), note = note)

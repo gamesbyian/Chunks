@@ -168,6 +168,10 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, test: (String) 
         Text("SFTP", style = MaterialTheme.typography.titleSmall)
         Text("Chunks only reads. It keeps the server, account and fingerprint. The password stays in memory until you sign " +
             "out or Chunks closes. Get the host fingerprint from your provider.", style = MaterialTheme.typography.bodySmall)
+        RestoredServerChoice(webDav = false, enabled) { restored ->
+            SftpReadRoutes.place(restored.route)?.let {
+                server = "${it.host}:${it.port}"; user = it.user; pin = it.pin; folder = it.root; password = restored.password }
+        }
         SftpField("Server or server:port", "server", server, enabled) { server = it }
         SftpField("SFTP account", "user", user, enabled) { user = it }
         SftpField("Host fingerprint (SHA256:…)", "pin", pin, enabled) { pin = it }

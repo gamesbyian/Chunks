@@ -197,6 +197,11 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     FilterChip(!webDav && !picking, { webDav = false; picking = false }, { Text("SFTP") })
     FilterChip(webDav && !picking, { webDav = true; picking = false }, { Text("WebDAV") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.webdav"))
     FilterChip(picking, { picking = true }, { Text("Folder or storage app") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.chosen"))
+    if (!picking) RestoredServerChoice(webDav, !busy) { restored ->
+        if (webDav) LocalFolderDeliveries.DavRoute.of(restored.route)?.let { root = it.folder; user = it.user; password = restored.password }
+        else SftpReadRoutes.place(restored.route)?.let {
+            server = "${it.host}:${it.port}"; user = it.user; pin = it.pin; root = it.root; password = restored.password }
+    }
     if (picking) ChooseDeliveryFolder(chosen, "$STANDING_DELIVERY_TAG.choose") { chosen = it }
     else if (webDav) DeliveryField("Existing HTTPS folder", "standing_address", root) { root = it.take(2048) }
     else {

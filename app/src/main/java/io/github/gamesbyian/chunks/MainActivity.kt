@@ -2138,6 +2138,12 @@ internal fun ChunksApp(
             ConnectionScreen(
                 addLogin = connectionUi.addLogin,
                 setupImport = setupImport,
+                onRestoredConnections = {
+                    val (rtorrent, others) = withContext(Dispatchers.IO) { profileRoster.list() to protocolProfileRoster.list() }
+                    savedProfiles = rtorrent
+                    savedProtocolProfiles = others
+                    savedLoginPresent = vault.hasSavedLogin() || rtorrent.isNotEmpty() || others.isNotEmpty()
+                },
                 openClientSettings = catalogUi.clientSettingsRequested,
                 onClientSettingsOpened = { catalogUi.clientSettingsRequested = null },
                 connectedSessionName = server?.let {

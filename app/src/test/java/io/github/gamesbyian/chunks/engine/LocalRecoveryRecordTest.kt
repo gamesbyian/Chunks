@@ -102,7 +102,7 @@ class LocalRecoveryRecordTest {
         assertEquals(LocalPieceDifference(1, 1, listOf(1..1), listOf(3..3)), change)
         assertEquals(LocalPieceDifference(0, 2, emptyList(), listOf(0..0, 2..2)), LocalPieceDifference.observe(3, { it == 1 }, { true }))
         assertEquals(LocalPieceDifference(0, 0, emptyList(), emptyList()), LocalPieceDifference.observe(2, { false }, { false }))
-        assertNull(LocalPieceDifference.observe(65537, { error("large map") }, { true }))
+        assertNull(LocalPieceDifference.observe(LocalVerifiedPieceMap.MAX_PIECES + 1, { error("large map") }, { true }))
         assertNull(LocalPieceDifference.observe(0, { true }, { true }))
     }
 

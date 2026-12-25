@@ -139,6 +139,13 @@ internal object StandingFolderDeliveries {
         return change(context, id) { it.copy(problem = null) }
     }
 
+    /** Every server these rules sign in to by themselves, with its kept password. Off main. */
+    internal fun signIns(context: Context): List<Pair<String, String>> {
+        load(context)
+        return rules.orEmpty().filter { isServerRoute(it.route) }
+            .mapNotNull { rule -> LocalFolderDeliveries.standingPassword(context, rule.id)?.let { rule.route to it } }
+    }
+
     @Synchronized fun remove(context: Context, id: String): Boolean {
         LocalFolderDeliveries.load(context)
         val now = rules ?: return false

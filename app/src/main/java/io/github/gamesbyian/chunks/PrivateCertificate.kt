@@ -73,6 +73,14 @@ internal class PrivateCertificateStore internal constructor(context: Context) : 
         return ClientTrust.pinned((0 until pins.length()).map(pins::getString))
     }
 
+    /** The saved record of a readable choice, for a recovery file. */
+    @Synchronized
+    fun record(account: ClientAccount): String? =
+        if (lookup(account) is ClientTrustLookup.Saved) prefs.getString(key(account), null) else null
+
+    /** The choice a [record] holds, or null when it is not one. */
+    fun parse(record: String): ClientTrust? = runCatching { read(record) }.getOrNull()
+
     /** True only after the choice reads back exactly. */
     @Synchronized
     fun save(account: ClientAccount, trust: ClientTrust): Boolean {
