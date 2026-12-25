@@ -1,0 +1,99 @@
+package io.github.gamesbyian.chunks.exports
+
+import android.app.Activity
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.PortableSetup
+import io.github.gamesbyian.chunks.PortableSetupPanel
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import java.io.File
+import java.io.FileNotFoundException
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** F10.13: the owner-approved Save file action. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w480dp-h1800dp")
+class SaveFileTest {
+    @get:Rule val temp = TemporaryFolder()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val resolver get() = ApplicationProvider.getApplicationContext<Context>().contentResolver
+    private val bytes = byteArrayOf(1, 2, 3)
+
+    class Documents : ContentProvider() {
+        override fun onCreate() = true
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            val file = File(requireNotNull(uri.path))
+            if (!file.exists() || file.name == "refuses" && mode != "r") throw FileNotFoundException()
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
+        }
+        override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
+        override fun getType(uri: Uri) = null
+        override fun insert(uri: Uri, values: ContentValues?) = null
+        override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
+        override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<out String>?) = 0
+    }
+
+    private fun uri(file: File) = Uri.parse("content://save.test${file.path}")
+    @Before fun provider() { Robolectric.setupContentProvider(Documents::class.java, "save.test") }
+
+    @Test fun onlyAnEmptyFileIsWrittenToAndEveryProblemIsTold() {
+        val fresh = temp.newFile("fresh")
+        assertNull(SaveFile.write(resolver, uri(fresh), bytes))
+        assertArrayEquals(bytes, fresh.readBytes())
+        val taken = temp.newFile("taken").apply { writeText("mine") }
+        assertNotNull(SaveFile.write(resolver, uri(taken), bytes))
+        assertEquals("mine", taken.readText())
+        assertNotNull(SaveFile.write(resolver, uri(temp.newFile("refuses")), bytes))
+        assertNotNull(SaveFile.write(resolver, uri(File(temp.root, "missing")), bytes))
+        assertNotNull(SaveFile.write(resolver, Uri.fromFile(fresh), bytes))
+        assertEquals("a longer file is told apart", 3, SaveFile.read(resolver, uri(taken), 2).size)
+    }
+
+    @Test fun aSetupIsSavedWhereThePersonChoosesAndCancellingIsTold() {
+        val entry = PortableSetup.Entry(RemoteBackendKind.DELUGE, "Home", "https://d.example.com/json")
+        rule.setContent { PortableSetupPanel(listOf(entry), true) {} }
+        rule.onNodeWithTag("chunks.connections.portable_setup.export").performClick()
+        fun answer(result: Int, data: Intent?) {
+            rule.onNodeWithTag("chunks.connections.portable_setup.save_file").performClick()
+            rule.waitForIdle()
+            val asked = shadowOf(rule.activity).nextStartedActivityForResult
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, asked.intent.action)
+            assertEquals("chunks-setup.json", asked.intent.getStringExtra(Intent.EXTRA_TITLE))
+            assertEquals("cloud places are offered too", false, asked.intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+            rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked.intent, result, data) }
+            rule.waitForIdle()
+        }
+        answer(Activity.RESULT_CANCELED, null)
+        rule.onNodeWithText("Not saved.").assertIsDisplayed()
+        val file = temp.newFile("chosen.json")
+        answer(Activity.RESULT_OK, Intent().setData(uri(file)))
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (SaveFile.outcome?.finished != true && System.nanoTime() < deadline) { rule.waitForIdle(); shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(20) }
+        rule.onNodeWithText("Saved and checked.").assertIsDisplayed()
+        assertEquals(PortableSetup.export(listOf(entry)), file.readText())
+    }
+}

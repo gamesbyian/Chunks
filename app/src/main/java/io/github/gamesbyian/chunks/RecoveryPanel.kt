@@ -1,9 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.content.ContentResolver
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -36,39 +32,15 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.discovery.FeedSubscription
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
-import java.io.ByteArrayOutputStream
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** Reads and writes the one document the person picked. */
-internal object RecoveryDocument {
-    fun read(resolver: ContentResolver, uri: Uri): ByteArray {
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("Not a document")
-        val out = ByteArrayOutputStream()
-        (resolver.openInputStream(uri) ?: throw IOException("No document")).use { input ->
-            val buffer = ByteArray(8192)
-            while (out.size() <= RecoveryFile.MAX_BYTES) { val n = input.read(buffer); if (n < 0) break; out.write(buffer, 0, n) }
-        }
-        return out.toByteArray()
-    }
-
-    /** Android may hand over a file that exists already, so one with anything in it is never written to. */
-    fun write(resolver: ContentResolver, uri: Uri, bytes: ByteArray): String? {
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return "That place cannot be used. Nothing was written."
-        val empty = try { (resolver.openInputStream(uri) ?: throw IOException()).use { it.read() < 0 } } catch (_: Exception) { false }
-        if (!empty) return "That file already has something in it, or could not be checked. Nothing was written. Choose a new name."
-        return try {
-            (resolver.openOutputStream(uri, "w") ?: throw IOException()).use { it.write(bytes) }
-            if (read(resolver, uri).contentEquals(bytes)) null else throw IOException()
-        } catch (_: Exception) { "The recovery file could not be written completely. Delete it and try again." }
-    }
-}
 
 private class Row(val key: Any, val title: String, val detail: String)
 
@@ -130,18 +102,7 @@ private fun MakeRecovery(enabled: Boolean) {
     var first by remember { mutableStateOf("") }
     var second by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var sealed by remember { mutableStateOf<ByteArray?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val bytes = sealed
-        sealed = null
-        if (uri == null || bytes == null) { busy = false; message = if (uri == null) "No recovery file was made." else "Chunks was closed meanwhile, so the new file is empty. Delete it and try again." }
-        else scope.launch {
-            message = withContext(Dispatchers.IO) { RecoveryDocument.write(context.contentResolver, uri, bytes) }
-                ?: "Recovery file saved and read back. Keep the passphrase somewhere safe, apart from the file."
-            busy = false
-        }
-    }
     val found = available
     if (found == null) { Text("Reading your saved sign-ins…"); return }
     if (found.contents.isEmpty) Text("There is no saved sign-in here that can go into a recovery file.")
@@ -173,14 +134,12 @@ private fun MakeRecovery(enabled: Boolean) {
                     message = "Encrypting…"
                     scope.launch {
                         try {
-                            sealed = withContext(Dispatchers.Default) { RecoveryFile.seal(contents, passphrase) }
+                            val sealed = withContext(Dispatchers.Default) { RecoveryFile.seal(contents, passphrase) }
                             message = null
-                            picker.launch(RecoveryFile.FILE_NAME)
+                            SaveFile.start(context, RecoveryFile.FILE_NAME, "application/octet-stream", sealed)
                         } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) {
-                            sealed = null
-                            busy = false
                             message = (error as? RecoveryFile.Refused)?.message ?: "The recovery file could not be made. Nothing was saved."
-                        }
+                        } finally { busy = false }
                     }
                 }
             }
@@ -188,6 +147,9 @@ private fun MakeRecovery(enabled: Boolean) {
             Text("Encrypt ${chosen.size} and choose where to save") }
     }
     Announced(message)
+    SaveFileNotice(RecoveryFile.FILE_NAME)
+    if (SaveFile.outcome?.let { it.saved && it.name == RecoveryFile.FILE_NAME } == true)
+        Text("Keep the passphrase somewhere safe, apart from the file.")
 }
 
 @Composable
@@ -209,11 +171,9 @@ private fun RestoreRecovery(enabled: Boolean, onRestored: suspend () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val wide = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    val picker = rememberLauncherForActivityResult(remember { object : ActivityResultContracts.OpenDocument() {
-        override fun createIntent(context: Context, input: Array<String>): Intent = super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-    } }) { uri ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            val bytes = try { withContext(Dispatchers.IO) { RecoveryDocument.read(context.contentResolver, uri) } }
+            val bytes = try { withContext(Dispatchers.IO) { SaveFile.read(context.contentResolver, uri, RecoveryFile.MAX_BYTES) } }
                 catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
             message = if (bytes == null) "The file could not be read." else RecoveryFile.problem(bytes)
             file = bytes.takeIf { message == null }
@@ -232,7 +192,7 @@ private fun RestoreRecovery(enabled: Boolean, onRestored: suspend () -> Unit) {
         return
     }
     OutlinedButton({ message = null; picker.launch(arrayOf("*/*")) }, wide.testTag("$RECOVERY_TAG.pick"), enabled = enabled && !busy) {
-        Text(if (file == null) "Choose the file" else "Choose another file") }
+        Text(if (file == null) "Import file" else "Import another file") }
     file?.let { bytes ->
         SecurePasswordInput(passphrase, { passphrase = it.take(RecoveryFile.MAX_PASSPHRASE); message = null },
             Modifier.fillMaxWidth().testTag("$RECOVERY_TAG.passphrase"), !busy, "Passphrase of this file")

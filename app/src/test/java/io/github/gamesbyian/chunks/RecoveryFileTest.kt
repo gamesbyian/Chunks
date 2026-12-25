@@ -1,10 +1,6 @@
 package io.github.gamesbyian.chunks
 
-import android.content.ContentProvider
-import android.content.ContentValues
 import android.content.Context
-import android.net.Uri
-import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -42,7 +38,6 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -55,7 +50,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -263,31 +257,6 @@ class RecoveryFileTest {
         }
         server.start()
         try { use(server.address.port) } finally { server.stop(0) }
-    }
-
-    class Documents : ContentProvider() {
-        override fun onCreate() = true
-        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-            ParcelFileDescriptor.open(File(requireNotNull(uri.path)), ParcelFileDescriptor.parseMode(mode))
-        override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
-        override fun getType(uri: Uri) = null
-        override fun insert(uri: Uri, values: ContentValues?) = null
-        override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
-        override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<out String>?) = 0
-    }
-
-    @Test fun aFileWithSomethingInItIsNeverWrittenTo() {
-        Robolectric.setupContentProvider(Documents::class.java, "recovery.test")
-        fun uri(file: File) = Uri.parse("content://recovery.test${file.path}")
-        val bytes = byteArrayOf(1, 2, 3)
-        val fresh = temp.newFile("fresh")
-        assertNull(RecoveryDocument.write(context.contentResolver, uri(fresh), bytes))
-        assertArrayEquals(bytes, fresh.readBytes())
-        val taken = temp.newFile("taken").apply { writeText("mine") }
-        assertNotNull(RecoveryDocument.write(context.contentResolver, uri(taken), bytes))
-        assertEquals("mine", taken.readText())
-        assertNotNull(RecoveryDocument.write(context.contentResolver, Uri.fromFile(fresh), bytes))
-        assertArrayEquals(bytes, RecoveryDocument.read(context.contentResolver, uri(fresh)))
     }
 
     @Test fun nothingIsChosenAndASavedOneCannotBe() {

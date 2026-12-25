@@ -35,6 +35,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.discovery.PortableDiscovery
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.SmartRoutingConditionInput
@@ -291,7 +293,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
         if (contents == null) notice = "This is not a usable Chunks settings file, so none of it was used."
         else { importing = false; pasted = "" }
     }
-    val picker = rememberLauncherForActivityResult(remember { LocalSettingsDocument() }) { uri ->
+    val picker = rememberLauncherForActivityResult(remember { androidx.activity.result.contract.ActivityResultContracts.OpenDocument() }) { uri ->
         if (uri != null) work {
             review(withContext(Dispatchers.IO) {
                 if (uri.scheme != "content") null else context.contentResolver.openInputStream(uri)?.let(PortableSettingsFile::readText)
@@ -342,6 +344,9 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                     Text(export.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$SETTINGS_FILE_TAG.text"))
                 }
                 OutlinedButton({ clipboard.copy(export.text) }, target) { Text("Copy settings") }
+                OutlinedButton({ if (current()) SaveFile.start(context, "chunks-settings.json", "application/json", export.text.toByteArray(Charsets.UTF_8)) },
+                    target, enabled = !busy) { Text("Save file") }
+                SaveFileNotice("chunks-settings.json")
                 OutlinedButton({ work {
                     OwnedDiagnosticShare.shareReviewed(context, "chunks-settings.json", export.text.toByteArray(Charsets.UTF_8),
                         "application/json", "settings file") { exported === export && current() }

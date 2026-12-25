@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.GuardedSettingApply
 import io.github.gamesbyian.chunks.RemoteCredentialLock
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rememberGuardedSettingApply
@@ -177,9 +179,11 @@ private fun ListedInventory(roster: InventoryRoster, label: String, guard: Guard
         }) { Text(if (list == null) "Prepare $label inventory" else "Prepare inventory of ${chosen.size} selected transfers") }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
+    val file = "chunks-${roster.source.wire}-inventory.chunksnap"
+    SaveFileNotice(file)
     ready?.let { review ->
         ReviewableAlertDialog(onDismissRequest = { if (!busy) ready = null },
-            title = { Text("Share $label inventory?") },
+            title = { Text("Export $label inventory?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Observed ${review.capture.sourceCount} · recorded ${review.capture.inventoriedCount} · " +
@@ -187,22 +191,22 @@ private fun ListedInventory(roster: InventoryRoster, label: String, guard: Guard
                     review.chosen?.forEach { (hash, name) -> Text("$name · $hash") }
                     Text("Names and hashes can reveal what you transfer. No passwords, addresses, trackers, folders or " +
                         "payloads are included. You cannot restore transfers from this file.")
-                    Text("Choose a trusted app to receive the file. Older Chunks versions may not open it.")
+                    Text("Choose a trusted place or app for the file. Older Chunks versions may not open it.")
                 }
             },
             confirmButton = {
-                TextButton(enabled = !busy, modifier = touch, onClick = {
+                for (toFile in listOf(true, false)) TextButton(enabled = !busy, modifier = touch, onClick = {
                     run("Checking $label again…") {
                         fun same() = ready === review && owner.current()
                         val again = captureListedInventory(roster, review.chosen,
                             Instant.parse(review.capture.manifest.createdAtUtc), ::same)
                         check(again == review.capture && same())
-                        OwnedDiagnosticShare.shareReviewed(context, "chunks-${roster.source.wire}-inventory.chunksnap",
-                            review.bytes, "application/octet-stream", "transfer inventory", ::same)
+                        if (toFile) SaveFile.start(context, file, "application/octet-stream", review.bytes)
+                        else OwnedDiagnosticShare.shareReviewed(context, file, review.bytes, "application/octet-stream", "transfer inventory", ::same)
                         ready = null
-                        notice = "Opened sharing for one inventory. Saving depends on the receiving app."
+                        notice = if (toFile) "" else "Opened sharing for one inventory. Saving depends on the receiving app."
                     }
-                }) { Text("Share inventory file") }
+                }) { Text(if (toFile) "Save file" else "Share inventory file") }
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { ready = null }, modifier = touch) { Text("Cancel") } })
     }

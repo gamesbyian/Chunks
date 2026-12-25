@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,15 +14,12 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.PortableNativeSettings.Client
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-internal class LocalSettingsDocument : ActivityResultContracts.OpenDocument() {
-    override fun createIntent(context: Context, input: Array<String>): Intent =
-        super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-}
 
 /** One existing numeric report, with no profile, job identifier or durable URI permission. */
 @Composable
@@ -45,13 +40,17 @@ internal fun NativeReportFile(
     val latestText by rememberUpdatedState(exact)
     fun unchanged() = visible && latest() && latestText == exact && lifecycle == TransferPrivacyRuntime.lifecycleRevision
     if (open) {
+        val file = "chunks-${client.wire}.txt"
+        OutlinedButton(onClick = { if (unchanged()) SaveFile.start(context, file, "text/plain", exact.toByteArray(Charsets.US_ASCII)) },
+            enabled = !sharing && !request.pending, modifier = target) { Text("Save file · ${client.title}") }
+        SaveFileNotice(file)
         OutlinedButton(onClick = {
             if (!sharing && unchanged()) {
                 sharing = true
                 scope.launch {
                     try {
                         check(PortableNativeSettings.parse(client, exact) == values)
-                        OwnedDiagnosticShare.shareReviewed(context, "chunks-${client.wire}.txt",
+                        OwnedDiagnosticShare.shareReviewed(context, file,
                             exact.toByteArray(Charsets.US_ASCII), "text/plain", "settings report", ::unchanged)
                         notice = "Opened sharing. Saving depends on the receiving app."
                     } catch (cancel: CancellationException) {
@@ -82,7 +81,7 @@ private fun ReportPicker(
 ) {
     val context = LocalContext.current
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    val contract = remember { LocalSettingsDocument() }
+    val contract = remember { ActivityResultContracts.OpenDocument() }
     val picker = rememberLauncherForActivityResult(contract) { uri ->
         if (request.awaiting) request.selected = uri
         request.awaiting = false

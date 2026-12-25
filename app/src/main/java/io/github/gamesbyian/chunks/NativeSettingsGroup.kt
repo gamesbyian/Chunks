@@ -16,6 +16,8 @@ import io.github.gamesbyian.chunks.PortableNativeSettings.Client
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -123,7 +125,7 @@ private fun GroupDocumentPicker(group: GroupState) {
     val resolver = LocalContext.current.contentResolver
     var awaiting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Uri?>(null) }
-    val contract = remember { LocalSettingsDocument() }
+    val contract = remember { androidx.activity.result.contract.ActivityResultContracts.OpenDocument() }
     val picker = rememberLauncherForActivityResult(contract) { uri ->
         if (awaiting) selected = uri
         awaiting = false
@@ -207,6 +209,10 @@ private fun GroupControls(group: GroupState, choose: () -> Unit) {
         OutlinedButton(onClick = { clipboard.copy(exact) }, modifier = target) {
             Text("Copy ${readings.size} settings sections")
         }
+        val file = "chunks-${group.kind}-settings.txt"
+        OutlinedButton(onClick = { if (unchanged()) SaveFile.start(context, file, "text/plain", exact.toByteArray(Charsets.UTF_8)) },
+            enabled = !sharing, modifier = target) { Text("Save file") }
+        SaveFileNotice(file)
         OutlinedButton(onClick = {
             if (!sharing && unchanged()) {
                 sharing = true
@@ -214,7 +220,7 @@ private fun GroupControls(group: GroupState, choose: () -> Unit) {
                     try {
                         val bytes = exact.toByteArray(Charsets.UTF_8)
                         check(NativeSettingsGroup.read(group.kind, bytes.inputStream()) == readings.mapValues { it.value.values })
-                        OwnedDiagnosticShare.shareReviewed(context, "chunks-${group.kind}-settings.txt", bytes,
+                        OwnedDiagnosticShare.shareReviewed(context, file, bytes,
                             "text/plain", "grouped settings", ::unchanged)
                         group.notice = "Opened sharing. Saving depends on the receiving app."
                     } catch (cancel: CancellationException) {

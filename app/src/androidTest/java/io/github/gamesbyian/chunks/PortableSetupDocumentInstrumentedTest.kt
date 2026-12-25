@@ -47,7 +47,7 @@ class PortableSetupDocumentInstrumentedTest {
                                              options: ActivityOptionsCompat?) {
                     val intent = contract.createIntent(context, input)
                     assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
-                    assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+                    assertEquals("any provider the person has", false, intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
                     opened++
                     dispatchResult(requestCode, uri)
                 }

@@ -31,6 +31,8 @@ import io.github.gamesbyian.chunks.LocalEngineHolder
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import java.time.Instant
 import java.io.File
 import java.time.ZoneOffset
@@ -76,6 +78,7 @@ internal fun LocalInventorySnapshotPanel(
     var historicalPaths by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
+    var savedName by remember { mutableStateOf<String?>(null) }
     var resultVerified by remember { mutableStateOf(false) }
     var includeSettings by remember { mutableStateOf(false) }
     var includeDefinitions by remember { mutableStateOf(false) }
@@ -105,10 +108,9 @@ internal fun LocalInventorySnapshotPanel(
         }
     }
     val capture = captureResult.getOrNull()
-    // Explicit share handoff replaces unsafe truncating writes to a SAF
-    // CreateDocument URI. The receiving app decides whether to save it.
+    // Save file writes only to an empty document. With Share, the receiving app decides whether to save it.
     fun shareOwnedSnapshot(
-        bytes: ByteArray, filename: String, definitions: Int = 0, aliases: Int = 0,
+        bytes: ByteArray, filename: String, toFile: Boolean, definitions: Int = 0, aliases: Int = 0,
         stillCurrent: () -> Boolean = {
             !currentStale && !currentBusyEngine && currentReviewIdentity == reviewIdentity &&
                 sourceStillCurrent(sourceGeneration)
@@ -120,6 +122,17 @@ internal fun LocalInventorySnapshotPanel(
         scope.launch {
             try {
                 check(stillCurrent()) { "Source became stale. Preview again before saving" }
+                if (toFile) {
+                    savedName = filename
+                    SaveFile.start(context, filename, "application/octet-stream", bytes)
+                    result = when {
+                        definitions > 0 -> "Prepared $definitions verified torrent definitions. They may include private-tracker passkeys."
+                        aliases > 0 -> "Prepared $aliases display aliases, with no restorable definitions."
+                        else -> "Prepared a verified inventory, with no restorable definitions."
+                    }
+                    resultVerified = true
+                    return@launch
+                }
                 val uri = withContext(Dispatchers.IO) {
                     OwnedDiagnosticExportProvider.publish(context, filename, bytes)
                 }
@@ -143,7 +156,7 @@ internal fun LocalInventorySnapshotPanel(
                 result = "Sharing interrupted; Chunks did not modify an external document."
                 throw cancel
             } catch (failure: Exception) {
-                result = "Unable to prepare private snapshot share: " +
+                result = "Unable to export this snapshot: " +
                     (failure.message ?: "Private export unavailable") +
                     ". Existing provider files were not changed."
             } finally {
@@ -298,7 +311,7 @@ internal fun LocalInventorySnapshotPanel(
                             Text("Only source-verified original torrent names and hashes " +
                                 "are accepted. This file is NOT a copy of its payload.",
                                 style = MaterialTheme.typography.bodySmall)
-                            Button(
+                            for (toFile in listOf(true, false)) Button(
                                 onClick = {
                                     saving = true
                                     result = null
@@ -321,7 +334,7 @@ internal fun LocalInventorySnapshotPanel(
                                                 val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
                                                     .withZone(ZoneOffset.UTC).format(Instant.now())
                                                 shareOwnedSnapshot(encoded,
-                                                    "chunks-local-reviewed-$stamp.chunksnap",
+                                                    "chunks-local-reviewed-$stamp.chunksnap", toFile,
                                                     definitions = selected.definitionCount,
                                                     aliases = aliasCount, stillCurrent = stillCurrent)
                                             }
@@ -337,7 +350,7 @@ internal fun LocalInventorySnapshotPanel(
                                 enabled = !saving && !stale && !busyEngine &&
                                     (recovery.definitionCount > 0 || aliasCount > 0),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                            ) { Text("Share reviewed sensitive .chunksnap") }
+                            ) { Text(if (toFile) "Save file with definitions (sensitive)" else "Share reviewed sensitive .chunksnap") }
                         }
                         resumeProblem?.let {
                             Text(it, color = MaterialTheme.colorScheme.error)
@@ -346,7 +359,7 @@ internal fun LocalInventorySnapshotPanel(
                 } else Text("Cannot capture inventory: " +
                     (captureResult.exceptionOrNull()?.message ?: "Unknown problem"),
                     color = MaterialTheme.colorScheme.error)
-                Button(
+                for (toFile in listOf(true, false)) Button(
                     enabled = !saving && !stale && !busyEngine &&
                         capture != null && capture.inventoriedCount > 0,
                     onClick = {
@@ -359,13 +372,14 @@ internal fun LocalInventorySnapshotPanel(
                         } else {
                             val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
                                 .withZone(ZoneOffset.UTC).format(Instant.now())
-                            shareOwnedSnapshot(bytes, "chunks-local-inventory-$stamp.chunksnap")
+                            shareOwnedSnapshot(bytes, "chunks-local-inventory-$stamp.chunksnap", toFile)
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
-                    Text(if (saving) "Preparing local inventory…" else "Share local inventory")
+                    Text(if (saving) "Preparing local inventory…" else if (toFile) "Save file" else "Share local inventory")
                 }
+                savedName?.let { SaveFileNotice(it) }
                 result?.let {
                     Text(it, color = if (resultVerified) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.error)

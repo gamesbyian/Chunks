@@ -35,6 +35,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.net.URI
@@ -268,13 +270,7 @@ internal fun PortableSetupPanel(
     val latestIds by rememberUpdatedState(savedIds)
     val latestSaved by rememberUpdatedState(saved)
     val scope = rememberCoroutineScope()
-    val contract = remember {
-        object : ActivityResultContracts.OpenDocument() {
-            override fun createIntent(context: Context, input: Array<String>): Intent =
-                super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-        }
-    }
-    val picker = rememberLauncherForActivityResult(contract) { uri: Uri? ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (reading && importing) {
             if (uri == null) {
                 reading = false
@@ -367,10 +363,16 @@ internal fun PortableSetupPanel(
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
             }
             OutlinedButton(onClick = {
+                if (exporting && selected.isNotEmpty() && selected == reviewed.toSet())
+                    SaveFile.start(context, "chunks-setup.json", "application/json", text.toByteArray(Charsets.UTF_8))
+            }, enabled = !sharingFile && reviewed.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.save_file")) { Text("Save file…") }
+            SaveFileNotice("chunks-setup.json")
+            OutlinedButton(onClick = {
                 if (sharingFile || !exporting || selected.isEmpty() || selected != reviewed.toSet()) return@OutlinedButton
                 // Same exact sanitized, reviewed document as Copy and Share text. The existing
                 // private export owner creates and verifies the bytes before handing a read-only
-                // grant to the chosen app; no arbitrary provider URI is opened for writing.
+                // grant to the chosen app.
                 val sourceRoster = saved.toList()
                 val selection = reviewed.toSet()
                 val policy = TransferPrivacyPolicyStore.revision
@@ -413,7 +415,7 @@ internal fun PortableSetupPanel(
                 }
             }, enabled = !reading,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.document")) {
-                Text("Choose setup file…")
+                Text("Import file…")
             }
             if (reading) Text("Reading setup file…", style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

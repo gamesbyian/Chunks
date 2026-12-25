@@ -192,6 +192,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LocalIntakeContinuation.opened(intakeToken)
+        io.github.gamesbyian.chunks.exports.SaveFile.reattach(this)
         // A possible typed remote write that outlived the previous process stays unresolved.
         ProtocolOperationReceipts.install(applicationContext)
         // F01.18: saved download sign-ins, each sent only to its own site when a link is fetched.

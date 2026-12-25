@@ -14,6 +14,8 @@ import io.github.gamesbyian.chunks.TransferAliasStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import io.github.gamesbyian.chunks.rememberGuardedSettingApply
 import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
@@ -188,15 +190,17 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
         OutlinedButton(enabled = !busy, modifier = target, onClick = { review(true) }) {
             Text("Review trackers and saved Chunks display name")
         }
+        val file = "chunks-${source.wire.removeSuffix("-magnet")}-magnet.chunksnap"
+        SaveFileNotice(file)
         ready?.let { reviewed ->
             ReviewableAlertDialog(onDismissRequest = { if (!busy) ready = null },
-                title = { Text("Share one magnet fallback?") },
+                title = { Text("Export one magnet fallback?") },
                 text = { Text("${selection.second}\n${selection.first}\n${reviewed.bytes.size} bytes\n" +
                     reviewed.alias?.let { "Saved Chunks display name · $it\n" }.orEmpty() +
                     "This file includes the transfer name, v1 hash and tracker addresses that may contain passkeys. " +
-                    "Choose a trusted app. Add needs peers to recover metadata and may fail.") },
+                    "Choose a trusted place or app. Add needs peers to recover metadata and may fail.") },
                 confirmButton = {
-                    TextButton(enabled = !busy, onClick = {
+                    for (toFile in listOf(true, false)) TextButton(enabled = !busy, onClick = {
                         runRead { current ->
                             fun same() = current() && ready === reviewed &&
                                 (reviewed.alias == null || TransferAliasStore.revision == reviewed.revision) &&
@@ -206,12 +210,12 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
                                 TransferAliasStore(context).get(aliasScope, selection.first)
                             } == reviewed.alias)
                             check(prepare(reviewed.at, reviewed.alias, ::same).contentEquals(reviewed.bytes) && same())
-                            OwnedDiagnosticShare.shareReviewed(context, "chunks-${source.wire.removeSuffix("-magnet")}-magnet.chunksnap",
-                                reviewed.bytes, "application/octet-stream", "magnet snapshot", ::same)
+                            if (toFile) SaveFile.start(context, file, "application/octet-stream", reviewed.bytes)
+                            else OwnedDiagnosticShare.shareReviewed(context, file, reviewed.bytes, "application/octet-stream", "magnet snapshot", ::same)
                             ready = null
-                            notice = "Opened sharing. Saving depends on the receiving app."
+                            notice = if (toFile) "" else "Opened sharing. Saving depends on the receiving app."
                         }
-                    }) { Text("Share snapshot file") }
+                    }) { Text(if (toFile) "Save file" else "Share snapshot file") }
                 }, dismissButton = {
                     TextButton(enabled = !busy, onClick = { ready = null }) { Text("Cancel") }
                 })
