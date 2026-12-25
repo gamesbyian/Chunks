@@ -258,26 +258,26 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "bb0ece60d4451a0159bde76c",
+  "fingerprint": "2a50a2ddacea5dd42a5b89f6",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "Body calls vault.rememberingEnabled/setRememberingEnabled and profileRoster.clearAll, all synchronized plain funs."
+  "reason": "Body calls vault.rememberingEnabled/setRememberingEnabled and RemoteProfileForget.all, all plain funs."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "01fd6190cb0caac57d48dc90",
+  "fingerprint": "063d8982dd81ebe8699d59bd",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "RemoteProfileForget.forget and forgetAccount are plain funs."
+  "reason": "RemoteProfileForget.forget and keepNothing are plain funs."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "d94293fd2bc6fe4b5388fdd5",
+  "fingerprint": "ed8200a255ca3c694dcfebbf",
   "count": 2,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "vault.setRememberingEnabled and profileRoster.clearAll are plain funs."
+  "reason": "RemoteProfileForget.all is a plain fun."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
