@@ -1,11 +1,11 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -172,7 +172,7 @@ private fun ListedInventory(roster: InventoryRoster, label: String, guard: Guard
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
     ready?.let { review ->
-        AlertDialog(onDismissRequest = { if (!busy) ready = null },
+        ReviewableAlertDialog(onDismissRequest = { if (!busy) ready = null },
             title = { Text("Share $label inventory?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

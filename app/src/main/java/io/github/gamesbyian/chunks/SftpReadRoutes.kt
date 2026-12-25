@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -18,8 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.SftpReadPlace
@@ -136,10 +133,8 @@ internal object SftpReadRoutes {
 }
 
 @Composable
-private fun PasswordField(value: String, enabled: Boolean, change: (String) -> Unit) = OutlinedTextField(value, change,
-    enabled = enabled, singleLine = true, label = { Text("SFTP password") }, visualTransformation = PasswordVisualTransformation(),
-    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-    modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.sftp.password"))
+private fun PasswordField(value: String, enabled: Boolean, change: (String) -> Unit) = SecurePasswordInput(value, change,
+    enabled = enabled, label = "SFTP password", modifier = Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"))
 
 /** A saved SFTP folder needs its password again after Chunks restarts. */
 @Composable

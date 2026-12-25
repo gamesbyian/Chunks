@@ -5,7 +5,6 @@ import android.os.SystemClock
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -216,7 +215,7 @@ internal fun WatchedAddTimer(
             close()
         else refused = true
     }
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = ::close,
         title = { Text(if (refused) "Schedule expired" else if (timer == null) "Schedule Add?" else "Waiting to add") },
         text = {

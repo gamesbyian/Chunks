@@ -1,12 +1,12 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,7 +28,7 @@ internal fun LocalSnapshotPriorityConfirmation(
     val pageSize = 8
     val offset = page * pageSize
     val end = minOf(offset + pageSize, review.files.size)
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Apply saved file priorities?") },
         text = {

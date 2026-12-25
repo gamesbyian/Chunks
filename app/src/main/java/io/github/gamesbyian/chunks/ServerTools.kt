@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -90,7 +89,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
     var busy by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<String?>(null) }
     fun active() = current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = close,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text("Server tools") },

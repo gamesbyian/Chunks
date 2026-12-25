@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.key
@@ -340,7 +339,7 @@ private fun BatchDownloadsDialog(
     }
     var plex by remember(review, shownSkipped) { mutableStateOf(false) }
     val shownPlex = plex
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Keep both or skip files") },
         text = {

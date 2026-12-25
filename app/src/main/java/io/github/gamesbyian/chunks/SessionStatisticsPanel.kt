@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.platform.LocalContext
@@ -126,7 +125,7 @@ private fun ShareEngineStatistics(rows: List<String>, authorized: () -> Boolean)
     OutlinedButton(onClick = { reviewing = true; failed = false; shared = false }, enabled = !writing, modifier = touch) {
         Text("Review sharing this sample…")
     }
-    if (reviewing) AlertDialog(
+    if (reviewing) ReviewableAlertDialog(
         onDismissRequest = { reviewing = false },
         title = { Text("Share engine statistics?") },
         text = { Text("The text file contains the displayed values across all Local transfers. " +

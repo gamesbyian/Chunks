@@ -1,10 +1,10 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -78,7 +78,7 @@ internal fun ReleasePublishControls(repo: String, author: String, tag: String, p
     OutlinedButton(onClick = { reviewing = action }, enabled = enabled && !working && action != null && token.isNotEmpty(),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (working) "Working…" else label) }
     val review = reviewing ?: return
-    AlertDialog(onDismissRequest = { reviewing = null },
+    ReviewableAlertDialog(onDismissRequest = { reviewing = null },
         title = { Text(when (review) {
             Action.PUBLISH -> "Publish release?"
             Action.REVISE -> "Update public release?"

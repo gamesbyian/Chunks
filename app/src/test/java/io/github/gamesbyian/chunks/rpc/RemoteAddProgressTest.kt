@@ -83,7 +83,7 @@ class RemoteAddProgressTest {
             fun array(v: String) = "<value><array><data>$v</data></array></value>"
             check(xml.contains("<string>d.is_meta=</string>"))
             val row = str(hash) + str("$hash.meta") + num(1) + num(1) + num(1) + str("/downloads") +
-                num(0) + num(0) + num(0) + num(1) + num(0) + num(2) + num(1) + num(1_700_000_000) + str("") + str("")
+                num(0) + num(0) + num(0) + num(1) + num(0) + num(2) + num(1) + num(1_700_000_000) + num(0) + num(0) + num(0) + str("") + str("")
             val response = "<methodResponse><params><param>${array(array(row))}</param></params></methodResponse>".toByteArray()
             exchange.sendResponseHeaders(200, response.size.toLong())
             exchange.responseBody.use { it.write(response) }

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.LocalTransferConditions
 import io.github.gamesbyian.chunks.DeviceTransferConditions
 
@@ -13,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -216,7 +216,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
-    if (forgetUnconfirmed) AlertDialog(onDismissRequest = { forgetUnconfirmed = false },
+    if (forgetUnconfirmed) ReviewableAlertDialog(onDismissRequest = { forgetUnconfirmed = false },
         title = { Text("Forget unconfirmed records?") },
         text = { Text("Chunks stops checking the client for these adds. Check the client yourself: some may have been " +
             "added. The same feed items are still not sent again.") },
@@ -225,7 +225,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
             save({ FeedAutoIntake.Store(context).clear(includeUnconfirmed = true, includeLocal = localVisible(context)) }, "Could not clear records.")
         }) { Text("Forget") } },
         dismissButton = { TextButton(onClick = { forgetUnconfirmed = false }) { Text("Cancel") } })
-    if (confirmIntake) AlertDialog(onDismissRequest = { confirmIntake = false },
+    if (confirmIntake) ReviewableAlertDialog(onDismissRequest = { confirmIntake = false },
         title = { Text("Allow automatic intake?") },
         text = { Text("Feeds you set up can add transfers to your clients without a review in Add. A feed or filter " +
             "can be wrong or change. Added transfers can download data and reveal your IP address to peers once started. " +
@@ -284,7 +284,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var fileStart by remember(feed) {
         mutableStateOf(existing?.localFileStart == true && client == "local" && start && links)
     }
-    AlertDialog(onDismissRequest = onDismiss,
+    ReviewableAlertDialog(onDismissRequest = onDismiss,
         title = { Text("Automatic intake from ${feed.label}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {

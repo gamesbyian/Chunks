@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -273,7 +272,7 @@ private fun ActiveCompletionRuleDetails(
     }
     var editing by remember(reviewed, policy, foreground) { mutableStateOf(false) }
     if (editing) {
-        AlertDialog(onDismissRequest = close, title = { Text("Edit rule ${reviewed.id}") },
+        ReviewableAlertDialog(onDismissRequest = close, title = { Text("Edit rule ${reviewed.id}") },
             confirmButton = {},
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -295,7 +294,7 @@ private fun ActiveCompletionRuleDetails(
         return
     }
     val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = close,
         title = { Text(if (reviewed.rule.onError) "Active error rule" else "Active completion rule") },
         text = {
@@ -356,7 +355,7 @@ private fun CopyCompletionHistory(
             open && !clearing && LocalCompletionNotices.historyRevision.value == revision &&
                 LocalCompletionNotices.readHistory(context) == all
         }
-        AlertDialog(
+        ReviewableAlertDialog(
             onDismissRequest = { open = false },
             title = { Text("Anonymous rule history") },
             text = {
@@ -388,7 +387,7 @@ private fun CompletionHandoffDialog(
     }
     val target = selected
     val choices = recipients
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = close,
         title = { Text("Review app handoff") },
         text = {
@@ -502,7 +501,7 @@ private fun EditDurableNotice(context: android.content.Context, entry: DurableDo
     var busy by remember(entry) { mutableStateOf(false) }
     fun current() = open && policy == TransferPrivacyPolicyStore.revision &&
         foreground == TransferPrivacyRuntime.lifecycleRevision && lifecycle.currentState == Lifecycle.State.RESUMED
-    AlertDialog(onDismissRequest = { if (!busy) open = false }, confirmButton = {},
+    ReviewableAlertDialog(onDismissRequest = { if (!busy) open = false }, confirmButton = {},
         title = { Text("Notice $id · ${entry.state.label}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {

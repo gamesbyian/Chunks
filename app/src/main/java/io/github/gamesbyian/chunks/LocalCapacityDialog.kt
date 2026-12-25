@@ -100,6 +100,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
         Surface(shape = MaterialTheme.shapes.large) {
             LazyColumn(state = list, modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { SelectTextAction() }
                 item {
                     Text(when {
                         waiting -> "Review ${plan.queueLabel}"
@@ -270,6 +271,7 @@ private fun PendingCapacityPrompt(request: Request, finish: (Approval?) -> Unit)
     Dialog(onDismissRequest = { finish(null) }) {
         Surface(shape = MaterialTheme.shapes.large) {
             LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { SelectTextAction() }
                 item {
                     Text("Queue full · Fetch metadata?", Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleLarge)
@@ -299,6 +301,7 @@ private fun HeldMagnetFilesPrompt(request: Request, finish: (Approval?) -> Unit)
     Dialog(onDismissRequest = { finish(null) }) {
         Surface(shape = MaterialTheme.shapes.large) {
             LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { SelectTextAction() }
                 item {
                     Text("Review magnet files", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     Text(target.name)

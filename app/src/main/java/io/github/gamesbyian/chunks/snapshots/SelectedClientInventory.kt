@@ -1,11 +1,11 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,7 +67,7 @@ internal fun SelectedClientInventory(
         Text("Review $client inventory snapshot")
     }
     val bytes = prepared
-    if (bytes != null) AlertDialog(
+    if (bytes != null) ReviewableAlertDialog(
         onDismissRequest = { prepared = null },
         title = { Text("Share one inventory record?") },
         text = {

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -512,7 +511,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
             choices = emptyList()
             busy = false
         }
-        AlertDialog(onDismissRequest = dismiss, title = { Text("Which file was renamed?") },
+        ReviewableAlertDialog(onDismissRequest = dismiss, title = { Text("Which file was renamed?") },
             text = {
                 Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                     Text(if (choices.first().window.siblings.isEmpty())
@@ -534,7 +533,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
             documents = emptyList()
             busy = false
         }
-        AlertDialog(
+        ReviewableAlertDialog(
             onDismissRequest = dismiss,
             title = { Text(if (remaining.size == 1) "Choose the sibling document"
                 else "Choose sibling document ${documents.size} of ${remaining.size}") },
@@ -561,7 +560,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
         if (!busy) OutlinedButton(onClick = { confirmReattach = true }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (many) "Use these files for the transfer…" else "Use this file for the transfer…")
         }
-        if (confirmReattach) AlertDialog(
+        if (confirmReattach) ReviewableAlertDialog(
             onDismissRequest = { confirmReattach = false },
             title = { Text(if (many) "Use these ${offers.size} files?" else "Use the renamed file?") },
             text = {

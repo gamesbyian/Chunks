@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -1305,7 +1304,7 @@ private fun ReviewedCrossSeedMappingCopy(
         val clipboard = rememberInformationClipboard(ticket to start, sensitive = true) {
             open && page * pageSize == start && authorized()
         }
-        AlertDialog(
+        ReviewableAlertDialog(
             onDismissRequest = { open = false },
             title = { Text("Proposed file mapping") },
             text = {

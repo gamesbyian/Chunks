@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -189,7 +189,7 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
             Text("Review trackers and saved Chunks display name")
         }
         ready?.let { reviewed ->
-            AlertDialog(onDismissRequest = { if (!busy) ready = null },
+            ReviewableAlertDialog(onDismissRequest = { if (!busy) ready = null },
                 title = { Text("Share one magnet fallback?") },
                 text = { Text("${selection.second}\n${selection.first}\n${reviewed.bytes.size} bytes\n" +
                     reviewed.alias?.let { "Saved Chunks display name · $it\n" }.orEmpty() +

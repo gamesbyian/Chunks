@@ -108,7 +108,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
             } finally { busy = false }
         }
     }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Copy to WebDAV") },
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Copy to WebDAV") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (batch.isNotEmpty()) {

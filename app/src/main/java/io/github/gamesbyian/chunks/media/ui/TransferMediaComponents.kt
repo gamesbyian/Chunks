@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media.ui
 
+import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1031,8 +1032,7 @@ fun MediaPrivacySettingsPanel(
                 Text(p.attribution, style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)
                 if (p.requiresUserKey && onSetProviderKey != null) {
                     if (keyEditor == p.id) {
-                        OutlinedTextField(keyText, { keyText = it.trim().take(400) }, label = { Text("${p.displayName} API key or token") },
-                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                        SecurePasswordInput(keyText, { keyText = it.trim().take(400) }, label = "${p.displayName} API key or token")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onSetProviderKey(p.id, keyText); keyEditor = null; keyText = "" }, enabled = keyText.isNotBlank(),
                                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Save key") }

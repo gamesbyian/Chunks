@@ -169,6 +169,7 @@ internal fun RemoteFolderPicker(
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text((if (savedDefaultMode) "Default folder · " else "Save to · ") + connectionName,
                     style = MaterialTheme.typography.titleLarge)
+                SelectTextAction()
                 if (manualMode) {
                     Text("Enter a folder path. Chunks will check it when you add the transfer.",
                         style = MaterialTheme.typography.bodySmall)

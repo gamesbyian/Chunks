@@ -58,7 +58,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
         finally { busy = false }
     }
     LaunchedEffect(rpc) { refresh() }
-    AlertDialog(onDismissRequest = close, title = { Text("BiglyBT client settings") }, text = {
+    ReviewableAlertDialog(onDismissRequest = close, title = { Text("BiglyBT client settings") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(notice)
             Text("These settings affect this entire client. XMWebUI has no independent seeding or checking limit here.")

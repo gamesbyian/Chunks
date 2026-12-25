@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,7 +30,7 @@ internal fun CopyCompletionSettings(
     var stale by remember(source, choices) { mutableStateOf(false) }
     val reviewed = confirmation
     val button = Modifier.heightIn(min = 48.dp)
-    AlertDialog(onDismissRequest = cancel, title = { Text("Apply rule settings") }, text = {
+    ReviewableAlertDialog(onDismissRequest = cancel, title = { Text("Apply rule settings") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("From rule ${source.id} · ${source.rule.name}")
             Text(source.rule.settingsSummary())

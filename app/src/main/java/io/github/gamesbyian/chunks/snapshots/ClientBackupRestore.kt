@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -354,7 +354,7 @@ internal fun ClientBackupRestorePanel(
         results.forEach { Text("${it.name}: ${it.text}") }
     }
     val ready = plan
-    if (reviewing && ready != null) AlertDialog(onDismissRequest = { reviewing = false },
+    if (reviewing && ready != null) ReviewableAlertDialog(onDismissRequest = { reviewing = false },
         title = { Text("Restore ${chosen.size} to $label?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

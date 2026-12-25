@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,7 +15,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 /** Only fills the current form. The next explicit Connect verifies the selected ID. */
 @Composable
 internal fun DelugeDaemonChoice(ids: List<String>, dismiss: () -> Unit, choose: (String) -> Unit) {
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = dismiss,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text("Choose a Deluge daemon") },
