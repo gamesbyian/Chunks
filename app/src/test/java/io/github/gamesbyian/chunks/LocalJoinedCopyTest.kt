@@ -364,4 +364,16 @@ class LocalJoinedCopyTest {
             }
         }
     }
+
+    @Test fun theLargestPictureIsStillReadTwiceWithItsChecksum() {
+        val root = java.nio.file.Files.createTempDirectory("pictures").toFile().canonicalFile
+        try {
+            val data = ByteArray(PicturePreview.MAX_BYTES).also { java.util.Random(7).nextBytes(it) }
+            val file = java.io.File(root, "scan.png").apply { writeBytes(data) }
+            val read = LocalPinnedPayloadRead.read(root, file, file.length(), PicturePreview.MAX_BYTES, { false })
+            org.junit.Assert.assertTrue(data.contentEquals(read.captured))
+            org.junit.Assert.assertEquals(java.security.MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }, read.sha256)
+            org.junit.Assert.assertTrue(runCatching { LocalPinnedPayloadRead.read(root, file, file.length(), PicturePreview.MAX_BYTES + 1, { false }) }.isFailure)
+        } finally { root.deleteRecursively() }
+    }
 }

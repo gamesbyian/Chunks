@@ -578,7 +578,7 @@ internal object RemotePathMapper {
             val count = minOf(length.toLong(), size - offset).toInt()
             val split = SNAPSHOT_BYTES / 2
             val start = when {
-                size <= SNAPSHOT_BYTES || offset + count <= split -> offset.toInt()
+                bytes.size.toLong() == size || offset + count <= split -> offset.toInt()
                 offset >= size - split -> (offset - size + SNAPSHOT_BYTES).toInt()
                 else -> throw IOException("Header outside retained ranges")
             }
@@ -603,13 +603,14 @@ internal object RemotePathMapper {
         val operation = currentCoroutineContext()
         return try {
             val at = file.node
-            val bytes = ByteArray(minOf(size.toInt(), SNAPSHOT_BYTES))
+            val whole = size <= SNAPSHOT_BYTES || file.pictureEligible()
+            val bytes = ByteArray(if (whole) size.toInt() else SNAPSHOT_BYTES)
             val digest = MessageDigest.getInstance("SHA-256")
             val scratch = ByteArray(65536)
             tree.open(at, 0, size).use { input ->
                 var n = 0
                 val end = size.toInt()
-                val head = if (end <= SNAPSHOT_BYTES) end else SNAPSHOT_BYTES / 2
+                val head = if (whole) end else SNAPSHOT_BYTES / 2
                 val tail = end - (bytes.size - head)
                 while (n < end) {
                     operation.ensureActive()

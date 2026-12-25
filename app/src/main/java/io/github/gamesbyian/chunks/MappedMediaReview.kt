@@ -44,7 +44,8 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(file.path)
             val checked = source
-            val large = (file.node.size ?: 0L) > RemotePathMapper.SNAPSHOT_BYTES
+            // A picture is kept whole, because it can only be drawn whole.
+            val large = (file.node.size ?: 0L) > RemotePathMapper.SNAPSHOT_BYTES && !file.pictureEligible()
             val byPiece = file.pieceRanges != null
             if (large && checked == null && (byPiece || file.ranges != null) && !reading && !failed && allowed()) {
                 if (byPiece) Text("Read whole pieces on demand from this seekable folder, including shared bytes in adjacent files. " +

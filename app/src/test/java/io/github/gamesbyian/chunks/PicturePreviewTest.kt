@@ -40,6 +40,8 @@ class PicturePreviewTest {
         assertNull(PicturePreview.decode("not a picture".toByteArray()))
         assertNull(PicturePreview.decode(png(40, 40).copyOf(60)))
         assertTrue(runCatching { PicturePreview.target(60_000, 60_000) }.isFailure)
+        assertEquals("a 200 megapixel photo", 1_280 to 960, PicturePreview.target(16_384, 12_288, jpeg = true))
+        assertTrue("others are held whole while they are reduced", runCatching { PicturePreview.target(16_384, 12_288) }.isFailure)
         assertTrue(PicturePreview.eligible("Show/Cover.JPG", 10))
         assertFalse(PicturePreview.eligible("cover.jpg", PicturePreview.MAX_BYTES + 1L))
         assertFalse(PicturePreview.eligible("cover.svg", 10))
