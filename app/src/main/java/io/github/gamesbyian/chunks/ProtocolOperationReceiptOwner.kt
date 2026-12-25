@@ -19,7 +19,7 @@ internal enum class ProtocolOperationKind(val label: String) {
     ARIA_METADATA_STOP("Pause metadata"), ARIA_METADATA("Fetch metadata"), ARIA_SELECTION("Magnet file selection"),
     QBITTORRENT_CAP("Upload limit"), QBITTORRENT_DOWNLOAD_CAP("Download limit"),
     QBITTORRENT_RECOVERY("Check existing data"), QBITTORRENT_METADATA_STOP("Stop metadata lookup"),
-    QBITTORRENT_RENAME("Rename files"), QBITTORRENT_MOVE("Move files"), QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"),
+    QBITTORRENT_RENAME("Rename files"), QBITTORRENT_MOVE("Move files"), QBITTORRENT_PIECE_ORDER("Piece order"), QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"),
     QBITTORRENT_QUEUE_ORDER("Change queue order"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), RENAME_FILES("Rename files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
@@ -52,7 +52,8 @@ internal val ProtocolOperationKind.action: TransferActionKind
         ProtocolOperationKind.COPY_TARGET, ProtocolOperationKind.FULL_COPY_TARGET -> TransferActionKind.COPY_JOB
         ProtocolOperationKind.RETIRE_SOURCE, ProtocolOperationKind.FULL_RETIRE_SOURCE -> TransferActionKind.RETIRE_SOURCE
         ProtocolOperationKind.QUEUE_ORDER, ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER, ProtocolOperationKind.RETURN_TO_QUEUE -> TransferActionKind.QUEUE
-        ProtocolOperationKind.TRANSFER_SEQUENTIAL, ProtocolOperationKind.BIGLY_SEQUENTIAL -> TransferActionKind.OPTION
+        ProtocolOperationKind.TRANSFER_SEQUENTIAL, ProtocolOperationKind.BIGLY_SEQUENTIAL,
+        ProtocolOperationKind.QBITTORRENT_PIECE_ORDER -> TransferActionKind.OPTION
         ProtocolOperationKind.FINISH_IN_ORDER -> TransferActionKind.FINISH_IN_ORDER
         ProtocolOperationKind.SMART_SEEDING -> TransferActionKind.SMART_SEEDING
         ProtocolOperationKind.STALL_RECOVERY -> TransferActionKind.OPTION
@@ -68,7 +69,7 @@ internal val ProtocolOperationKind.reportedQBittorrent: Boolean
         this == ProtocolOperationKind.QBITTORRENT_METADATA_STOP || this == ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP ||
         this == ProtocolOperationKind.QBITTORRENT_CAP || this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
         this == ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER || this == ProtocolOperationKind.QBITTORRENT_RENAME ||
-        this == ProtocolOperationKind.QBITTORRENT_MOVE ||
+        this == ProtocolOperationKind.QBITTORRENT_MOVE || this == ProtocolOperationKind.QBITTORRENT_PIECE_ORDER ||
         this == ProtocolOperationKind.QBITTORRENT_START || this == ProtocolOperationKind.QBITTORRENT_STOP
 
 /** One client has one queue, so one unconfirmed move holds back every other one there. */

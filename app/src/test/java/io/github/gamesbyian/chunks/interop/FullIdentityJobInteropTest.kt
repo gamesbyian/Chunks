@@ -441,6 +441,12 @@ class FullIdentityJobInteropTest {
                 assertTrue(writing { a.addFullStopped(id, bytes) {} } is ClientOperationOutcome.Verified)
             }
             val (first, second, target) = identities
+            for (firstLast in listOf(false, true)) for (on in listOf(false, true)) {
+                val review = writing { requireNotNull(a.reviewReportedSequence(registration(target), firstLast)) }
+                assertEquals(on, review.on)
+                val toggled = writing { review.toggle() }
+                assertTrue("$toggled", toggled is ClientOperationOutcome.Verified)
+            }
             for (id in listOf(first, second)) {
                 val started = writing { a.setReportedStarted(registration(id), start = true) }
                 assertTrue("a free place needs no review: $started", started is ClientOperationOutcome.Verified)
@@ -469,7 +475,7 @@ class FullIdentityJobInteropTest {
             val watch = ClientOperations(io.github.gamesbyian.chunks.QBittorrentReportedClient(a, registration(target)))
             val rule = withContext(RemoteWriteOwnerFence { true }) { watch.setStarted(locator, false) }
             assertTrue("$rule", rule is ClientOperationOutcome.Verified)
-            println("CHUNKS_FULL_QUEUE_V2: free_place=started full=refused waited=true made_room=true stall_stop=true")
+            println("CHUNKS_FULL_QUEUE_V2: piece_order=true free_place=started full=refused waited=true made_room=true stall_stop=true")
         } finally {
             withContext(RemoteWriteOwnerFence { true }) {
                 identities.forEach { id -> runCatching { a.removeFullJob(requireNotNull(a.fullJob(id))) {} } }

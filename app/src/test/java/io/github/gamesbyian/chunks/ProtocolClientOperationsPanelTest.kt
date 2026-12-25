@@ -978,7 +978,8 @@ class ProtocolClientOperationsPanelTest {
     }
 
     @Test fun changeFolderShowsTheCurrentFolderDefaultsToNoFileMoveAndVerifiesByReadback() {
-        val fake = Fake()
+        // qBittorrent itself can only change the folder by moving the files.
+        val fake = Fake(TorrentClientKind.TRANSMISSION)
         render(fake)
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_SET_LOCATION).performClick()
         rule.waitUntil(5_000) {

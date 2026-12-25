@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 internal fun ReportedTransferDetails(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, copyOwner: DetailCopyOwner?,
     ownerCurrent: () -> Boolean,
-    submit: (ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit, writable: Boolean
+    submit: (ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit, writable: Boolean, fileCheck: ClientFileCheckState?
 ) {
     val create = profile.operations ?: return
     val view = remember(profile.identityWitness, registration) {
@@ -46,15 +46,19 @@ internal fun ReportedTransferDetails(
     RemoteDetailsPeers(hash, profile.label, current, view) { TimedSwitchTarget.saved(it, profile.id) }
     RemoteTrackerStatusCheck(hash, profile.label, current, view, copyOwner)
     RemoteDetailsSources(hash, profile.label, profile.id, current, view)
-    if (current && writable) OutlinedButton(onClick = { submit(ProtocolOperationKind.QBITTORRENT_RECOVERY) { view.checkFiles() } },
+    if (current && writable) OutlinedButton(onClick = { submit(ProtocolOperationKind.QBITTORRENT_RECOVERY) {
+        view.checkFiles().also { fileCheck?.settled(ProtocolOperationKind.QBITTORRENT_RECOVERY, it) } } },
         modifier = Modifier.heightIn(min = 48.dp)) { Text("Check downloaded files") }
+    if (current && writable) for (firstLast in listOf(false, true)) QBitSequenceControl(view::reviewSequence, ownerCurrent,
+        { _, _, change -> submit(ProtocolOperationKind.QBITTORRENT_PIECE_ORDER, change) }, firstLast)
     var relocating by remember(view) { mutableStateOf(false) }
     if (current && writable) OutlinedButton(onClick = { relocating = !relocating }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text(if (relocating) "Cancel folder change" else "Move files to another folder…")
     }
     if (current && relocating) ChangeFolderForm(view, hash, profile.label, writable, writable) { directory, _ ->
         relocating = false
-        submit(ProtocolOperationKind.QBITTORRENT_MOVE) { view.moveFiles(directory) }
+        submit(ProtocolOperationKind.QBITTORRENT_MOVE) {
+            view.moveFiles(directory).also { fileCheck?.settled(ProtocolOperationKind.QBITTORRENT_MOVE, it) } }
     }
     ReportedFileNames(view, profile.label, profile.id, current && writable) { files, changes ->
         submit(ProtocolOperationKind.QBITTORRENT_RENAME) {

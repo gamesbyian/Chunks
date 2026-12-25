@@ -99,6 +99,8 @@ internal class QBittorrentRegisteredView(
         return ClientOperations(moving).setLocation(locator, directory, moveData = true).under(registration.receiptHash)
     }
 
+    suspend fun reviewSequence(firstLast: Boolean) = client.reviewReportedSequence(registration, firstLast)
+
     /** The shared rename workflow, answered under this job's complete identity. */
     suspend fun renameFiles(reviewed: List<ClientFile>, changes: List<ClientRename>): ClientOperationOutcome =
         ClientOperations(this).rename(locator, reviewed, changes).under(registration.receiptHash)

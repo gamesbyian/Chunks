@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
 internal fun QBittorrentRunControl(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, active: Boolean?,
     refresh: () -> Unit, ownerCurrent: () -> Boolean, documentPicker: QBittorrentDocumentPicker?, stopLookup: Boolean = false,
-    copyOwner: DetailCopyOwner? = null
+    copyOwner: DetailCopyOwner? = null, fileCheck: ClientFileCheckState? = null
 ) {
     val create = profile.operations ?: return
     val owner = ProtocolOperationReceipts.owner
@@ -149,7 +149,7 @@ internal fun QBittorrentRunControl(
             }
         }
         if (!stop) ReportedPriorityControl(profile, registration, enabled, document, ::reviewCurrent, ::dispatch)
-        ReportedTransferDetails(profile, registration, copyOwner, { latest() }, ::dispatch, writable = enabled)
+        ReportedTransferDetails(profile, registration, copyOwner, { latest() }, ::dispatch, writable = enabled, fileCheck = fileCheck)
         val queue = (operations.client as? QBittorrentClient)
             ?.takeIf { it.ownsProfile(profile.id) } ?: return
         Text("Queue order needs qBittorrent 4.6.3, 5.1.0, 5.1.4 or 5.3.1 with queueing on. It does not start or stop this job.")
@@ -341,8 +341,8 @@ internal fun V1CapControls(client: QBittorrentClient, hash: String, clientLabel:
 ) {
     if (!client.ownsProfile(profileId)) return
     key(client, hash, profileId, generation) {
-        QBitSequenceControl(client, hash, ownerCurrent, submit, firstLast = false)
-        QBitSequenceControl(client, hash, ownerCurrent, submit, firstLast = true)
+        QBitSequenceControl({ client.reviewV1Sequence(hash, it) }, ownerCurrent, submit, firstLast = false)
+        QBitSequenceControl({ client.reviewV1Sequence(hash, it) }, ownerCurrent, submit, firstLast = true)
         for (direction in QBittorrentClient.CapDirection.entries) {
             TransferCapControl(clientLabel, direction, true, "the full v1 hash and current registration",
                 ownerCurrent, load = { client.reviewV1Cap(hash, direction) }) { change ->
@@ -515,7 +515,7 @@ internal fun RunWithDocument(
 }
 
 @Composable
-private fun QBitSequenceControl(client: QBittorrentClient, hash: String, ownerCurrent: () -> Boolean,
+internal fun QBitSequenceControl(load: suspend (Boolean) -> QBittorrentClient.SequenceReview?, ownerCurrent: () -> Boolean,
     submit: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit, firstLast: Boolean
 ) {
     val preference = if (firstLast) "first and last piece priority" else "sequential download"
@@ -537,7 +537,7 @@ private fun QBitSequenceControl(client: QBittorrentClient, hash: String, ownerCu
             failed = false
             scope.launch {
                 try {
-                    val result = withContext(RemoteWriteOwnerFence(::current)) { client.reviewV1Sequence(hash, firstLast) }
+                    val result = withContext(RemoteWriteOwnerFence(::current)) { load(firstLast) }
                     if (current()) {
                         review = result
                         failed = result == null
@@ -545,7 +545,7 @@ private fun QBitSequenceControl(client: QBittorrentClient, hash: String, ownerCu
                 } finally { reading = false }
             }
         }) { Text(if (reading) "Checking $preference…" else "Review $preference") }
-        if (failed) Text("Check the stopped, incomplete v1 transfer in qBittorrent. Force Start and " +
+        if (failed) Text("Check the stopped, incomplete transfer in qBittorrent. Force Start and " +
             (if (firstLast) "sequential download" else "first and last piece priority") + " must be off.")
     } else {
         SequentialPreferenceForm(PortableNativeSettings.Client.QBITTORRENT_TRANSFER, shown, shown.on,

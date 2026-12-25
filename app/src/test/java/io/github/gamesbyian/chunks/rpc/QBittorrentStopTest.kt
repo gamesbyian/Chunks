@@ -83,7 +83,9 @@ class QBittorrentStopTest {
 
     @Test fun sequentialToggleIsStoppedExactAndNeverReplayed() = runBlocking {
         val hash = "a".repeat(40)
-        for (firstLast in listOf(false, true)) for (case in listOf("legacy", "legacyRunning", "enable", "disable", "running", "forced", "conflict", "hybrid", "duplicate", "unsupported",
+        // The same journey for a hybrid job, addressed by its shortened v2 hash and bound to its registration.
+        val v2 = "c".repeat(64)
+        for (reported in listOf(false, true)) for (firstLast in listOf(false, true)) for (case in listOf("legacy", "legacyRunning", "enable", "disable", "running", "forced", "conflict", "hybrid", "duplicate", "unsupported",
             "stale", "otherChanged", "replacement", "changedLimit", "lost", "ignored", "late", "journal")) {
             var calls = 0
             var writes = 0
@@ -105,8 +107,8 @@ class QBittorrentStopTest {
                                 !(case == "late" && calls == 4)
                             val setting = (case == "disable") != changed
                             val conflict = case == "conflict" || case == "otherChanged" && calls > 1
-                            val row = JSONObject().put("hash", hash).put("infohash_v1", hash)
-                                .put("infohash_v2", if (case == "hybrid") hash + "b".repeat(24) else "")
+                            val row = JSONObject().put("hash", if (reported) v2.take(40) else hash).put("infohash_v1", hash)
+                                .put("infohash_v2", if (reported) (if (case == "hybrid") v2.dropLast(1) + "d" else v2) else if (case == "hybrid") hash + "b".repeat(24) else "")
                                 .put("added_on", if (case == "replacement" && calls > 1) 43 else 42)
                                 .put("total_size", 32768).put("save_path", "/jobs").put("amount_left", 32768)
                                 .put("state", when (case) {
@@ -121,7 +123,7 @@ class QBittorrentStopTest {
                         }
                         "torrents/toggleSequentialDownload", "torrents/toggleFirstLastPiecePrio" -> {
                             assertEquals(firstLast, call.url.path.endsWith("toggleFirstLastPiecePrio"))
-                            assertEquals("hashes=$hash", requireNotNull(call.body).decodeToString())
+                            assertEquals("hashes=${if (reported) v2.take(40) else hash}", requireNotNull(call.body).decodeToString())
                             writes++
                             if (case == "lost") throw IOException("reply lost")
                             ok("")
@@ -129,14 +131,17 @@ class QBittorrentStopTest {
                         else -> error("Unexpected request")
                     }
                 })
-            assertNull(client.reviewV1Sequence(hash, firstLast))
+            val job = QBittorrentReportedIdentity(v2.take(40), io.github.gamesbyian.chunks.model.TorrentIdentity(hash, v2), 42L, "/jobs")
+            suspend fun load() = if (reported) client.reviewReportedSequence(job, firstLast) else client.reviewV1Sequence(hash, firstLast)
+            assertNull(load())
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
                 if (case == "journal") throw ClientRefusedException("journal")
             }) {
-                val review = client.reviewV1Sequence(hash, firstLast)
+                val review = load()
                 if (case in setOf("legacyRunning", "running", "forced", "conflict", "hybrid", "duplicate", "unsupported")) assertNull(review)
                 else {
                     val result = requireNotNull(review).toggle()
+                    assertEquals(if (reported) job.receiptHash else hash, result.hash)
                     when (case) {
                         "legacy", "enable", "disable" -> assertTrue(result is ClientOperationOutcome.Verified)
                         "ignored", "late" -> assertTrue(result is ClientOperationOutcome.Pending)
