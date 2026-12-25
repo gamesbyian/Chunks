@@ -2408,8 +2408,8 @@ internal fun ChunksApp(
                     credentialChanges.submit(scope) { revision ->
                         val deleted = withContext(Dispatchers.IO) {
                             runCatching { protocolProfileRoster.forget(profile.id) }.getOrDefault(false).also { forgotten ->
-                                if (forgotten) CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id)
-                                    ?.let { recentPlaceStore.forgetAccount(it) }
+                                if (forgotten) RemoteProfileForget.keepNothing(context, profile.id,
+                                    CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id))
                             }
                         }
                         val remaining = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
@@ -2444,7 +2444,7 @@ internal fun ChunksApp(
                             val removed = withContext(Dispatchers.IO) {
                                 try {
                                     RemoteProfileForget.forget(profileRoster, vault, profile).also { forgotten ->
-                                        if (forgotten) recentPlaceStore.forgetAccount(
+                                        if (forgotten) RemoteProfileForget.keepNothing(context, profile.id,
                                             RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
                                     }
                                 } catch (_: Exception) { false }
@@ -2477,9 +2477,7 @@ internal fun ChunksApp(
                                         profileRoster.clearAll() else true
                                     safelyCleared && vault.setRememberingEnabled(true)
                                 } else {
-                                    val disabled = vault.setRememberingEnabled(false)
-                                    val cleared = profileRoster.clearAll()
-                                    disabled && cleared
+                                    RemoteProfileForget.all(context, vault, profileRoster, protocolProfileRoster)
                                 }
                             } catch (_: Exception) { false }
                         }
@@ -2489,10 +2487,11 @@ internal fun ChunksApp(
                                 Triple(vault.rememberingEnabled(), profiles,
                                     vault.hasSavedLogin() || profiles.isNotEmpty())
                             }
+                            savedProtocolProfiles = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
                             if (!credentialChanges.isLatest(revision)) return@submit
                             rememberLogin = refreshed.first
                             savedProfiles = refreshed.second
-                            savedLoginPresent = refreshed.third
+                            savedLoginPresent = refreshed.third || savedProtocolProfiles.isNotEmpty()
                             connectionUi.credentialNotice = when {
                                 !persisted -> "Could not save the credential remembering preference. Retry this change."
                                 !enabled -> "Login remembering disabled across restarts; saved credentials erased."
@@ -2508,20 +2507,19 @@ internal fun ChunksApp(
                     credentialChanges.submit(scope) { revision ->
                         val cleared = withContext(Dispatchers.IO) {
                             try {
-                                val disabled = vault.setRememberingEnabled(false)
-                                val rosterErased = profileRoster.clearAll()
-                                disabled && rosterErased
+                                RemoteProfileForget.all(context, vault, profileRoster, protocolProfileRoster)
                             } catch (_: Exception) { false }
                         }
                         if (credentialChanges.isLatest(revision)) {
                             val refreshed = withContext(Dispatchers.IO) { profileRoster.list() }
                             if (!credentialChanges.isLatest(revision)) return@submit
                             savedProfiles = refreshed
-                            savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
+                            savedProtocolProfiles = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
+                            savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty() || savedProtocolProfiles.isNotEmpty()
                             if (cleared) {
                                 password = ""
-                                connectionUi.credentialNotice = "Saved login erased. This session's password field was cleared."
-                            } else connectionUi.credentialNotice = "Could not erase saved login. Retry before leaving the app."
+                                connectionUi.credentialNotice = "Every saved login erased. This session's password field was cleared."
+                            } else connectionUi.credentialNotice = "Could not erase every saved login. Retry before leaving the app."
                         }
                     }
                 },
@@ -3297,9 +3295,7 @@ internal fun ChunksApp(
                         credentialChanges.submit(scope) { revision ->
                             val cleared = withContext(Dispatchers.IO) {
                                 try {
-                                    val disabled = vault.setRememberingEnabled(false)
-                                    val rosterErased = profileRoster.clearAll()
-                                    disabled && rosterErased
+                                    RemoteProfileForget.all(context, vault, profileRoster, protocolProfileRoster)
                                 } catch (_: Exception) { false }
                             }
                             // Older queued Forget jobs still erase as requested,
@@ -3309,10 +3305,11 @@ internal fun ChunksApp(
                                 // A newer tap may occur while this IO read is suspended.
                                 if (!credentialChanges.isLatest(revision)) return@submit
                                 savedProfiles = refreshed
-                                savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
+                                savedProtocolProfiles = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
+                                savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty() || savedProtocolProfiles.isNotEmpty()
                                 connectionUi.credentialNotice = if (cleared)
-                                    "Saved login erased. Current connection remains active."
-                                else "Could not erase saved login."
+                                    "Every saved login erased. Current connection remains active."
+                                else "Could not erase every saved login."
                             }
                         }
                     },

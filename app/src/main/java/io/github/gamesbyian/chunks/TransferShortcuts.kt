@@ -32,6 +32,13 @@ internal class TransferShortcuts(context: Context) {
         if (recent == current.recent) true else writeLocked(current.copy(recent = recent))
     }
 
+    /** A forgotten saved client leaves no pinned or recent transfer behind. The transfers themselves are not touched. */
+    fun forgetAccounts(ids: Set<String>): Boolean = synchronized(lock) {
+        val current = readLocked() ?: return false
+        val left = Snapshot(current.pins.filterNot { it.environment.value in ids }, current.recent.filterNot { it.environment.value in ids })
+        if (left == current) true else writeLocked(left)
+    }
+
     fun clearRecents(): Boolean = synchronized(lock) {
         val current = readLocked() ?: return false
         writeLocked(current.copy(recent = emptyList()))

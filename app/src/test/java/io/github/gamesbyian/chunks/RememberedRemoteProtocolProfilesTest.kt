@@ -180,6 +180,22 @@ class RememberedRemoteProtocolProfilesTest {
         assertTrue(store.list().isEmpty())
     }
 
+    @Test fun forgettingEveryLoginAlsoForgetsWhatWasKeptForThoseAccounts() {
+        assertTrue(remember(RemoteBackendKind.TRANSMISSION, creds()))
+        val profile = store.list().single()
+        val scope = requireNotNull(CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id))
+        val places = RecentRemotePlaceStore(context)
+        assertTrue(places.setSavedDefault(scope, "/srv/films"))
+        val shortcuts = TransferShortcuts(context)
+        val job = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
+            io.github.gamesbyian.chunks.model.EnvironmentId(profile.id), "c4".repeat(20))
+        assertTrue(shortcuts.setPinned(job, true) { true })
+        assertTrue(RemoteProfileForget.all(context, RememberedRemoteLogin(context), RememberedRemoteProfileRoster(context), store))
+        assertFalse(vaultPrefs.contains("roster"))
+        assertNull(places.savedDefault(scope))
+        assertEquals(TransferShortcuts.Snapshot(), shortcuts.read())
+    }
+
     @Test fun optOutAndInvalidUserLabelRefuseWrites() {
         val c = creds()
         val (snapshot, caps) = receipt(RemoteBackendKind.TRANSMISSION, c)
