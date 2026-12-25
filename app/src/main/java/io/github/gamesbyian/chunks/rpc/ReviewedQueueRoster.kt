@@ -142,8 +142,8 @@ internal data class ReviewedQueueRoster private constructor(
             }.comparableWhileRunning()
         }
 
-        fun qBittorrent(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
-            read(owner, torrents, "priority", 1) { qBittorrentRow(it) }
+        fun qBittorrent(owner: Any, torrents: JSONArray, full: Map<String, QBittorrentReportedIdentity>): ReviewedQueueRoster =
+            read(owner, torrents, "priority", 1) { qBittorrentRow(it, full) }
 
         private fun legacyDownloads(owner: Any, torrents: JSONArray, full: Map<String, QBittorrentReportedIdentity>): ReviewedQueueRoster =
             read(owner, torrents, "priority", 1) { row ->

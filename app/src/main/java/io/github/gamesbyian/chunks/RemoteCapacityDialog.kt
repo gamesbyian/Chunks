@@ -61,10 +61,17 @@ internal class RemoteCapacityDialog(
 
     private fun key(hash: String) = ProtocolOperationReceiptOwner.Key(profile, hash)
 
-    suspend fun start(hash: String, operations: ClientOperations): ClientOperationOutcome {
+    /**
+     * [receiptHash] is the target's own receipt key and [plain] its Start while a place is free. [ready] proves again,
+     * without a write, that this exact target may start.
+     */
+    suspend fun start(hash: String, operations: ClientOperations, receiptHash: String = hash,
+        ready: suspend () -> Boolean = { true },
+        plain: (suspend () -> ClientOperationOutcome)? = null): ClientOperationOutcome {
         confirmed = null
         evidence = emptyList()
-        fun refuse(reason: String) = ClientOperationOutcome.Refused(hash, reason)
+        fun refuse(reason: String) = ClientOperationOutcome.Refused(receiptHash, reason)
+        val unready = "Could not verify this transfer's files. Check them in the client before starting"
         val lease = visibleLease ?: return refuse("Open this transfer again")
         if (operations.client !== client) return refuse("Reconnect to this account")
         val plan = try { client.reviewAdmission(hash) }
@@ -75,9 +82,10 @@ internal class RemoteCapacityDialog(
             catch (_: Exception) {
                 return refuse(if (client is io.github.gamesbyian.chunks.rpc.DelugeClient)
                     "Check that this WebUI has one daemon and up to 16 automatic v1 transfers without ratio stops or completion moves. Refresh before starting."
-                else "Could not confirm this queue. Check the complete v1 transfer roster and refresh")
+                else "Could not confirm this queue. Check for transfers that are being checked, moved or have errors, and refresh")
             }
-            ?: return operations.setStarted(hash, true)
+            ?: return if (plain != null) plain() else operations.setStarted(hash, true)
+        if (!ready()) return refuse(unready)
         RemoteWriteOwnerFence.check()
         if (visibleLease !== lease || pending != null) return refuse("Open this transfer again")
         val prompt = Pending(plan, CompletableDeferred())
@@ -86,7 +94,7 @@ internal class RemoteCapacityDialog(
             ?: return refuse("Review cancelled. No changes sent")
         val holds = choice.holds.toSet()
         val removals = choice.removals.toSet()
-        if (visibleLease !== lease || !plan.permits(choice.mode, holds, removals) || holds.any { receipts.blocksWrite(key(it)) })
+        if (visibleLease !== lease || !plan.permits(choice.mode, holds, removals) || plan.active.any { it.hash in holds && receipts.blocksWrite(key(it.receiptHash)) })
             return refuse("Check pending commands and review the queue again")
         val selected = plan.active.filter { it.hash in holds }
         val done = linkedSetOf<String>()
@@ -95,15 +103,17 @@ internal class RemoteCapacityDialog(
         evidence = lines.toList()
         for ((index, row) in selected.withIndex()) {
             RemoteWriteOwnerFence.check()
-            val kind = if (row.hash in removals) ProtocolOperationKind.REMOVE else ProtocolOperationKind.STOP
-            val ticket = receipts.begin(key(row.hash), generation, kind)
+            val full = row.key.registration != null
+            val kind = if (row.hash in removals) { if (full) ProtocolOperationKind.FULL_REMOVE_JOB else ProtocolOperationKind.REMOVE }
+                else if (full) ProtocolOperationKind.QBITTORRENT_STOP else ProtocolOperationKind.STOP
+            val ticket = receipts.begin(key(row.receiptHash), generation, kind)
                 ?: return refuse("Start withheld. Check prior requests")
             try {
                 val outcome = withContext(ClientOperationWriteBoundary {
                     if (visibleLease !== lease || !receipts.possibleWrite(ticket)) throw ClientRefusedException("Action unavailable")
                     lines[index] = "${row.name} · ${action(row)} unconfirmed"
                 }) { client.applyAdmissionStep(plan, choice.mode, holds, done, removals) }
-                val cleared = receipts.completeAdmissionStep(ticket, outcome)
+                val cleared = receipts.completeAdmissionStep(ticket, if (outcome.hash == row.hash) outcome.under(row.receiptHash) else outcome)
                 if (receipts.receipt(ticket.key)?.clearancePending == true) {
                     lines[index] = "${row.name} · ${action(row)} · $RECEIPT_SAVE_FAILURE"
                     return refuse("Start withheld. $RECEIPT_SAVE_FAILURE")
@@ -121,7 +131,8 @@ internal class RemoteCapacityDialog(
         }
         RemoteWriteOwnerFence.check()
         if (visibleLease !== lease || done != holds) return refuse("Refresh before starting")
-        val result = client.applyAdmissionStep(plan, choice.mode, holds, done, removals)
+        if (!ready()) return refuse(unready)
+        val result = client.applyAdmissionStep(plan, choice.mode, holds, done, removals).under(receiptHash)
         val backend = when {
             plan.transmission -> "Transmission"
             plan.deluge -> "Deluge"
@@ -188,7 +199,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                 item { SelectTextAction() }
                 item {
                     Text("Queue full · $label", Modifier.semantics { heading() })
-                    Text("Start · ${plan.target.name} · ${plan.target.hash}")
+                    Text("Start · ${plan.target.name} · ${plan.target.shownHash}")
                     if (plan.target.seed) Text("Starting as a seed. A download slot cannot satisfy a seed limit.")
                     Text("Observed → predicted if admitted. " + if (plan.stalledMinutes != null) "Stalled transfers may stop counting after ${plan.stalledMinutes} minutes." else if (plan.countsSlow) "Slow transfers count." else "Slow-job exemptions may apply.")
                     Text(cap("Downloads", plan.limits.downloads, plan.downloads, predicted - afterSeeds))
@@ -211,7 +222,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                         }
                         if (suggestion != null) {
                             OutlinedButton(onClick = { selected = selected + suggestion.hash }, modifier = touch) {
-                                Text("Select suggested Stop · ${suggestion.name} · ${suggestion.hash}")
+                                Text("Select suggested Stop · ${suggestion.name} · ${suggestion.shownHash}")
                             }
                         } else if (!plan.permits(Mode.MAKE_ROOM, selected)) {
                             Text("No matching Stop can free this slot. Check the filter and exclusions.")
@@ -234,7 +245,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                     val checked = row.hash in selected
                     Column {
                         Text(row.name, Modifier.semantics { heading() })
-                        Text("$label · ${row.hash}")
+                        Text("$label · ${row.shownHash}")
                         Text((if (plan.transmission) "${if (row.seed) "Seeds" else "Downloads"} · Position ${row.key.priority}" else if (row.seed) "Seeds · Overall" else "Downloads · Overall · Position ${row.key.priority}") +
                             if (row.state == RemoteAdmission.State.FORCED) " · Forced" else "")
                         Text(row.details)

@@ -548,6 +548,39 @@ class QBittorrentQueueOrderTest {
         }
     }
 
+    @Test fun v2AndHybridJobsTakePartInAFullQueueUnderTheirCompleteRegistration() = runBlocking {
+        val v2 = "e".repeat(64)
+        val hybrid = "d".repeat(64)
+        fun bep52(digest: String, v1: String, position: Int, state: String, added: Long = 1711111111) =
+            org.json.JSONObject(row(digest.take(40), position, state)).put("infohash_v1", v1).put("infohash_v2", digest).put("added_on", added)
+        fun queue(victim: String, target: String, added: Long = 1711111111) =
+            "[${row(a, 1, "downloading")},${bep52(hybrid, b, 2, victim, added)},${bep52(v2, "", 3, target)}]"
+        val before = queue("downloading", "stoppedDL")
+        val held = queue("stoppedDL", "stoppedDL")
+        val after = queue("stoppedDL", "downloading")
+        val wire = Wire(before, before, before, held, held, held, after, after)
+        val client = client(wire)
+        val review = requireNotNull(client.reviewAdmission(v2.take(40)))
+        assertEquals(v2, review.target.receiptHash)
+        val victim = review.active.single { it.hash == hybrid.take(40) }
+        assertEquals(io.github.gamesbyian.chunks.model.TorrentIdentity(b, hybrid).encode(), victim.receiptHash)
+        assertEquals(hybrid, victim.shownHash)
+        val holds = setOf(victim.hash)
+        withContext(ClientOperationWriteBoundary { }) {
+            assertTrue(client.applyAdmissionStep(review, RemoteAdmission.Mode.MAKE_ROOM, holds, emptySet()) is ClientOperationOutcome.Verified)
+            assertTrue(client.applyAdmissionStep(review, RemoteAdmission.Mode.MAKE_ROOM, holds, holds) is ClientOperationOutcome.Verified)
+        }
+        assertEquals(listOf("hashes=${hybrid.take(40)}", "hashes=${v2.take(40)}"), wire.writes)
+        // The same locator under another registration was never reviewed.
+        val stale = Wire(before, before, queue("downloading", "stoppedDL", added = 1711111112))
+        val other = client(stale)
+        val old = requireNotNull(other.reviewAdmission(v2.take(40)))
+        withContext(ClientOperationWriteBoundary { fail("Nothing may be sent") }) {
+            assertTrue(other.applyAdmissionStep(old, RemoteAdmission.Mode.MAKE_ROOM, holds, emptySet()) is ClientOperationOutcome.Refused)
+        }
+        assertTrue(stale.writes.isEmpty())
+    }
+
     @Test fun forcedSeedAndMixedDownloadNeedExactBystanders() = runBlocking {
         for (version in listOf("v5.1.0", "v5.3.1")) for (upload in listOf(false, true)) {
             val d = "d".repeat(40)

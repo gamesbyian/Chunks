@@ -36,6 +36,7 @@ import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
@@ -81,7 +82,7 @@ internal enum class RemoteStallAction(val label: String, val runs: Int, val expl
 
     fun offeredBy(client: TorrentClient) = when (this) {
         ANNOUNCE -> client.supportsAnnounce
-        STOP -> client !is QBittorrentReportedClient
+        STOP -> true
         // aria2 does not stop a job in a way that a plain Start retries. rTorrent does after a file check that could not finish.
         RESTART -> client !is QBittorrentReportedClient && client.kind in
             setOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE, TorrentClientKind.RTORRENT,
@@ -226,8 +227,7 @@ internal object RemoteStallRecovery {
     private fun stalled(row: ClientTorrent, action: RemoteStallAction): Progress? {
         if (action == RemoteStallAction.RESTART) return if (!row.stoppedByError || row.reportedBep52 != null) null
             else Progress(ClientRunState.ERROR, row.completedBytes, row.totalBytes)
-        // qBittorrent stops a v2 or hybrid job only with its queue off, when a stop frees no place.
-        if (row.reportedBep52 != null && action != RemoteStallAction.ANNOUNCE || (row.downloadBytesPerSecond ?: return null) != 0L) return null
+        if ((row.downloadBytesPerSecond ?: return null) != 0L) return null
         val done = row.completedBytes
         val total = row.totalBytes
         return when (row.runState) {
@@ -377,7 +377,7 @@ internal class RTorrentStallClient(private val remote: RTorrentRemote,
     }
 }
 
-/** One v2 or hybrid job, read and announced only while qBittorrent still reports this complete registration. */
+/** One v2 or hybrid job, read, announced and stopped only while qBittorrent still reports this complete registration. */
 internal class QBittorrentReportedClient(private val client: QBittorrentClient,
                                          private val registration: QBittorrentReportedIdentity) : TorrentClient by client {
     override suspend fun torrent(hash: String): ClientTorrent? =
@@ -386,6 +386,17 @@ internal class QBittorrentReportedClient(private val client: QBittorrentClient,
     override suspend fun reannounce(hash: String) {
         if (torrent(hash) == null) throw ClientRefusedException("The qBittorrent registration changed")
         client.reannounce(registration.locator)
+    }
+
+    /** The same verified Stop as in its details. The shared workflow then reads the result back again. */
+    override suspend fun setStarted(hash: String, started: Boolean) {
+        if (started || hash != registration.locator) throw ClientRefusedException("Only Stop is available here")
+        when (val done = withContext(ClientOperationWriteBoundary {}) { client.setReportedStarted(registration, start = false) }) {
+            is ClientOperationOutcome.Verified -> Unit
+            is ClientOperationOutcome.Refused -> throw ClientRefusedException(done.reason)
+            is ClientOperationOutcome.Pending -> throw io.github.gamesbyian.chunks.rpc.ClientPostWritePendingException(done.reason)
+            is ClientOperationOutcome.Uncertain -> throw java.io.IOException(done.reason)
+        }
     }
 }
 

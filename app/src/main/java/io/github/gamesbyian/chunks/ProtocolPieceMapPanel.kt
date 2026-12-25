@@ -43,7 +43,7 @@ internal fun QBittorrentRegistrationPanel(
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
     active: Boolean?, documentPicker: QBittorrentDocumentPicker?, metadataPending: Boolean, lookupActive: Boolean, refresh: () -> Unit,
     copyOwner: DetailCopyOwner? = null, folderPicker: RemotePathFolderPicker? = null,
-    others: List<ProtocolMoveTarget> = emptyList(),
+    others: List<ProtocolMoveTarget> = emptyList(), waiting: Boolean = false,
     ownerCurrent: () -> Boolean
 ) {
     key(profile.identityWitness, registration, metadataPending, lookupActive) {
@@ -51,7 +51,7 @@ internal fun QBittorrentRegistrationPanel(
         registration.identity.v1?.let { Text("v1 info hash $it") }
         Text("v2 info hash ${registration.identity.v2}")
         Text("API locator ${registration.locator}")
-        QBittorrentRunControl(profile, registration, active.takeUnless { metadataPending }, refresh, ownerCurrent,
+        QBittorrentRunControl(profile, registration, (active ?: true.takeIf { waiting }).takeUnless { metadataPending }, refresh, ownerCurrent,
             documentPicker = documentPicker, stopLookup = metadataPending && lookupActive, copyOwner = copyOwner)
         ReportedAnnounceControls(profile, registration, active == true, ownerCurrent)
         if (metadataPending) {

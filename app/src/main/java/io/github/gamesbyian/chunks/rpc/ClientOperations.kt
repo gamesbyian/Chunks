@@ -25,6 +25,14 @@ internal sealed interface ClientOperationOutcome {
     data class Uncertain(override val hash: String, val reason: String) : ClientOperationOutcome
     /** Nothing was written (precondition, capability or definite refusal). */
     data class Refused(override val hash: String, val reason: String) : ClientOperationOutcome
+
+    /** The same outcome, answered under the key its receipt uses. */
+    fun under(key: String): ClientOperationOutcome = when (this) {
+        is Verified -> copy(hash = key)
+        is Pending -> copy(hash = key)
+        is Uncertain -> copy(hash = key)
+        is Refused -> copy(hash = key)
+    }
 }
 
 /**

@@ -400,6 +400,84 @@ class FullIdentityJobInteropTest {
         }
     }
 
+    /** qBittorrent's queue is on by default. A free place needs no review; a full queue never displaces a job by itself. */
+    @Test fun aFullQueueIsReviewedBeforeAV2OrHybridJobStarts() = runBlocking {
+        val url = env("QB5_URL")
+        assumeTrue("A real qBittorrent 5.x daemon is not configured", url.isNotEmpty())
+        val a = QBittorrentClient(RemoteCredentials(url, env("QB5_USER"), env("QB5_PASS")))
+        var cookie = ""
+        fun call(path: String, vararg fields: Pair<String, String>): String =
+            (java.net.URL("${url.trimEnd('/')}/api/v2/$path").openConnection() as java.net.HttpURLConnection).run {
+                setRequestProperty("Referer", url)
+                if (cookie.isNotEmpty()) setRequestProperty("Cookie", cookie)
+                if (fields.isNotEmpty()) {
+                    requestMethod = "POST"; doOutput = true
+                    outputStream.use { out -> out.write(fields.joinToString("&") {
+                        "${it.first}=${java.net.URLEncoder.encode(it.second, "UTF-8")}" }.toByteArray()) }
+                }
+                getHeaderField("Set-Cookie")?.let { cookie = it.substringBefore(';') }
+                inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            }
+        call("auth/login", "username" to env("QB5_USER"), "password" to env("QB5_PASS"))
+        val keys = listOf("queueing_enabled", "max_active_downloads", "max_active_uploads", "max_active_torrents", "dont_count_slow_torrents")
+        val prior = org.json.JSONObject(call("app/preferences")).let { all ->
+            org.json.JSONObject().apply { keys.forEach { put(it, all.get(it)) } } }
+        val identities = ArrayList<TorrentIdentity>()
+        suspend fun job(id: TorrentIdentity) = requireNotNull(a.reportedMagnet(id))
+        suspend fun registration(id: TorrentIdentity) = requireNotNull(job(id).reportedBep52)
+        suspend fun observe(id: TorrentIdentity, state: ClientRunState) {
+            repeat(80) { if (job(id).runState == state) return; Thread.sleep(250) }
+            assertEquals(state, job(id).runState)
+        }
+        suspend fun <T> writing(block: suspend () -> T): T =
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) { block() }
+        try {
+            call("app/setPreferences", "json" to org.json.JSONObject().put("queueing_enabled", true).put("max_active_downloads", 2)
+                .put("max_active_uploads", 2).put("max_active_torrents", 2).put("dont_count_slow_torrents", false).toString())
+            for (v2Only in listOf(true, false, true)) {
+                val bytes = definition(v2Only)
+                val id = TorrentMetainfoReader.inspectV2(bytes).identity
+                identities += id
+                assertTrue(writing { a.addFullStopped(id, bytes) {} } is ClientOperationOutcome.Verified)
+            }
+            val (first, second, target) = identities
+            for (id in listOf(first, second)) {
+                val started = writing { a.setReportedStarted(registration(id), start = true) }
+                assertTrue("a free place needs no review: $started", started is ClientOperationOutcome.Verified)
+            }
+            val refused = writing { a.setReportedStarted(registration(target), start = true) }
+            assertEquals(QBittorrentClient.QUEUE_FULL, (refused as ClientOperationOutcome.Refused).reason)
+            assertTrue(a.readyToStart(registration(target)))
+            val locator = registration(target).locator
+            val wait = requireNotNull(a.reviewAdmission(locator))
+            val queued = writing { a.applyAdmissionStep(wait, io.github.gamesbyian.chunks.rpc.RemoteAdmission.Mode.WAIT, emptySet(), emptySet()) }
+            assertTrue("$queued", queued is ClientOperationOutcome.Verified)
+            observe(target, ClientRunState.QUEUED)
+            val held = writing { a.setReportedStarted(registration(target), start = false) }
+            assertTrue("a waiting job can be stopped: $held", held is ClientOperationOutcome.Verified)
+            val plan = requireNotNull(a.reviewAdmission(locator))
+            val victim = setOf(registration(second).locator)
+            val room = io.github.gamesbyian.chunks.rpc.RemoteAdmission.Mode.MAKE_ROOM
+            val stopped = writing { a.applyAdmissionStep(plan, room, victim, emptySet()) }
+            assertTrue("$stopped", stopped is ClientOperationOutcome.Verified)
+            val admitted = writing { a.applyAdmissionStep(plan, room, victim, victim) }
+            assertTrue("$admitted", admitted is ClientOperationOutcome.Verified)
+            observe(first, ClientRunState.DOWNLOADING)
+            observe(second, ClientRunState.STOPPED)
+            observe(target, ClientRunState.DOWNLOADING)
+            // The stall watch uses the same Stop, bound to the complete registration.
+            val watch = ClientOperations(io.github.gamesbyian.chunks.QBittorrentReportedClient(a, registration(target)))
+            val rule = withContext(RemoteWriteOwnerFence { true }) { watch.setStarted(locator, false) }
+            assertTrue("$rule", rule is ClientOperationOutcome.Verified)
+            println("CHUNKS_FULL_QUEUE_V2: free_place=started full=refused waited=true made_room=true stall_stop=true")
+        } finally {
+            withContext(RemoteWriteOwnerFence { true }) {
+                identities.forEach { id -> runCatching { a.removeFullJob(requireNotNull(a.fullJob(id))) {} } }
+            }
+            call("app/setPreferences", "json" to prior.toString())
+        }
+    }
+
     @Test fun smartSeedingStopsOnlyFullIdentityJobsAddedAfterItFirstSawTheAccount() = runBlocking {
         val first = env("QB5_URL")
         val container = env("QB5_CONTAINER")

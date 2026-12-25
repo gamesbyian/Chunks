@@ -171,6 +171,7 @@ internal fun ProtocolClientOperationsPanel(
     remoteFolderPicker: RemotePathFolderPicker? = null,
     copyOwner: DetailCopyOwner? = null,
     waitingForDownload: Boolean = false,
+    waitingToSeed: Boolean = false,
     unfinished: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
@@ -500,7 +501,7 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (!moveOnly) ResponsiveActionGroup(maxColumns = 2) { cell ->
             if (ClientCapability.START_STOP in caps && !reviewAria) {
-                val seedReady = (operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient)?.waitingSeed == true
+                val seedReady = (operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient)?.waitingSeed == true || waitingToSeed
                 val waiting = observedStarted == null && (reviewedStart != null && waitingForDownload || aria?.waiting == true || seedReady)
                 val start = !waiting && observedStarted != true
                 OutlinedButton(

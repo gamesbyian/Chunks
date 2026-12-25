@@ -80,19 +80,9 @@ internal class QBittorrentRegisteredView(
     override suspend fun recheck(hash: String) = write(hash) { client.recheck(hash) }
 
     /** Qualified by a fresh read of this exact registration before and after the one request. */
-    suspend fun checkFiles(): ClientOperationOutcome = when (val result = ClientOperations(this).recheck(locator)) {
-        is ClientOperationOutcome.Verified -> result.copy(hash = registration.receiptHash)
-        is ClientOperationOutcome.Pending -> result.copy(hash = registration.receiptHash)
-        is ClientOperationOutcome.Uncertain -> result.copy(hash = registration.receiptHash)
-        is ClientOperationOutcome.Refused -> result.copy(hash = registration.receiptHash)
-    }
+    suspend fun checkFiles(): ClientOperationOutcome = ClientOperations(this).recheck(locator).under(registration.receiptHash)
 
     /** The shared rename workflow, answered under this job's complete identity. */
     suspend fun renameFiles(reviewed: List<ClientFile>, changes: List<ClientRename>): ClientOperationOutcome =
-        when (val result = ClientOperations(this).rename(locator, reviewed, changes)) {
-            is ClientOperationOutcome.Verified -> result.copy(hash = registration.receiptHash)
-            is ClientOperationOutcome.Pending -> result.copy(hash = registration.receiptHash)
-            is ClientOperationOutcome.Uncertain -> result.copy(hash = registration.receiptHash)
-            is ClientOperationOutcome.Refused -> result.copy(hash = registration.receiptHash)
-        }
+        ClientOperations(this).rename(locator, reviewed, changes).under(registration.receiptHash)
 }
