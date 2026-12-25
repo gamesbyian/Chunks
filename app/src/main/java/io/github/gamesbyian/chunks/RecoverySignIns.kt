@@ -1,0 +1,215 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.util.Base64
+import io.github.gamesbyian.chunks.discovery.DiscoveryRuntime
+import io.github.gamesbyian.chunks.discovery.FeedSubscription
+import io.github.gamesbyian.chunks.discovery.FeedSubscriptionStore
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.rpc.ClientAccount
+import io.github.gamesbyian.chunks.rpc.ClientTrustLookup
+import io.github.gamesbyian.chunks.rpc.verifiedSavedProfileMainInventory
+import io.github.gamesbyian.chunks.storage.SftpReadTree
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+
+/**
+ * SFTP and WebDAV sign-ins that came from a recovery file, sealed with this device's own key. Chunks keeps such a
+ * password only with the rule that uses it, so these wait here until the person fills one into a form. Nothing connects
+ * with them by itself.
+ */
+internal class RestoredServerSignIns(context: Context, private val keys: SealingKeys = AndroidKeystoreSealingKeys("chunks_restored_server_sign_ins_v1")) {
+    private val prefs = context.applicationContext.getSharedPreferences("chunks_restored_server_sign_ins", Context.MODE_PRIVATE)
+
+    /** Null when something is saved that cannot be opened here. */
+    fun list(): List<RecoveryFile.Server>? = synchronized(LOCK) {
+        val saved = try { prefs.getString("list", null) } catch (_: ClassCastException) { return null } ?: return emptyList()
+        try {
+            val rows = JSONArray(String(SealedBlob.open(checkNotNull(keys.decryptionKey()), Base64.decode(saved, Base64.NO_WRAP)), Charsets.UTF_8))
+            (0 until rows.length()).map { rows.getJSONArray(it).let { row -> RecoveryFile.Server(row.getString(0), row.getString(1)) } }
+        } catch (_: Exception) { null }
+    }
+
+    /** Never replaces a saved one. True only after it reads back. */
+    fun add(server: RecoveryFile.Server): Boolean = synchronized(LOCK) {
+        val now = list() ?: return false
+        if (now.any { it.route == server.route } || now.size >= RecoveryFile.MAX_SERVERS) return false
+        save(now + server) && list() == now + server
+    }
+
+    fun forget(route: String): Boolean = synchronized(LOCK) {
+        val now = list() ?: return false
+        val left = now.filterNot { it.route == route }
+        if (left.isEmpty()) clear() else save(left)
+    }
+
+    fun clear(): Boolean = synchronized(LOCK) { prefs.edit().clear().commit().also { if (it) runCatching { keys.erase() } } }
+
+    private fun save(all: List<RecoveryFile.Server>): Boolean = try {
+        val raw = JSONArray(all.map { JSONArray().put(it.route).put(it.password) }).toString().toByteArray(Charsets.UTF_8)
+        prefs.edit().putString("list", Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), raw), Base64.NO_WRAP)).commit()
+    } catch (_: Exception) { false }
+
+    private companion object { val LOCK = Any() }
+}
+
+/** What this device can put into a recovery file, and how one sign-in from a file is checked and saved. */
+internal class RecoverySignIns(
+    context: Context,
+    private val clients: RememberedRemoteProfileRoster = RememberedRemoteProfileRoster(context),
+    private val otherClients: RememberedRemoteProtocolProfiles = RememberedRemoteProtocolProfiles(context),
+    private val restored: RestoredServerSignIns = RestoredServerSignIns(context),
+    private val sources: FeedSubscriptionStore = DiscoveryRuntime.sources(context),
+    private val certificates: PrivateCertificateStore = PrivateCertificateStore.shared(context)
+) {
+    private val app = context.applicationContext
+
+    /** [omitted] saved sign-ins cannot go in: not plain HTTPS, a web cookie, or not readable here. */
+    data class Available(val contents: RecoveryFile.Contents, val omitted: Int)
+
+    /** Off the main thread. */
+    fun available(): Available {
+        val savedClients = clients.list()
+        val savedOthers = otherClients.list()
+        var omitted = if (clients.unreadable || otherClients.unreadable) 1 else 0
+        fun client(kind: RemoteBackendKind, label: String, credentials: io.github.gamesbyian.chunks.rpc.RemoteCredentials, daemon: String?): RecoveryFile.Client? {
+            val account = ClientAccount.of(credentials.endpoint, credentials.username)
+            val choice = account?.let(certificates::lookup)
+            return runCatching {
+                require(RecoveryFile.portable(credentials.endpoint) && RememberedRemoteProfileRoster.validFriendlyName(label) &&
+                    choice != ClientTrustLookup.Unreadable)
+                RecoveryFile.Client(kind, label.trim(), credentials, daemon, account?.let(certificates::record))
+            }.getOrNull().also { if (it == null) omitted++ }
+        }
+        val saved = savedClients.mapNotNull { client(RemoteBackendKind.RTORRENT, it.label, it.credentials, null) } +
+            savedOthers.mapNotNull { client(it.backend, it.label, it.credentials, it.delugeDaemonHostId) }
+        val servers = (StandingFolderDeliveries.signIns(app) + RemoteStandingCopies.signIns(app) +
+            restored.list().orEmpty().map { it.route to it.password }).distinctBy { it.first }
+            .also { omitted += maxOf(0, it.size - RecoveryFile.MAX_SERVERS) }.take(RecoveryFile.MAX_SERVERS)
+            .map { RecoveryFile.Server(it.first, it.second) }
+        val feeds = sources.list().mapNotNull { source ->
+            val signIn = source.signIn
+            val usable = source.label.isNotBlank() && (source.kind != FeedSubscription.Kind.TORZNAB || source.apiKey != null) &&
+                (!source.requiresSignIn || signIn?.kind == DownloadSignIn.Kind.HEADER)
+            if (!usable) { omitted++; null } else RecoveryFile.Source(source.label, source.url, source.kind, source.apiKey, source.prowlarrBase,
+                signIn?.let { RecoveryFile.Header(it.name, it.value, it.expiresAt) })
+        }
+        return Available(RecoveryFile.Contents(saved, servers, feeds), omitted)
+    }
+
+    enum class Conflict { NONE, SAVED, SAME_ADDRESS }
+
+    /** Off the main thread. */
+    fun conflict(client: RecoveryFile.Client): Conflict {
+        val here = clients.list().map { it.id to it.credentials.endpoint } + otherClients.list().map { it.id to it.credentials.endpoint }
+        return when {
+            here.any { it.first == client.id } -> Conflict.SAVED
+            here.any { it.second.trimEnd('/').equals(client.credentials.endpoint.trimEnd('/'), true) } -> Conflict.SAME_ADDRESS
+            else -> Conflict.NONE
+        }
+    }
+
+    fun saved(server: RecoveryFile.Server) = restored.list()?.any { it.route == server.route } == true
+    fun saved(source: RecoveryFile.Source) = sources.list().any { it.url == source.url }
+
+    data class Outcome(val saved: Boolean, val text: String)
+
+    /** Signs in and reads the client's list as the same kind of client, then saves it. A sign-in saved here is never replaced. */
+    suspend fun restore(client: RecoveryFile.Client): Outcome = withContext(Dispatchers.IO) {
+        if (!RememberedRemoteLogin(app).rememberingEnabled()) return@withContext Outcome(false, "Remembering sign-ins is off here. Turn it on first.")
+        if (conflict(client) == Conflict.SAVED) return@withContext Outcome(false, ALREADY)
+        if (clients.unreadable || otherClients.unreadable) return@withContext Outcome(false, "The saved connections here cannot be read, so nothing was added.")
+        val account = ClientAccount.of(client.credentials.endpoint, client.credentials.username)
+            ?: return@withContext Outcome(false, "This address cannot be used.")
+        val wanted = client.certificate?.let {
+            certificates.parse(it) ?: return@withContext Outcome(false, "Its saved certificate choice cannot be used.")
+        }
+        var added = false
+        var kept = false
+        try {
+            when (val here = certificates.lookup(account)) {
+                ClientTrustLookup.None -> if (wanted != null) {
+                    // This sign-in cannot connect without the choice. It goes again unless the sign-in is saved.
+                    added = true
+                    if (!certificates.save(account, wanted)) return@withContext Outcome(false, "Its certificate choice could not be saved.")
+                }
+                is ClientTrustLookup.Saved -> if (here.trust != wanted)
+                    return@withContext Outcome(false, "This device has another certificate choice for this address. It was kept.")
+                ClientTrustLookup.Unreadable -> return@withContext Outcome(false, "This device's certificate choice for this address cannot be read.")
+            }
+            kept = withTimeout(60_000) { signIn(client) }
+            if (kept) Outcome(true, "Signed in and saved.")
+            else Outcome(false, "Signed in, but it could not be saved. There may be too many saved connections, or another connection was started.")
+        } catch (_: TimeoutCancellationException) {
+            Outcome(false, "The client did not answer in time. Nothing was saved.")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            Outcome(false, RemoteProtocolConnect.explain(error))
+        } finally {
+            if (added && !kept) withContext(NonCancellable) { certificates.remove(account) }
+        }
+    }
+
+    private suspend fun signIn(client: RecoveryFile.Client): Boolean {
+        val ticket = RemoteCredentialLock.beginConnection()
+        val credentials = client.credentials
+        return when (client.kind) {
+            RemoteBackendKind.RTORRENT -> {
+                verifiedSavedProfileMainInventory(credentials)
+                clients.saveVerifiedIfCurrent(credentials, ticket, client.label)
+            }
+            RemoteBackendKind.BIGLYBT ->
+                otherClients.saveInventory(BiglyAccount.Read.authenticate(BiglyAccount(credentials, client.label, ticket)), ticket, client.label)
+            else -> {
+                val found = RemoteProtocolConnect.connect(client.kind, credentials.endpoint, credentials.username, credentials.password, client.daemon.orEmpty())
+                // The file names one exact account. An address that turns into another one is not it.
+                found.configuration.credentials == credentials && found.configuration.delugeDaemonHostId == client.daemon &&
+                    otherClients.saveVerified(client.kind, credentials, client.daemon, found.read.snapshot, found.read.capabilities, ticket, client.label)
+            }
+        }
+    }
+
+    /** Signs in and finds the exact folder, then keeps the sign-in for the forms that can use it. */
+    suspend fun restore(server: RecoveryFile.Server): Outcome = withContext(Dispatchers.IO) {
+        if (!RememberedRemoteLogin(app).rememberingEnabled()) return@withContext Outcome(false, "Remembering sign-ins is off here. Turn it on first.")
+        if (saved(server)) return@withContext Outcome(false, ALREADY)
+        try {
+            if (!reachable(server)) Outcome(false, "The folder was not found on that server. Nothing was saved.")
+            else if (restored.add(server)) Outcome(true, "Signed in and saved. Choose it where you set up a delivery or a server folder.")
+            else Outcome(false, "Signed in, but it could not be saved.")
+        } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
+            Outcome(false, "Could not sign in to that folder. Nothing was saved.")
+        }
+    }
+
+    private fun reachable(server: RecoveryFile.Server): Boolean {
+        val dav = LocalFolderDeliveries.DavRoute.of(server.route)
+        if (dav != null) return WebDavReadTree(dav.place(server.password) ?: return false, WebDavReadRoutes.server()) { true }.root() != null
+        val place = SftpReadRoutes.place(server.route) ?: return false
+        return LocalFolderDeliveries.open(place, server.password).use { session ->
+            SftpReadTree(place, session.route, session::live, session.login).use { it.root() != null }
+        }
+    }
+
+    /** The same as typing it into Discover, which reads it when it is next used. Off the main thread. */
+    fun restore(source: RecoveryFile.Source): Outcome {
+        val signIn = source.header?.let { DownloadSignIn(DownloadSignIn.origin(source.url) ?: return Outcome(false, "This address cannot be used."),
+            DownloadSignIn.Kind.HEADER, it.name, it.value, it.expiresAt) }
+        return when (val result = sources.add(source.label, source.url, kind = source.kind, apiKey = source.apiKey, signIn = signIn, prowlarrBase = source.prowlarrBase)) {
+            is FeedSubscriptionStore.Saved.Persisted -> Outcome(true, "Saved. Discover checks it when it next uses it.")
+            is FeedSubscriptionStore.Saved.MemoryOnly -> Outcome(true, "Added, but this device could not save it. It is gone when Chunks closes.")
+            is FeedSubscriptionStore.Saved.Refused -> Outcome(false, result.message)
+        }
+    }
+
+    companion object {
+        const val ALREADY = "Already saved here. It was not changed."
+    }
+}

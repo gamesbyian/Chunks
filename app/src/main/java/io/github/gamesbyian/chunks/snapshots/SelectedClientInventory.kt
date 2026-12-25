@@ -17,6 +17,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +71,7 @@ internal fun SelectedClientInventory(
     val bytes = prepared
     if (bytes != null) ReviewableAlertDialog(
         onDismissRequest = { prepared = null },
-        title = { Text("Share one inventory record?") },
+        title = { Text("Export one inventory record?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Verified $client inventory · ${bytes.size} bytes")
@@ -77,12 +79,12 @@ internal fun SelectedClientInventory(
                 Text(name)
                 Text(hash.lowercase())
                 Text("Inventory only. No passwords, account addresses, folder fields, metadata files or payloads. You cannot restore the transfer from this record.")
-                Text("Choose a trusted app to receive the file. Older Chunks versions may not recognize this source.")
+                Text("Choose a trusted place or app for the file. Older Chunks versions may not recognize this source.")
                 if (sharing) Text("Checking this registration again…")
             }
         },
         confirmButton = {
-            TextButton(enabled = !sharing, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            for (toFile in listOf(true, false)) TextButton(enabled = !sharing, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                 if (sharing || !current()) return@TextButton
                 sharing = true
                 scope.launch {
@@ -90,9 +92,10 @@ internal fun SelectedClientInventory(
                     try {
                         fun ready() = prepared === bytes && current()
                         check(ready() && withTimeout(45_000) { checkRegistration() } && ready())
-                        OwnedDiagnosticShare.shareReviewed(context, "chunks-${source.wire}-inventory.chunksnap",
+                        if (toFile) SaveFile.start(context, "chunks-${source.wire}-inventory.chunksnap", "application/octet-stream", bytes)
+                        else OwnedDiagnosticShare.shareReviewed(context, "chunks-${source.wire}-inventory.chunksnap",
                             bytes, "application/octet-stream", "transfer inventory", ::ready)
-                        notice = "Opened sharing for one inventory record. Saving depends on the receiving app."
+                        notice = if (toFile) "" else "Opened sharing for one inventory record. Saving depends on the receiving app."
                     } catch (_: TimeoutCancellationException) {
                         notice = refusal
                     } catch (cancel: CancellationException) {
@@ -104,11 +107,12 @@ internal fun SelectedClientInventory(
                         prepared = null
                     }
                 }
-            }) { Text("Share inventory file") }
+            }) { Text(if (toFile) "Save file" else "Share inventory file") }
         },
         dismissButton = {
             TextButton(onClick = { prepared = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel inventory share") }
         }
     )
+    SaveFileNotice("chunks-${source.wire}-inventory.chunksnap")
     if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

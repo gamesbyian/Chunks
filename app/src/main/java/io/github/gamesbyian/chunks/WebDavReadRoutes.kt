@@ -160,6 +160,9 @@ internal fun WebDavReadSetup(enabled: Boolean, test: (String) -> Unit) {
         Text("Chunks only reads, unless you later confirm an upload. It keeps the address and account. The password stays in memory until you sign out or " +
             "Chunks closes. HTTPS with a certificate this device trusts is required.",
             style = MaterialTheme.typography.bodySmall)
+        RestoredServerChoice(webDav = true, enabled) { restored ->
+            LocalFolderDeliveries.DavRoute.of(restored.route)?.let { folder = it.folder; user = it.user; password = restored.password }
+        }
         OutlinedTextField(folder, { if (it.length <= 1400) { password = ""; folder = it } }, enabled = enabled, singleLine = true,
             label = { Text("The same folder's HTTPS address") },
             modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.folder"))

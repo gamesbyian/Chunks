@@ -120,7 +120,8 @@ internal class RememberedRemoteLogin(
             val legacyCleared = RememberedRemoteProfileRoster(appContext).clearAll()
             val protocolCleared = RememberedRemoteProtocolProfiles(appContext).clearAll()
             val deliveriesCleared = LocalFolderDeliveries.forgetPasswords(appContext)
-            return legacyCleared && protocolCleared && deliveriesCleared
+            val restoredCleared = RestoredServerSignIns(appContext).clear()
+            return legacyCleared && protocolCleared && deliveriesCleared && restoredCleared
         }
         return true
     }

@@ -13,7 +13,7 @@ This contract specifies **10** previously ambiguous items: F10.13/14/16/17; F12.
 
 **Profile identity** is immutable Chunks UUID plus authenticated exact client instance fingerprint, independent of editable friendly name or provider brand. **Secrets** reside in Android device-bound storage and are not exportable through ordinary settings backups. A **remote adapter** is an authenticated bounded client-specific control transport; a **file adapter**, **media integration**, **tunnel provider** or **admin service** is a separate authority, not automatically supplied by RPC login.
 
-**Owner-approved file destination UX (2026-12-25):** For portable settings, setup and transfer snapshot files, provide an explicit **Save file** action using Android Storage Access Framework `ACTION_CREATE_DOCUMENT`, allowing the person to choose local storage or any available writable document provider (including cloud providers). Retain **Share file** through the Android share sheet where appropriate for nonsecret exports; sharing or clipboard alone is not a substitute for Save file. **Import file** uses `ACTION_OPEN_DOCUMENT` with a user-selected readable provider document and the existing bounded validation and review. Encrypted credential recovery uses the document picker only, without share-sheet or clipboard export. No direct cloud integration, broad storage permission, automatic upload, or background backup is implied. Preserve existing consent, privacy and format boundaries; report cancellation and provider write failures truthfully. Apply this convention through existing export/import owners during relevant feature completion, without a standalone refactor or new CI campaign.
+**Owner-approved file destination UX (2026-12-25):** For portable settings, setup and transfer snapshot files, provide an explicit **Save file** action using Android Storage Access Framework `ACTION_CREATE_DOCUMENT`, allowing the person to choose local storage or any available writable document provider (including cloud providers). Retain **Share file** through the Android share sheet where appropriate for nonsecret exports; sharing or clipboard alone is not a substitute for Save file. **Import file** uses `ACTION_OPEN_DOCUMENT` with a user-selected readable provider document and the existing bounded validation and review. Encrypted credential recovery uses the document picker only, without share-sheet or clipboard export. No direct cloud integration, broad storage permission, automatic upload, or background backup is implied. Preserve existing consent, privacy and format boundaries; report cancellation and provider write failures truthfully. Apply this convention through existing export/import owners during relevant feature completion, without a standalone refactor or new CI campaign. **Implemented 2026-12-25** by `exports/SaveFile`: the connection setup, combined settings file, device preferences, client and grouped settings reports, client and on-device transfer snapshots, and the encrypted recovery file. It writes only to an empty document, reads it back, and says when saving was cancelled or failed.
 
 ## Remote setup and managed service boundaries
 
@@ -78,13 +78,13 @@ Specialist features remain in dedicated, independently permissioned contracts: [
 
 Typed adapters enforce exact permissions and strong authentication; negotiated method existence is not proof of service privilege, byte visibility or action postcondition. Saving a remote host profile does not install an app, start an rTorrent daemon, create a file manager or grant SSH rights. TLS errors cannot be repaired by bypassing validation. Import/export is local, redacted, cancellable, versioned, bounded and subject to privacy lock; an exported secret-bearing backup requires independent cryptographic/security review before activation. Audit log and rules preservation are covered in [FILES-PROTOCOL-AND-DIAGNOSTICS](FILES-PROTOCOL-AND-DIAGNOSTICS.md) and [SMART-SEEDING-RULES](SMART-SEEDING-RULES.md).
 
-## Encrypted recovery file (proposed; not approved, not built)
+## Encrypted recovery file
 
-This is the design that the optional **encrypted recovery backup** in F10.13 (O087, O098) needs an owner decision on. Nothing in the app implements it. Until it is approved, saved sign-ins do not leave the device and a new phone needs a fresh sign-in.
+The owner approved this design for the optional **encrypted recovery backup** in F10.13 (O087, O098) on 2026-12-25. It is in Connections → More offline tools → **Move your sign-ins to another device** (`RecoveryFile`, `RecoverySignIns`, `RecoveryPanel`). Changing any value below needs a new owner decision.
 
 **What it is.** One file, made only when asked for, that lets a new phone sign in to the same clients. There is no schedule, no cloud upload and no background copy.
 
-| Question | Proposal |
+| Question | Rule |
 |---|---|
 | What goes in | Client sign-ins the person ticks, each with its type, name, HTTPS address and any certificate the person already trusted for it. WebDAV, SFTP and source keys are separate ticks, off at first. |
 | What never goes in | The transfer lock and its policy, web session cookies, torrent definitions, history, transfer names and approvals to change or delete anything. |
@@ -97,7 +97,15 @@ This is the design that the optional **encrypted recovery backup** in F10.13 (O0
 | Wrong passphrase or damaged file | One message for both, because they cannot be told apart. Nothing changes. |
 | What it cannot do | It cannot protect a weak passphrase, and changing a password on the server is still the only way to end access from a copy that leaked. The screen says both. |
 
-**The decision needed:** whether sign-ins may leave the device in such a file at all, and if so, whether these values are accepted. A no is also a complete answer: O087 and O098 would then rest on the nonsecret file that exists today.
+**How it is applied:**
+
+- Every saved sign-in is off at first. One that cannot go in is counted on the screen: a web cookie, an address that is not plain HTTPS, or one this device cannot read. Sign-ins for download sites and proxies are not part of the file.
+- Android can hand over a file that already exists, so Chunks writes only to an empty one and reads it back.
+- The opened file is dropped when Chunks leaves the screen. Opening it also asks for the transfer lock.
+- A certificate choice from the file is saved only together with its sign-in. A different choice already on this device is kept, and that client is not restored.
+- A Deluge sign-in restores only for the same daemon.
+- An SFTP or WebDAV sign-in is checked on its server and then kept encrypted by `RestoredServerSignIns`. It fills in the forms for deliveries and server folders on request. No delivery rule comes back. Turning off remembered sign-ins erases these too.
+- A Discover source is saved without a check, like one that is typed in. Discover reads it when it next uses it. Approvals for private addresses do not travel.
 
 ## Acceptance matrix
 

@@ -17,6 +17,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.torrentIfSettled
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -98,7 +99,7 @@ class RemoteLabelsInteropTest {
             val outcome = ops.add(ClientAddRequest(ClientAddSource.TorrentFile(torrent.torrent), env(kind, "PAYLOAD_DIR"), startNow = false))
             added = outcome !is ClientOperationOutcome.Refused
             assertTrue("$outcome", added)
-            for (i in 0 until 40) { if (client.torrent(hash) != null) break; delay(250) }
+            for (i in 0 until 40) { if (client.torrentIfSettled(hash) != null) break; delay(250) }
             when (kind) {
                 RemoteBackendKind.QBITTORRENT -> {
                     qb("auth/login", "username" to env(kind, "USER"), "password" to env(kind, "PASS"))

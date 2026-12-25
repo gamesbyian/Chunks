@@ -26,6 +26,8 @@ import io.github.gamesbyian.chunks.CombinedReadOnlyProtocolProfile
 import io.github.gamesbyian.chunks.TransferAliasStore
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -223,9 +225,10 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
         })
     }
     if (progress.isNotEmpty()) Text(progress, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    SaveFileNotice("chunks-qbittorrent-snapshot.chunksnap")
     val ready = prepared ?: return
     ReviewableAlertDialog(onDismissRequest = { prepared = null },
-        title = { Text("Share qBittorrent snapshot?") },
+        title = { Text("Export qBittorrent snapshot?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Observed ${ready.observed} · recorded ${ready.recorded} · left out ${ready.omitted} · ${ready.bytes.size} bytes")
@@ -245,30 +248,31 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                 }
                 Text("Names and hashes can reveal what you transfer." +
                     if (ready.withOriginals) " Definitions can contain private tracker addresses and passkeys." else "")
-                Text("Choose a trusted app to receive the file. Older Chunks versions may not recognize this source.")
+                Text("Choose a trusted place or app for the file. Older Chunks versions may not recognize this source.")
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            for (toFile in listOf(true, false)) TextButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                 fun stillReady() = prepared === ready && current() &&
                     (ready.aliases == null || TransferAliasStore.revision == revision)
                 if (busy || !stillReady()) return@TextButton
                 busy = true
                 scope.launch {
                     try {
-                        OwnedDiagnosticShare.shareReviewed(context, "chunks-qbittorrent-snapshot.chunksnap", ready.bytes,
+                        if (toFile) SaveFile.start(context, "chunks-qbittorrent-snapshot.chunksnap", "application/octet-stream", ready.bytes)
+                        else OwnedDiagnosticShare.shareReviewed(context, "chunks-qbittorrent-snapshot.chunksnap", ready.bytes,
                             "application/octet-stream", "transfer snapshot", ::stillReady)
-                        progress = "Opened sharing for one snapshot. Saving depends on the receiving app."
+                        progress = if (toFile) "" else "Opened sharing for one snapshot. Saving depends on the receiving app."
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        progress = "Could not open sharing. Prepare the snapshot again."
+                        progress = "Could not export the snapshot. Prepare the snapshot again."
                     } finally {
                         busy = false
                         prepared = null
                     }
                 }
-            }) { Text("Share snapshot file") }
+            }) { Text(if (toFile) "Save file" else "Share snapshot file") }
         },
         dismissButton = { TextButton(onClick = { prepared = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } })
 }

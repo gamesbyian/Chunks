@@ -12,9 +12,8 @@ import java.io.IOException
  * document writer may open it for mutation until a source-independent
  * ownership-bound adapter with no-replace publication has been accepted.
  *
- * User-facing report/snapshot export now prepares an exclusively created,
- * app-private, read-only share via OwnedDiagnosticExportProvider. The receiving
- * app, selected explicitly in Android's share UI, owns any final Save action.
+ * **Save file** (owner decision 2026-12-25) uses [io.github.gamesbyian.chunks.exports.SaveFile], which writes only
+ * to an empty document and never truncates one. Sharing goes through OwnedDiagnosticExportProvider.
  */
 internal object SnapshotDocumentWriterV1 {
     private const val MAX_BYTES = 64 * 1024 * 1024

@@ -201,6 +201,8 @@ internal fun ConnectionScreen(
     onViewReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile, BiglyAccount.Panel) -> Unit = { _, _ -> },
     onRenameReadOnlyProfile: suspend (RememberedRemoteProtocolProfiles.Profile, String) -> Boolean = { _, _ -> false },
     onForgetReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile) -> Unit = {},
+    /** Sign-ins from a recovery file were saved; read the saved lists again. */
+    onRestoredConnections: suspend () -> Unit = {},
     /** One-shot request from Options search: open the connected client's settings directly. */
     setupImport: SetupImportReview? = null,
     openClientSettings: NativeClientSettingsTarget? = null,
@@ -1041,6 +1043,7 @@ internal fun ConnectionScreen(
                     onEndpoint(entry.address)
                     onConnectionName(entry.label)
                 }
+                RecoveryPanel(enabled = !loading, onRestored = onRestoredConnections)
             }
         }
     }

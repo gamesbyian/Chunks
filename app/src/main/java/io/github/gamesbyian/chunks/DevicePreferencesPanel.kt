@@ -33,6 +33,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -94,7 +96,7 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
             }
         }
     }
-    val picker = rememberLauncherForActivityResult(remember { LocalSettingsDocument() }) { uri ->
+    val picker = rememberLauncherForActivityResult(remember { androidx.activity.result.contract.ActivityResultContracts.OpenDocument() }) { uri ->
         if (uri != null) work {
             compare(withContext(Dispatchers.IO) {
                 try {
@@ -161,6 +163,9 @@ private fun PreferenceExport(text: String, busy: Boolean, run: (suspend () -> St
         Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$DEVICE_PREFERENCES_TAG.text"))
     }
     OutlinedButton({ clipboard.copy(text) }, target) { Text("Copy preferences") }
+    OutlinedButton({ SaveFile.start(context, "chunks-device-preferences.txt", "text/plain", text.toByteArray(Charsets.US_ASCII)) },
+        target, enabled = !busy) { Text("Save file") }
+    SaveFileNotice("chunks-device-preferences.txt")
     OutlinedButton({
         run {
             try {

@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.SaveFile
+import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import java.time.Instant
 import java.util.Locale
 import java.time.ZoneOffset
@@ -89,6 +91,7 @@ internal fun SnapshotInventoryExportScreen(
     val currentSourceSession by rememberUpdatedState(sourceSessionIdentity)
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
+    var savedName by remember { mutableStateOf<String?>(null) }
     var resultIsVerified by remember { mutableStateOf(false) }
     val captureResult = remember(inPart, view, snapshotRevision, includeHistoricalDirectories) {
         runCatching {
@@ -218,12 +221,11 @@ internal fun SnapshotInventoryExportScreen(
             )
         }
         Text(
-            "Safe export: Chunks prepares an independent read-only document and opens " +
-                "Android's Share menu. The receiving app handles any final Save. " +
-                "Chunks will not overwrite an unproven document selected through a file picker.",
+            "Save file writes to a place you choose and checks the result. Share opens Android's Share menu, " +
+                "and the receiving app handles the file. Chunks never writes over a file that already has something in it.",
             style = MaterialTheme.typography.bodySmall
         )
-        Button(
+        for (toFile in listOf(true, false)) Button(
             enabled = !busy && !loading && !stale && snapshotRevision > 0 &&
                 captured != null && captured.inventoriedCount > 0 &&
                 (!includeOriginalDefinitions || readOriginalMetainfo != null),
@@ -264,15 +266,19 @@ internal fun SnapshotInventoryExportScreen(
                             capture.toArchive()
                         }
                         check(stillCurrent()) { "The connected remote inventory changed." }
-                        val uri = withContext(Dispatchers.IO) {
-                            OwnedDiagnosticExportProvider.publish(context,
-                                "chunks-snapshot-${stamp}.chunksnap", bytes)
+                        val name = "chunks-snapshot-${stamp}.chunksnap"
+                        if (toFile) {
+                            savedName = name
+                            SaveFile.start(context, name, "application/octet-stream", bytes)
+                        } else {
+                            val uri = withContext(Dispatchers.IO) { OwnedDiagnosticExportProvider.publish(context, name, bytes) }
+                            check(stillCurrent()) { "The connected remote inventory changed." }
+                            OwnedDiagnosticShare.openChooser(context, uri,
+                                "application/octet-stream", "transfer snapshot")
                         }
-                        check(stillCurrent()) { "The connected remote inventory changed." }
-                        OwnedDiagnosticShare.openChooser(context, uri,
-                            "application/octet-stream", "transfer snapshot")
+                        val handedOver = if (toFile) "" else "The receiving app has not saved it yet. "
                         result = if (enriched != null)
-                            "A verified, read-only snapshot is ready to share for queue revision " +
+                            "A verified snapshot is ready for queue revision " +
                                 revision + ". Verified original definitions: " + enriched.recovered +
                                 "; inventory-only after Source lookup: " +
                                 (enriched.unavailable + enriched.sizeLimited) +
@@ -282,19 +288,18 @@ internal fun SnapshotInventoryExportScreen(
                                     "Aliases recorded: ${enriched.aliasesCaptured}. " +
                                         "File priorities recorded: ${enriched.prioritiesCaptured}; " +
                                         "unavailable for ${enriched.inspected - enriched.prioritiesCaptured} records. ") +
-                                "The receiving app has not saved it yet. " +
+                                handedOver +
                                 "Original tracker data may be sensitive. No payload bytes are included."
                             else
-                            "A byte-verified, read-only inventory snapshot is ready to share for " +
-                                "queue revision " + revision +
-                                ". Nothing has been saved by the receiving app yet. " +
+                            "A verified inventory snapshot is ready for " +
+                                "queue revision " + revision + ". " + handedOver +
                                 "This inventory contains no restorable definitions or payload bytes."
                         resultIsVerified = true
                     } catch (cancel: CancellationException) {
                         result = "Snapshot handoff was interrupted; no external document was modified by Chunks."
                         throw cancel
                     } catch (_: Exception) {
-                        result = "Could not verify and share this snapshot. Refresh the exact " +
+                        result = "Could not verify and export this snapshot. Refresh the exact " +
                             "remote inventory and review the request again. No remote transfer was changed."
                     } finally {
                         busy = false
@@ -303,7 +308,7 @@ internal fun SnapshotInventoryExportScreen(
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
         ) {
-            Text(if (busy) "Preparing snapshot…" else
+            Text(if (busy) "Preparing snapshot…" else if (toFile) "Save file" else
                 if (includeOriginalDefinitions) "Share snapshot with verified originals"
                 else "Share inventory snapshot")
         }
@@ -311,6 +316,7 @@ internal fun SnapshotInventoryExportScreen(
             Text("Checking original definitions: ${recoveredProgress} of ${recoveredTotal}.")
         }
 
+        savedName?.let { SaveFileNotice(it) }
         if (result != null) {
             Text(
                 result.orEmpty(),

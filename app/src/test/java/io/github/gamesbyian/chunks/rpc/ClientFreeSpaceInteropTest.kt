@@ -37,7 +37,7 @@ class ClientFreeSpaceInteropTest {
         val hash = made.infoHashV1
         try {
             client.add(ClientAddRequest(ClientAddSource.TorrentFile(made.torrent), folder, startNow = kind == RemoteBackendKind.RTORRENT))
-            for (i in 0 until 40) { if (client.torrent(hash) != null) break; delay(250) }
+            for (i in 0 until 40) { if (client.torrentIfSettled(hash) != null) break; delay(250) }
             if (kind == RemoteBackendKind.RTORRENT) for (i in 0 until 40) { if (client.freeSpaceFor(hash) != null) break; delay(250) }
             val space = client.freeSpaceFor(hash)
             assertNotNull("$kind reports the disk of ${client.torrent(hash)?.downloadDirectory}", space)
