@@ -331,6 +331,8 @@ internal object LocalFolderDeliveries {
     }
 
     @Synchronized internal fun due(owner: String, now: Long) = (retryAt[owner] ?: 0L) <= now
+    /** How long until the next try, or null when none is waiting. */
+    @Synchronized internal fun wait(owner: String, now: Long) = retryAt[owner]?.minus(now)?.takeIf { it > 0 }
     @Synchronized internal fun later(owner: String, at: Long) { retryAt[owner] = at }
     @Synchronized internal fun hold(owner: String, waiting: Boolean) { if (waiting) held += owner else held -= owner }
     @Synchronized internal fun isHeld(owner: String) = owner in held
@@ -410,7 +412,7 @@ internal object LocalFolderDeliveries {
 
 /** One delivery at a time, on its own lane, driven by the same accepted Local observations as automatic extraction. */
 internal object LocalFolderDeliveryRunner {
-    private const val MAX_ATTEMPTS = 8
+    internal const val MAX_ATTEMPTS = 8
     private val active = AtomicBoolean()
     private val executor = Executors.newSingleThreadExecutor { action ->
         Thread(action, "Chunks folder delivery").apply { isDaemon = true }

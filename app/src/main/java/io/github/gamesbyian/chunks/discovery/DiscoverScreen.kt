@@ -575,7 +575,10 @@ internal fun DiscoverScreen(
         if (!enabled) return@LazyColumn
         val currentWatch = watch
         if (currentWatch != null && (subs.any { it.kind == FeedSubscription.Kind.FEED } || indexers.isNotEmpty())) item(key = "section:watch") {
-            BackgroundChecksSection(currentWatch, lastWatchCheck, ::saveWatch)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BackgroundChecksSection(currentWatch, lastWatchCheck, ::saveWatch)
+                if (currentWatch.enabled) FeedCheckProblems(subs, lastWatchCheck)
+            }
         }
         val intakeGate = gate
         if (intakeGate != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item(key = "section:auto-intake") {

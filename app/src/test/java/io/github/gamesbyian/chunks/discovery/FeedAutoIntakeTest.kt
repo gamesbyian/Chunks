@@ -108,6 +108,21 @@ class FeedAutoIntakeTest {
 
     private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
 
+    @Test fun aFailedCheckKeepsItsCauseAcrossARestartUntilOneSucceeds() {
+        later()
+        runBlocking { FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf(filterText) },
+            { _, _, _ -> FeedFetch.Refused("The site was busy.") }, clock = { now })
+            .tick("client-1", { true }) { ClientOperations(Client(), 2, 1) } }
+        val failed = FeedAutoIntake.Store(context).rules().getValue(feed.id)
+        assertEquals(1 to "The site was busy.", failed.failures to failed.cause)
+        now = failed.nextDueMillis + 1
+        entries = listOf(entry(1))
+        tick(Client())
+        val recovered = FeedAutoIntake.Store(context).rules().getValue(feed.id)
+        assertEquals(0 to null, recovered.failures to recovered.cause)
+        assertNotNull(recovered.baseline)
+    }
+
     @Test fun aRuleSaysWhatItAddedOnceWithoutNamesAndALockTakesTheNoticeAway() {
         val manager = context.getSystemService(android.app.NotificationManager::class.java)
         org.robolectric.Shadows.shadowOf(manager).setNotificationsEnabled(true)

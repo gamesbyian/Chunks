@@ -36,7 +36,9 @@ internal object DiscoveryWatchPolicy {
 
     /** A null digest list means no successful check. An empty list is a valid baseline. */
     data class FeedState(val nextDueMillis: Long, val failures: Int, val known: List<String>?, val fullTopics: Boolean = false,
-                         val pending: Set<String> = emptySet())
+                         val pending: Set<String> = emptySet(),
+                         /** Why the last check failed: one of Chunks' own fixed messages, never the site's text. */
+                         val cause: String? = null)
 
     const val MAX_PENDING = 100
 
@@ -130,7 +132,7 @@ internal object DiscoveryWatchPolicy {
                 FeedFetch.Stopped -> return Outcome(states, fresh.size, checked, stopped = true)
                 is FeedFetch.Refused -> {
                     val failures = (state?.failures ?: 0) + 1
-                    states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known, state?.fullTopics == true, state?.pending.orEmpty())
+                    states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known, state?.fullTopics == true, state?.pending.orEmpty(), result.message)
                 }
                 is FeedFetch.Fetched -> {
                     checked++
@@ -424,7 +426,8 @@ internal class DiscoveryWatchStore(context: Context) {
                 (0 until minOf(entries.length(), DiscoveryWatchPolicy.MAX_PENDING)).map { entries.optString(it) }
                     .filter { it.length == 64 }.toSet()
             }.orEmpty()
-            DiscoveryWatchPolicy.FeedState(o.getLong("next"), failures, baseline, o.optBoolean("fullTopics"), pending)
+            DiscoveryWatchPolicy.FeedState(o.getLong("next"), failures, baseline, o.optBoolean("fullTopics"), pending,
+                if (o.has("cause")) o.optString("cause") else null)
         }
     } catch (_: Exception) { emptyMap() }
 
@@ -440,7 +443,8 @@ internal class DiscoveryWatchStore(context: Context) {
         states.forEach { (id, s) ->
             json.put(id, JSONObject().put("next", s.nextDueMillis).put("fails", s.failures)
                 .put("pending", JSONArray(s.pending.take(DiscoveryWatchPolicy.MAX_PENDING)))
-                .put("hasBaseline", s.known != null).put("known", JSONArray(s.known.orEmpty())).put("fullTopics", s.fullTopics))
+                .put("hasBaseline", s.known != null).put("known", JSONArray(s.known.orEmpty())).put("fullTopics", s.fullTopics)
+                .apply { s.cause?.let { put("cause", it) } })
         }
         return json.toString()
     }

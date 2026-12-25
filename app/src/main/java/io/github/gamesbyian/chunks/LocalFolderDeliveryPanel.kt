@@ -77,6 +77,9 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
         (rule.note?.let { ". $it" } ?: "") + (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " ${rule.files.label}.") +
         (if (rule.plex) " Named for Plex." else ""), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         color = if (rule.phase == LocalFolderDeliveries.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+    if (rule.phase == LocalFolderDeliveries.Phase.RETRY) RetryStatus.line(rule.attempts, null,
+        LocalFolderDeliveries.wait(rule.owner, android.os.SystemClock.elapsedRealtime())?.plus(System.currentTimeMillis()),
+        limit = LocalFolderDeliveryRunner.MAX_ATTEMPTS)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     if (rule.state.verified.isNotEmpty() && rule.unfinished) Text("${rule.state.verified.size} files delivered and read back")
     if (rule.phase == LocalFolderDeliveries.Phase.SIGN_IN) {
         DeliveryPassword(password, dav != null) { password = it }

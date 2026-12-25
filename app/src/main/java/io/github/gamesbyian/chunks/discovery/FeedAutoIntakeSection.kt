@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.LocalTransferConditions
 import io.github.gamesbyian.chunks.DeviceTransferConditions
 
 import io.github.gamesbyian.chunks.CompletionHours
+import io.github.gamesbyian.chunks.RetryStatus
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -158,6 +159,9 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text(if (rule.localClosed) "Also when minimized or closed during Local transfers" else "Also while minimized during Local transfers")
                 if (rule != null && (!rule.localDownloads || current.showLocal)) {
                     val filter = savedFilters.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == rule.filter }
+                    if (!rule.paused) RetryStatus.line(rule.failures, rule.cause, null)?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
                     if (rule.baseline == null && rule.failures > 0)
                         Text("Waiting for a complete first check. Check access and use a feed with at most 500 items.")
                     val resume = rule.paused
