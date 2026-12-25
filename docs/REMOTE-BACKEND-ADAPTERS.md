@@ -111,6 +111,8 @@ These are **investigation targets, not claims of shipped support**. Version rang
 
 Deluge Web UI routes daemon calls through a shared connection. Its global connected flag cannot prove that the selected daemon still owns that connection. Use the selected host's status as the connection witness. The separate status and daemon calls cannot provide an atomic routing guarantee on a shared Web UI. [#2072](https://github.com/gamesbyian/Chunks/issues/2072)
 
+Deluge's Web UI (seen on 2.1.2~dev0) keeps its old event handlers each time it connects to a daemon again. After 1, 2 and 3 connections one Add made it read the whole status of the new torrent 1, 4 and 9 times. After many connections a large torrent holds the daemon busy past the reply timeout, and Chunks reports the Add as uncertain. Restarting `deluge-web` clears it. Chunks never reconnects a Web UI that is already on the right daemon. Two Chunks profiles for two daemons behind one Web UI do reconnect it at every switch, so each daemon is better given its own `deluge-web`.
+
 **Other surfaces:** test each against primary vendor protocols and active versions before writing production adapters. New supported backend names require measured test coverage and a security/maintenance owner, not just a row in this table.
 
 ## Shared user journey, defaults and UX

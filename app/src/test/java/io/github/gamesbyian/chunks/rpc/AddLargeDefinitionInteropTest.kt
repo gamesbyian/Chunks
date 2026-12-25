@@ -10,8 +10,12 @@ import org.junit.Test
 /**
  * A .torrent of several MiB with thousands of files, as large packs have, is added stopped to REAL loopback daemons and
  * read back complete. No payload exists and nothing starts. Skipped unless CHUNKS_INTEROP_<BACKEND>_URL/_PASS are set.
+ *
+ * The name keeps it ahead of DelugeRoutingInteropTest, which reconnects the second Deluge Web UI many times. Deluge's
+ * Web UI keeps its old event handlers on every reconnect: after k of them one Add makes it ask the daemon k * k times for
+ * the whole status, and with 200,000 pieces that holds the daemon longer than any client waits for a reply.
  */
-class LargeDefinitionInteropTest {
+class AddLargeDefinitionInteropTest {
     private fun env(kind: RemoteBackendKind, name: String) = System.getenv("CHUNKS_INTEROP_" + kind.name + "_" + name).orEmpty()
 
     @Test fun transmission() = journey(RemoteBackendKind.TRANSMISSION)
