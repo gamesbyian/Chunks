@@ -69,11 +69,9 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                 try {
                     val items = withContext(Dispatchers.IO) {
                         val rows = client.torrents()
-                        require(rows.size <= SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS)
+                        require(rows.size <= SnapshotInventoryCaptureV1.MAX_LISTED)
                         if (v2) rows.mapNotNull { row -> row.reportedBep52?.identity?.snapshotLabel()?.let { it to row.name } }
-                        else SnapshotInventoryCaptureV1.qBittorrent(rows, Instant.now()).manifest.items.map {
-                            it.infoHashV1 to it.originalName
-                        }
+                        else SnapshotInventoryCaptureV1.qBittorrentChoices(rows, Instant.now())
                     }
                     if (!current()) progress = stale
                     else {
@@ -83,14 +81,14 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    progress = "Could not read a consistent list of up to ${SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS} transfers."
+                    progress = "Could not read a consistent list of up to ${SnapshotInventoryCaptureV1.MAX_LISTED} transfers."
                 } finally { busy = false }
             }
         }
         OutlinedButton(enabled = !busy, onClick = { choose(false) }) { Text("Choose v1 transfers for snapshot") }
         OutlinedButton(enabled = !busy, onClick = { choose(true) }) { Text("Choose v2 and hybrid transfers") }
     } else {
-        if (list.isNotEmpty()) SnapshotSelection(list, chosen, !busy) {
+        if (list.isNotEmpty()) SnapshotSelection(list, chosen, !busy, parts = true) {
             if (!busy) {
                 chosen = it
                 originals = false
@@ -144,9 +142,8 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                     progress = stale
                     return@launch
                 }
-                if (rows.size > SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS) {
-                    progress = "qBittorrent reports ${rows.size} transfers. A snapshot holds at most " +
-                        "${SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS}. Larger client snapshots are not available yet."
+                if (subset == null && rows.size > SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS) {
+                    progress = "qBittorrent reports ${rows.size} transfers. " + SNAPSHOT_PARTS
                     return@launch
                 }
                 if (bep52) {
@@ -173,7 +170,8 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                     }
                     return@launch
                 }
-                val fresh = SnapshotInventoryCaptureV1.qBittorrent(rows, Instant.now())
+                val fresh = SnapshotInventoryCaptureV1.qBittorrent(
+                    if (subset == null) rows else rows.filter { it.hash.lowercase() in subset }, Instant.now()).copy(sourceCount = rows.size)
                 val capture = if (subset == null) fresh else SnapshotInventoryCaptureV1.selectedQBittorrent(fresh, subset)
                 if (capture == null) {
                     progress = "A selected transfer changed or disappeared. Read the list and choose transfers again."
@@ -278,9 +276,12 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
 private class Prepared(val bytes: ByteArray, val observed: Int, val recorded: Int, val omitted: Int, val recovered: Int,
                        val unavailable: Int, val withOriginals: Boolean, val selected: Map<String, String>?, val priorities: Int?, val aliases: Int?)
 
+internal const val SNAPSHOT_PARTS = "One snapshot file holds ${SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS}. " +
+    "Choose transfers instead, and prepare one file for each part."
+
 @Composable
 internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<String, String>,
-    enabled: Boolean, restoreLimit: Int? = null, minimum: Int = 2, change: (Map<String, String>) -> Unit
+    enabled: Boolean, restoreLimit: Int? = null, minimum: Int = 2, parts: Boolean = false, change: (Map<String, String>) -> Unit
 ) {
     var query by remember(items) { mutableStateOf("") }
     val matches = remember(items, query) {
@@ -292,11 +293,23 @@ internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<St
     Text("${chosen.size} selected across all pages · ${matches.size} matching. " +
         if (restoreLimit == null) "Only selected transfers enter the snapshot."
         else "Select $minimum to $restoreLimit definitions for stopped restore. Filtering keeps your selection.")
+    if (parts && items.size > 1) {
+        val all = remember(items) { SnapshotInventoryCaptureV1.parts(items) { it.first } }
+        val at = all.indexOfFirst { part -> part.size == chosen.size && part.all { it.first in chosen } }
+        val next = if (at < 0) 0 else at + 1
+        if (all.size > 1) Text("One snapshot file holds ${SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS} transfers. " +
+            "Prepare one file for each of the ${all.size} parts to cover them all.")
+        if (next < all.size) TextButton(onClick = { change(all[next].toMap()) }, enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (all.size == 1) "Select all ${items.size}" else "Select part ${next + 1} of ${all.size}")
+        }
+    }
+    val limit = restoreLimit ?: SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS
     val shown = matches.drop(page * 8).take(8)
     for ((hash, name) in shown) key(hash) {
         val checked = hash in chosen
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled &&
-            (checked || restoreLimit == null || chosen.size < restoreLimit), role = Role.Checkbox) {
+            (checked || chosen.size < limit), role = Role.Checkbox) {
             change(if (it) chosen + (hash to name) else chosen - hash)
         }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked, onCheckedChange = null)
@@ -308,4 +321,16 @@ internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<St
         TextButton(onClick = { page++ }, enabled = enabled && (page + 1) * 8 < matches.size) { Text("Next") }
     }
     if (chosen.isNotEmpty()) TextButton(onClick = { change(emptyMap()) }, enabled = enabled) { Text(if (restoreLimit == null) "Clear snapshot selection" else "Clear restore selection") }
+}
+
+/** Which part of a long list goes into this file. Nothing is shown when one file holds them all. */
+@Composable
+internal fun SnapshotPart(part: Int, count: Int, enabled: Boolean, change: (Int) -> Unit) {
+    if (count < 2) return
+    Text("One snapshot file holds ${SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS} transfers. This file is part ${part + 1} of $count. " +
+        "Share one file for each part to cover them all.")
+    Row {
+        TextButton(onClick = { change(part - 1) }, enabled = enabled && part > 0, modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous part") }
+        TextButton(onClick = { change(part + 1) }, enabled = enabled && part < count - 1, modifier = Modifier.heightIn(min = 48.dp)) { Text("Next part") }
+    }
 }

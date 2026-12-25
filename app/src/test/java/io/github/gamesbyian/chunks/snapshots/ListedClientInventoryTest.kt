@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -97,6 +99,34 @@ class ListedClientInventoryTest {
         assertTrue(take(emptyMap()).isFailure)
         assertTrue(take(null) { names[plain] = "Replaced" }.isFailure)
         assertTrue(take(null) { names["f6".repeat(20)] = "New" }.isFailure)
+    }
+
+    @Test fun aClientLargerThanOneFileIsCoveredInParts() = runBlocking<Unit> {
+        val jobs = (1..1100).map { InventoryEntry(it.toString(16).padStart(40, '0'), "Job $it") }.shuffled()
+        val roster = InventoryRoster(source, { jobs }) { hashes, _ -> hashes.toSet() }
+        val whole = runCatching { captureListedInventory(roster, null, Instant.EPOCH, { true }) }.exceptionOrNull()
+        assertEquals(1100, (whole as TooManyForOneSnapshot).count)
+        val parts = SnapshotInventoryCaptureV1.parts(jobs.map { it.hash to it.name }) { it.first }
+        assertEquals(listOf(512, 512, 76), parts.map { it.size })
+        assertEquals(parts, SnapshotInventoryCaptureV1.parts(jobs.reversed().map { it.hash to it.name }) { it.first })
+        val recorded = parts.flatMap { part ->
+            SnapshotManifestV1.decode(captureListedInventory(roster, part.toMap(), Instant.EPOCH, { true }).toArchive())
+                .manifest.items.map { it.infoHashV1 }
+        }
+        assertEquals(jobs.map { it.hash }.toSet(), recorded.toSet())
+        assertEquals(1100, recorded.size)
+    }
+
+    @Test fun partsAreSelectedOneAfterAnother() {
+        var chosen by androidx.compose.runtime.mutableStateOf<Map<String, String>>(emptyMap())
+        val items = (1..600).map { it.toString(16).padStart(40, '0') to "Job $it" }
+        rule.setContent { androidx.compose.foundation.layout.Column { SnapshotSelection(items, chosen, true, parts = true) { chosen = it } } }
+        rule.onNodeWithText("Select part 1 of 2").performClick()
+        rule.runOnIdle { assertEquals(512, chosen.size) }
+        rule.onNodeWithText("Select part 2 of 2").performClick()
+        rule.runOnIdle { assertEquals(items.drop(512).toMap(), chosen) }
+        rule.onNodeWithText("Clear snapshot selection").performClick()
+        rule.onNodeWithText("Select part 1 of 2").assertExists()
     }
 
     @Test fun delugeProvesEachHashAndAnOldDaemonProvesNone() = runBlocking<Unit> {

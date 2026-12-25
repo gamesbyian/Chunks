@@ -144,7 +144,7 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
             notice = ""
         } else runRead { current ->
             val jobs = client.torrents()
-            require(jobs.size <= SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS &&
+            require(jobs.size <= SnapshotInventoryCaptureV1.MAX_LISTED &&
                 jobs.distinctBy { it.hash }.size == jobs.size && current())
             rows = jobs.map { it.hash to it.name }
             notice = if (jobs.isEmpty()) "No transfers available." else ""

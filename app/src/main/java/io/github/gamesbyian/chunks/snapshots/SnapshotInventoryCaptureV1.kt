@@ -97,7 +97,20 @@ internal object SnapshotInventoryCaptureV1 {
         includeHistoricalDirectories = includeHistoricalDirectories
     )
 
+    /** What one snapshot file holds. */
     internal const val MAX_CLIENT_TRANSFERS = MAX_INPUTS
+    /** How long a client's own list may be when only some of it goes into a snapshot. */
+    internal const val MAX_LISTED = 20_000
+
+    /** [items] in snapshot-sized parts, always split the same way whatever order the client lists them in. */
+    internal fun <T> parts(items: List<T>, hash: (T) -> String): List<List<T>> =
+        if (items.size <= MAX_CLIENT_TRANSFERS) listOf(items)
+        else items.sortedBy { hash(it).lowercase(Locale.ROOT) }.chunked(MAX_CLIENT_TRANSFERS)
+
+    /** The v1 jobs of a list of any length, each exactly as [qBittorrent] would record it. */
+    fun qBittorrentChoices(transfers: List<io.github.gamesbyian.chunks.rpc.ClientTorrent>, at: Instant): List<Pair<String, String>> =
+        transfers.chunked(MAX_CLIENT_TRANSFERS).flatMap { part -> qBittorrent(part, at).manifest.items.map { it.infoHashV1 to it.originalName } }
+            .also { all -> require(all.distinctBy { it.first }.size == all.size) { "Duplicate infohash in source inventory" } }
 
     private data class Row(val hash: String, val name: String, val directory: String, val identity: TorrentIdentity? = null,
                            val unresolved: Boolean = false)

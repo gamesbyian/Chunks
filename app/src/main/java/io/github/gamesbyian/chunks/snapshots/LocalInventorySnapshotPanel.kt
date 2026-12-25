@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,6 +69,9 @@ internal fun LocalInventorySnapshotPanel(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val parts = remember(transfers) { SnapshotInventoryCaptureV1.parts(transfers) { it.infoHash } }
+    var part by remember(parts.size) { mutableIntStateOf(0) }
+    val inPart = parts[part]
     var expanded by remember { mutableStateOf(false) }
     var historicalPaths by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -83,7 +87,7 @@ internal fun LocalInventorySnapshotPanel(
     // A successful live transfer frame may change counters each second.
     // Only original source identities/names and optionally historical Places
     // change what a reviewed snapshot means.
-    val reviewIdentity = transfers.reviewRows(historicalPaths)
+    val reviewIdentity = inPart.reviewRows(historicalPaths)
     // Long-running IO must check the latest Compose state rather than a closure
     // frozen before Android's document picker / native resume decode.
     val currentReviewIdentity by rememberUpdatedState(reviewIdentity)
@@ -94,9 +98,9 @@ internal fun LocalInventorySnapshotPanel(
         verifiedResumes = null
         resumeProblem = null
     }
-    val captureResult = remember(transfers, historicalPaths) {
+    val captureResult = remember(inPart, historicalPaths) {
         runCatching {
-            SnapshotInventoryCaptureV1.local(transfers, Instant.now(),
+            SnapshotInventoryCaptureV1.local(inPart, Instant.now(),
                 includeHistoricalDirectories = historicalPaths)
         }
     }
@@ -163,6 +167,7 @@ internal fun LocalInventorySnapshotPanel(
                     "The local engine inventory is stale or changing. Return after a fresh " +
                         "confirmed observation before exporting.",
                     color = MaterialTheme.colorScheme.error)
+                SnapshotPart(part, parts.size, !saving && !inspectingResumes) { part = it; result = null }
                 if (capture != null) {
                     Text("Observed: ${capture.sourceCount}; recorded: " +
                         "${capture.inventoriedCount}; omitted: ${capture.omitted.size}; " +
@@ -225,7 +230,7 @@ internal fun LocalInventorySnapshotPanel(
                                 inspectingResumes = true
                                 verifiedResumes = null
                                 resumeProblem = null
-                                val frozen = transfers.toList()
+                                val frozen = inPart.toList()
                                 val usePaths = historicalPaths
                                 val generation = sourceGeneration
                                 val captureSettings = settingsCapture.takeIf { includeSettings }
