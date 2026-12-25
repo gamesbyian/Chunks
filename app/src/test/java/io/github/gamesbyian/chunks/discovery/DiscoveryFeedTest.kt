@@ -819,4 +819,36 @@ class DiscoveryFeedTest {
         prefs.edit().putString(DiscoverySavedFilterStore.K_RECORD, packed.reversed()).commit()
         assertEquals(emptyList<String>(), DiscoverySavedFilterStore(ctx, keys).list())
     }
+
+    @Test fun whatTheIndexerSaysAboutAListingIsReadShownAndFiltered() {
+        fun entry(inner: String): FeedEntry {
+            val xml = """<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed" xmlns:o="urn:other"><channel><item>
+                <title>Open Film 1080p</title><guid>one</guid>$inner</item></channel></rss>"""
+            return (FeedParser.parse(xml.toByteArray()) as FeedParse.Parsed).entries.single()
+        }
+        fun attr(name: String, value: String) = """<torznab:attr name="$name" value="$value"/>"""
+        val free = entry("<files>12</files><grabs>3</grabs>" + attr("downloadvolumefactor", "0") + attr("uploadvolumefactor", "2") +
+            attr("minimumratio", "1.50") + attr("minimumseedtime", "259200"))
+        assertEquals(listOf("Freeleech", "Upload counts 200%", "12 files", "3 downloads", "Minimum ratio 1.5", "Minimum seeding 3 days"),
+            free.terms.describe())
+        assertEquals(listOf("Minimum seeding 91 min"), entry(attr("minimumseedtime", "5401") + attr("minimumratio", "0")).terms.describe())
+        val plain = entry("")
+        assertEquals(ListingTerms(), plain.terms)
+        val ordinary = entry(attr("downloadvolumefactor", "1") + attr("uploadvolumefactor", "1.0"))
+        assertTrue(ordinary.terms.describe().isEmpty())
+        assertEquals("almost free is not free", 1, entry(attr("downloadvolumefactor", "0.004")).terms.downloadPercent)
+        for (bad in listOf("-1", "", "free", "1e9", "NaN", "0,5", "9999999"))
+            assertEquals(bad, ListingTerms(), entry(attr("downloadvolumefactor", bad) + attr("minimumratio", bad) + "<files>x</files>").terms)
+        assertEquals("another vocabulary's element", null, entry("<o:files>9</o:files>").terms.files)
+
+        fun hidden(filter: String, item: FeedEntry) = DiscoveryFilter.parse(filter).explain(item, 0)
+        assertEquals(null, hidden("freeleech:yes minfiles:2 maxfiles:12 mingrabs:3", free))
+        assertEquals("not freeleech", hidden("freeleech:yes", ordinary))
+        assertEquals("the listing does not state its download cost", hidden("freeleech:yes", plain))
+        assertEquals("excluded: freeleech", hidden("-freeleech:yes", free))
+        assertEquals("not at most 11 files", hidden("maxfiles:11", free))
+        assertEquals("the listing does not state its file count", hidden("maxfiles:11", plain))
+        assertEquals("not at least 4 downloads", hidden("mingrabs:4", free))
+        assertEquals(listOf("freeleech:maybe", "minfiles:0"), DiscoveryFilter.parse("freeleech:maybe minfiles:0").invalid)
+    }
 }

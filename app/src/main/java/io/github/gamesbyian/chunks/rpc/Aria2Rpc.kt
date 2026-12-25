@@ -1715,10 +1715,11 @@ internal class Aria2Rpc(
 
         const val VERSION = "1.37.0"
         private const val MAX_JOBS = 512
-        private const val MAX_FILES = 96
+        /** The file list of this many files with long paths stays inside [MAX_BODY]. */
+        const val MAX_FILES = 2_000
         private const val MAX_PIECES = 65_536L
         private val HEX = Regex("[0-9A-Fa-f]+")
-        private const val MAX_BODY = 1_048_576
+        private const val MAX_BODY = 4 * 1_048_576
         private val GID = Regex("[0-9a-f]{16}")
         private val INFOHASH = Regex("[0-9a-f]{40}")
         private val DECIMAL = Regex("0|[1-9][0-9]{0,18}")

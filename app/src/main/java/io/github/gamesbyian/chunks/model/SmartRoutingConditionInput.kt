@@ -7,13 +7,23 @@ internal enum class SmartRoutingConditionInput(val label: String) {
     DISPLAY_NAME("Exact Add display name"), NAME_CONTAINS("Name contains"), FILE_EXTENSION("File extension"), FOLDER("Folder name"),
     TRACKER_HOST("Tracker hostname"), MIN_SIZE("Minimum size in bytes"), MAX_SIZE("Maximum size in bytes"),
     EVERY_EXTENSION("Every file has extension"), FILE_COUNT("Exact file count excluding padding (1–2000)"),
-    NAME_EXCLUDES("Name does not contain"), PRIVATE_TORRENT("Private torrent");
+    NAME_EXCLUDES("Name does not contain"), PRIVATE_TORRENT("Private torrent"),
+    NAME_ANY("Name contains any of"), EXTENSION_ANY("File extension is any of"), TRACKER_ANY("Tracker hostname is any of"),
+    MIN_FILES("At least this many files"), MAX_FILES("At most this many files");
+
+    /** These take several values, separated by commas. */
+    val takesSeveral get() = this == NAME_ANY || this == EXTENSION_ANY || this == TRACKER_ANY
 
     fun parse(input: String): RoutingCondition? {
         val value = input.trim().takeIf { it.isNotEmpty() && it.length <= 256 && it.none(Char::isISOControl) } ?: return null
         return try {
             when (this) {
                 EVERY_EXTENSION -> RoutingCondition.EveryExtension(value)
+                NAME_ANY -> anyOf(value) { RoutingCondition.NameContains(it.lowercase(java.util.Locale.ROOT)) }
+                EXTENSION_ANY -> anyOf(value) { RoutingCondition.Extension(it.removePrefix(".").lowercase(java.util.Locale.ROOT)) }
+                TRACKER_ANY -> anyOf(value) { RoutingCondition.TrackerHost(it.lowercase(java.util.Locale.ROOT)) }
+                MIN_FILES -> value.toIntOrNull()?.let { RoutingCondition.MinimumFiles(it) }
+                MAX_FILES -> value.toIntOrNull()?.let { RoutingCondition.MaximumFiles(it) }
                 FILE_COUNT -> value.toIntOrNull()?.let { RoutingCondition.FileCount(it) }
                 NAME_EXCLUDES -> RoutingCondition.NameExcludes(value)
                 PRIVATE_TORRENT -> when (value) {
@@ -34,6 +44,9 @@ internal enum class SmartRoutingConditionInput(val label: String) {
         }
     }
 
+    private fun anyOf(value: String, one: (String) -> RoutingCondition) =
+        RoutingCondition.AnyOf(value.split(',').map(String::trim).filter(String::isNotEmpty).map(one).distinct())
+
     companion object {
         fun from(condition: RoutingCondition): Pair<SmartRoutingConditionInput, String>? = when (condition) {
             is RoutingCondition.EveryExtension -> EVERY_EXTENSION to condition.value
@@ -47,6 +60,16 @@ internal enum class SmartRoutingConditionInput(val label: String) {
             is RoutingCondition.TrackerHost -> TRACKER_HOST to condition.value
             is RoutingCondition.MinimumBytes -> MIN_SIZE to condition.value.toString()
             is RoutingCondition.MaximumBytes -> MAX_SIZE to condition.value.toString()
+            is RoutingCondition.MinimumFiles -> MIN_FILES to condition.value.toString()
+            is RoutingCondition.MaximumFiles -> MAX_FILES to condition.value.toString()
+            is RoutingCondition.AnyOf -> condition.options.map { from(it) ?: return null }.let { options ->
+                when (options.first().first) {
+                    NAME_CONTAINS -> NAME_ANY
+                    FILE_EXTENSION -> EXTENSION_ANY
+                    TRACKER_HOST -> TRACKER_ANY
+                    else -> return null
+                } to options.joinToString(", ") { it.second }
+            }
             is RoutingCondition.Kind -> null
         }
     }

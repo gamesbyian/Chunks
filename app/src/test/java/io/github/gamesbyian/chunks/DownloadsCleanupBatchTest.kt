@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Outcome
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Result
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Review
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Reviewed
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal.Evidence
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal.Phase
 import org.junit.Assert.assertEquals
@@ -32,6 +33,31 @@ class DownloadsCleanupBatchTest {
             .mapIndexed { index, phase -> row(10 + index, phase) }, true)) { it == id(6) }
         assertEquals(listOf(3, 2, 1).map(::copy), listing.copies)
         assertTrue(listing.limited)
+    }
+
+    @org.robolectric.annotation.Config(shadows = [io.github.gamesbyian.chunks.engine.ResumeHostOsShadow::class])
+    @Test fun theNewestCopiesAreFoundAmongManyReceiptsAndRemovedOnesTakeNoPlace() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val root = java.nio.file.Files.createDirectories(OwnedMediaStorePublicationJournal.journalRoot(context))
+        val total = 700
+        for (n in 1..total) {
+            // Every third receipt never finished; it is no copy to remove.
+            val lines = listOf("INTENT\t${id(n)}\tfile-$n.mkv\tvideo/x-matroska\t${100L * n}\t" + "a".repeat(64),
+                "ROW\tcontent://media/external_primary/downloads/$n", "SYNCED", "PUBLISH", "VERIFIED").take(if (n % 3 == 0) 2 else 5)
+            val file = root.resolve(id(n) + ".log")
+            java.nio.file.Files.write(file, lines.joinToString("") { "CHUNKS_MS1\t$it\n" }.toByteArray())
+            java.nio.file.Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1_000_000L * n))
+        }
+        val recent = requireNotNull(DownloadsPublicationHistory.recent(context))
+        assertEquals((total downTo total - 11).map(::id), recent.rows.map { it.operationId })
+        assertTrue(recent.limited)
+        val finished = (total downTo 1).filter { it % 3 != 0 }
+        val listing = requireNotNull(DownloadsCleanupBatch.list(context))
+        assertEquals(finished.take(100).map(::copy), listing.copies)
+        assertTrue(listing.limited)
+        val last = requireNotNull(DownloadsPublicationHistory.recent(context, 5) { it.operationId <= id(5) && it.recorded?.phase == Phase.VERIFIED_PUBLISHED })
+        assertEquals(listOf(5, 4, 2, 1).map(::id), last.rows.map { it.operationId })
+        assertFalse(last.limited)
     }
 
     @Test fun eachCopyIsReviewedAndTwoReceiptsOfOneFileAreBothKept() {

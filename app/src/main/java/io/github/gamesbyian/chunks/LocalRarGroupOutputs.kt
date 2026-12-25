@@ -22,7 +22,7 @@ internal object LocalRarGroupOutputs {
     private fun root(context: Context): Path = context.filesDir.toPath().resolve(DIRECTORY)
 
     private const val SLOTS = 4
-    /** RAR manifests hold up to 32 members; a ZIP up to 1,000. */
+    /** The most files any reviewed archive holds. */
     const val MAX_RECORDED = 1_000
 
     /** A torn record (process death mid-write) is never rewritten or deleted; a later slot replaces it. */

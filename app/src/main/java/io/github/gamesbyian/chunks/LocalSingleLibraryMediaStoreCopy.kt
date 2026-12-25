@@ -342,7 +342,7 @@ internal object LocalPinnedPayloadRead {
         expected: LocalPinnedReadIdentity? = null,
         consume: (java.io.FileDescriptor, Result) -> T
     ): T {
-        if (expectedLength !in 0..MAX_BYTES || captureLimit !in 0..MAX_CAPTURE)
+        if (expectedLength !in 0..MAX_BYTES || captureLimit !in 0..PicturePreview.MAX_BYTES)
             throw IOException("Unsafe source length or capture limit")
         val root = sourceRoot.toPath()
         val path = file.toPath()

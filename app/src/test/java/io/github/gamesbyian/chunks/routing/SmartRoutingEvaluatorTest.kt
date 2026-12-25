@@ -97,6 +97,27 @@ class SmartRoutingEvaluatorTest {
         assertEquals(listOf(RoutingRuleStatus.DISABLED, RoutingRuleStatus.LOW_CONFIDENCE), result.rules.map { it.status })
     }
 
+    @Test fun oneOfSeveralValuesIsEnoughAndAnUncheckedOneIsNeverAMismatch() {
+        fun status(condition: RoutingCondition, on: RoutingEvidence = evidence()) = SmartRoutingEvaluator.preview(on,
+            listOf(rule("any", films, condition, RoutingCondition.NameContains("example"))), RoutingFallback.Ask, targets).rules.single()
+        val types = RoutingCondition.AnyOf(listOf(RoutingCondition.Extension("mp4"), RoutingCondition.Extension("mkv")))
+        assertEquals(RoutingRuleStatus.MATCHED, status(types).status)
+        assertEquals(RoutingRuleStatus.NOT_MATCHED, status(types, evidence(files = listOf(MediaFileHint("a.iso")))).status)
+        assertEquals("the other conditions still count", RoutingRuleStatus.NOT_MATCHED, status(types, evidence(name = "Other")).status)
+        val unread = status(types, evidence(files = null))
+        assertEquals(RoutingRuleStatus.MISSING_EVIDENCE, unread.status)
+        assertEquals(setOf(RoutingEvidenceField.FILES), unread.missingEvidence)
+        assertThrows(IllegalArgumentException::class.java) { RoutingCondition.AnyOf(listOf(video)) }
+        assertThrows(IllegalArgumentException::class.java) { RoutingCondition.AnyOf(listOf(video, video)) }
+        assertThrows(IllegalArgumentException::class.java) { RoutingCondition.AnyOf(listOf(video, RoutingCondition.NameContains("x"))) }
+        assertThrows(IllegalArgumentException::class.java) { RoutingCondition.AnyOf(listOf(types, types)) }
+        val files = evidence(files = List(3) { MediaFileHint("$it.mkv") })
+        for ((condition, matches) in listOf(RoutingCondition.MinimumFiles(3) to true, RoutingCondition.MinimumFiles(4) to false,
+            RoutingCondition.MaximumFiles(3) to true, RoutingCondition.MaximumFiles(2) to false))
+            assertEquals("$condition", if (matches) RoutingRuleStatus.MATCHED else RoutingRuleStatus.NOT_MATCHED, status(condition, files).status)
+        assertEquals(RoutingRuleStatus.MISSING_EVIDENCE, status(RoutingCondition.MaximumFiles(2), evidence(files = null)).status)
+    }
+
     @Test fun unavailableWinningTargetUsesDeclaredFallbackAndNeverALowerRule() {
         val result = SmartRoutingEvaluator.preview(evidence(), listOf(rule("first", films, video), rule("second", books, video)),
             RoutingFallback.Target(local), setOf(local, books))

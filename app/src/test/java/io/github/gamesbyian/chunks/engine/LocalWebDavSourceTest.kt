@@ -48,6 +48,9 @@ class LocalWebDavSourceTest {
     @Test fun localLabelsDoNotGrantPathOrUrlSyntax() {
         for (name in listOf("a/b", "../other", "a\\b", "a%2fb", ".hidden", "x\u202Ey", "a?b", "a#b", "a:1", "x\ny"))
             assertFalse(name, LocalWebDavDelivery.localName(name))
+        for (name in listOf("", " a", "a ", "[a].", "..", "-a", "\u65e5".repeat(86))) assertFalse(name, LocalWebDavDelivery.localName(name))
+        for (name in listOf("Movie (2026) [1080p].mkv", "[Group] Don't Stop & More!.flac", "Caf\u00e9 \u65e5\u672c, Vol. 1.txt", "x".repeat(200) + ".mkv"))
+            assertTrue(name, LocalWebDavDelivery.localName(name))
     }
 
     @Test fun v1MemberProofStartsAtItsOwnPieceAndNeverUsesAnotherFilesBytes() {

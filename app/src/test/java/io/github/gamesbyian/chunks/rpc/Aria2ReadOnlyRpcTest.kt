@@ -381,6 +381,16 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun torrentsWithManyFilesAreAcceptedUpToTheReadLimit() {
+        fun document(count: Int) = ClientAddSource.TorrentFile(("d4:infod5:filesl" + (1..count).joinToString("") { i ->
+            "d6:lengthi1e4:pathl${"f$i".length}:f${i}ee" } + "e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee").encodeToByteArray())
+        assertNull(Aria2Rpc.addRefusal(document(97)))
+        assertNull(Aria2Rpc.addRefusal(document(Aria2Rpc.MAX_FILES)))
+        assertTrue(Aria2Rpc.addRefusal(document(Aria2Rpc.MAX_FILES + 1)).orEmpty().contains("up to 2000 files"))
+        assertEquals(BiglyBtRpc.MAX_FILES, BiglyBtAddPlan.review(document(BiglyBtRpc.MAX_FILES), "/fixture")?.files?.size)
+        assertNull(BiglyBtAddPlan.review(document(BiglyBtRpc.MAX_FILES + 1), "/fixture"))
+    }
+
     @Test fun nativeFileChoicesUseOnePausedAddAndVerifyTheCompleteSelection() = runBlocking {
         val source = ClientAddSource.TorrentFile(("d4:infod5:filesl" +
             "d6:lengthi1e4:pathl1:aeed6:lengthi1e4:pathl1:beed6:lengthi1e4:pathl1:ceee" +

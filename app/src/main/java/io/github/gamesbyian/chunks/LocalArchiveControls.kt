@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -255,7 +256,7 @@ internal fun LocalArchiveTransferActions(
         isError = password.isNotEmpty() && !valid,
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_ARCHIVE_PASSWORD))
     Text("Use 1–64 printable ASCII characters. Chunks clears the field after each attempt. Enter it again to save a file.")
-    Text("Review up to 32 files before saving. Chunks needs free space for about twice the extracted size: a private checked copy and the saved file. Large archives can take several minutes. Original volumes stay available for seeding.",
+    Text("Review up to ${LocalArchiveOutputManifest.MAX_MEMBERS} files before saving. Chunks needs free space for about twice the extracted size: a private checked copy and the saved file. Large archives can take several minutes. Original volumes stay available for seeding.",
         style = MaterialTheme.typography.bodySmall)
     if (choices.isEmpty()) {
         OutlinedButton(onClick = { runReview(LocalRarDownloadsExtraction.Manual.Inspect) },
@@ -290,7 +291,8 @@ internal fun LocalArchiveTransferActions(
                 }.getOrDefault(false)
             }
         }
-        choices.forEachIndexed { index, choice ->
+        var shown by remember(review, candidate) { mutableIntStateOf(ARCHIVE_FILES_SHOWN) }
+        choices.take(shown).forEachIndexed { index, choice ->
             val file = choice.member
             SelectableDetailText(owner, choice) {
                 Text("${index + 1}. ${file.path} · ${file.size} bytes\nSHA-256 ${file.sha256}")
@@ -308,6 +310,7 @@ internal fun LocalArchiveTransferActions(
                 Text("Extract now · file ${index + 1} · ${choice.requestedName}")
             }
         }
+        MoreArchiveFiles(shown, choices.size) { shown += ARCHIVE_FILES_SHOWN }
         LocalArchivesInside(LocalArchiveRoot.Rar(review, candidate), choices.map { it.member }, !busy, engine)
         OutlinedButton(onClick = { choices = emptyList(); message = null; password = "" },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Close archive file review") }

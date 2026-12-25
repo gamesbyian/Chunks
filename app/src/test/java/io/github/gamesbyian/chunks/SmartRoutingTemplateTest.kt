@@ -30,6 +30,9 @@ class SmartRoutingTemplateTest {
         assertEquals(original.kind, result.kind)
         assertEquals(original.minimumConfidence, result.minimumConfidence)
         assertEquals(original.conditions, result.conditions)
+        val several = original.copy(conditions = listOf(RoutingCondition.AnyOf(listOf(RoutingCondition.NameContains("2160p"),
+            RoutingCondition.NameContains("1080p"))), RoutingCondition.MaximumFiles(40)))
+        assertEquals(several.conditions, SmartRoutingTemplate.decode(requireNotNull(SmartRoutingTemplate.encode(several)))?.conditions)
         assertNull(SmartRoutingTemplate.decode(text.replaceFirst("{", "{\"target\":\"local\",")))
         assertNull(SmartRoutingTemplate.decode(text.replace("92", "101")))
     }

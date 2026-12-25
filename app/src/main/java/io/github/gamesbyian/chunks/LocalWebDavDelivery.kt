@@ -31,10 +31,13 @@ import org.json.JSONObject
 internal object LocalWebDavDelivery {
     private val fileName = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,140}")
 
-    // Local paths need not be safe URL components. Only ordinary single names are eligible.
+    /**
+     * Local paths need not be safe URL components: a name with more than plain characters is never sent.
+     * Only ordinary single names are eligible, and none that could read as part of an address.
+     */
+    private val ordinaryName = Regex("[\\p{L}\\p{N}\\[(_'][\\p{L}\\p{M}\\p{N}\\[\\](){} ._'&!+,;=@~$^-]*")
     internal fun localName(name: String): Boolean = fileName.matches(name) ||
-        (name.isNotBlank() && LocalOwnedAddFolder.normalizedName(name) == name &&
-            name.matches(Regex("[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N} ._-]*")))
+        ordinaryName.matches(name) && name.toByteArray(Charsets.UTF_8).size <= 255 && !name.endsWith('.') && !name.endsWith(' ')
 
     class Source internal constructor(
         internal val engine: LocalTorrentEngine, internal val transfer: LocalTransferStatus,
@@ -437,8 +440,9 @@ internal object LocalWebDavDelivery {
     }
 
     internal fun read(source: Source, current: () -> Boolean): LocalPinnedPayloadRead.Result? {
-        if (!current() || !matches(source) || !source.engine.flushCompletedForLibraryRead(source.transfer.infoHash, 30_000L) ||
-            !matches(source)) return null
+        // Larger files are never held in memory: they are streamed from their pinned descriptor.
+        if (source.size > MAX_DAV_UPLOAD_BYTES || !current() || !matches(source) ||
+            !source.engine.flushCompletedForLibraryRead(source.transfer.infoHash, 30_000L) || !matches(source)) return null
         val captured = LocalPinnedPayloadRead.read(source.root, source.file.source, source.size, source.size.toInt(),
             cancelled = { !current() })
         return captured.takeIf { verifyCapture(source, it, current) && current() && matches(source) }

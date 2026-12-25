@@ -698,7 +698,7 @@ internal fun ProtocolAddScreen(
             if (source != null || topics != null) AddClientLabelChoice(operations.client, clientLabel, chosenLabel.value,
                 !attempt.busy && !unresolved) { chosenLabel.value = it }
             if (pausedBigly) {
-                Text("BiglyBT accepts plain public v1 documents up to 1 MiB and 96 files. Enter an absolute Unix folder. " +
+                Text("BiglyBT accepts plain public v1 documents up to 1 MiB and ${BiglyBtRpc.MAX_FILES} files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +
                     "Check for existing files there first. Start separately from Details.",
                     style = MaterialTheme.typography.bodySmall)
@@ -724,7 +724,7 @@ internal fun ProtocolAddScreen(
                     "Fetch metadata separately after registration or in aria2. Review Files in Details before starting a new payload. " +
                     "A linked payload has separate controls. Other jobs may become read-only until the metadata record is cleared in aria2.",
                 style = MaterialTheme.typography.bodySmall)
-            else if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
+            else if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and ${Aria2Rpc.MAX_FILES} files here. Register paused, then start " +
                 "from Details. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
                 "in aria2 first. Chunks can verify the reported path only. It asks aria2 to skip saving uploaded metadata. " +
                 "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)

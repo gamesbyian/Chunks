@@ -22,8 +22,10 @@ import java.util.Locale
  * reduced to [MAX_EDGE], first frame only. Nothing is cached or copied. Undecodable bytes give null.
  */
 internal object PicturePreview {
-    const val MAX_BYTES = 8 * 1024 * 1024
+    const val MAX_BYTES = 24 * 1024 * 1024
     private const val MAX_PIXELS = 64L * 1024 * 1024
+    /** A JPEG is reduced while it is decoded, so a very large photo needs little more memory than its preview. */
+    private const val MAX_JPEG_PIXELS = 256L * 1024 * 1024
     const val MAX_EDGE = 1280
     private val NAMES = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
 
@@ -32,15 +34,15 @@ internal object PicturePreview {
 
     fun decode(bytes: ByteArray): Bitmap? = try {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
-            val (width, height) = target(info.size.width, info.size.height)
+            val (width, height) = target(info.size.width, info.size.height, info.mimeType == "image/jpeg")
             decoder.setTargetSize(width, height)
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
     } catch (_: IOException) { null } catch (_: IllegalArgumentException) { null }
 
     /** Refuses a picture whose declared size alone would need too much memory. */
-    fun target(width: Int, height: Int): Pair<Int, Int> {
-        require(width > 0 && height > 0 && width.toLong() * height <= MAX_PIXELS)
+    fun target(width: Int, height: Int, jpeg: Boolean = false): Pair<Int, Int> {
+        require(width > 0 && height > 0 && width.toLong() * height <= if (jpeg) MAX_JPEG_PIXELS else MAX_PIXELS)
         val scale = minOf(1.0, MAX_EDGE.toDouble() / maxOf(width, height))
         return (width * scale).toInt().coerceAtLeast(1) to (height * scale).toInt().coerceAtLeast(1)
     }

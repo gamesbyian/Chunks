@@ -36,8 +36,10 @@ internal object OwnedMediaStoreDocumentPublication {
     /** Ceiling for an upstream-verified streamed source whose owner admits a larger size (archive output). */
     const val MAX_VERIFIED_BYTES = 64L * 1024 * 1024 * 1024
     const val EXPORT_FOLDER = "Chunks Exports"
-    private val requestedStem = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}")
-    private val publishedStem = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,190}")
+    private const val REQUESTED_STEM = 156
+    private const val PUBLISHED_STEM = 191
+    /** File systems hold 255 bytes a name. This leaves room for the unique suffix, a language tag and the type. */
+    private const val STEM_BYTES = 190
     private val documentTypes = mapOf(
         "txt" to "text/plain",
         "json" to "application/json",
@@ -56,12 +58,42 @@ internal object OwnedMediaStoreDocumentPublication {
     private val normalizedSubtitleTypes = mapOf("srt" to "text/plain", "vtt" to "application/octet-stream")
     private const val CHUNK = 32 * 1024
 
+    /**
+     * Only names that MediaStore keeps exactly as given: it replaces the characters that shared storage
+     * cannot hold, and a name that came back different would no longer prove the row. A comma keeps the
+     * underscore that its callers have always shown before saving, so earlier receipts still match.
+     */
+    private fun validStem(stem: String, limit: Int): Boolean {
+        if (stem.length !in 1..limit || stem[0] == '.' || stem[0].isWhitespace()) return false
+        var at = 0
+        while (at < stem.length) {
+            val point = stem.codePointAt(at)
+            if (Character.isISOControl(point) || point < 128 && point.toChar() in "\"*/:<>?\\|," ||
+                Character.getType(point) == Character.FORMAT.toInt() || point in 0xD800..0xF8FF || point >= 0xF0000) return false
+            at += Character.charCount(point)
+        }
+        return true
+    }
+
+    /** The longest start of [stem] that fits, never half a character. Plain names of up to 140 characters stay whole. */
+    internal fun boundedStem(stem: String): String {
+        var at = 0
+        var bytes = 0
+        while (at < stem.length) {
+            val point = stem.codePointAt(at)
+            bytes += when { point < 0x80 -> 1; point < 0x800 -> 2; point < 0x10000 -> 3; else -> 4 }
+            if (bytes > STEM_BYTES || at + Character.charCount(point) > 140) break
+            at += Character.charCount(point)
+        }
+        return stem.substring(0, at)
+    }
+
     fun flatMemberMime(name: String): String? =
-        documentTypes[extension(name, requestedStem)] ?: if (name.substringAfterLast('.') in mediaTypes)
+        documentTypes[extension(name, REQUESTED_STEM)] ?: if (name.substringAfterLast('.') in mediaTypes)
             zipMemberMime(name) else null
 
     fun zipMemberMime(name: String): String? {
-        val extension = extension(name, requestedStem)
+        val extension = extension(name, REQUESTED_STEM)
         val platformType = when {
             Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> normalizedSubtitleTypes[extension]
             Build.VERSION.SDK_INT == 37 && extension == "vtt" -> normalizedSubtitleTypes[extension]
@@ -93,16 +125,16 @@ internal object OwnedMediaStoreDocumentPublication {
     }
 
     fun validPublication(name: String, mime: String, publishedName: Boolean): Boolean {
-        val extension = extension(name, if (publishedName) publishedStem else requestedStem)
+        val extension = extension(name, if (publishedName) PUBLISHED_STEM else REQUESTED_STEM)
         if (extension in documentTypes) return mime in documentTypes.values
         return if (publishedName) mediaTypes[extension] == mime || normalizedSubtitleTypes[extension] == mime ||
             platformMediaType(extension) == mime
         else zipMemberMime(name) == mime
     }
 
-    private fun extension(name: String, stem: Regex): String {
+    private fun extension(name: String, limit: Int): String {
         val dot = name.lastIndexOf('.')
-        if (dot < 1 || !stem.matches(name.substring(0, dot))) return ""
+        if (dot < 1 || !validStem(name.substring(0, dot), limit)) return ""
         // Types are matched case-insensitively (".MKV", ".JPG"); the row keeps the name as given.
         return name.substring(dot + 1).lowercase(java.util.Locale.ROOT)
     }
@@ -286,7 +318,7 @@ internal object OwnedMediaStoreDocumentPublication {
                 subtitleTag.matches(Regex("[.][a-z]{2,3}([.](forced|sdh))?")) &&
                 requestedStem.endsWith(subtitleTag) && requestedStem.removeSuffix(subtitleTag).length in 1..140)
         }
-        val stem = requestedStem.removeSuffix(subtitleTag).take(140)
+        val stem = boundedStem(requestedStem.removeSuffix(subtitleTag))
         // Even simultaneous same-title publishes request distinct names.
         val unique = "${stem}-" + (libraryGroup ?: UUID.randomUUID()).toString().replace("-", "") +
             subtitleTag + "." + extension

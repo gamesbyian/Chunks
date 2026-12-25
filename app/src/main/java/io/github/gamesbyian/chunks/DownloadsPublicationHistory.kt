@@ -41,13 +41,15 @@ import kotlinx.coroutines.withContext
 
 internal object DownloadsPublicationHistory {
     private val receiptName = Regex("[0-9a-f]{32}\\.log")
-    private const val MAX_SCANNED = 256
+    /** Only names and dates are read for all of these: one archive alone can publish a thousand files. */
+    private const val MAX_SCANNED = 20_000
     private const val MAX_DISPLAYED = 12
 
     data class Row(val operationId: String, val recorded: OwnedMediaStorePublicationJournal.Evidence?)
     data class Inventory(val rows: List<Row>, val limited: Boolean)
 
-    fun recent(context: Context, shown: Int = MAX_DISPLAYED): Inventory? {
+    /** The newest [shown] receipts that [keep] accepts. A receipt is opened only while the list still has room. */
+    fun recent(context: Context, shown: Int = MAX_DISPLAYED, keep: (Row) -> Boolean = { true }): Inventory? {
         return try {
             val root = OwnedMediaStorePublicationJournal.journalRoot(context)
             if (!Files.exists(root, NOFOLLOW_LINKS)) return Inventory(emptyList(), false)
@@ -59,11 +61,11 @@ internal object DownloadsPublicationHistory {
                 receiptName.matches(it.fileName.toString()) && Files.isRegularFile(it, NOFOLLOW_LINKS)
             }.map { path -> path to modified(path) }
                 .sortedWith(compareByDescending<Pair<Path, Long>> { it.second }.thenBy { it.first.fileName })
-            val rows = byModified.take(shown).map { (path, _) ->
+            val rows = byModified.asSequence().map { (path, _) ->
                 val id = path.fileName.toString().removeSuffix(".log")
                 Row(id, OwnedMediaStorePublicationJournal.readEvidence(context, id))
-            }
-            Inventory(rows, candidates.size > MAX_SCANNED || byModified.size > shown)
+            }.filter(keep).take(shown + 1).toList()
+            Inventory(rows.take(shown), candidates.size > MAX_SCANNED || rows.size > shown)
         } catch (_: IOException) {
             null
         } catch (_: DirectoryIteratorException) {

@@ -83,10 +83,35 @@ class LocalArchiveOutputManifestTest {
         assertNotEquals(group, renamed.operationId)
         assertNotEquals(choice.operationId, renamed.operationId)
         assertFalse(choice.matches("token", group, flat))
-        for (bad in listOf("leading/ space", "trailing /space", "outer ", " x", ".. /x", "line\tbreak", "foo:bar"))
+        for (bad in listOf("leading/ space", "trailing /space", "outer ", " x", ".. /x", "line\tbreak", "c:/drive", "a%2fb", "a%"))
             assertNull(LocalArchiveOutputManifest.parse(row(bad, bytes), 2))
         for (collision in listOf(path.lowercase(), "folder 1", "$path/child"))
             assertNull(LocalArchiveOutputManifest.parse(good + row(collision, bytes), 2))
+    }
+
+    @Test fun ordinaryNamesCrossTheWireExactly() {
+        val b = byteArrayOf(1)
+        fun wire(path: String) = row(LocalArchiveOutputManifest.encodePath(path), b)
+        val names = listOf("Don't Stop [Live] & More!.flac", "100%25: a.txt", "caf\u00e9/\u65e5\u672c \uD842\uDFB7.mkv", "a;b=c+d@e#f$~.txt")
+        assertEquals("Don%27t Stop %5BLive%5D %26 More%21.flac", LocalArchiveOutputManifest.encodePath(names[0]))
+        assertEquals("100%2525%3A a.txt", LocalArchiveOutputManifest.encodePath(names[1]))
+        assertEquals("caf%C3%A9/%E6%97%A5%E6%9C%AC %F0%A0%AE%B7.mkv", LocalArchiveOutputManifest.encodePath(names[2]))
+        val all = names.joinToString("") { wire(it) }
+        assertTrue(all.all { it.code in 10..126 })
+        assertEquals(names, LocalArchiveOutputManifest.parse(all, 9)?.members?.map { it.path })
+        // The same name in another case, or composed differently, is the same file.
+        for (alias in listOf("CAF\u00c9/\u65e5\u672c \uD842\uDFB7.MKV", "cafe\u0301/\u65e5\u672c \uD842\uDFB7.mkv", "caf\u00c9", names[0].uppercase()))
+            assertNull(alias, LocalArchiveOutputManifest.parse(all + wire(alias), 9))
+        // Only the one canonical spelling is a name; nothing can hide a separator or an unreadable byte.
+        for (bad in listOf("%61.txt", "a%c3%a9", "a%C3", "a%2Fb", "a%0Ab", "a%5Cb", "%E2%80%AEa", "a%EE%82%80", "%2E%2E/x", "a%ED%A0%80"))
+            assertNull(bad, LocalArchiveOutputManifest.parse(row(bad, b), 9))
+        assertFalse(LocalArchiveOutputManifest.validPath("half\uD842.txt"))
+        assertFalse(LocalArchiveOutputManifest.validPath("\uDFB7half.txt"))
+        assertFalse(LocalArchiveOutputManifest.validPath(List(17) { "d" }.joinToString("/")))
+        assertTrue(LocalArchiveOutputManifest.validPath("x".repeat(512)))
+        assertFalse(LocalArchiveOutputManifest.validPath("x".repeat(513)))
+        val many = (1..LocalArchiveOutputManifest.MAX_MEMBERS).map { "Season 1/Show [$it].mkv" }
+        assertEquals(many, LocalArchiveOutputManifest.parse(many.joinToString("") { wire(it) }, 1_000)?.members?.map { it.path })
     }
 
     @Test fun malformedCollidingOrOverBudgetManifestIsRefused() {
@@ -97,8 +122,8 @@ class LocalArchiveOutputManifestTest {
             good + row("a.bin/child", b), row("a.bin/child", b) + good,
             good.replaceFirst("1:", "01:"), good.replaceFirst("1:", "-1:"),
             good.replaceFirst("1:", "999999999:"), good.replace(hash(b), "x".repeat(64)),
-            (0..32).joinToString("") { row("f$it", byteArrayOf()) },
-            "x".repeat(4097))) {
+            (0..LocalArchiveOutputManifest.MAX_MEMBERS).joinToString("") { row("f$it", byteArrayOf()) },
+            "x".repeat(LocalArchiveOutputManifest.MAX_WIRE_BYTES + 1))) {
             assertNull(wire, LocalArchiveOutputManifest.parse(wire, 16))
         }
         assertNull(LocalArchiveOutputManifest.parse(good + row("b.bin", b), 1))

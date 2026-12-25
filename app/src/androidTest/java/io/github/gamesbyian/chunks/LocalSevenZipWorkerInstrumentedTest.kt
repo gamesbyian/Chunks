@@ -44,7 +44,7 @@ class LocalSevenZipWorkerInstrumentedTest {
                 val noPublication = LocalArchiveOutputStage.withVerifiedOutput<Unit>(
                     context.cacheDir, member.size - 1, { false },
                     decodeAndRetire = { output, budget ->
-                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget, member.path)
+                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget, member)
                     }
                 ) { _, _ -> error("Oversized member must not reach the publisher") }
                 assertNull(noPublication)
@@ -52,7 +52,7 @@ class LocalSevenZipWorkerInstrumentedTest {
                 val published = requireNotNull(LocalArchiveOutputStage.withVerifiedOutput(
                     context.cacheDir, member.size, { false },
                     decodeAndRetire = { output, budget ->
-                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget, member.path)
+                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget, member)
                     }
                 ) { manifest, verified ->
                     assertEquals(listOf(member), manifest.members)
@@ -105,14 +105,14 @@ class LocalSevenZipWorkerInstrumentedTest {
                 val unknown = LocalArchiveOutputStage.withVerifiedOutput<Unit>(
                     context.cacheDir, selected.size, { false }, decodeAndRetire = { output, budget ->
                         LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output,
-                            budget, "unreviewed.txt")
+                            budget, selected.copy(path = "unreviewed.txt"))
                     }
                 ) { _, _ -> error("An absent member must never reach the publisher") }
                 assertNull(unknown)
                 val independentlyVerified = LocalArchiveOutputStage.withVerifiedOutput(
                     context.cacheDir, selected.size, { false }, decodeAndRetire = { output, budget ->
                         LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output,
-                            budget, selected.path)
+                            budget, selected)
                     }
                 ) { manifest, bytes ->
                     assertEquals(listOf(selected), manifest.members)

@@ -21,7 +21,7 @@ internal class BiglyBtAddPlan private constructor(
 
         fun document(file: ClientAddSource.TorrentFile): ((String?) -> BiglyBtAddPlan?)? {
             val preview = file.preview
-            if (file.sizeBytes > 1_048_576 || preview.isPrivate || preview.fileCount !in 1..96 ||
+            if (file.sizeBytes > 1_048_576 || preview.isPrivate || preview.fileCount !in 1..BiglyBtRpc.MAX_FILES ||
                 preview.sizeBytes <= 0 || !safe(preview.name) ||
                 !TorrentMetainfoReader.ordinaryBiglyDocument(file.bytes)) return null
             val multi = preview.files.isNotEmpty()
