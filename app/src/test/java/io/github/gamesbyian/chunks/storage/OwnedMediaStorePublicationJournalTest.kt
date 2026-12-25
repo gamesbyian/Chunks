@@ -46,6 +46,19 @@ class OwnedMediaStorePublicationJournalTest {
         assertNull(OwnedMediaStorePublicationJournal.parse(id,
             listOf(legacySubtitle.replace("text/plain", "video/mp4"))))
     }
+    @Test fun namesThatDownloadsKeepsExactlyAreAccepted() {
+        fun mime(name: String) = OwnedMediaStoreDocumentPublication.zipMemberMime(name)
+        for (name in listOf("Movie [1080p].mkv", "Don't Stop & More!.mkv", "[Group] Show - 01.mkv", "caf\u00e9 \u65e5\u672c \uD842\uDFB7.mkv",
+            "#1 (2026).mkv", "_draft.mkv")) assertEquals(name, "video/x-matroska", mime(name))
+        for (name in listOf("a:b.mkv", "a?b.mkv", "a*b.mkv", "a|b.mkv", "a\"b.mkv", "<a>.mkv", "a\\b.mkv", "a/b.mkv", "a,b.mkv", ".hidden.mkv",
+            " a.mkv", "a\tb.mkv", "a\u202Eb.mkv", "a\u200Bb.mkv", "half\uD842.mkv", "a\uE080b.mkv", "x".repeat(157) + ".mkv")) assertNull(name, mime(name))
+        val media = intent.replace("owned-recovery-", "Caf\u00e9 [1] - ").replace(".txt\ttext/plain", ".mkv\tvideo/x-matroska")
+        assertEquals("Caf\u00e9 [1] - " + "b".repeat(32) + ".mkv", OwnedMediaStorePublicationJournal.parse(id, listOf(media))?.requestedName)
+        // The unique name always fits in 255 bytes, and never ends in half a character.
+        assertEquals("a".repeat(140), OwnedMediaStoreDocumentPublication.boundedStem("a".repeat(156)))
+        assertEquals("\u65e5".repeat(63), OwnedMediaStoreDocumentPublication.boundedStem("\u65e5".repeat(150)))
+        assertEquals("\uD842\uDFB7".repeat(47), OwnedMediaStoreDocumentPublication.boundedStem("\uD842\uDFB7".repeat(70)))
+    }
     @Test fun zeroByteIntentRequiresTheExactEmptyDigest() {
         val zero = intent.replace("\t4\t", "\t0\t")
         assertNull(OwnedMediaStorePublicationJournal.parse(id, listOf(zero)))

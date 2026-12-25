@@ -60,7 +60,10 @@ internal object RemoteFileSave {
 
     /** Downloads keeps a name and type it supports. Any other file keeps its bytes under a plain name. */
     fun downloadsName(name: String): String {
-        val stem = name.substringBeforeLast('.', name).replace(Regex("[^A-Za-z0-9._() -]"), "_")
+        val given = name.substringBeforeLast('.', name)
+        // A name that Downloads can hold is kept. Otherwise only plain characters are.
+        if (given.length <= 120 && OwnedMediaStoreDocumentPublication.zipMemberMime(name) != null) return name
+        val stem = given.replace(Regex("[^A-Za-z0-9._() -]"), "_")
             .dropWhile { !it.isLetterOrDigit() }.take(120).ifEmpty { "Remote file" }
         val candidate = stem + "." + name.substringAfterLast('.', "bin")
         return if (OwnedMediaStoreDocumentPublication.zipMemberMime(candidate) != null) candidate else "$stem.bin"

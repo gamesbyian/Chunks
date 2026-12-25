@@ -40,7 +40,7 @@ internal object LocalSevenZipDownloadsPublication {
         // Saved under its base name; the owned publisher disallows commas.
         val name = requestedName(approved.path)
         val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(name) ?: return Outcome.Refused
-        if (approved.size !in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES ||
+        if (approved.size !in 0..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES ||
             candidate !in reviewed.groups || !candidate.canExtract) return Outcome.Refused
         fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
         fun current(): Boolean = !cancelled() && LocalSevenZipInventory.matches(engine, reviewed, candidate)
@@ -61,10 +61,10 @@ internal object LocalSevenZipDownloadsPublication {
             var whole: String? = null
             input.withReadOnlyVolumes { volumes ->
                 LocalArchiveOutputStage.withVerifiedOutput(
-                    context.cacheDir, approved.size, ::cancelled,
+                    context.cacheDir, maxOf(1L, approved.size), ::cancelled,
                     decodeAndRetire = { output, budget ->
                         LocalSevenZipAndroidWorker.decodeAndRetire(
-                            context, volumes, password, ::cancelled, output, budget, approved.path,
+                            context, volumes, password, ::cancelled, output, budget, approved,
                             wholeManifest = { whole = it }
                         )
                     }

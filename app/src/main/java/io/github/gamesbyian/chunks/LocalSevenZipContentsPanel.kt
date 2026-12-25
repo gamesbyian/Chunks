@@ -7,6 +7,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,7 +59,7 @@ internal fun LocalSevenZipContentsPanel(
                 "Downloads / Chunks Exports, one at a time? Each is decoded and checked again before it is saved. " +
                 "Files already saved are not saved twice. The source volumes will be kept.")
         } else if (memberToSave == null) {
-            Text("Verify up to 32 files in the current archive, up to 64 GiB in total. The check decodes privately and creates no extracted files.")
+            Text("Verify up to ${LocalArchiveOutputManifest.MAX_MEMBERS} files in the current archive, up to 64 GiB in total. The check decodes privately and creates no extracted files.")
         } else {
             SelectableInformation(clipboard) {
                 val saveAs = LocalSevenZipDownloadsPublication.requestedName(memberToSave.path)
@@ -169,7 +170,8 @@ internal fun LocalSevenZipContentsPanel(
             Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
-    verified.forEach { member ->
+    var shown by remember(verified) { mutableIntStateOf(ARCHIVE_FILES_SHOWN) }
+    verified.take(shown).forEach { member ->
         SelectableInformation(clipboard) {
             Text("Verified ${member.path} · ${member.size} bytes\nSHA-256 ${member.sha256}",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -191,6 +193,7 @@ internal fun LocalSevenZipContentsPanel(
             } else Text("This verified file type is unavailable for saving to Downloads.")
         }
     }
+    MoreArchiveFiles(shown, verified.size) { shown += ARCHIVE_FILES_SHOWN }
     if (reviewedMember == null && !reviewingAll)
         LocalArchivesInside(LocalArchiveRoot.SevenZip(review, candidate), verified, attempt == null, engine, owner.current)
     val receipt = when (val saved = publication) {

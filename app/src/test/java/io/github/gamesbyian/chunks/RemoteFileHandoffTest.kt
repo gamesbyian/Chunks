@@ -120,6 +120,8 @@ class RemoteFileHandoffTest {
 
     @Test fun savedNamesStayTypedAndSafe() {
         assertEquals("Show 1.mkv", RemoteFileSave.downloadsName("Show 1.mkv"))
+        assertEquals("[Group] Caf\u00e9.mkv", RemoteFileSave.downloadsName("[Group] Caf\u00e9.mkv"))
+        assertEquals("What_ [1].mkv".replace("[1]", "_1_"), RemoteFileSave.downloadsName("What? [1].mkv"))
         assertEquals("setup.bin", RemoteFileSave.downloadsName("setup.exe"))
         assertEquals("README.bin", RemoteFileSave.downloadsName("README"))
         assertEquals("Remote file.bin", RemoteFileSave.downloadsName("."))

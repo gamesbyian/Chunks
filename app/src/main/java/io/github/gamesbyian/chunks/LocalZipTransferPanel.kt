@@ -9,6 +9,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,7 +30,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 
-private const val SHOWN_MEMBERS = 32
 
 /** ZIP files of one exact Local transfer; review and save run off the main thread on request. */
 @Composable
@@ -239,7 +239,8 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
                 else "Extract all supported files · ${supported.size} of ${members.size}")
         }
     } else Text("None of these files is a supported document, video or subtitle.")
-    members.take(SHOWN_MEMBERS).forEachIndexed { position, member ->
+    var shown by remember(verified) { mutableIntStateOf(ARCHIVE_FILES_SHOWN) }
+    members.take(shown).forEachIndexed { position, member ->
         Text((member.archives.drop(level) + member.path).joinToString(" › ") + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall)
         member.inner?.let { Text(zipInsideText(it), style = MaterialTheme.typography.bodySmall) }
         member.partOf?.let { Text("Another volume of ${it.substringAfterLast('/')}.", style = MaterialTheme.typography.bodySmall) }
@@ -249,7 +250,7 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
                 onClick = { save(setOf(member.key)) }) { Text("Extract now · file ${position + 1} · ${member.requestedName}") }
         }
     }
-    if (members.size > SHOWN_MEMBERS) Text("${members.size - SHOWN_MEMBERS} more files are included in Extract all.")
+    MoreArchiveFiles(shown, members.size) { shown += ARCHIVE_FILES_SHOWN }
     outcome?.let { Text(zipOutcomeText(it), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
 
