@@ -52,20 +52,22 @@ internal object DownloadsCleanupBatch {
     }
     data class Removed(val copy: OwnedMediaStoreCopyRemoval.Reviewed, val result: OwnedMediaStoreCopyRemoval.Result?)
 
+    private fun copy(row: DownloadsPublicationHistory.Row, requested: (String) -> Boolean): Copy? =
+        row.recorded?.takeIf {
+            it.operationId == row.operationId && it.rowUri != null &&
+                it.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED && !requested(row.operationId)
+        }?.let { Copy(row.operationId, it.requestedName, it.expectedSize) }
+
     /** Published copies with no removal request yet, largest first. A requested one needs its own check first. */
     fun list(inventory: DownloadsPublicationHistory.Inventory, requested: (String) -> Boolean): Listing =
-        Listing(inventory.rows.mapNotNull { row ->
-            row.recorded?.takeIf {
-                it.operationId == row.operationId && it.rowUri != null &&
-                    it.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED && !requested(row.operationId)
-            }?.let { Copy(row.operationId, it.requestedName, it.expectedSize) }
-        }.sortedWith(compareByDescending<Copy> { it.sizeBytes }.thenBy { it.name }), inventory.limited)
+        Listing(inventory.rows.mapNotNull { copy(it, requested) }.sortedWith(compareByDescending<Copy> { it.sizeBytes }.thenBy { it.name }), inventory.limited)
 
-    fun list(context: Context): Listing? = DownloadsPublicationHistory.recent(context, MAX_LISTED)?.let { inventory ->
-        list(inventory) { id ->
-            OwnedMediaStoreCopyRemoval.attempts(context, id)
-                ?.any { it.state != OwnedMediaStoreCopyRemoval.AttemptState.PREPARED } != false
-        }
+    /** Copies already removed take no place in the list, so the older ones behind them can still be reached. */
+    fun list(context: Context): Listing? {
+        fun requested(id: String) = OwnedMediaStoreCopyRemoval.attempts(context, id)
+            ?.any { it.state != OwnedMediaStoreCopyRemoval.AttemptState.PREPARED } != false
+        return DownloadsPublicationHistory.recent(context, MAX_LISTED) { copy(it, ::requested) != null }
+            ?.let { inventory -> list(inventory) { false } }
     }
 
     /** Null when [current] ended first. Two receipts of one file are both kept: neither alone explains it. */
@@ -201,7 +203,7 @@ private fun CleanupChoices(listing: DownloadsCleanupBatch.Listing, chosen: Set<S
             Text("${copy.name} · ${io.github.gamesbyian.chunks.model.Units.bytes(copy.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (listing.limited) Text("Only the ${DownloadsCleanupBatch.MAX_LISTED} most recent receipts are considered.",
+    if (listing.limited) Text("Only the ${DownloadsCleanupBatch.MAX_LISTED} most recent copies are listed. Older ones follow once these are removed.",
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = check, enabled = enabled && chosen.isNotEmpty(),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.check")) {
