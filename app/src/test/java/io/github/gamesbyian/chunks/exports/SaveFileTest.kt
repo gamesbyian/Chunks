@@ -119,4 +119,23 @@ class SaveFileTest {
         assertEquals("Saved and checked.", SaveFile.outcome?.text)
         assertArrayEquals(bytes, file.readBytes())
     }
+
+    @Test fun aSecondRequestNeverChangesTheFileThatIsWaitingForAPlace() {
+        val mine = bytes.copyOf()
+        rule.runOnUiThread {
+            SaveFile.start(rule.activity, "a.bin", "text/plain", mine)
+            SaveFile.start(rule.activity, "b.bin", "text/plain", byteArrayOf(9))
+        }
+        assertEquals("b.bin", SaveFile.outcome?.name)
+        assertEquals(false, SaveFile.outcome?.saved)
+        mine.fill(0)
+        val asked = shadowOf(rule.activity).nextStartedActivityForResult
+        assertEquals("a.bin", asked.intent.getStringExtra(Intent.EXTRA_TITLE))
+        assertNull(shadowOf(rule.activity).nextStartedActivityForResult)
+        val file = temp.newFile("a.bin")
+        rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(uri(file))) }
+        settle()
+        assertEquals("a.bin", SaveFile.outcome?.name)
+        assertArrayEquals(bytes, file.readBytes())
+    }
 }

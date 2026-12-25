@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
  * The bytes wait here while the picker is open, because the lock or a rotation can replace the screen that asked.
  */
 internal object SaveFile {
-    private class Pending(val name: String, val mime: String, val bytes: ByteArray)
+    private class Pending(val name: String, val mime: String, val bytes: ByteArray, var activity: ComponentActivity?)
     /** [name] is the suggested file name of the export this is about. */
     class Outcome(val name: String, val text: String, val finished: Boolean, val saved: Boolean)
 
@@ -44,18 +44,34 @@ internal object SaveFile {
     var outcome by mutableStateOf<Outcome?>(null)
         private set
 
-    /** Call on the main thread with bytes the person has just reviewed. One file at a time. */
+    /**
+     * Call on the main thread with bytes the person has just reviewed. One file at a time: the picker that is open keeps the
+     * file it was opened for, and another request is refused until it is answered.
+     */
     fun start(context: Context, name: String, mime: String, bytes: ByteArray) {
         val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.firstNotNullOfOrNull { it as? ComponentActivity }
-        val next = Pending(name, mime, bytes)
-        if (activity == null) return end(next, "This file cannot be saved from here.")
+        if (activity == null) { outcome = Outcome(name, "This file cannot be saved from here.", true, false); return }
+        // Android always answers the activity that asked, or the one it was recreated as. A closed one never gets an answer.
+        if (pending?.activity?.isDestroyed == false) {
+            outcome = Outcome(name, "Another file is still waiting for a place. Finish or cancel that first.", true, false)
+            return
+        }
+        val next = Pending(name, mime, bytes.copyOf(), activity)
         pending = next
         outcome = Outcome(name, "Choose where to save the file.", false, false)
         try { attach(activity, next).launch(name) } catch (_: ActivityNotFoundException) { end(next, "No app is available to choose a place.") }
     }
 
-    /** Android replaced the activity while its picker was open. */
-    fun reattach(activity: ComponentActivity) { pending?.let { attach(activity, it) } }
+    /** Android replaced the activity while its picker was open. A newly started one has no picker to hear from. */
+    fun reattach(activity: ComponentActivity, recreated: Boolean = true) {
+        val file = pending ?: return
+        if (!recreated) {
+            if (file.activity?.isDestroyed != false) end(file, "Not saved.")
+            return
+        }
+        file.activity = activity
+        attach(activity, file)
+    }
 
     private fun attach(activity: ComponentActivity, wanted: Pending): ActivityResultLauncher<String> {
         val resolver = activity.applicationContext.contentResolver
@@ -80,10 +96,15 @@ internal object SaveFile {
 
     fun clear(name: String) { if (outcome?.let { it.name == name && it.finished } == true) outcome = null }
 
-    /** Null when the document holds exactly [bytes]. Android can return a file that exists already, so only an empty one is written to. */
+    /**
+     * Null when the document holds exactly [bytes]. Android can return a file that exists already, so only one that reads as
+     * empty, and that its provider does not call longer, is written to.
+     */
     fun write(resolver: ContentResolver, uri: Uri, bytes: ByteArray): String? {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return "That place cannot be used. Nothing was written."
-        val empty = try { (resolver.openInputStream(uri) ?: throw IOException()).use { it.read() < 0 } } catch (_: Exception) { sizeOf(resolver, uri) == 0L }
+        val empty = try {
+            (resolver.openInputStream(uri) ?: throw IOException()).use { it.read() < 0 } && (sizeOf(resolver, uri) ?: 0L) == 0L
+        } catch (_: Exception) { false }
         if (!empty) return "That file already has something in it, or could not be checked. Nothing was written. Choose a new name."
         try { (resolver.openOutputStream(uri, "w") ?: throw IOException()).use { it.write(bytes) } }
         catch (_: Exception) { return "The file could not be written completely. Delete it and try again." }

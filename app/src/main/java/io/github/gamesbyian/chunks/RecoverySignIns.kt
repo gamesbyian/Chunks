@@ -43,10 +43,11 @@ internal class RestoredServerSignIns(context: Context, private val keys: Sealing
         save(now + server) && list() == now + server
     }
 
-    fun forget(route: String): Boolean = synchronized(LOCK) {
+    /** Only exactly this sign-in: one saved for the same folder since then stays. */
+    fun forget(server: RecoveryFile.Server): Boolean = synchronized(LOCK) {
         val now = list() ?: return false
-        val left = now.filterNot { it.route == route }
-        if (left.isEmpty()) clear() else save(left)
+        val left = now - server
+        if (left.size == now.size) false else if (left.isEmpty()) clear() else save(left)
     }
 
     fun clear(): Boolean = synchronized(LOCK) { prefs.edit().clear().commit().also { if (it) runCatching { keys.erase() } } }
@@ -120,8 +121,12 @@ internal class RecoverySignIns(
 
     data class Outcome(val saved: Boolean, val text: String)
 
-    /** Signs in and reads the client's list as the same kind of client, then saves it. A sign-in saved here is never replaced. */
-    suspend fun restore(client: RecoveryFile.Client): Outcome = withContext(Dispatchers.IO) {
+    /**
+     * Signs in and reads the client's list as the same kind of client, then saves it. A sign-in saved here is never replaced, also
+     * not one saved while this one was checked. Nothing is sent or saved once [current] is false.
+     */
+    suspend fun restore(client: RecoveryFile.Client, current: () -> Boolean = { true }): Outcome = withContext(Dispatchers.IO) {
+        if (!current()) return@withContext Outcome(false, CLOSED)
         if (!RememberedRemoteLogin(app).rememberingEnabled()) return@withContext Outcome(false, "Remembering sign-ins is off here. Turn it on first.")
         if (conflict(client) == Conflict.SAVED) return@withContext Outcome(false, ALREADY)
         if (clients.unreadable || otherClients.unreadable) return@withContext Outcome(false, "The saved connections here cannot be read, so nothing was added.")
@@ -130,21 +135,22 @@ internal class RecoverySignIns(
         val wanted = client.certificate?.let {
             certificates.parse(it) ?: return@withContext Outcome(false, "Its saved certificate choice cannot be used.")
         }
-        var added = false
+        var added: Any? = null
         var kept = false
         try {
             when (val here = certificates.lookup(account)) {
                 ClientTrustLookup.None -> if (wanted != null) {
                     // This sign-in cannot connect without the choice. It goes again unless the sign-in is saved.
-                    added = true
-                    if (!certificates.save(account, wanted)) return@withContext Outcome(false, "Its certificate choice could not be saved.")
+                    added = certificates.saveNew(account, wanted) ?: return@withContext Outcome(false, "Its certificate choice could not be saved.")
                 }
                 is ClientTrustLookup.Saved -> if (here.trust != wanted)
                     return@withContext Outcome(false, "This device has another certificate choice for this address. It was kept.")
                 ClientTrustLookup.Unreadable -> return@withContext Outcome(false, "This device's certificate choice for this address cannot be read.")
             }
-            kept = withTimeout(60_000) { signIn(client) }
+            kept = withTimeout(60_000) { signIn(client, current) }
             if (kept) Outcome(true, "Signed in and saved.")
+            else if (!current()) Outcome(false, CLOSED)
+            else if (conflict(client) == Conflict.SAVED) Outcome(false, ALREADY)
             else Outcome(false, "Signed in, but it could not be saved. There may be too many saved connections, or another connection was started.")
         } catch (_: TimeoutCancellationException) {
             Outcome(false, "The client did not answer in time. Nothing was saved.")
@@ -153,35 +159,48 @@ internal class RecoverySignIns(
         } catch (error: Exception) {
             Outcome(false, RemoteProtocolConnect.explain(error))
         } finally {
-            if (added && !kept) withContext(NonCancellable) { certificates.remove(account) }
+            added?.takeIf { !kept }?.let { mark ->
+                withContext(NonCancellable) {
+                    // A sign-in for this account that was saved meanwhile may need the choice, and a later choice is not this one's to remove.
+                    synchronized(RemoteCredentialLock.monitor) { if (conflict(client) != Conflict.SAVED) certificates.removeOwn(account, mark) }
+                }
+            }
         }
     }
 
-    private suspend fun signIn(client: RecoveryFile.Client): Boolean {
+    private suspend fun signIn(client: RecoveryFile.Client, current: () -> Boolean): Boolean {
+        /** Checked with the save itself, so no other sign-in for this account can be replaced in between. */
+        fun keep(save: () -> Boolean): Boolean = synchronized(RemoteCredentialLock.monitor) {
+            current() && conflict(client) != Conflict.SAVED && save()
+        }
         val ticket = RemoteCredentialLock.beginConnection()
         val credentials = client.credentials
         return when (client.kind) {
             RemoteBackendKind.RTORRENT -> {
                 verifiedSavedProfileMainInventory(credentials)
-                clients.saveVerifiedIfCurrent(credentials, ticket, client.label)
+                keep { clients.saveVerifiedIfCurrent(credentials, ticket, client.label) }
             }
-            RemoteBackendKind.BIGLYBT ->
-                otherClients.saveInventory(BiglyAccount.Read.authenticate(BiglyAccount(credentials, client.label, ticket)), ticket, client.label)
+            RemoteBackendKind.BIGLYBT -> {
+                val read = BiglyAccount.Read.authenticate(BiglyAccount(credentials, client.label, ticket))
+                keep { otherClients.saveInventory(read, ticket, client.label) }
+            }
             else -> {
                 val found = RemoteProtocolConnect.connect(client.kind, credentials.endpoint, credentials.username, credentials.password, client.daemon.orEmpty())
                 // The file names one exact account. An address that turns into another one is not it.
                 found.configuration.credentials == credentials && found.configuration.delugeDaemonHostId == client.daemon &&
-                    otherClients.saveVerified(client.kind, credentials, client.daemon, found.read.snapshot, found.read.capabilities, ticket, client.label)
+                    keep { otherClients.saveVerified(client.kind, credentials, client.daemon, found.read.snapshot, found.read.capabilities, ticket, client.label) }
             }
         }
     }
 
     /** Signs in and finds the exact folder, then keeps the sign-in for the forms that can use it. */
-    suspend fun restore(server: RecoveryFile.Server): Outcome = withContext(Dispatchers.IO) {
+    suspend fun restore(server: RecoveryFile.Server, current: () -> Boolean = { true }): Outcome = withContext(Dispatchers.IO) {
+        if (!current()) return@withContext Outcome(false, CLOSED)
         if (!RememberedRemoteLogin(app).rememberingEnabled()) return@withContext Outcome(false, "Remembering sign-ins is off here. Turn it on first.")
         if (saved(server)) return@withContext Outcome(false, ALREADY)
         try {
             if (!reachable(server)) Outcome(false, "The folder was not found on that server. Nothing was saved.")
+            else if (!current()) Outcome(false, CLOSED)
             else if (restored.add(server)) Outcome(true, "Signed in and saved. Choose it where you set up a delivery or a server folder.")
             else Outcome(false, "Signed in, but it could not be saved.")
         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
@@ -199,7 +218,8 @@ internal class RecoverySignIns(
     }
 
     /** The same as typing it into Discover, which reads it when it is next used. Off the main thread. */
-    fun restore(source: RecoveryFile.Source): Outcome {
+    fun restore(source: RecoveryFile.Source, current: () -> Boolean = { true }): Outcome {
+        if (!current()) return Outcome(false, CLOSED)
         val signIn = source.header?.let { DownloadSignIn(DownloadSignIn.origin(source.url) ?: return Outcome(false, "This address cannot be used."),
             DownloadSignIn.Kind.HEADER, it.name, it.value, it.expiresAt) }
         return when (val result = sources.add(source.label, source.url, kind = source.kind, apiKey = source.apiKey, signIn = signIn, prowlarrBase = source.prowlarrBase)) {
@@ -210,6 +230,7 @@ internal class RecoverySignIns(
     }
 
     companion object {
+        const val CLOSED = "Not saved, because Chunks left the screen."
         const val ALREADY = "Already saved here. It was not changed."
     }
 }

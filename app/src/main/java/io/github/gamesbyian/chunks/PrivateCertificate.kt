@@ -53,6 +53,8 @@ import org.json.JSONObject
 internal class PrivateCertificateStore internal constructor(context: Context) : ClientTrustSource {
     private val prefs = context.applicationContext.getSharedPreferences("chunks_client_certificates_v1", Context.MODE_PRIVATE)
     private val opened = HashMap<String, ClientTrust>()
+    /** The last change of each choice in this process, so a temporary one is told apart from a later choice that reads the same. */
+    private val changes = HashMap<String, Any>()
 
     private fun key(account: ClientAccount) = account.origin + "\n" + account.name
 
@@ -87,12 +89,28 @@ internal class PrivateCertificateStore internal constructor(context: Context) : 
         val json = JSONObject()
         trust.authority?.let { json.put("authority", Base64.getEncoder().encodeToString(it.encoded)) } ?: json.put("pins", JSONArray(trust.pins))
         opened.clear()
+        changes[key(account)] = Any()
         return prefs.edit().putString(key(account), json.toString()).commit() && lookup(account) == ClientTrustLookup.Saved(trust)
     }
+
+    /** Saves [trust] only where nothing is saved. The returned mark names exactly this change for [removeOwn]; null when it was not saved. */
+    @Synchronized
+    fun saveNew(account: ClientAccount, trust: ClientTrust): Any? {
+        if (lookup(account) != ClientTrustLookup.None) return null
+        if (save(account, trust)) return changes[key(account)]
+        // A failed write can still be readable in this process.
+        remove(account)
+        return null
+    }
+
+    /** Undoes one [saveNew]. A choice saved or changed since then, even to the same one, stays. */
+    @Synchronized
+    fun removeOwn(account: ClientAccount, mark: Any): Boolean = changes[key(account)] === mark && remove(account)
 
     @Synchronized
     fun remove(account: ClientAccount): Boolean {
         opened.clear()
+        changes[key(account)] = Any()
         return prefs.edit().remove(key(account)).commit() && lookup(account) == ClientTrustLookup.None
     }
 

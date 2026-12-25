@@ -176,6 +176,33 @@ class RecoveryFileTest {
         assertEquals(feed, device.signIns.available().contents.sources)
     }
 
+    @Test fun aLateOrChangedRestoreSavesNothingAndKeepsWhatIsNewer() = runBlocking {
+        val device = Device()
+        assertEquals(RecoverySignIns.Outcome(false, RecoverySignIns.CLOSED), device.signIns.restore(client()) { false })
+        assertEquals(RecoverySignIns.Outcome(false, RecoverySignIns.CLOSED), device.signIns.restore(contents().servers.single()) { false })
+        assertEquals(RecoverySignIns.Outcome(false, RecoverySignIns.CLOSED), device.signIns.restore(contents().sources.first()) { false })
+        assertTrue(device.sources.list().isEmpty())
+
+        // The temporary certificate choice is taken back only while it is still this one's.
+        val account = requireNotNull(ClientAccount.of("https://box.example/transmission/rpc", "alice"))
+        val trust = ClientTrust.pinned(listOf("ab".repeat(32)))
+        val mark = requireNotNull(certificates.saveNew(account, trust))
+        assertNull("an existing choice is never replaced", certificates.saveNew(account, ClientTrust.pinned(listOf("cd".repeat(32)))))
+        assertTrue(certificates.save(account, trust))
+        assertFalse(certificates.removeOwn(account, mark))
+        assertEquals(ClientTrustLookup.Saved(trust), certificates.lookup(account))
+        assertTrue(certificates.remove(account))
+        assertTrue(certificates.removeOwn(account, requireNotNull(certificates.saveNew(account, trust))))
+        assertEquals(ClientTrustLookup.None, certificates.lookup(account))
+
+        // Forget takes exactly the sign-in that was shown.
+        val server = contents().servers.single()
+        assertTrue(device.restored.add(server))
+        assertFalse(device.restored.forget(server.copy(password = "older")))
+        assertEquals(listOf(server), device.restored.list())
+        assertTrue(device.restored.forget(server))
+    }
+
     @Test fun aRestoredFolderSignInIsCheckedOnARealServerAndKeptEncrypted() = runBlocking {
         LocalOpenSsh(temp.newFolder("ssh")).use { ssh ->
             val folder = temp.newFolder("remote")
@@ -187,7 +214,7 @@ class RecoveryFileTest {
             assertFalse(device.signIns.restore(server(folder.path + "/missing")).saved)
             assertEquals(listOf(server(folder.path)), device.restored.list())
             assertFalse(context.getSharedPreferences("chunks_restored_server_sign_ins", 0).all.toString().contains("sftp secret"))
-            assertTrue(device.restored.forget(server(folder.path).route))
+            assertTrue(device.restored.forget(server(folder.path)))
             assertEquals(emptyList<RecoveryFile.Server>(), device.restored.list())
         }
     }
@@ -295,5 +322,19 @@ class RecoveryFileTest {
         rule.onNodeWithText("1 of 1 restored.").assertExists()
         assertEquals(listOf("Indexer"), device.sources.list().map { it.label })
         rule.onNodeWithText("Indexer").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test fun aFileOpenedForAScreenThatWasLeftRestoresNothing() {
+        val device = Device()
+        val file = RecoveryFile.Contents(emptyList(), emptyList(), contents().sources)
+        var current = true
+        rule.setContent { Column(Modifier.verticalScroll(rememberScrollState())) {
+            RecoveryReview(file, true, {}, device.signIns) { current } } }
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithText("Indexer").assertExists() }.isSuccess }
+        rule.onNodeWithText("Indexer").performScrollTo().performClick()
+        current = false
+        rule.onNodeWithTag("$RECOVERY_TAG.apply").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertTrue(device.sources.list().isEmpty())
     }
 }
