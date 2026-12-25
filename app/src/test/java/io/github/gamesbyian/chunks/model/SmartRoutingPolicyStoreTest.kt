@@ -264,4 +264,28 @@ class SmartRoutingPolicyStoreTest {
         assertEquals("a magnet is not taken as public", setOf(RoutingEvidenceField.PRIVACY), decide(known.copy(privateTorrent = null), public).missingEvidence)
         assertEquals("a magnet without a name", setOf(RoutingEvidenceField.NAME), decide(known.copy(title = "")).missingEvidence)
     }
+
+    @Test fun severalValuesAreTypedSavedAndReadBackExactly() {
+        fun parsed(type: SmartRoutingConditionInput, text: String) = type.parse(text)
+        val names = requireNotNull(parsed(SmartRoutingConditionInput.NAME_ANY, " 2160p, 1080P,,1080p "))
+        assertEquals(RoutingCondition.AnyOf(listOf(RoutingCondition.NameContains("2160p"), RoutingCondition.NameContains("1080p"))), names)
+        val types = requireNotNull(parsed(SmartRoutingConditionInput.EXTENSION_ANY, ".MKV, mp4"))
+        val hosts = requireNotNull(parsed(SmartRoutingConditionInput.TRACKER_ANY, "one.example, Two.example"))
+        assertNull("one value is the plain condition", parsed(SmartRoutingConditionInput.NAME_ANY, "2160p"))
+        assertNull(parsed(SmartRoutingConditionInput.EXTENSION_ANY, "mkv, not a type"))
+        assertNull(parsed(SmartRoutingConditionInput.NAME_ANY, (1..17).joinToString(",") { "w$it" }))
+        assertEquals("a comma in the older condition keeps its meaning", RoutingCondition.NameContains("a, b"),
+            parsed(SmartRoutingConditionInput.NAME_CONTAINS, "a, b"))
+        val files = RoutingCondition.MinimumFiles(2)
+        val rule = SmartRoutingPreview.Rule("any", 2, SmartRoutingPreview.Kind.TV, 90, aliceId, listOf(names, types, files))
+        val traced = rule.copy(id = "hosts", priority = 1, conditions = listOf(hosts, RoutingCondition.MaximumFiles(9)))
+        val store = SmartRoutingPolicyStore(app)
+        val prior = store.read() as SmartRoutingPolicyStore.Read.Ready
+        val next = prior.policy.copy(enabled = true, rules = listOf(rule, traced))
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, store.save(prior.revision, next))
+        val read = SmartRoutingPolicyStore(app).read() as SmartRoutingPolicyStore.Read.Ready
+        assertEquals(next, read.policy)
+        assertEquals("a late copy never sees trackers", listOf(rule),
+            io.github.gamesbyian.chunks.rpc.LateRoute.eligible(read, aliceId))
+    }
 }

@@ -256,7 +256,8 @@ internal fun SmartRoutingSettingsScreen(
                         label = { Text("Add display name for preview (case-sensitive)") }, modifier = Modifier.fillMaxWidth(),
                         isError = !validUniversalAddAlias(tryAlias))
                 }
-                if (conditions.any { it is RoutingCondition.TrackerHost } || policy.rules.any { it.conditions.any { c -> c is RoutingCondition.TrackerHost } }) {
+                if ((conditions + policy.rules.flatMap { it.conditions }).any { it is RoutingCondition.TrackerHost ||
+                        it is RoutingCondition.AnyOf && it.options.first() is RoutingCondition.TrackerHost }) {
                     OutlinedTextField(value = tryTracker, onValueChange = { tryTracker = it.take(253) }, singleLine = true,
                         label = { Text("Tracker hostname for preview") }, modifier = Modifier.fillMaxWidth(),
                         isError = tryTracker.isNotBlank() && canonicalHost(tryTracker.trim()) == null)
@@ -341,7 +342,8 @@ internal fun SmartRoutingSettingsScreen(
                                 }
                             }
                         } else OutlinedTextField(value = extraValue, onValueChange = { extraValue = it.take(256) },
-                            label = { Text(input.label) }, singleLine = true, isError = extraValue.isNotBlank() && parsed == null,
+                            label = { Text(if (input.takesSeveral) "${input.label} (separate with commas)" else input.label) },
+                            singleLine = true, isError = extraValue.isNotBlank() && parsed == null,
                             enabled = !saving, modifier = Modifier.fillMaxWidth().testTag("chunks.smart_routing.condition_value"))
                         OutlinedButton(onClick = {
                             if (parsed != null) { conditions = conditions + parsed; extraCondition = null; extraValue = "" }

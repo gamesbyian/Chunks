@@ -87,16 +87,22 @@ internal class LateRoute(
         const val GRANT_MILLIS = 30 * 60_000L
         private val COMPANIONS = setOf("srt", "ass", "ssa", "sub", "idx", "sup", "vtt", "nfo", "sfv", "md5", "cue", "log", "m3u", "m3u8")
 
+        private fun knownLater(condition: RoutingCondition): Boolean = when (condition) {
+            is RoutingCondition.Extension, is RoutingCondition.NameContains, is RoutingCondition.NameExcludes,
+            is RoutingCondition.EveryExtension, is RoutingCondition.FileCount, is RoutingCondition.MinimumFiles,
+            is RoutingCondition.MaximumFiles, is RoutingCondition.MinimumBytes, is RoutingCondition.MaximumBytes -> true
+            is RoutingCondition.AnyOf -> condition.options.all(::knownLater)
+            is RoutingCondition.DisplayName, is RoutingCondition.Folder, is RoutingCondition.Kind,
+            is RoutingCondition.PrivateTorrent, is RoutingCondition.TrackerHost -> false
+        }
+
         /** A rule that needs unavailable evidence can never be silently bypassed. */
         fun eligible(snapshot: SmartRoutingPolicyStore.Read.Ready, target: String): List<SmartRoutingPreview.Rule> {
             val policy = snapshot.policy
             if (!policy.enabled || policy.leaveInPlace || policy.rules.distinctBy { it.id }.size != policy.rules.size)
                 return emptyList()
             return policy.rules.sortedByDescending { it.priority }.takeWhile { rule ->
-                rule.conditions.all { it is RoutingCondition.Extension || it is RoutingCondition.NameContains ||
-                    it is RoutingCondition.NameExcludes ||
-                    it is RoutingCondition.EveryExtension || it is RoutingCondition.FileCount ||
-                    it is RoutingCondition.MinimumBytes || it is RoutingCondition.MaximumBytes }
+                rule.conditions.all(::knownLater)
             }.filter { rule ->
                 // A kind that no file name can prove at 90% would wait for nothing.
                 rule.targetEnvironmentId == target && rule.kind?.let { SmartRoutingPreview.highestConfidence(it) >= 90 } == true

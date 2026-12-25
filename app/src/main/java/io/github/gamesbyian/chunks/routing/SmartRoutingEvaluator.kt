@@ -36,6 +36,15 @@ sealed interface RoutingCondition {
         init { require(value.removePrefix(".").matches(Regex("[a-zA-Z0-9]{1,16}"))) }
     }
     data class FileCount(val value: Int) : RoutingCondition { init { require(value in 1..2000) } }
+    data class MinimumFiles(val value: Int) : RoutingCondition { init { require(value in 1..2000) } }
+    data class MaximumFiles(val value: Int) : RoutingCondition { init { require(value in 1..2000) } }
+    /** One of several values of the same kind is enough. The rule's own conditions must still all match. */
+    data class AnyOf(val options: List<RoutingCondition>) : RoutingCondition {
+        init {
+            require(options.size in 2..16 && options.distinct().size == options.size)
+            require(options.all { it is NameContains } || options.all { it is Extension } || options.all { it is TrackerHost })
+        }
+    }
     data class DisplayName(val value: String) : RoutingCondition {
         init { require(io.github.gamesbyian.chunks.model.TransferDisplayNames.validateAlias(value) == value) }
     }
@@ -145,8 +154,12 @@ object SmartRoutingEvaluator {
         minimumConfidence: MediaConfidence): ConditionsResult {
         val classification by lazy { MediaRecognizer.recognize(evidence.originalName, evidence.files.orEmpty()) }
         val resolvedKind = evidence.resolvedKind?.takeUnless { it == MediaKind.UNKNOWN }
-        val matches = conditions.map { condition ->
-            when (condition) {
+        fun match(condition: RoutingCondition): Match = when (condition) {
+                is RoutingCondition.AnyOf -> condition.options.map(::match).let { options ->
+                    options.filter { it.matched == true }.maxByOrNull { it.confidence }
+                        // An option that could not be checked may still have matched.
+                        ?: options.firstOrNull { it.matched == null } ?: options.first()
+                }
                 is RoutingCondition.Extension -> evidence.files?.let { files ->
                     Match(files.any { leaf(it.path).substringAfterLast('.', "").equals(condition.value.removePrefix("."), true) }, MediaConfidence.HIGH)
                 } ?: Match(null, missing = RoutingEvidenceField.FILES)
@@ -155,6 +168,12 @@ object SmartRoutingEvaluator {
                 } ?: Match(null, missing = RoutingEvidenceField.FILES)
                 is RoutingCondition.FileCount -> evidence.files?.takeIf { it.isNotEmpty() }?.let { files ->
                     Match(files.size == condition.value, MediaConfidence.HIGH)
+                } ?: Match(null, missing = RoutingEvidenceField.FILES)
+                is RoutingCondition.MinimumFiles -> evidence.files?.takeIf { it.isNotEmpty() }?.let { files ->
+                    Match(files.size >= condition.value, MediaConfidence.HIGH)
+                } ?: Match(null, missing = RoutingEvidenceField.FILES)
+                is RoutingCondition.MaximumFiles -> evidence.files?.takeIf { it.isNotEmpty() }?.let { files ->
+                    Match(files.size <= condition.value, MediaConfidence.HIGH)
                 } ?: Match(null, missing = RoutingEvidenceField.FILES)
                 is RoutingCondition.Folder -> evidence.files?.let { files ->
                     Match(files.any { file -> file.path.split('/', '\\').dropLast(1).any { it.equals(condition.value, true) } }, MediaConfidence.HIGH)
@@ -181,8 +200,8 @@ object SmartRoutingEvaluator {
                     ?: Match(null, missing = RoutingEvidenceField.SIZE)
                 is RoutingCondition.MaximumBytes -> evidence.sizeBytes?.let { Match(it <= condition.value, MediaConfidence.HIGH) }
                     ?: Match(null, missing = RoutingEvidenceField.SIZE)
-            }
         }
+        val matches = conditions.map(::match)
         val confidence = matches.minOfOrNull { it.confidence } ?: MediaConfidence.HIGH
         val status = when {
             matches.any { it.matched == false } -> RoutingRuleStatus.NOT_MATCHED
