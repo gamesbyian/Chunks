@@ -564,6 +564,7 @@ private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized:
         page == displayed && authorized()
     }
     SelectableInformation(clipboard) { Text(report) }
+    if (pieces.present != null) Text(remotePieceBasis(review.client.title), style = MaterialTheme.typography.bodySmall)
     if (pieces.present != null && pieces.lastPage > 0) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             fun go(target: Int) {

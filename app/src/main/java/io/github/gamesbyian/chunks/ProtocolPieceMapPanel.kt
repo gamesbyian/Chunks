@@ -169,6 +169,10 @@ internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, ac
     }
 }
 
+/** O068: whose word a remote piece state is. Only the pieces of a transfer on this device are checked by Chunks. */
+internal fun remotePieceBasis(client: String) = "This is $client's own record of the pieces it checked when it stored them. " +
+    "Chunks has not read these files. For a fresh answer, ask $client to check the files, then refresh."
+
 private enum class PieceSource(
     val title: String, val includesRequests: Boolean, val unavailable: String, val includesAvailability: Boolean = false
 ) {
@@ -262,6 +266,7 @@ private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolea
                 else -> "Ranges are in torrent order. ${source.title} reports present and absent pieces from its stopped job. Peer availability is unknown."
             },
                 style = MaterialTheme.typography.bodySmall)
+            Text(remotePieceBasis(source.title), style = MaterialTheme.typography.bodySmall)
             Canvas(Modifier.fillMaxWidth().height(24.dp)) {
                 val width = size.width / 8
                 shown.forEachIndexed { index, range ->
