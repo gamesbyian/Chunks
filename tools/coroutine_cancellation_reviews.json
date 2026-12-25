@@ -642,7 +642,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MediaCompletionHandoffSection.kt",
   "kind": "broad-catch",
-  "fingerprint": "c47eb77a24a46eb397c8021d",
+  "fingerprint": "6f5de65f12e0626b66554905",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Wraps a synchronous roster read inside withContext(Dispatchers.IO) with no suspension point. An unreadable roster shows no client choices."
