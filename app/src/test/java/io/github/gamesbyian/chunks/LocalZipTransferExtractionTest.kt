@@ -92,6 +92,10 @@ class LocalZipTransferExtractionTest {
             return files(set, volumes).map { (name, data) -> LocalArchiveOutputManifest.Member(name, data.size.toLong(),
                 MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }) }
         }
+        private val joining = LocalZipTransferExtraction.InnerStage { _, source ->
+            val copy = File.createTempFile("joined", ".zip").apply { writeBytes(source().use { it.readBytes() }) }
+            LocalZipTransferExtraction.Held(copy, "") { copy.delete() }
+        }
         private fun files(set: LocalZipInnerSets.Set, volumes: List<LocalZipInnerSets.Copy>): List<Pair<String, ByteArray>> {
             val bytes = volumes.map { it.file.readBytes() }.reduce { a, b -> a + b }
             if (set.kind == LocalZipInnerSets.Kind.RAR)
@@ -104,6 +108,7 @@ class LocalZipTransferExtractionTest {
         override fun <T : Any> extract(set: LocalZipInnerSets.Set, volumes: List<LocalZipInnerSets.Copy>, password: CharArray?, budget: Long,
                                        cancelled: () -> Boolean, consume: (LocalArchiveOutputManifest.Manifest, java.io.InputStream) -> T?): T? {
             extracted++
+            if (set.kind == LocalZipInnerSets.Kind.ZIP) return LocalZipInnerSets.extractSplit(volumes, password, budget, joining, cancelled, consume)
             val members = review(set, volumes, password, budget, cancelled) ?: return null
             // The app's output stage reports any failure of its reader as null.
             return try {
@@ -266,6 +271,77 @@ class LocalZipTransferExtractionTest {
         }
     }
 
+    /** [bytes] as ZIP tools split them, in volume order with the .zip last. */
+    private fun split(vararg entries: Pair<String, ByteArray>, password: String? = null): List<ByteArray> {
+        val place = folder.newFolder()
+        val sources = entries.map { (name, data) -> File(place, "in/$name").apply { parentFile!!.mkdirs(); writeBytes(data) } }
+        val target = File(place, "s.zip")
+        net.lingala.zip4j.ZipFile(target, password?.toCharArray()).createSplitZipFile(sources, net.lingala.zip4j.model.ZipParameters().apply {
+            compressionMethod = net.lingala.zip4j.model.enums.CompressionMethod.STORE
+            if (password != null) { isEncryptFiles = true; encryptionMethod = net.lingala.zip4j.model.enums.EncryptionMethod.AES }
+        }, true, 65536L)
+        val parts = place.listFiles()!!.filter { it.name.matches(Regex("s\\.z[0-9]+")) }.sortedBy { it.name } + target
+        assertTrue("$parts", parts.size > 2)
+        return parts.map { it.readBytes() }
+    }
+
+    private fun splitSet(parts: List<ByteArray>, name: String = "s") = LocalZipInnerSets.Set(LocalZipInnerSets.Kind.ZIP,
+        parts.dropLast(1).indices.map { "$name.z%02d".format(it + 1) } + "$name.zip")
+
+    @Test fun aSplitZipIsJoinedAndReadAsOneZipAtEveryLevel() {
+        val big = ByteArray(150_000) { (it * 31 % 251).toByte() }
+        val inside = zip(listOf("deep.txt" to notes)).readBytes()
+        val parts = split("film.mkv" to big, "extra.zip" to inside, "a.txt" to notes)
+        val set = splitSet(parts)
+        // The transfer's own volumes.
+        val members = root(set, parts, Sets())
+        val listed = members.filterNot { it.source }.associate { it.path to it.sha256 }
+        assertEquals(mapOf("film.mkv" to sha(big), "extra.zip" to sha(inside), "deep.txt" to sha(notes), "a.txt" to sha(notes)), listed)
+        assertEquals(set.volumes, members.filter { it.source }.map { it.path })
+        // A plain cut of one ordinary ZIP, as 7-Zip makes it, wherever it falls.
+        val whole = zip(listOf("film.mkv" to big, "a.txt" to notes)).readBytes()
+        for (at in listOf(1, 40, whole.size - 60, whole.size - 10)) {
+            val cut = listOf(whole.copyOf(at), whole.copyOfRange(at, whole.size))
+            assertEquals(listOf("film.mkv", "a.txt"), root(LocalZipInnerSets.Set(LocalZipInnerSets.Kind.ZIP, listOf("s.zip.001", "s.zip.002")),
+                cut, Sets()).filterNot { it.source }.map { it.path })
+        }
+        // Inside another ZIP, with an ordinary neighbour. The last volume is never opened by itself.
+        val outer = zip(set.volumes.zip(parts) + ("other.zip" to inside), stored = true)
+        val nested = all(outer, sets = Sets())
+        assertEquals(set.lead, nested.single { it.path == "s.zip" }.partOf)
+        assertEquals(LocalZipTransferExtraction.Inner(3, null, set = set), nested.single { it.path == set.lead }.inner)
+        assertEquals(listOf("film.mkv", "deep.txt", "a.txt", "deep.txt"), LocalZipTransferExtraction.outputs(nested) { it.supported }.map { it.path })
+        // One volume in each of several ZIPs.
+        assertEquals(listOf("film.mkv", "extra.zip", "deep.txt", "a.txt"), pack(*set.volumes.zip(parts).map { zip(listOf(it, "note.nfo" to notes)) }
+            .toTypedArray()).filterNot { it.source }.map { it.path })
+        assertTrue(staged.isEmpty())
+    }
+
+    @Test fun aDamagedOrIncompleteSplitZipStaysClosedAndIsNeverHalfSaved() {
+        val parts = split("film.mkv" to ByteArray(150_000) { (it % 97).toByte() }, "a.txt" to notes)
+        fun refused(volumes: List<ByteArray>) = try { root(splitSet(volumes), volumes, Sets()); null } catch (e: LocalZipTransferExtraction.Refusal) { e.reason }
+        assertTrue(refused(parts.drop(1))!!.contains("missing or out of order"))
+        assertTrue(refused(listOf(parts[1], parts[0]) + parts.drop(2)) != null)
+        assertTrue(refused(parts.dropLast(1) + byteArrayOf(1, 2, 3))!!.contains("last volume"))
+        assertTrue(refused(parts.toMutableList().also { it[1] = it[1].copyOf().also { bytes -> bytes[500] = (bytes[500] + 1).toByte() } })!!.contains("CRC"))
+        val bad = parts.toMutableList().also { it[0] = it[0].copyOf(100) }
+        val outer = zip(splitSet(bad).volumes.zip(bad) + ("b.txt" to notes), stored = true)
+        val listed = all(outer, sets = Sets())
+        assertTrue(listed.first { it.path == "s.z01" }.inner!!.problem != null)
+        assertEquals("the end of a closed split ZIP is no file to keep", listOf("b.txt"),
+            LocalZipTransferExtraction.outputs(listed) { it.supported }.map { it.path })
+        // A password is asked for, and then opens it.
+        val locked = split("film.mkv" to ByteArray(150_000), password = "secret")
+        val protected = zip(splitSet(locked).volumes.zip(locked), stored = true)
+        assertTrue(all(protected, sets = Sets()).first { it.path == "s.z01" }.inner!!.password)
+        assertTrue(all(protected, "secret", sets = Sets()).any { it.path == "film.mkv" && it.locked })
+        assertTrue(staged.isEmpty())
+        val sets = { names: List<String> -> io.github.gamesbyian.chunks.model.SplitZip.sets(names) }
+        assertEquals(listOf(listOf("d/A.z01", "d/A.z02", "d/A.zip")), sets(listOf("d/A.zip", "d/A.z02", "b.zip", "d/A.z01", "A.z01")))
+        assertEquals(listOf(listOf("A.ZIP.001", "A.ZIP.002")), sets(listOf("A.ZIP.002", "A.ZIP.001")))
+        assertEquals(emptyList<List<String>>(), sets(listOf("A.z01", "A.z03", "A.zip", "b.zip.001", "C.z01", "c.zip")))
+    }
+
     @Test fun volumesSpreadOverSeveralZipsAreOpenedAsOneArchive() {
         val note = "file_id.diz" to notes
         val first = zip(listOf(note, "app.rar" to "setup.txt=one\nin".toByteArray()))
@@ -294,6 +370,12 @@ class LocalZipTransferExtractionTest {
         assertTrue(refused(first, zip(listOf("../app.r00" to notes)))!!.isNotEmpty())
         assertTrue(staged.isEmpty())
         fun part(vararg names: String) = LocalZipPack.holdsOnlyAPart(names.map { it to 9L })
+        // a.zip holds the last volume, whose name alone says nothing; b.zip gives the set away.
+        fun opens(vararg held: String) = LocalZipPack.worthOpening(held.indices.map {
+            io.github.gamesbyian.chunks.engine.LocalTransferFile(it, "${'a' + it}.zip", 9, 9, true) }) { part(held[it.index]) }
+        assertTrue(opens("film.zip", "film.z01", "film.z02"))
+        assertTrue(opens("film.z01", "film.zip"))
+        assertFalse(opens("notes.txt", "film.zip", "film.z01"))
         assertTrue(part("app.r03", "file_id.diz") && part("app.rar") && part("f.7z.002") && part("a.part2.rar"))
         assertTrue(!part("a.txt") && !part("app.rar", "app.r00") && !part("one.rar", "two.rar"))
         fun file(path: String) = io.github.gamesbyian.chunks.engine.LocalTransferFile(path.hashCode() and 0xffff, path, 30, 30, true)

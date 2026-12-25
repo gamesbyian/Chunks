@@ -95,12 +95,12 @@ class LocalPeerDefinitionInstrumentedTest {
             val payload = ByteArray(65_539).also { java.util.Random(18).nextBytes(it) }
             val source = File(parent, "tail.bin").apply { writeBytes(payload) }
             val bytes = TorrentBuilder().path(source).pieceSize(32_768).generate().entry().bencode()
-            fun capture(input: ByteArray, length: Int = payload.size): LocalPeerLayers? {
+            fun capture(input: ByteArray, length: Long = payload.size.toLong()): LocalPeerLayers? {
                 val digest = requireNotNull(TorrentMetainfoReader.inspectV2(input).identity.v2)
                 return LocalPeerLayers.capture(TorrentInfo.bdecode(input), digest, listOf(length))
             }
             val exact = requireNotNull(capture(bytes))
-            assertNull(capture(bytes, payload.size - 1))
+            assertNull(capture(bytes, payload.size - 1L))
             assertNull(capture(bytes, LocalPeerLayers.LIMIT + 1))
             val rebuilt = requireNotNull(exact.rebuild(listOf(PieceBytes.Memory(payload))))
             assertEquals(TorrentMetainfoReader.inspectV2(bytes).identity, TorrentMetainfoReader.inspectV2(rebuilt).identity)

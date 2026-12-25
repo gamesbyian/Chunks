@@ -42,6 +42,7 @@ import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientHashes
@@ -58,6 +59,7 @@ import io.github.gamesbyian.chunks.rpc.LateRoute
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
@@ -243,9 +245,7 @@ internal fun ProtocolClientOperationsPanel(
     var draft by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<Map<Int, ClientFilePriority>>(emptyMap()) }
     // Change folder: the client's own set-location, verified by exact readback.
     var relocating by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
-    var relocateTo by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf("") }
-    var moveFiles by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
-    var currentFolder by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf<String?>(null) }
+    val fileCheck = remember(hash, sourceClientId, sourceGeneration) { ClientFileCheckState() }
 
     // Move-only (the owning Details screen already has the lifecycle controls)
     // reads the client session lazily, on the first Copy/Move tap: opening
@@ -305,6 +305,7 @@ internal fun ProtocolClientOperationsPanel(
                 } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
                 receiptOwner.complete(ticket, outcome)
+                fileCheck.settled(kind, outcome)
                 if (kind == ProtocolOperationKind.REMOVE && outcome is ClientOperationOutcome.Verified ||
                     outcome is ClientOperationOutcome.Pending && outcome.registrationAbsent)
                     withContext(Dispatchers.IO) { TransferMoveStore(context).forgetAbsentSource(sourceClientId, key.hash) }
@@ -538,15 +539,7 @@ internal fun ProtocolClientOperationsPanel(
                     .testTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES)
             ) { Text(if (files == null) "Files" else "Hide files") }
             if (ClientCapability.SET_LOCATION in caps) OutlinedButton(
-                onClick = {
-                    relocating = !relocating
-                    moveFiles = false
-                    if (relocating) scope.launch {
-                        // The exact job's own reported folder, read just now.
-                        currentFolder = try { operations.client.torrent(hash)?.downloadDirectory }
-                            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-                    }
-                },
+                onClick = { relocating = !relocating },
                 enabled = enabled, modifier = cell.heightIn(min = 48.dp)
                     .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION)
             ) { Text(if (relocating) "Cancel" else "Change folder…") }
@@ -592,7 +585,7 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (showMove) {
             val copyHash = runCatching { ClientHashes.requireHash(hash) }.getOrNull()
-            JobCopySummary(clientLabel, moveTargets, routingSuggestion, copyHash)
+            JobCopyChoice(operations.client, sourceClientId, clientLabel, moveTargets, routingSuggestion, copyHash, enabled && !busy)
             JobCopyTargets(moveTargets, routingSuggestion?.first) { target ->
                 val targetKey = copyHash?.let { ProtocolOperationReceiptOwner.Key(target.id, it) }
                 val targetReceipt = targetKey?.let(receiptOwner::receipt)
@@ -670,6 +663,9 @@ internal fun ProtocolClientOperationsPanel(
                                         if (carried == TransferAliasStore.MoveAliasCarry.FAILED)
                                             notice = notice + " Its Chunks display name was not copied."
                                     }
+                                    if (late == null && CarryJobRules.chosen(context)) CarryJobRules.carry(context, operations.client,
+                                        sourceClientId, clientLabel, target, TorrentIdentity(result.hash, null), ownerCurrent)
+                                        .forEach { notice = notice.orEmpty() + " ${it.text}." }
                                 }
                                 else -> notice = ProtocolOperationText.describe("Copy to ${target.label}", outcome, target.label)
                             }
@@ -844,41 +840,16 @@ internal fun ProtocolClientOperationsPanel(
                     })
             }
         }
-        if (!moveOnly && relocating) {
-            val target = relocateTo.trim()
-            val valid = runCatching { io.github.gamesbyian.chunks.rpc.ClientHashes.requireDirectory(target) }.isSuccess &&
-                !io.github.gamesbyian.chunks.rpc.ClientHashes.sameDirectory(target, currentFolder)
-            Text("Current folder on $clientLabel: " + (currentFolder ?: "not reported"),
-                style = MaterialTheme.typography.bodySmall)
-            androidx.compose.material3.OutlinedTextField(
-                value = relocateTo, onValueChange = { relocateTo = it }, singleLine = true,
-                label = { Text("New absolute folder on $clientLabel") }, enabled = !busy,
-                isError = target.isNotEmpty() && !valid,
-                modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_FOLDER))
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                value = moveFiles, enabled = !busy, role = Role.Checkbox, onValueChange = { moveFiles = it })
-                .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_MOVE_FILES),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = moveFiles, onCheckedChange = null)
-                Text("Move the downloaded files there too", modifier = Modifier.padding(start = 8.dp))
-            }
-            Text(if (moveFiles) "$clientLabel itself moves this transfer's files into the new folder. " +
-                    "Nothing is deleted by Chunks; check the result before removing anything."
-                else "$clientLabel only looks for this transfer's files in the new folder; no files are moved. " +
-                    "Use Recheck afterwards if the files are already there.",
-                style = MaterialTheme.typography.bodySmall)
-            Button(onClick = {
-                val dir = target
-                relocating = false
-                run(if (moveFiles) "Move files to the new folder" else "Change folder",
-                    if (moveFiles) ProtocolOperationKind.MOVE_FILES else ProtocolOperationKind.SET_LOCATION) {
-                    operations.setLocation(hash, dir, moveFiles)
-                }
-            }, enabled = enabled && valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_CONFIRM)) {
-                Text(if (moveFiles) "Move files to this folder" else "Use this folder")
+        if (!moveOnly && relocating) ChangeFolderForm(operations.client, hash, clientLabel, !busy, enabled) { dir, moveFiles ->
+            relocating = false
+            run(if (moveFiles) "Move files to the new folder" else "Change folder",
+                if (moveFiles) ProtocolOperationKind.MOVE_FILES else ProtocolOperationKind.SET_LOCATION) {
+                operations.setLocation(hash, dir, moveFiles)
             }
         }
+        if (!moveOnly) ClientFileCheckPanel(fileCheck, operations.client, hash, clientLabel, ClientCapability.RECHECK in caps, enabled,
+            { currentReadOwner === operations && isOwnerCurrent() },
+            { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } }, onChanged)
         val removal = removeReview
         if (!moveOnly && removal != null) {
             Text("Remove this transfer from $clientLabel? By default its downloaded files stay on the remote client.",
@@ -904,6 +875,7 @@ internal fun ProtocolClientOperationsPanel(
             }
             if (deleteData && reviewedFolder != null) {
                 Text("Folder on $clientLabel: $reviewedFolder", style = MaterialTheme.typography.bodySmall)
+                RemoteDeleteSpace(hash, clientLabel, operations.client)
             }
             val confirmSensitive = rememberSensitiveActionGate()
             Button(
@@ -1308,5 +1280,55 @@ internal suspend fun copiedJobArt(context: android.content.Context, hash: String
         CarriedArt.UNCONFIRMED
     } catch (_: IllegalArgumentException) {
         CarriedArt.UNCONFIRMED
+    }
+}
+
+/** What a copy means for the known clients, and whether the rules of the original go with it. */
+@Composable
+private fun JobCopyChoice(client: TorrentClient, sourceClientId: String, clientLabel: String, targets: List<ProtocolMoveTarget>,
+                          suggestion: Pair<String, String>?, hash: String?, enabled: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    JobCopySummary(clientLabel, targets, suggestion, hash)
+    CarryRulesChoice(enabled) { hash?.let {
+        CarryJobRules.read(context, client, sourceClientId, clientLabel, TorrentIdentity(it, null)) } }
+}
+
+/** Change folder: the client's own set-location. The caller sends it and verifies the exact readback. */
+@Composable
+private fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: String, editable: Boolean, enabled: Boolean,
+                             confirm: (String, Boolean) -> Unit) {
+    var relocateTo by remember(client, hash) { mutableStateOf("") }
+    var moveFiles by remember(client, hash) { mutableStateOf(false) }
+    var currentFolder by remember(client, hash) { mutableStateOf<String?>(null) }
+    // The exact job's own reported folder, read when the form opens.
+    LaunchedEffect(client, hash) {
+        currentFolder = try { client.torrent(hash)?.downloadDirectory }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+    }
+    val target = relocateTo.trim()
+    val valid = runCatching { io.github.gamesbyian.chunks.rpc.ClientHashes.requireDirectory(target) }.isSuccess &&
+        !io.github.gamesbyian.chunks.rpc.ClientHashes.sameDirectory(target, currentFolder)
+    Text("Current folder on $clientLabel: " + (currentFolder ?: "not reported"),
+        style = MaterialTheme.typography.bodySmall)
+    androidx.compose.material3.OutlinedTextField(
+        value = relocateTo, onValueChange = { relocateTo = it }, singleLine = true,
+        label = { Text("New absolute folder on $clientLabel") }, enabled = editable,
+        isError = target.isNotEmpty() && !valid,
+        modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_FOLDER))
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+        value = moveFiles, enabled = editable, role = Role.Checkbox, onValueChange = { moveFiles = it })
+        .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_MOVE_FILES),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Checkbox(checked = moveFiles, onCheckedChange = null)
+        Text("Move the downloaded files there too", modifier = Modifier.padding(start = 8.dp))
+    }
+    Text(if (moveFiles) "$clientLabel itself moves this transfer's files into the new folder. " +
+            "Nothing is deleted by Chunks; check the result before removing anything."
+        else "$clientLabel only looks for this transfer's files in the new folder; no files are moved. " +
+            "Use Recheck afterwards if the files are already there.",
+        style = MaterialTheme.typography.bodySmall)
+    Button(onClick = { confirm(target, moveFiles) }, enabled = enabled && valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_CONFIRM)) {
+        Text(if (moveFiles) "Move files to this folder" else "Use this folder")
     }
 }

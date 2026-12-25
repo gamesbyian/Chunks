@@ -345,6 +345,24 @@ internal class WebDavDelivery(
             mapOf("Destination" to below(place, path, false).toASCIIString(), "Overwrite" to "F",
                 "OC-Total-Length" to "$total"), JOIN_TIMEOUT, current)
 
+    enum class Removal { REMOVED, CHANGED, UNCONFIRMED }
+
+    /**
+     * Deletes [objectName] only while it still holds exactly the [size] bytes with digest [expected]. The delete names the
+     * version that was just read, is sent once, and counts only when the server then says that nothing is there.
+     */
+    fun removeExact(review: ReviewedPlace, objectName: String, size: Long, expected: String, current: () -> Boolean): Removal {
+        var version: String? = null
+        val before = checkBody(review, objectName, size, expected, null, {}, current, null, version = { version = it })
+        val tag = version
+        if (before != Readback.MATCH || tag == null || !current()) return Removal.CHANGED
+        val place = review.place
+        val status = command(place, place.objectUri(objectName), "DELETE", mapOf("If-Match" to tag), current).use { it.status }
+        if (status == 412) return Removal.CHANGED
+        val gone = entry(place, listOf(objectName), current) == null
+        return if (gone) Removal.REMOVED else Removal.UNCONFIRMED
+    }
+
     /** For the caller's own unfinished upload only. */
     fun delete(place: WebDavPlace, path: List<String>, current: () -> Boolean): Boolean =
         command(place, below(place, path, false), "DELETE", emptyMap(), current).use { it.status in setOf(200, 204) }

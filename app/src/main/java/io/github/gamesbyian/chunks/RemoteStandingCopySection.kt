@@ -54,7 +54,7 @@ internal class StandingCopySource(val profileId: String, val label: String, val 
     }
 }
 
-/** Options → Automation: copy every finished transfer of a saved client to a folder on this device. */
+/** Options → Automation: copy every finished transfer of a saved client to a folder on this device or a server. */
 @Composable
 internal fun RemoteStandingCopySection(sources: (android.content.Context) -> List<StandingCopySource> = StandingCopySource::read) {
     val app = LocalContext.current.applicationContext
@@ -74,8 +74,8 @@ internal fun RemoteStandingCopySection(sources: (android.content.Context) -> Lis
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Column(Modifier.fillMaxWidth().testTag(STANDING_COPY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Copy every finished transfer from a remote client", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-        Text("While Chunks is open, each transfer that finishes in a client's folder is copied to its own new folder on this device. " +
-            "Every piece is checked against the torrent and every file is read back. Nothing changes on the client, and nothing here is " +
+        Text("While Chunks is open, each transfer that finishes in a client's folder is copied to its own new folder on this device or on an SFTP or WebDAV server. " +
+            "Every piece is checked against the torrent and every file is read back. Nothing changes on the client, and no other file is " +
             "replaced. A copy that has begun continues while its notification is showing.", style = MaterialTheme.typography.bodySmall)
         val rules = RemoteStandingCopies.rules
         val from = known
@@ -101,7 +101,7 @@ private fun StandingCopyRow(rule: RemoteStandingCopies.Rule, source: StandingCop
     val app = LocalContext.current.applicationContext
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     var password by remember(rule.id) { mutableStateOf("") }
-    Text("${source?.title ?: rule.remoteRoot} → ${SafRoute.of(rule.target)?.label.orEmpty()}" + (if (rule.unmetered) " · Unmetered only" else "") +
+    Text("${source?.title ?: rule.remoteRoot} → ${copyTargetLabel(rule.target)}" + (if (rule.unmetered) " · Unmetered only" else "") +
         (if (rule.charging) " · While charging" else "") + (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " · ${rule.files.label}") +
         if (rule.plex) " · Named for Plex" else "")
     if (source != null) FilterChip(rule.background, { act("The rule could not be changed.") { RemoteStandingCopies.setBackground(app, rule.id, !rule.background) } },
@@ -113,12 +113,13 @@ private fun StandingCopyRow(rule: RemoteStandingCopies.Rule, source: StandingCop
         "${own.count { it.phase == LocalFolderDeliveries.Phase.DONE }} copied", style = MaterialTheme.typography.bodySmall)
     (retryLine(rule.failures, rule.note, rule.nextDue).takeUnless { rule.stopped } ?: rule.note)?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (rule.stopped && rule.note != RemoteStandingCopies.CLIENT_CHANGED) {
-        val asks = source?.signsIn == true
-        if (asks) DeliveryPassword(password, WebDavReadRoutes.isWebDav(source!!.mapping.treeUri)) { password = it.take(512) }
+        val toServer = rule.note == RemoteStandingCopies.TARGET_REFUSED || rule.note == RemoteStandingCopies.TARGET_PASSWORD_NEEDED
+        val asks = toServer || source?.signsIn == true
+        if (asks) DeliveryPassword(password, if (toServer) LocalFolderDeliveries.DavRoute.of(rule.target) != null else WebDavReadRoutes.isWebDav(source!!.mapping.treeUri)) { password = it.take(512) }
         OutlinedButton({
             val typed = password.takeIf { asks }
             password = ""
-            act("The rule could not continue. The password could not be saved.") { RemoteStandingCopies.resume(app, rule.id, typed) }
+            act("The rule could not continue. The password could not be saved.") { RemoteStandingCopies.resume(app, rule.id, typed.takeIf { !toServer }, typed.takeIf { toServer }) }
         }, button, enabled = source != null && (!asks || password.isNotEmpty())) { Text("Continue copying") }
     }
     own.filter { it.phase != LocalFolderDeliveries.Phase.SENDING && it.phase != LocalFolderDeliveries.Phase.DONE }.forEach { copy ->
@@ -139,6 +140,8 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
     var from by remember { mutableStateOf(sources.firstOrNull()) }
     var chosen by remember { mutableStateOf<SafRoute?>(null) }
     var password by remember { mutableStateOf("") }
+    var server by remember { mutableStateOf<CopyServer?>(null) }
+    var serverPassword by remember { mutableStateOf("") }
     var conditions by remember { mutableStateOf(FolderRequirements(unmetered = true)) }
     var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
     var plex by remember { mutableStateOf(false) }
@@ -154,9 +157,10 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
         }
     }
     Text("Copy to", style = MaterialTheme.typography.titleSmall)
-    ChooseDeliveryFolder(chosen, "$STANDING_COPY_TAG.choose") { chosen = it }
+    CopyTarget(server, chosen, serverPassword, { server = it }, { chosen = it }, { serverPassword = it }, STANDING_COPY_TAG, kept = true)
     val asks = from?.signsIn == true
     if (asks) {
+        Text("Sign-in to read the files", style = MaterialTheme.typography.titleSmall)
         DeliveryPassword(password, from?.let { WebDavReadRoutes.isWebDav(it.mapping.treeUri) } == true) { password = it.take(512) }
         Text("This is the password for ${from?.let { serverRouteLabel(it.mapping.treeUri) }}. It is encrypted on this device and kept until you stop " +
             "these copies or turn off remembered sign-ins.", style = MaterialTheme.typography.bodySmall)
@@ -166,24 +170,27 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
     Text("Transfers that are finished already are not copied.", style = MaterialTheme.typography.bodySmall)
+    val target = server.let { if (it == null) chosen?.encode() else it.route() }
     Button({
         val source = requireNotNull(from)
-        val place = requireNotNull(chosen)
-        val rule = RemoteStandingCopies.Rule(source.profileId, source.binding, source.mapping.remoteRoot, place.encode(),
+        val place = chosen.takeIf { server == null }
+        val rule = RemoteStandingCopies.Rule(source.profileId, source.binding, source.mapping.remoteRoot, requireNotNull(target),
             conditions.unmetered, conditions.charging, files, plex = plex)
         val typed = password
+        val typedThere = serverPassword
         password = ""
+        serverPassword = ""
         busy = true
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
-                keepDeliveryFolder(app, place) && RemoteStandingCopies.add(app, rule, source.mapping, typed).also {
+                (place == null || keepDeliveryFolder(app, place)) && RemoteStandingCopies.add(app, rule, source.mapping, typed, typedThere).also {
                     if (!it) LocalFolderDeliveries.releaseTree(app, rule.target)
                 }
             }
             busy = false
-            if (saved) close() else message = "The rule could not be saved. Nothing was copied."
+            if (saved) close() else message = if (place == null) "Check the server and sign-in. The rule was not saved." else "The rule could not be saved. Nothing was copied."
         }
-    }, button.testTag("$STANDING_COPY_TAG.confirm"), enabled = !busy && from != null && chosen != null && (!asks || password.isNotEmpty())) {
+    }, button.testTag("$STANDING_COPY_TAG.confirm"), enabled = !busy && from != null && target != null && (server == null || serverPassword.isNotEmpty()) && (!asks || password.isNotEmpty())) {
         Text("Copy these when finished")
     }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

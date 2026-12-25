@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.io.File
 import java.io.InputStream
+import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import java.io.FileDescriptor
 
@@ -367,6 +368,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
     // A matching check offers an explicit in-place reattachment of those exact documents.
     var matched by remember { mutableStateOf<List<LocalFileReattachment.Offer>?>(null) }
     var confirmReattach by remember { mutableStateOf(false) }
+    var copy by remember { mutableStateOf<FoundCopyProgress?>(null) }
     val fence = LocalMutationFence.revision
     val contract = remember {
         object : ActivityResultContracts.OpenDocument() {
@@ -396,9 +398,9 @@ internal fun LocalRenamedFileReview(infoHash: String,
                             val operation = currentCoroutineContext()
                             LocalRenamedFileCheck.check(context.contentResolver, chosen.first(),
                                 selected, { currentEngine() }, chosen.drop(1), matched = { fd, pins ->
-                                    offer = LocalFileReattachment.offer(selected, chosen, currentEngine(), fd, pins) {
+                                    offer = LocalFileReattachment.offer(selected, chosen, currentEngine(), fd, pins, cancelled = {
                                         !operation.isActive || !fence.isCurrent(sampledAt)
-                                    }
+                                    })
                                 }) { !operation.isActive }
                         }
                         message = selected.message(checked)
@@ -448,8 +450,11 @@ internal fun LocalRenamedFileReview(infoHash: String,
         busy = true
         message = "Reattaching and checking selected files…"
         val sampledAt = fence.snapshot()
-        // Once confirmed, a cancelled screen cannot prove that the layout was not saved.
-        // The Cancel file check control applies only to the read-only comparison.
+        // Once the switch starts, a cancelled screen cannot prove that the layout was not saved.
+        // Stop copying applies only before it, while files from elsewhere are copied in.
+        val stop = java.util.concurrent.atomic.AtomicBoolean()
+        val total = approved.filter { it.copyIn }.sumOf { it.review.window.length }
+        if (total > 0) copy = FoundCopyProgress(total, stop)
         scope.launch {
             try {
                 message = if (!fence.isCurrent(sampledAt) || !fence.beginMutation())
@@ -458,10 +463,12 @@ internal fun LocalRenamedFileReview(infoHash: String,
                     withContext(Dispatchers.IO) {
                         val operation = currentCoroutineContext()
                         LocalFileReattachment.reattachAll(context.contentResolver, approved,
-                            { currentEngine() }) { !operation.isActive }
+                            { currentEngine() }, copying = { count -> copy = copy?.let { it.copy(done = it.done + count) } },
+                            switching = { copy = null }) { stop.get() || !operation.isActive }
                     }.message
                 } finally { fence.settledMutation() }
             } finally {
+                copy = null
                 busy = false
             }
         }
@@ -490,7 +497,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
             }
         }
     }
-    Text("For a match, Chunks checks the names in this transfer’s folder to find the selected file before offering reattachment.")
+    Text("For a match, Chunks looks for the selected file in this transfer’s folder. It can copy in a matching file from anywhere else.")
     OutlinedButton(onClick = { begin(false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Check a renamed file…")
     }
@@ -551,6 +558,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
             message = LocalRenamedFileCheck.Result.CANCELLED.message
         }, enabled = job.isActive, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel file check") }
     }
+    copy?.let { FoundCopyStatus(it) }
     message?.let {
         Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(RENAMED_FILE_MESSAGE_TAG))
@@ -562,10 +570,14 @@ internal fun LocalRenamedFileReview(infoHash: String,
         }
         if (confirmReattach) ReviewableAlertDialog(
             onDismissRequest = { confirmReattach = false },
-            title = { Text(if (many) "Use these ${offers.size} files?" else "Use the renamed file?") },
+            title = { Text(if (many) "Use these ${offers.size} files?" else if (offers.single().copyIn) "Copy in and use this file?" else "Use the renamed file?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    for (offer in offers) Text("Current file · ${offer.review.window.path}\nUse · ${offer.relative}\nFolder · ${offer.place.root}")
+                    for (offer in offers) Text("Current file · ${offer.review.window.path}\n" +
+                        (if (offer.copyIn) "Copy to · " else "Use · ") + "${offer.relative}\nFolder · ${offer.place.root}")
+                    val copied = offers.filter { it.copyIn }.sumOf { it.review.window.length }
+                    if (copied > 0) Text("The files you chose from other folders are copied into this transfer's folder first, " +
+                        "using ${Units.bytes(copied)}. The originals stay where they are.")
                     Text("No file is moved, renamed or deleted. Files at the original names are left alone. " +
                         "Chunks applies the reviewed paths together and rechecks the stopped transfer. Start stays refused unless every mapped file verifies.")
                 }
@@ -588,6 +600,14 @@ internal fun LocalRenamedFileReview(infoHash: String,
             Text("Copy renamed file check")
         }
     }
+}
+
+private data class FoundCopyProgress(val total: Long, val stop: java.util.concurrent.atomic.AtomicBoolean, val done: Long = 0)
+
+@Composable
+private fun FoundCopyStatus(copy: FoundCopyProgress) {
+    Text("Copied ${Units.bytes(copy.done)} of ${Units.bytes(copy.total)}", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = { copy.stop.set(true) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop copying") }
 }
 
 private fun renamedFileReceipt(window: LocalRenamedFileCheck.PieceWindow, checked: LocalRenamedFileCheck.Result): String? {

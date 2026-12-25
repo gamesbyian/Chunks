@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import io.github.gamesbyian.chunks.rpc.FullJob
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalCapResult
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
@@ -31,6 +32,8 @@ import io.github.gamesbyian.chunks.rpc.ClientFileLayout
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientHashes
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.engine.LocalTransferCap
+import io.github.gamesbyian.chunks.rpc.OwnSpeedLimit
 import io.github.gamesbyian.chunks.rpc.ClientPostWritePendingException
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientRunState
@@ -387,6 +390,28 @@ internal class LocalTorrentClient(
     override suspend fun removeJob(hash: String, beforeWrite: () -> Unit) =
         removeChecked(hash, deleteData = false, beforeWrite = beforeWrite)
 
+    /** This job's own limit, bound to its registration and folder; null when it has no verified metadata. */
+    suspend fun ownSpeedLimit(identity: TorrentIdentity, upload: Boolean): OwnSpeedLimit? = withContext(io) {
+        val running = engine() ?: return@withContext null
+        val row = running.status(identity.legacyLocator())?.takeIf { it.metadataKnown && !it.identityUnresolved } ?: return@withContext null
+        if ((row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null)) != identity) return@withContext null
+        val cap = running.transferCap(LocalFolderOwner(identity, row.nativeReviewToken, row.savePath), upload)
+            ?: return@withContext null
+        OwnSpeedLimit(cap.bytes.toLong(), 1024L) { target ->
+            val key = identity.storedIdentity()
+            // Throws, before anything changes, when the reviewed connections are no longer current.
+            RemoteWriteOwnerFence.check()
+            if (target !in 0..LocalTransferCap.MAX)
+                ClientOperationOutcome.Refused(key, "This limit is outside what this device can hold")
+            else when (withContext(io) { running.applyTransferCap(cap, target.toInt()) { true } }) {
+                LocalCapResult.SAVED, LocalCapResult.UNCHANGED -> ClientOperationOutcome.Verified(key, null)
+                LocalCapResult.LIVE -> ClientOperationOutcome.Pending(key, null, "The limit applies now but was not saved for a restart")
+                LocalCapResult.REFUSED -> ClientOperationOutcome.Refused(key, "The transfer changed")
+                LocalCapResult.UNKNOWN -> ClientOperationOutcome.Uncertain(key, "The limit was not confirmed")
+            }
+        }
+    }
+
     override suspend fun fullJob(identity: TorrentIdentity): FullJob? = withContext(io) {
         fullJobIn(engine() ?: throw IOException(ENGINE_UNAVAILABLE), identity)
     }
@@ -510,8 +535,7 @@ internal class LocalTorrentClient(
             }
             if (!reviewed.metadataKnown)
                 throw ClientRefusedException("Remove + data needs this transfer's file list")
-            val receipt = running.removeWithDataIfMatching(
-                exact, reviewed.name, reviewed.savePath, reviewed.nativeReviewToken)
+            val receipt = running.removeReviewedPayload(reviewed)
             when (receipt.dispatch) {
                 LocalDeleteDataDispatch.REFUSED ->
                     throw ClientRefusedException("Remove + data refused: " + (receipt.reason ?: "review is stale"))

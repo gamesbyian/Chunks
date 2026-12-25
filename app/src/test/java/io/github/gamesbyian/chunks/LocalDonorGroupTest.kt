@@ -25,7 +25,7 @@ class LocalDonorGroupTest {
     private fun staged(engine: LocalTorrentEngine, review: LocalStoppedSwarmReview.Review, cancelled: () -> Boolean,
                        progress: (Long) -> Unit): ByteArray? =
         LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) { image ->
-            ByteArray(image.size).also { image.read(0, it, 0, image.size) }
+            ByteArray(image.size.toInt()).also { image.read(0, it, 0, it.size) }
         }
 
     @Test fun interruptedBeforeNativeSwitchRequiresExplicitOriginalCheckpointAfterRestart() {
@@ -199,7 +199,7 @@ class LocalDonorGroupTest {
             assertEquals(true, engine.hasVerifiedPiece(second.infoHash, approved.missing[99]))
             val after = damaged.readBytes()
             assertArrayEquals(ByteArray(16384), after.copyOfRange(victim * 16384, (victim + 1) * 16384))
-            val left = approved.missing.drop(100).sumOf { minOf(bytes.size - it * 16384, 16384) }
+            val left = approved.missing.drop(100).sumOf { minOf(bytes.size - it * 16384, 16384).toLong() }
             assertEquals(LocalActiveMerge.Recovery.Unread(left), LocalActiveMerge.recover(root, engine, observed(second)) { true })
             assertTrue(engine.status(donor.infoHash)!!.stopped)
         }
@@ -547,7 +547,7 @@ class LocalDonorGroupTest {
             val donor = requireNotNull(LocalStoppedSwarmReview.source(engine, source.infoHash))
             val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active,
                 verify = listOf(donor)) { true }).single()
-            assertEquals(bytes.size, match.bytes)
+            assertEquals(bytes.size.toLong(), match.bytes)
             val metadata = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active,
                 sourceHash = source.infoHash, includeUnmatched = true) { true }).single()
             assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, donor, metadata) { true })
@@ -843,24 +843,24 @@ class LocalDonorGroupTest {
             assertEquals(3, hints.size)
             val suggested = hints.filter { it.suggestedGain > 0 }
             assertEquals(2, suggested.size)
-            assertEquals(needed, suggested.sumOf { it.suggestedGain })
+            assertEquals(needed.toLong(), suggested.sumOf { it.suggestedGain })
             assertTrue(suggested.any { it.source == second })
             val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected,
                 verify = suggested.map { it.source }) { true })
-            assertEquals(needed, checked.sumOf { it.additional })
+            assertEquals(needed.toLong(), checked.sumOf { it.additional })
             assertArrayEquals(duplicateBytes, duplicate.readBytes())
             fun checkGroup(vararg sources: LocalStoppedSwarmReview.Job) =
                 LocalStoppedSwarmReview.metadataSuggestions(engine, expected, verify = sources.toList()) { true }
             assertNull(checkGroup(first, first))
             assertNull(checkGroup(first, second.copy(token = "old")))
             val partial = requireNotNull(checkGroup(first)).single().coverage
-            assertEquals(needed + gap, partial.missing)
+            assertEquals((needed + gap).toLong(), partial.missing)
             assertEquals(listOf(2..((needed + gap) / 16384 - 1)), partial.gaps)
             val combined = requireNotNull(checkGroup(first, second))
-            assertEquals(needed, combined.first().coverage.matched)
+            assertEquals(needed.toLong(), combined.first().coverage.matched)
             assertEquals(if (gap == 0) emptyList<IntRange>() else listOf(3..3), combined.first().coverage.gaps)
-            assertEquals(listOf(32768, needed - 16384).sorted(), combined.map { it.bytes }.sorted())
-            assertEquals(needed, combined.sumOf { it.additional })
+            assertEquals(listOf(32768L, needed - 16384L).sorted(), combined.map { it.bytes }.sorted())
+            assertEquals(needed.toLong(), combined.sumOf { it.additional })
             listOf(a, b, c).forEachIndexed { i, file -> assertArrayEquals(originals[i], file.readBytes()) }
             val job = requireNotNull(LocalStoppedSwarmReview.job(target))
             fun review(vararg selected: LocalStoppedSwarmReview.Job) =
@@ -870,8 +870,8 @@ class LocalDonorGroupTest {
             if (empty) assertFalse(requireNotNull(review(first)).recoverable)
             val approved = requireNotNull(review(first, second))
             assertEquals(gap == 0, approved.completeTarget)
-            assertEquals(gap, approved.remaining)
-            assertEquals(needed, approved.evidence.compatible)
+            assertEquals(gap.toLong(), approved.remaining)
+            assertEquals(needed.toLong(), approved.evidence.compatible)
             assertArrayEquals(staged, staged(engine, approved, { false }) {})
             b.writeBytes(ByteArray(bytes.size))
             assertNull(checkGroup(first, second))

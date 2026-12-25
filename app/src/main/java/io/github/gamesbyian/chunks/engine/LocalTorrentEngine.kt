@@ -571,6 +571,9 @@ data class LocalDeleteDataReceipt(
     }
 }
 
+/** The longest one file check is waited for. */
+private const val MAX_CHECK_MS = 24L * 3_600_000L
+
 sealed class LocalAddResult {
     data class AddedStopped(val status: LocalTransferStatus) : LocalAddResult()
     /** A magnet is fetching only its metadata; it stops by itself before any payload download. */
@@ -3286,7 +3289,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return row.matchesRegistration(live) && !row.stopped && !live.stopped &&
             live.state == LocalTransferState.SEEDING && live.error == null &&
             !live.automaticallyManaged && !live.waitingForSlot && !live.stopsAfterCheck &&
-            live.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
+            live.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT &&
             live.doneBytes == live.wantedBytes && live.progressPpm == 1_000_000 &&
             // A running seed can contribute one complete independently verifiable
             // member. Keep every sibling in the collision and hard-link survey.
@@ -4053,7 +4056,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         expected: Map<Int, LocalBackingIdentity>, rename: LocalRenameRequest?, drainTimeoutMs: Long,
         checkTimeoutMs: Long, reviewCurrent: () -> Boolean
     ): LocalFileRelink {
-        require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..600_000L)
+        require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..MAX_CHECK_MS)
         val key = normal(infoHash)
         if (config.stateDirectory == null) return LocalFileRelink.Refused("Reattachment needs saved engine state")
         if (rename == null && (requested.isEmpty() || expected.keys != requested.keys))
@@ -4548,6 +4551,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun recheckStopped(infoHash: String, timeoutMs: Long = 60_000): LocalCommandResult =
         recheckStopped(infoHash, timeoutMs, null)
 
+    /** How long to wait for a check of this many bytes, allowing for storage as slow as 5 MB/s. */
+    internal fun checkTime(bytes: Long, base: Long = 60_000L) = minOf(base + bytes / 5_000L, MAX_CHECK_MS)
+
     internal fun recheckRegistration(reviewed: LocalTransferStatus, timeoutMs: Long = 60_000): LocalCommandResult =
         recheckStopped(reviewed.infoHash, timeoutMs, reviewed)
 
@@ -4627,7 +4633,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun recheckStoppedNow(
         infoHash: String, timeoutMs: Long, registration: LocalTransferStatus?
     ): LocalCommandResult {
-        require(timeoutMs in 0L..600_000L)
+        require(timeoutMs in 0L..MAX_CHECK_MS)
         val key = normal(infoHash)
         val returning: Boolean
         val handle = synchronized(this) {
@@ -7542,6 +7548,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalDeleteDataReceipt = dispatchDelete(
         prepareDelete(infoHash, expectedName, expectedSavePath, expectedReviewToken), null)
 
+    /** The same request for the whole reviewed row. A pure v2 transfer needs its full identity: its short hash is not enough. */
+    @Synchronized
+    internal fun removeReviewedPayload(review: LocalTransferStatus): LocalDeleteDataReceipt =
+        dispatchDelete(prepareReviewedDelete(review), null)
+
+    private fun prepareReviewedDelete(review: LocalTransferStatus): DeletePreparation {
+        val full = review.verifiedV2Identity?.takeIf { it.v1 == null }
+        if (full != null && !deletionOwnershipSettled())
+            return DeletePreparation.Blocked("Another removal, restore or folder change is not finished")
+        return prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken, full, running = true)
+    }
+
     @Synchronized
     internal fun removeQueuePayload(review: LocalTransferStatus, scope: LocalQueueDeletion.Scope): LocalDeleteDataReceipt {
         val prepared = prepareQueueDelete(review)
@@ -7557,9 +7575,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!review.metadataKnown || review.identityUnresolved || review.nativeReviewToken.isBlank()) return blocked
         val live = readVerifiedInfohashes(review.infoHash) ?: return blocked
         val owner = live.identity
-        if (owner.v1 != review.infoHash || live.nativeRegistration != review.nativeReviewToken ||
+        if (owner.legacyLocator() != review.infoHash || live.nativeRegistration != review.nativeReviewToken ||
             owner.takeIf { it.v2 != null } != review.verifiedV2Identity) return blocked
-        val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+        val ready = prepareReviewedDelete(review)
         return if (ready is DeletePreparation.Ready && ready.owner != owner) blocked else ready
     }
 
@@ -7587,7 +7605,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     @Synchronized
     internal fun previewDeleteWithData(review: LocalTransferStatus): LocalDeleteDataPreview =
-        when (val result = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)) {
+        when (val result = prepareReviewedDelete(review)) {
             is DeletePreparation.Ready -> LocalDeleteDataPreview.Reviewed(result.targets.size,
                 io.github.gamesbyian.chunks.LocalDeleteSpace.allocated(result.targets))
             is DeletePreparation.Blocked -> LocalDeleteDataPreview.Blocked(result.reason)
@@ -7604,12 +7622,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
 
+    private fun deletionOwnershipSettled(): Boolean = restoreProblems.isEmpty() && pendingNativeDeletions.isEmpty() &&
+        retiredNativeHandles.values.none { it.isValid } && unresolvedBacking.isEmpty() &&
+        indeterminateLayouts.isEmpty() && promotingMaps.isEmpty() && completeIdentityInventory() != null
+
     private fun fullDeleteTargets(review: LocalTransferStatus): DeletePreparation.Ready? {
         val owner = review.verifiedV2Identity ?: return null
-        if (owner.v1 != null || owner.v2 == null || review.infoHash != owner.legacyLocator() ||
-            restoreProblems.isNotEmpty() || pendingNativeDeletions.isNotEmpty() ||
-            retiredNativeHandles.values.any { it.isValid } || unresolvedBacking.isNotEmpty() ||
-            indeterminateLayouts.isNotEmpty() || promotingMaps.isNotEmpty() || completeIdentityInventory() == null)
+        if (owner.v1 != null || owner.v2 == null || review.infoHash != owner.legacyLocator() || !deletionOwnershipSettled())
             return null
         return prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken,
             owner) as? DeletePreparation.Ready
@@ -7640,7 +7659,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Read-only admission shared by the preview and the fresh dispatch check, under the engine monitor. */
     private fun prepareDelete(infoHash: String, expectedName: String, expectedSavePath: String,
-        expectedReviewToken: String, full: TorrentIdentity? = null): DeletePreparation {
+        expectedReviewToken: String, full: TorrentIdentity? = null, running: Boolean = false): DeletePreparation {
         if (expectedName.isBlank() || !expectedSavePath.startsWith("/") ||
             expectedReviewToken.isBlank())
             return DeletePreparation.Blocked("Invalid reviewed identity")
@@ -7668,7 +7687,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (full == null && native.v1 != key)
                 return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
             if (full != null && (full != native || full.legacyLocator() != key || full != current.verifiedV2Identity ||
-                    !current.stopped || !registrationCurrent(current)))
+                    !current.stopped && !running || !registrationCurrent(current)))
                 return DeletePreparation.Blocked("The verified transfer changed")
             native to info.files()
         } catch (_: Exception) { return DeletePreparation.Blocked("Payload metadata unavailable") }
@@ -8043,7 +8062,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Return a detached, untrusted info section. Never hold a native handle during file hashing. */
     @Synchronized
-    internal fun stoppedLayerInput(row: LocalTransferStatus, lengths: List<Int>): LocalPeerLayers? {
+    internal fun stoppedLayerInput(row: LocalTransferStatus, lengths: List<Long>): LocalPeerLayers? {
         if (!LocalDefinitionBinding.eligible(row) || !registrationCurrent(row)) return null
         val handle = handles[row.infoHash]?.takeIf { it.isValid } ?: return null
         val live = snapshot(row.infoHash, handle) ?: return null
@@ -8621,9 +8640,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         fun flush() = pendingFlushes.flush(key, 20_000L, currentHandle = ::current,
             isComplete = { eligible() }, requireFresh = true, invokeNative = { it.flushCache() })
         if (!flush()) return refused
-        // A flush and a resume save after every piece would take hours for a large file.
-        val checkpoint = plan.size / 128
-        var unsaved = 0
+        // A flush and a resume save after every piece would take hours for a large file. One flush still has to fit its time.
+        val checkpoint = minOf(plan.size / 128, 64L * 1024 * 1024)
+        var unsaved = 0L
         try {
             for ((index, piece) in gaps.withIndex()) {
                 // Pause only between native writes, outside the engine monitor. Revalidate on return.

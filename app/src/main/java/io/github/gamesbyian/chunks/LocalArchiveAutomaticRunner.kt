@@ -132,7 +132,7 @@ internal object LocalArchiveAutomaticRunner {
                             continue
                         }
                         if (due > SystemClock.elapsedRealtime()) { packed += files; continue }
-                        if (LocalZipTransferExtraction.holdsOnlyAPart(app, engine, zips, files.first(), ::authorized) != true) {
+                        if (!LocalZipPack.worthOpening(files) { LocalZipTransferExtraction.holdsOnlyAPart(app, engine, zips, it, ::authorized) == true }) {
                             if (authorized()) attempted[attempt] = Long.MAX_VALUE
                             continue
                         }
@@ -154,6 +154,15 @@ internal object LocalArchiveAutomaticRunner {
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
                         val outcome = open(attempt, zips, file)
                         if (outcome != null) return@pass
+                    }
+                    // ZIPs split into volumes, joined first.
+                    for (split in LocalArchiveRoot.splitZips(zips)) {
+                        if (!authorized()) break
+                        if (!split.ready()) continue
+                        val attempt = Attempt(review.nativeToken, split.files, approval.values)
+                        if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
+                        openInside(attempt, split)
+                        return@pass
                     }
                     // Complete unencrypted 7z sets, likewise.
                     val sevens = LocalSevenZipInventory.review(engine, observed.infoHash) ?: continue

@@ -75,7 +75,9 @@ internal fun cleanupOrigins(context: android.content.Context, port: LocalDetails
         }.map { LocalArchiveSourceCleanup.Origin.Rar(review, it) }
     }.orEmpty()
     val zip = port.zipReview(infoHash)?.let { review ->
-        review.zips.filter { LocalZipTransferExtraction.complete(it) && it.index !in unfinished }.map { LocalArchiveSourceCleanup.Origin.Zip(review, it) }
+        review.zips.filter { LocalZipTransferExtraction.complete(it) && it.index !in unfinished }.map { LocalArchiveSourceCleanup.Origin.Zip(review, it) } +
+            LocalArchiveRoot.splitZips(review).filter { it.ready() && it.files.none { file -> file.index in unfinished } }
+                .map { LocalArchiveSourceCleanup.Origin.SplitZip(it) }
     }.orEmpty()
     val sevenZip = port.sevenZipReview(infoHash)?.let { review ->
         review.groups.filter { it.canExtract && it.files.none { file -> file.index in unfinished } }.map { LocalArchiveSourceCleanup.Origin.SevenZip(review, it) }
@@ -86,6 +88,7 @@ internal fun cleanupOrigins(context: android.content.Context, port: LocalDetails
 internal fun cleanupOriginLabel(origin: LocalArchiveSourceCleanup.Origin): String = when (origin) {
     is LocalArchiveSourceCleanup.Origin.Rar -> "RAR · " + origin.candidate.volumes.first().file.path
     is LocalArchiveSourceCleanup.Origin.Zip -> "ZIP · " + origin.file.path
+    is LocalArchiveSourceCleanup.Origin.SplitZip -> "Split ZIP · " + origin.root.files.last().path
     is LocalArchiveSourceCleanup.Origin.SevenZip -> "7z · " + origin.group.files.first().path
     is LocalArchiveSourceCleanup.Origin.Interrupted -> "Unfinished deletion · " + origin.record.volumes.first().path
 }

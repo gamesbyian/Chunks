@@ -14,7 +14,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 /** Explicit source Stop only. No read authority, destination Stop or automatic continuation. */
 internal object LocalSwarmSourceStop {
     data class Owner(val key: UnifiedTransferKey, val token: String, val place: String, val have: List<Boolean>, val stopped: Boolean)
-    data class Review(val source: Owner, val target: Owner, val possible: Int, val memberPaths: List<String> = emptyList(),
+    data class Review(val source: Owner, val target: Owner, val possible: Long, val memberPaths: List<String> = emptyList(),
                       val targetFile: LocalTransferFile? = null) {
         override fun toString() = "Local source Stop review"
     }
@@ -30,7 +30,7 @@ internal object LocalSwarmSourceStop {
                         member: LocalTransferFile? = null): Inventory? {
         if (source && row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck ||
             row.error != null || !row.metadataKnown || row.identityUnresolved || row.state != LocalTransferState.DOWNLOADING ||
-            row.wantedBytes !in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() || row.doneBytes !in 0L until row.wantedBytes ||
+            row.wantedBytes !in 1L..StoppedPieceComparison.SEARCH_LIMIT || row.doneBytes !in 0L until row.wantedBytes ||
             source && row.doneBytes == 0L) return null
         val key = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
         val inventory = engine.readVerifiedFileInventory(row.infoHash,
@@ -44,7 +44,7 @@ internal object LocalSwarmSourceStop {
         if (have.all { it } || source && have.none { it }) return null
         val plans = if (member != null) {
             val owner = member.registration ?: return null
-            if (source || !member.belongsTo(row) || member !in files || member.sizeBytes !in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() ||
+            if (source || !member.belongsTo(row) || member !in files || member.sizeBytes !in 1L..StoppedPieceComparison.SEARCH_LIMIT ||
                 engine.fileRenamePlaceProblem(owner.place) != null) return null
             val plan = LocalStoppedSwarmReview.destinationPlans(engine, bytes, key.identity, files)
                 ?.get(member)?.takeIf { it.reconstructible } ?: return null

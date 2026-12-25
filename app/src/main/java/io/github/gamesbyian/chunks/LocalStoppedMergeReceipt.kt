@@ -7,13 +7,13 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 internal class LocalStoppedMergeReceipt private constructor(
     val sources: List<TorrentIdentity>,
     val target: TorrentIdentity,
-    val gained: Int,
-    val size: Int,
+    val gained: Long,
+    val size: Long,
     val digest: String,
     val originalScope: String?,
     val originalDigest: String?,
     val bitmap: List<Boolean>?,
-    val remaining: Int,
+    val remaining: Long,
     val stage: Stage
 ) {
     val source get() = sources.first()
@@ -50,15 +50,15 @@ internal class LocalStoppedMergeReceipt private constructor(
             if (sources.any { it.legacyLocator() == target.legacyLocator() } ||
                 group && pins.size != 3 || pins.size !in setOf(1, 3) ||
                 pins.any { !sha256.matches(it) }) return null
-            fun count(index: Int) = fields[index].toIntOrNull()?.takeIf {
+            fun count(index: Int) = fields[index].toLongOrNull()?.takeIf {
                 it in 1..StoppedPieceComparison.SEARCH_LIMIT && it.toString() == fields[index]
             }
             val gained = count(3) ?: return null
             val size = count(4) ?: return null
-            val remaining = if (partial) count(7) ?: return null else 0
+            val remaining = if (partial) count(7) ?: return null else 0L
             if (gained > size || partial && gained + remaining >= size) return null
             val bitmap = fields.getOrNull(6)?.let { StoppedPieceComparison.decodeMap(it) ?: return null }
-            if (bitmap != null && (bitmap.size !in 2..minOf((size - 1) / 16_384 + 1, StoppedPieceComparison.RECOVERY_PIECES) ||
+            if (bitmap != null && (bitmap.size !in 2..minOf((size - 1) / 16_384 + 1, StoppedPieceComparison.RECOVERY_PIECES.toLong()) ||
                     true !in bitmap || false !in bitmap)) return null
             return LocalStoppedMergeReceipt(sources, target, gained, size, pins.first(),
                 pins.getOrNull(1), pins.getOrNull(2), bitmap, remaining, stage)

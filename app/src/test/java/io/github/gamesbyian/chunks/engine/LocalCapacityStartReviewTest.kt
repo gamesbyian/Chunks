@@ -72,7 +72,7 @@ class LocalCapacityStartReviewTest {
         }
     }
 
-    @Test fun fiveActiveCancelRejectUnapprovedDeleteThenExecuteEveryMixedChoice() = mixedQueue(temp, false)
+    @Test fun fiveActiveCancelRejectUnapprovedDeleteThenExecuteEveryMixedChoice() = mixedQueue(temp, Topics.V1)
 
     @Test fun pendingTargetNeedsItsOwnDownloadSlotAndCannotDisplaceAnotherJob() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
@@ -274,10 +274,15 @@ class LocalCapacityStartReviewTest {
 class LocalHybridQueueDeletionTest {
     @get:Rule val temp = TemporaryFolder()
 
-    @Test fun hybridDeleteRequiresBothTopicsAndFreshConsentBeforeMixedQueueStart() = mixedQueue(temp, true)
+    @Test fun hybridDeleteRequiresBothTopicsAndFreshConsentBeforeMixedQueueStart() = mixedQueue(temp, Topics.BOTH)
+
+    @Test fun pureV2DeleteRequiresItsWholeTopicAndFreshConsentBeforeMixedQueueStart() = mixedQueue(temp, Topics.V2)
 }
 
-private fun mixedQueue(temp: TemporaryFolder, hybrid: Boolean) = runBlocking {
+private enum class Topics { V1, BOTH, V2 }
+
+private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
+    val hybrid = topics != Topics.V1
     DesktopLibtorrent.ensureLoaded()
     val payload = temp.newFolder("payload")
     val source = temp.newFolder("source")
@@ -288,7 +293,9 @@ private fun mixedQueue(temp: TemporaryFolder, hybrid: Boolean) = runBlocking {
         val jobs = (1..6).map { index ->
             val file = File(source, "job-$index.bin").apply { writeBytes(ByteArray(33_000) { index.toByte() }) }
             val metainfo = TorrentBuilder().path(file).pieceSize(16_384)
-                .apply { if (!hybrid || index != 3) flags(TorrentBuilder.V1_ONLY) }.generate().entry().bencode()
+                .apply {
+                    if (!hybrid || index != 3) flags(TorrentBuilder.V1_ONLY) else if (topics == Topics.V2) flags(TorrentBuilder.V2_ONLY)
+                }.generate().entry().bencode()
             val add = if (hybrid && index == 3) engine.addStoppedChecked(metainfo, payload,
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metainfo).identity)
                 else engine.addStoppedChecked(metainfo, payload)
@@ -355,6 +362,14 @@ private fun mixedQueue(temp: TemporaryFolder, hybrid: Boolean) = runBlocking {
                 current.copy(verifiedV2Identity = wrong), stale.copy(owner = wrong)).dispatch)
             assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(current, stale.copy(owner = wrong)).dispatch)
             assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(current, stale.copy(registration = "old")).dispatch)
+            if (topics == Topics.V2) {
+                assertNull(identity.v1)
+                assertTrue(engine.previewDeleteWithData(current) is LocalDeleteDataPreview.Reviewed)
+                assertEquals("a short hash alone deletes nothing", LocalDeleteDataDispatch.REFUSED, engine.removeWithDataIfMatching(
+                    current.infoHash, current.name, current.savePath, current.nativeReviewToken).dispatch)
+                assertEquals(LocalDeleteDataDispatch.REFUSED,
+                    engine.removeReviewedPayload(current.copy(verifiedV2Identity = wrong)).dispatch)
+            }
             assertArrayEquals(original, deleted.readBytes())
         }
         val moved = File(payload, "prior.bin")

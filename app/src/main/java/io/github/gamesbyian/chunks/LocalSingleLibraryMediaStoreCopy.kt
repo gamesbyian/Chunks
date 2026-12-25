@@ -240,14 +240,14 @@ internal object LocalPinnedPayloadRead {
         root: File, file: File, expected: LocalPinnedReadIdentity, cancelled: () -> Boolean, progress: (Long) -> Unit,
         use: (io.github.gamesbyian.chunks.engine.PieceBytes, sha256: String) -> T
     ): T {
-        require(expected.size in 0L..Int.MAX_VALUE.toLong())
+        require(expected.size in 0L..MAX_BYTES)
         return readPinned(root, file, expected.size, 0, cancelled, false, progress, expected) { fd, result ->
-            val bytes = object : io.github.gamesbyian.chunks.engine.PieceBytes(expected.size.toInt()) {
-                override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+            val bytes = object : io.github.gamesbyian.chunks.engine.PieceBytes(expected.size) {
+                override fun read(offset: Long, into: ByteArray, at: Int, length: Int) {
                     require(offset >= 0 && length >= 0 && offset <= size - length)
                     var done = 0
                     while (done < length) {
-                        val n = android.system.Os.pread(fd, into, at + done, length - done, (offset + done).toLong())
+                        val n = android.system.Os.pread(fd, into, at + done, length - done, offset + done)
                         if (n <= 0 || n > length - done) throw IOException("Incomplete piece read")
                         done += n
                     }

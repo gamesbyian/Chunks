@@ -34,7 +34,7 @@ class LocalPeerLayersTest {
                 val owner = TorrentMetainfoReader.inspectV2(bytes).identity
                 fun rebuild(vararg copies: ByteArray, input: ByteArray = bytes): ByteArray? {
                     val info = TorrentInfo.bdecode(input)
-                    return LocalPeerLayers.capture(info, requireNotNull(TorrentMetainfoReader.inspectV2(input).identity.v2), copies.map { it.size })
+                    return LocalPeerLayers.capture(info, requireNotNull(TorrentMetainfoReader.inspectV2(input).identity.v2), copies.map { it.size.toLong() })
                         ?.rebuild(copies.map { PieceBytes.Memory(it) })
                 }
                 val rebuilt = requireNotNull(rebuild(b, a))
@@ -44,7 +44,7 @@ class LocalPeerLayersTest {
                 assertNull(rebuild(b, b))
                 assertNull(rebuild(a, b, ByteArray(small.size)))
                 assertNull(rebuild(a, b.copyOf().apply { this[lastIndex]++ }))
-                assertNull(LocalPeerLayers.capture(TorrentInfo.bdecode(bytes), "0".repeat(64), listOf(a.size)))
+                assertNull(LocalPeerLayers.capture(TorrentInfo.bdecode(bytes), "0".repeat(64), listOf(a.size.toLong())))
                 if (hybrid) {
                     // Preserve every v2 root but corrupt the v1 hash of b's padded tail.
                     val marker = "6:pieces140:"

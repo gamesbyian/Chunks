@@ -66,7 +66,7 @@ internal interface LocalDetailsPort {
     fun reviewVerifiedDeletion(review: LocalTransferStatus): LocalVerifiedDeletion? = null
     fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion): LocalDeleteDataReceipt =
         LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED)
-    fun removeHybridWithData(review: LocalTransferStatus): LocalDeleteDataReceipt =
+    fun removeFullIdentityWithData(review: LocalTransferStatus): LocalDeleteDataReceipt =
         LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED)
     fun removeVerifiedKeepingData(review: LocalTransferStatus): Boolean = false
     fun removeKeepingDataIfMatching(infoHash: String, name: String, savePath: String, token: String): Boolean
@@ -223,6 +223,8 @@ internal interface LocalDetailsPort {
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
     fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
         group: SevenZipVolumeReview.Group, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
+    fun checkSplitZipCleanup(context: android.content.Context, root: LocalArchiveRoot.SplitZip,
+        cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
     /** O054: confirmed deletions of this transfer's archives that did not finish. */
     fun interruptedArchiveCleanups(context: android.content.Context, infoHash: String):
         List<LocalArchiveSourceCleanup.Origin.Interrupted> = emptyList()
@@ -264,12 +266,12 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun reviewVerifiedDeletion(review: LocalTransferStatus) = engine.reviewVerifiedDeletion(review)
     override fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion) =
         engine.removeVerifiedPayload(review, approval)
-    override fun removeHybridWithData(review: LocalTransferStatus): LocalDeleteDataReceipt = synchronized(engine) {
-        val refused = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The hybrid registration changed")
+    override fun removeFullIdentityWithData(review: LocalTransferStatus): LocalDeleteDataReceipt = synchronized(engine) {
+        val refused = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The registration changed")
         val owner = review.verifiedV2Identity ?: return@synchronized refused
-        if (owner.v1 == null || owner.v1 != review.infoHash || owner.v2 == null ||
+        if (owner.legacyLocator() != review.infoHash || owner.v2 == null ||
             engine.exactStatus(owner)?.nativeReviewToken != review.nativeReviewToken) return@synchronized refused
-        engine.removeWithDataIfMatching(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+        engine.removeReviewedPayload(review)
     }
     override fun removeVerifiedKeepingData(review: LocalTransferStatus): Boolean = synchronized(engine) {
         val expected = review.verifiedV2Identity ?: return@synchronized false
@@ -404,6 +406,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
         group: SevenZipVolumeReview.Group, cancelled: () -> Boolean) =
         LocalArchiveSourceCleanup.checkSevenZip(context, engine, review, group, cancelled)
+    override fun checkSplitZipCleanup(context: android.content.Context, root: LocalArchiveRoot.SplitZip, cancelled: () -> Boolean) =
+        LocalArchiveSourceCleanup.checkSplitZip(context, engine, root, cancelled)
     override fun interruptedArchiveCleanups(context: android.content.Context, infoHash: String) =
         LocalArchiveCleanupIntents.interrupted(LocalArchiveCleanupIntents.root(context), engine, infoHash)
     override fun checkInterruptedCleanup(context: android.content.Context, origin: LocalArchiveSourceCleanup.Origin.Interrupted,
@@ -561,6 +565,7 @@ internal fun LocalDetailsOperations(
                 LocalDetailsTrackers(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change,
                     reviewedRegistration, copyOwner)
                 LocalDetailsWebSeeds(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change, reviewedRegistration)
+                LocalDetailsSslCertificate(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change, reviewedRegistration)
                 if (!locked) ReviewedLocalWatchdog(reviewedRegistration, copyOwner)
                 LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }
@@ -818,8 +823,7 @@ internal fun LocalDetailsRemove(
                             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                             catch (_: Exception) { null }
                         }
-                    val v1Route = fullReview == null || fullReview.key.identity.v1 != null
-                    dataReview = if (v1Route && status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {
+                    dataReview = if (status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {
                         withContext(Dispatchers.IO) {
                             try {
                                 port.previewDeleteWithData(status)
@@ -876,7 +880,11 @@ internal fun LocalDetailsRemove(
         },
         onCancel = { reviewed = null })
     LocalRemoveArchiveCleanup(shown.infoHash, locked, engine)
-    if (fullReview != null && fullReview.key.identity.v1 == null) {
+    // A small, stopped and complete pure v2 transfer can be compared byte by byte before its files are deleted.
+    if (fullReview != null && fullReview.key.identity.v1 == null && shown.stopped && shown.progressPpm == 1_000_000 &&
+        shown.wantedBytes in 1..io.github.gamesbyian.chunks.engine.LocalVerifiedDeletion.MAX_BYTES &&
+        (dataReview as? LocalDeleteDataPreview.Reviewed)?.fileCount?.let {
+            it <= io.github.gamesbyian.chunks.engine.LocalVerifiedDeletion.MAX_FILES } != false) {
         VerifiedFileDeletionReview(shown, locked, engine) { reviewed = null }
         return
     }
@@ -888,7 +896,7 @@ internal fun LocalDetailsRemove(
             LocalDetailsRuns.run(infoHash, fullReview?.key?.storedIdentity() ?: infoHash) {
                 val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
                 val receipt = runCatching {
-                    if (fullReview != null) port.removeHybridWithData(shown)
+                    if (fullReview != null) port.removeFullIdentityWithData(shown)
                     else port.removeWithDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
                 }.getOrElse { LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
                 localDeleteDataFeedback(receipt, awaitDeleteReadback(receipt))

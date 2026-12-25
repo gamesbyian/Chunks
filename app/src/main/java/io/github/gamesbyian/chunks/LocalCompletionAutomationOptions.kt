@@ -50,6 +50,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     }
     StandingDownloadNoticeOptions(context)
     MediaCompletionHandoffSection(deviceOnly = true)
+    MediaCompletionHandoffSection()
     StandingFolderDeliverySection()
     RemoteStandingCopySection()
     DurableNoticeList(context)

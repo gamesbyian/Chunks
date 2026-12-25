@@ -10,7 +10,7 @@ import java.security.MessageDigest
 internal class StoppedPieceComparison private constructor(
     val identity: TorrentIdentity,
     val name: String,
-    val size: Int,
+    val size: Long,
     private val width: Int,
     private val signatures: ByteArray?,
     private val v2: TorrentV2Definition?,
@@ -20,20 +20,21 @@ internal class StoppedPieceComparison private constructor(
 ) {
     /** Only a grouping hint. Every assembled byte must still verify under every contributing definition. */
     internal val memberRoot: String? get() = v2?.files?.get(member)?.piecesRoot
-    val count = (size - 1) / width + 1
-    private fun start(piece: Int) = piece * width
-    private fun end(piece: Int) = minOf(size.toLong(), start(piece).toLong() + width).toInt()
+    val count = ((size - 1) / width + 1).toInt()
+    private fun start(piece: Int): Long = piece.toLong() * width
+    private fun end(piece: Int) = minOf(size, start(piece) + width)
+    private fun length(piece: Int) = (end(piece) - start(piece)).toInt()
 
     /** One reviewed donor piece at its reviewed offset. The caller must still pass it to [verifiesPiece]. */
     fun donorPiece(donor: PieceBytes, evidence: Evidence, index: Int): ByteArray {
-        val length = end(index) - start(index)
+        val length = length(index)
         return ByteArray(length).also { donor.read(evidence.shiftedOffsets[index] ?: start(index), it, 0, length) }
     }
 
     /** These exact bytes are this whole piece under every hash its definition declares. */
     fun verifiesPiece(piece: ByteArray, index: Int): Boolean =
-        index in 0 until count && piece.size == end(index) - start(index) &&
-            matches(PieceBytes.Memory(piece), index, MessageDigest.getInstance("SHA-1"), 0)
+        index in 0 until count && piece.size == length(index) &&
+            matches(PieceBytes.Memory(piece), index, MessageDigest.getInstance("SHA-1"), 0L)
 
     /** Comparable only for identical grids with no virtual padding in any SHA-1 input. */
     internal fun v1MemberKey(): Pair<Int, String>? {
@@ -46,11 +47,11 @@ internal class StoppedPieceComparison private constructor(
         return width to hashes.toString()
     }
 
-    fun pieceBytes(index: Int): Int = end(index) - start(index)
+    fun pieceBytes(index: Int): Int = length(index)
 
-    fun missingBytes(have: List<Boolean>): Int? {
+    fun missingBytes(have: List<Boolean>): Long? {
         if (have.size != count) return null
-        return have.indices.sumOf { if (have[it]) 0 else end(it) - start(it) }
+        return have.indices.sumOf { if (have[it]) 0L else end(it) - start(it) }
     }
 
     /** A complete member used to recover another definition must also prove its own pieces. */
@@ -62,15 +63,15 @@ internal class StoppedPieceComparison private constructor(
     }
 
     /** One file put together from verified ranges of several partial copies, read from them as needed. */
-    class Combined(size: Int) : PieceBytes(size) {
-        private class Range(var end: Int, val source: PieceBytes)
+    class Combined(size: Long) : PieceBytes(size) {
+        private class Range(var end: Long, val source: PieceBytes)
         // Exact ranges by start. A v1 piece may begin at any byte, and its neighbours prove nothing.
-        private val ranges = java.util.TreeMap<Int, Range>()
-        private var covered = 0
+        private val ranges = java.util.TreeMap<Long, Range>()
+        private var covered = 0L
         val complete: Boolean get() = covered == size
 
         /** False when [bytes] disagrees with a range another copy already supplied. */
-        internal fun add(bytes: PieceBytes, start: Int, end: Int): Boolean {
+        internal fun add(bytes: PieceBytes, start: Long, end: Long): Boolean {
             // A partial copy may be shorter than the finished file.
             require(start in 0..end && end <= size && end <= bytes.size)
             var at = start
@@ -78,10 +79,10 @@ internal class StoppedPieceComparison private constructor(
                 val prior = ranges.floorEntry(at)?.value
                 if (prior != null && prior.end > at) {
                     val stop = minOf(end, prior.end)
-                    val held = ByteArray(minOf(BLOCK, stop - at))
+                    val held = ByteArray(minOf(BLOCK.toLong(), stop - at).toInt())
                     val offered = ByteArray(held.size)
                     while (at < stop) {
-                        val length = minOf(held.size, stop - at)
+                        val length = minOf(held.size.toLong(), stop - at).toInt()
                         prior.source.read(at, held, 0, length)
                         bytes.read(at, offered, 0, length)
                         for (i in 0 until length) if (held[i] != offered[i]) return false
@@ -98,13 +99,13 @@ internal class StoppedPieceComparison private constructor(
             return true
         }
 
-        override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+        override fun read(offset: Long, into: ByteArray, at: Int, length: Int) {
             require(offset >= 0 && length >= 0 && offset <= size - length)
             var done = 0
             while (done < length) {
                 val here = offset + done
                 val range = requireNotNull(ranges.floorEntry(here)?.value?.takeIf { it.end > here })
-                val count = minOf(length - done, range.end - here)
+                val count = minOf((length - done).toLong(), range.end - here).toInt()
                 range.source.read(here, into, at + done, count)
                 done += count
             }
@@ -116,9 +117,9 @@ internal class StoppedPieceComparison private constructor(
         output.size == size && size <= SEARCH_LIMIT && matchesMap(bytes, have, cancelled) &&
             have.indices.all { !have[it] || !cancelled() && output.add(bytes, start(it), end(it)) }
 
-    private fun matches(bytes: PieceBytes, piece: Int, digest: MessageDigest, from: Int = start(piece),
+    private fun matches(bytes: PieceBytes, piece: Int, digest: MessageDigest, from: Long = start(piece),
                         buffer: ByteArray = ByteArray(PieceBytes.BLOCK)): Boolean {
-        val length = end(piece) - start(piece)
+        val length = length(piece)
         if (from < 0 || from > bytes.size - length) return false
         val to = from + length
         if (signatures != null) {
@@ -135,26 +136,26 @@ internal class StoppedPieceComparison private constructor(
         }
         if (v2 == null) return true
         val range = v2.piece(member, piece.toLong()) ?: return false
-        return range.offsetInFile == start(piece).toLong() && range.length == to - from &&
+        return range.offsetInFile == start(piece) && range.length == length &&
             range.matchesBlocks { offset, block, length -> bytes.read(from + offset, block, 0, length) }
     }
 
-    data class Evidence(val present: Int, val missing: Int, val compatible: Int, val pieces: List<Int>,
-                        val shiftedOffsets: Map<Int, Int> = emptyMap()) {
+    data class Evidence(val present: Long, val missing: Long, val compatible: Long, val pieces: List<Int>,
+                        val shiftedOffsets: Map<Int, Long> = emptyMap()) {
         // A destination contributing no verified bytes must be independently reconstructible in full.
-        val recoverable get() = compatible in 1..missing && (present > 0 || present == 0 && compatible == missing)
+        val recoverable get() = compatible in 1..missing && (present > 0 || present == 0L && compatible == missing)
     }
 
     /** Metadata hints only. A hybrid still needs both hashes checked against real bytes at review. */
-    fun suggestedBytes(source: StoppedPieceComparison, sourceHave: List<Boolean>, targetHave: List<Boolean>): Int =
+    fun suggestedBytes(source: StoppedPieceComparison, sourceHave: List<Boolean>, targetHave: List<Boolean>): Long =
         bytesFor(suggestedPieces(source, sourceHave, targetHave))
 
-    private fun bytesFor(bits: java.util.BitSet): Int {
+    private fun bytesFor(bits: java.util.BitSet): Long {
         val last = if (bits[count - 1]) 1 else 0
-        return (bits.cardinality() - last) * width + last * (size - start(count - 1))
+        return (bits.cardinality() - last).toLong() * width + last * (size - start(count - 1))
     }
 
-    data class Coverage(val missing: Int, val matched: Int, val activeMatched: Int?, val gaps: List<IntRange>,
+    data class Coverage(val missing: Long, val matched: Long, val activeMatched: Long?, val gaps: List<IntRange>,
                         val gapCount: Int)
 
     /** Union only the displayed candidates. Count a busy piece once, including its actual short tail.
@@ -182,12 +183,12 @@ internal class StoppedPieceComparison private constructor(
     }
 
     // Keep complementary files ahead of duplicate alternatives in the bounded result list.
-    fun <T> rank(candidates: List<Pair<T, java.util.BitSet>>): List<Triple<T, Int, Int>> {
+    fun <T> rank(candidates: List<Pair<T, java.util.BitSet>>): List<Triple<T, Long, Long>> {
         val remaining = candidates.sortedByDescending { bytesFor(it.second) }.toMutableList()
         val covered = java.util.BitSet(count)
         return buildList {
             while (remaining.isNotEmpty() && size < 32) {
-                fun extra(bits: java.util.BitSet): Int {
+                fun extra(bits: java.util.BitSet): Long {
                     val fresh = bits.clone() as java.util.BitSet
                     fresh.andNot(covered)
                     return bytesFor(fresh)
@@ -217,13 +218,13 @@ internal class StoppedPieceComparison private constructor(
                 ?: signatures?.copyOfRange(index * 20, index * 20 + 20)?.toHexString()
         val complete = buildSet {
             if (width == source.width) {
-                for (i in sourceHave.indices) if (sourceHave[i] && source.end(i) - source.start(i) == width)
+                for (i in sourceHave.indices) if (sourceHave[i] && source.end(i) - source.start(i) == width.toLong())
                     source.key(i)?.let { add(it) }
             } else if (v2 != null && source.v2 != null && width > source.width) {
                 // Same grid as compare(). A missing constituent piece invalidates the entire window.
-                for (window in 0 until source.size / width) {
-                    val from = window * width
-                    val pieces = from / source.width..(from + width - 1) / source.width
+                for (window in 0 until (source.size / width).toInt()) {
+                    val from = window.toLong() * width
+                    val pieces = (from / source.width).toInt()..((from + width - 1) / source.width).toInt()
                     if (pieces.all { sourceHave[it] })
                         source.v2.completeWindowRoot(source.member, from, width)?.let { add(it) }
                 }
@@ -233,12 +234,12 @@ internal class StoppedPieceComparison private constructor(
             if (targetHave[index]) continue
             val from = start(index)
             val to = end(index)
-            val covered = sameRoot && (from / source.width..(to - 1) / source.width).all { sourceHave[it] }
+            val covered = sameRoot && ((from / source.width).toInt()..((to - 1) / source.width).toInt()).all { sourceHave[it] }
             val hash = key(index) ?: continue
-            val aligned = from / source.width
-            val sameRange = from % source.width == 0 && sourceHave.getOrNull(aligned) == true &&
+            val aligned = (from / source.width).toInt()
+            val sameRange = from % source.width == 0L && sourceHave.getOrNull(aligned) == true &&
                 source.end(aligned) == to && source.key(aligned) == hash
-            if (covered || sameRange || to - from == width && hash in complete) matches.set(index)
+            if (covered || sameRange || to - from == width.toLong() && hash in complete) matches.set(index)
         }
         return matches
     }
@@ -283,13 +284,13 @@ internal class StoppedPieceComparison private constructor(
         }
         // One bounded pass over disjoint destination-width windows in the reviewed member.
         // Index only complete windows covered by independently confirmed native source pieces.
-        fun covered(from: Int, to: Int) = to <= sourceBytes.size &&
-            (from / source.width..(to - 1) / source.width).all { sourceHave[it] }
-        val locations = mutableMapOf<String, Int>()
-        val shifted = mutableMapOf<Int, Int>()
-        for (window in 0 until sourceBytes.size / width) {
+        fun covered(from: Long, to: Long) = to <= sourceBytes.size &&
+            ((from / source.width).toInt()..((to - 1) / source.width).toInt()).all { sourceHave[it] }
+        val locations = mutableMapOf<String, Long>()
+        val shifted = mutableMapOf<Int, Long>()
+        for (window in 0 until (sourceBytes.size / width).toInt()) {
             if (cancelled()) return null
-            val offset = window * width
+            val offset = window.toLong() * width
             if (!covered(offset, offset + width)) continue
             val key = if (v2 != null) {
                 val piece = ByteArray(width).also { sourceBytes.read(offset, it, 0, width) }
@@ -300,8 +301,8 @@ internal class StoppedPieceComparison private constructor(
             }
             locations.putIfAbsent(key, offset)
         }
-        var present = 0
-        var compatible = 0
+        var present = 0L
+        var compatible = 0L
         val candidates = mutableListOf<Int>()
         for (i in targetHave.indices) {
             if (cancelled() || targetBytes != null &&
@@ -313,7 +314,7 @@ internal class StoppedPieceComparison private constructor(
             } else {
                 if (!covered(from, to) || !matches(sourceBytes, i, digest, buffer = buffer)) {
                     // Short final pieces still need their original offset. Never pad a donor.
-                    if (to - from != width) continue
+                    if (to - from != width.toLong()) continue
                     val key = v2?.piece(member, i.toLong())?.rootKey()
                         ?: signatures?.copyOfRange(i * 20, i * 20 + 20)?.toHexString() ?: continue
                     val offset = locations[key] ?: continue
@@ -339,7 +340,7 @@ internal class StoppedPieceComparison private constructor(
         val sources = mutableMapOf<Int, PieceBytes>()
         for (piece in evidence.pieces) sources[piece] = PieceBytes.Memory(sourceFor(piece) ?: return null)
         val image = assembled(sources::get, PieceBytes.Memory(target), have, evidence, cancelled) ?: return null
-        return ByteArray(size).also { image.read(0, it, 0, size) }
+        return ByteArray(size.toInt()).also { image.read(0, it, 0, it.size) }
     }
 
     /**
@@ -353,10 +354,10 @@ internal class StoppedPieceComparison private constructor(
             evidence.present + evidence.missing != size || !evidence.pieces.containsAll(evidence.shiftedOffsets.keys))
             return null
         val from = arrayOfNulls<PieceBytes>(count)
-        val offsets = IntArray(count) { start(it) }
+        val offsets = LongArray(count) { start(it) }
         val expected = have.toMutableList()
-        var retained = 0
-        var gained = 0
+        var retained = 0L
+        var gained = 0L
         for (piece in have.indices) {
             if (!have[piece]) continue
             if (end(piece) > target.size) return null
@@ -365,11 +366,11 @@ internal class StoppedPieceComparison private constructor(
         }
         for (piece in evidence.pieces) {
             if (cancelled() || piece !in 0 until count || expected[piece]) return null
-            val length = end(piece) - start(piece)
+            val length = length(piece)
             val source = sourceFor(piece) ?: return null
             if (source.size !in 1..SEARCH_LIMIT) return null
             val offset = evidence.shiftedOffsets[piece] ?: start(piece)
-            if (offset < 0 || offset > source.size - length || offset % width != 0 ||
+            if (offset < 0 || offset > source.size - length || offset % width != 0L ||
                 (offset != start(piece) && length != width)) return null
             from[piece] = source
             offsets[piece] = offset
@@ -378,14 +379,14 @@ internal class StoppedPieceComparison private constructor(
         }
         if (retained != evidence.present || gained != evidence.compatible) return null
         val image = object : PieceBytes(size) {
-            override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+            override fun read(offset: Long, into: ByteArray, at: Int, length: Int) {
                 require(offset >= 0 && length >= 0 && offset <= size - length)
                 var position = offset
                 while (position < offset + length) {
-                    val piece = position / width
-                    val n = minOf(end(piece), offset + length) - position
+                    val piece = (position / width).toInt()
+                    val n = (minOf(end(piece), offset + length) - position).toInt()
                     val donor = from[piece]
-                    val to = at + position - offset
+                    val to = at + (position - offset).toInt()
                     if (donor == null) into.fill(0, to, to + n)
                     else donor.read(offsets[piece] + position - start(piece), into, to, n)
                     position += n
@@ -400,7 +401,7 @@ internal class StoppedPieceComparison private constructor(
     fun stagedImage(bytes: ByteArray, recorded: List<Boolean>, live: List<Boolean>,
                     cancelled: () -> Boolean): ByteArray? {
         val image = stagedImage(PieceBytes.Memory(bytes), recorded, live, cancelled) ?: return null
-        return if (recorded == live) bytes else ByteArray(size).also { image.read(0, it, 0, size) }
+        return if (recorded == live) bytes else ByteArray(size.toInt()).also { image.read(0, it, 0, it.size) }
     }
 
     fun stagedImage(bytes: PieceBytes, recorded: List<Boolean>, live: List<Boolean>,
@@ -410,13 +411,13 @@ internal class StoppedPieceComparison private constructor(
         if (recorded == live) return bytes
         val gap = BooleanArray(count) { live[it] && !recorded[it] }
         val original = object : PieceBytes(size) {
-            override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+            override fun read(offset: Long, into: ByteArray, at: Int, length: Int) {
                 bytes.read(offset, into, at, length)
                 var position = offset
                 while (position < offset + length) {
-                    val piece = position / width
-                    val n = minOf(end(piece), offset + length) - position
-                    if (gap[piece]) into.fill(0, at + position - offset, at + position - offset + n)
+                    val piece = (position / width).toInt()
+                    val n = (minOf(end(piece), offset + length) - position).toInt()
+                    if (gap[piece]) into.fill(0, at + (position - offset).toInt(), at + (position - offset).toInt() + n)
                     position += n
                 }
             }
@@ -425,7 +426,7 @@ internal class StoppedPieceComparison private constructor(
     }
 
     fun verifiedMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean =
-        bytes.size == size && verifiedOriginalMap(bytes, expected, cancelled)
+        bytes.size.toLong() == size && verifiedOriginalMap(bytes, expected, cancelled)
 
     fun verifiedMap(bytes: PieceBytes, expected: List<Boolean>, cancelled: () -> Boolean): Boolean =
         bytes.size == size && verifiedOriginalMap(bytes, expected, cancelled)
@@ -451,7 +452,7 @@ internal class StoppedPieceComparison private constructor(
     companion object {
         private val ZERO_BLOCK = ByteArray(16384)
         const val LIMIT = 8 * 1024 * 1024
-        const val SEARCH_LIMIT = 1024 * 1024 * 1024
+        const val SEARCH_LIMIT = 64L * 1024 * 1024 * 1024
         const val SEARCH_PIECES = 8192
         /** A journal names every piece, within one bounded record. */
         const val RECOVERY_PIECES = SEARCH_PIECES
@@ -490,16 +491,16 @@ internal class StoppedPieceComparison private constructor(
             // Only the selected member is captured. Its containing torrent remains metadata-only.
             val limit = SEARCH_LIMIT
             val memberLimit = SEARCH_LIMIT
-            if (roster.any { it.sizeBytes !in 0L..limit.toLong() } ||
+            if (roster.any { it.sizeBytes !in 0L..limit } ||
                 roster.sumOf { it.sizeBytes } > limit) return null
             fun eligible(row: LocalTransferFile) = row.wanted && row.priority > 0 &&
-                row.sizeBytes in 1L..memberLimit.toLong() &&
+                row.sizeBytes in 1L..memberLimit &&
                 (if (destination) row.doneBytes in 0 until row.sizeBytes else row.doneBytes in 1L..row.sizeBytes)
             val result = linkedMapOf<LocalTransferFile, StoppedPieceComparison>()
             if (identity.v2 == null) {
                 val info = TorrentMetainfoReader.reviewForAdd(bytes)
                 if (info.isPrivate || info.identity != identity || info.files.count { !it.padding } != roster.size ||
-                    info.sizeBytes !in 1L..limit.toLong() || info.pieceLength !in 16_384L..Int.MAX_VALUE.toLong()) return null
+                    info.sizeBytes !in 1L..limit || info.pieceLength !in 16_384L..Int.MAX_VALUE.toLong()) return null
                 val width = info.pieceLength
                 var offset = 0L
                 val pieces = TorrentMetainfoReader.reviewedPieceHashes(bytes, info)
@@ -524,7 +525,7 @@ internal class StoppedPieceComparison private constructor(
                     }
                     val first = (start / width).toInt()
                     val past = ((offset - 1) / width + 1).toInt()
-                    result[row] = StoppedPieceComparison(identity, row.path, row.sizeBytes.toInt(), width.toInt(),
+                    result[row] = StoppedPieceComparison(identity, row.path, row.sizeBytes, width.toInt(),
                         pieces.copyOfRange(first * 20, past * 20), null, firstNativePiece = first, v1TailPad = gap)
                 }
                 return result
@@ -541,8 +542,8 @@ internal class StoppedPieceComparison private constructor(
                 prior = row.index
                 if (!eligible(row)) continue
                 if (width !in 16_384L..Int.MAX_VALUE.toLong() || file.offset % width != 0L ||
-                    file.offset / width > Int.MAX_VALUE - limit / 16_384) return null
-                result[row] = StoppedPieceComparison(identity, row.path, row.sizeBytes.toInt(), width.toInt(),
+                    file.offset / width > Int.MAX_VALUE - SEARCH_PIECES) return null
+                result[row] = StoppedPieceComparison(identity, row.path, row.sizeBytes, width.toInt(),
                     null, definition, i, (file.offset / width).toInt())
             }
             return result
@@ -551,7 +552,7 @@ internal class StoppedPieceComparison private constructor(
         const val MAX_MEMBERS = 32
 
         fun review(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? =
-            single(bytes, identity, LIMIT)
+            single(bytes, identity, LIMIT.toLong())
 
         /** A single file whose missing pieces can be rebuilt, read a piece at a time. */
         fun recovery(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? =
@@ -560,10 +561,10 @@ internal class StoppedPieceComparison private constructor(
         fun searchMetadata(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? =
             single(bytes, identity, SEARCH_LIMIT)?.takeIf { it.count <= SEARCH_PIECES }
 
-        private fun single(bytes: ByteArray, identity: TorrentIdentity, limit: Int): StoppedPieceComparison? {
+        private fun single(bytes: ByteArray, identity: TorrentIdentity, limit: Long): StoppedPieceComparison? {
             val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
             if (preview.infoHashV1 != identity.v1 || preview.v2InfoHash != identity.v2 || preview.isPrivate ||
-                preview.sizeBytes !in 1L..limit.toLong() ||
+                preview.sizeBytes !in 1L..limit ||
                 preview.pieceLength !in 16_384L..Int.MAX_VALUE.toLong()) return null
             val v2 = identity.v2?.let { TorrentMetainfoReader.inspectV2(bytes) }
             val signatures = if (preview is io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview) {
@@ -573,7 +574,7 @@ internal class StoppedPieceComparison private constructor(
                 if (v2 == null || preview.files.singleOrNull()?.path != preview.name) return null
                 null
             }
-            return StoppedPieceComparison(identity, preview.name, preview.sizeBytes.toInt(),
+            return StoppedPieceComparison(identity, preview.name, preview.sizeBytes,
                 preview.pieceLength.toInt(), signatures, v2)
         }
     }

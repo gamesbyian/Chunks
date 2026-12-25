@@ -178,10 +178,6 @@ internal class LocalCapacityStartReview(
                 unavailable[row.infoHash] = "Wait for active metadata fetches to finish before reviewing file deletion."
                 return@mapNotNull null
             }
-            if (row.verifiedV2Identity?.let { it.v1 == null } == true) {
-                unavailable[row.infoHash] = "For pure v2 use the stopped file check in Details. You can remove this transfer and keep its files."
-                return@mapNotNull null
-            }
             when (val result = engine.queueDeletionScope(row)) {
                 is LocalQueueDeletion.Blocked -> { unavailable[row.infoHash] = result.reason; null }
                 is LocalQueueDeletion.Scope -> row.infoHash to result

@@ -38,7 +38,7 @@ import org.json.JSONObject
 internal data class StandingRoute(val targetId: String, val targetBinding: String, val directory: String,
                                   val policyRevision: Long, val removeHere: Boolean,
                                   /** Covers only magnets added from here on. */
-                                  val allowedAt: Long = System.currentTimeMillis()) {
+                                  val allowedAt: Long = System.currentTimeMillis(), val carryRules: Boolean = false) {
     init { require(targetId.isNotBlank() && targetBinding.isNotBlank() && directory.isNotBlank() && policyRevision >= 0 && allowedAt > 0) }
     fun covers(magnet: StandingMagnet) = magnet.at >= allowedAt
 }
@@ -61,7 +61,7 @@ internal class StandingRouteStore(context: Context) {
             val saved = JSONObject(prefs.getString(K_STATE, null) ?: return@synchronized State(emptyList(), emptyList()))
             State(saved.getJSONArray("routes").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
                 StandingRoute(o.getString("target"), o.getString("binding"), o.getString("directory"), o.getLong("policy"), o.getBoolean("removeHere"),
-                    o.getLong("allowed"))
+                    o.getLong("allowed"), o.optBoolean("rules"))
             } } }, saved.getJSONArray("magnets").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
                 StandingMagnet(o.getString("hash"), o.getString("place"), o.getLong("added"), o.getLong("at"))
             } } })
@@ -106,7 +106,7 @@ internal class StandingRouteStore(context: Context) {
             prefs.edit().putString(K_STATE, JSONObject()
                 .put("routes", JSONArray().apply { next.routes.forEach { put(JSONObject().put("target", it.targetId)
                     .put("binding", it.targetBinding).put("directory", it.directory).put("policy", it.policyRevision)
-                    .put("removeHere", it.removeHere).put("allowed", it.allowedAt)) } })
+                    .put("removeHere", it.removeHere).put("allowed", it.allowedAt).put("rules", it.carryRules)) } })
                 .put("magnets", JSONArray().apply { next.magnets.forEach { put(JSONObject().put("hash", it.hash)
                     .put("place", it.place).put("added", it.addedAt).put("at", it.at)) } }).toString()).commit()
         } catch (_: RuntimeException) { false }
@@ -179,7 +179,7 @@ internal object StandingRoutes {
             if (first.environmentId != targetId) continue
             val rule = LateRoute.eligible(policy, targetId).firstOrNull { it.id == first.ruleId }
             if (rule != null && first.confidence >= 90) store.give(magnet, route, LateRouteGrants.grant(magnet.hash, magnet.place, magnet.addedAt,
-                targetId, binding, route.directory, policy.revision, rule.id, now, route.removeHere, standing = true))
+                targetId, binding, route.directory, policy.revision, rule.id, now, route.removeHere, standing = true, carryRules = route.carryRules))
             store.drop(magnet.hash)
         }
     }
@@ -204,6 +204,7 @@ internal fun standingMagnetStatus(hash: String, target: ProtocolMoveTarget): Boo
     }
     val waiting = route ?: return false
     Text("Once its details are here, Chunks copies this job once to ${target.label} if a rule for it matches first" +
+        (if (waiting.carryRules) ", with its speed and seeding rules" else "") +
         (if (waiting.removeHere) ", then removes the job here. Files stay." else ". The job here stays."))
     OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { store.keep(hash) } }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Keep this job only here")
@@ -239,6 +240,7 @@ internal fun StandingRouteList(labels: Map<String, String>, policyRevision: Long
         key(route.targetId) {
             val label = labels[route.targetId] ?: "a removed client"
             Text("Magnets you add stopped on this device are copied once to $label in ${route.directory} when a rule for it matches first" +
+                (if (route.carryRules) ", with their speed and seeding rules" else "") +
                 (if (route.removeHere) ", and the job here is then removed. Files stay." else ". The job here stays."))
             if (route.targetId !in applying) {
                 Text("Paused: the rules changed since you allowed this, or none for this client can be used.")

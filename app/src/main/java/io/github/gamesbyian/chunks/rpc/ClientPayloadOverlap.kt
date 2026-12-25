@@ -72,6 +72,49 @@ internal object ClientPayloadOverlap {
         }
     }
 
+    /**
+     * What deleting one transfer's files would free, for the person to read before confirming. [received] counts the
+     * bytes the client says these files hold; [shared] is the part that the [users] transfers also use. [complete] is
+     * false when some overlapping transfer could not be compared. This never replaces [refusal], which runs again.
+     */
+    data class Space(val files: Int, val received: Long, val shared: Long, val users: List<String>, val complete: Boolean,
+        val free: Long?)
+
+    /** One bounded read, or null when the client did not report enough. */
+    suspend fun space(client: TorrentClient, hash: String): Space? = try {
+        val exact = ClientHashes.requireHash(hash)
+        val rows = client.torrents()
+        val target = rows.singleOrNull { it.hash.equals(exact, true) && it.reportedBep52 == null }
+        val directory = safeDirectory(target?.downloadDirectory)
+        if (target == null || directory == null) null else {
+            val held = client.files(exact).associate { full(directory, it.path) to (it.completedBytes ?: it.sizeBytes) }
+            var complete = true
+            val shared = HashSet<String>()
+            val users = ArrayList<String>()
+            val near = rows.filter { row ->
+                val other = safeDirectory(row.downloadDirectory)
+                if (other == null) complete = false
+                row !== target && other != null && (nested(directory, other) || nested(other, directory))
+            }
+            if (near.size > MAX_SIBLINGS) complete = false
+            else for (row in near) {
+                val files = if (row.reportedBep52 != null) emptyList() else try { client.files(ClientHashes.requireHash(row.hash)) }
+                    catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+                if (files.isEmpty()) { complete = false; continue }
+                val same = files.map { full(requireNotNull(safeDirectory(row.downloadDirectory)), it.path) }.filter { it in held }
+                if (same.isNotEmpty()) { shared += same; users += row.name }
+            }
+            val free = try { client.freeSpaceFor(exact) }
+                catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (held.isEmpty()) null
+            else Space(held.size, held.values.sum(), shared.sumOf { held.getValue(it) }, users, complete, free)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
     private suspend fun inventory(client: TorrentClient): Map<String, String>? {
         val directories = mutableMapOf<String, String>()
         for (row in client.torrents()) {

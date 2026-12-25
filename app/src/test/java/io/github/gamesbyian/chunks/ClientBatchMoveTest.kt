@@ -6,6 +6,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -267,7 +269,10 @@ class ClientBatchMoveTest {
             }
         }
         fun tap(tag: String) {
-            rule.waitUntil(5_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size == 1 }
+            // A button is shown but disabled until the running batch has ended, and a tap on it then does nothing.
+            rule.waitUntil(5_000) {
+                rule.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().size == 1
+            }
             rule.onNodeWithTag(tag).performScrollTo().performClick()
         }
         tap(ChunksSemantics.CLIENT_BATCH_MOVE)

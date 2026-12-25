@@ -38,7 +38,7 @@ class LocalLargeLayerSourcesTest {
         // A partly downloaded file can also be shorter than the finished one.
         val second = io.github.gamesbyian.chunks.engine.PieceBytes.Memory(
             ByteArray(40_000) { if (it >= 20_000) real[it] else (real[it] + 1).toByte() })
-        val output = io.github.gamesbyian.chunks.engine.StoppedPieceComparison.Combined(real.size)
+        val output = io.github.gamesbyian.chunks.engine.StoppedPieceComparison.Combined(real.size.toLong())
         assertTrue(output.add(first, 40_000, 60_001) && output.add(first, 0, 20_000))
         assertFalse(output.complete)
         assertFalse("junk against a verified range", output.add(second, 10_000, 40_000))

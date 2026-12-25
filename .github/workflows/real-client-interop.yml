@@ -333,7 +333,7 @@ jobs:
                   # O177: v2 and hybrid jobs copy, move, start, stop, seed and leave two real qBittorrent 5.1 daemons.
                   ("TEST-io.github.gamesbyian.chunks.interop.FullIdentityJobInteropTest.xml", 8, "CHUNKS_FULL_IDENTITY:"),
                   # O153/O174: a saved permission copies a resolved hybrid magnet to real qBittorrent once, by full identity.
-                  ("TEST-io.github.gamesbyian.chunks.LateRouteFullIdentityTest.xml", 5, "CHUNKS_LATE_ROUTE_FULL:"),
+                  ("TEST-io.github.gamesbyian.chunks.LateRouteFullIdentityTest.xml", 6, "CHUNKS_LATE_ROUTE_FULL:"),
                   # Trackers, web seeds, peers and file names of real v2-only and hybrid qBittorrent jobs.
                   ("TEST-io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredViewInteropTest.xml", 1,
                    "CHUNKS_REGISTERED_VIEW: identity=hybrid trackers=true web_seeds=true renamed=true"),

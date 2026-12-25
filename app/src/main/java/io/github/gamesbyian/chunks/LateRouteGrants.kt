@@ -43,12 +43,15 @@ internal data class LateRouteGrant(
     val removeHere: Boolean = false,
     /** Given by a [StandingRoute], and withdrawn with it while unused. */
     val standing: Boolean = false,
-    val state: State = State.WAITING, val settledAt: Long = 0
+    val state: State = State.WAITING, val settledAt: Long = 0,
+    /** Also give the copy this job's own speed limits and seeding rule. */
+    val carryRules: Boolean = false
 ) {
     enum class State(val text: String) {
         WAITING("Waiting for metadata"),
         SENT("Sent, but the result was not recorded. Check the client. Nothing is sent again"),
         COPIED("Copied"),
+        RULES("Copied, but not every speed limit or seeding rule was carried. The job here was kept. Compare both jobs"),
         MOVED("Copied, and the job here was removed. No files were deleted"),
         KEPT("Copied. The job here was not confirmed as removed. Check it in Transfers"),
         UNSUPPORTED("Not copied: this is a hybrid (v1 and v2) torrent, and that client cannot take one by its full identity"),
@@ -133,13 +136,13 @@ internal class LateRouteGrantStore(context: Context) {
         private fun encode(g: LateRouteGrant) = JSONObject().put("id", g.id).put("hash", g.hash).put("place", g.place)
             .put("added", g.addedAt).put("target", g.targetId).put("binding", g.targetBinding).put("directory", g.directory)
             .put("policy", g.policyRevision).put("rule", g.ruleId).put("at", g.grantedAt).put("until", g.expiresAt)
-            .put("removeHere", g.removeHere).put("standing", g.standing)
+            .put("removeHere", g.removeHere).put("standing", g.standing).put("rules", g.carryRules)
             .put("state", g.state.name).put("settled", g.settledAt)
 
         private fun decode(o: JSONObject) = LateRouteGrant(o.getString("id"), o.getString("hash"), o.getString("place"),
             o.getLong("added"), o.getString("target"), o.getString("binding"), o.getString("directory"), o.getLong("policy"),
             o.getString("rule"), o.getLong("at"), o.getLong("until"), o.optBoolean("removeHere"), o.optBoolean("standing"), LateRouteGrant.State.valueOf(o.getString("state")),
-            o.getLong("settled"))
+            o.getLong("settled"), o.optBoolean("rules"))
     }
 }
 
@@ -242,7 +245,7 @@ internal object LateRouteGrants {
                     else LateRouteGrant.State.UNCONFIRMED
             }, clock())
             val copied = attempt.result as? ClientJobTransfer.CopyResult.Copied
-            if (copied != null) removeHere(store, claimed, running, clock) {
+            if (copied != null && carried(context, claimed, here, target, TorrentIdentity(grant.hash, null), store, current, clock)) removeHere(store, claimed, running, clock) {
                 val record = attempt.record ?: return@removeHere null
                 val device = here.client as? LocalTorrentClient ?: return@removeHere null
                 val reviewed = attempt.transfer?.sourceOf(copied) ?: return@removeHere null
@@ -307,12 +310,23 @@ internal object LateRouteGrants {
                     if (result.outcome is ClientOperationOutcome.Refused) LateRouteGrant.State.REFUSED
                     else LateRouteGrant.State.UNCONFIRMED
             }, clock())
-            if (copied != null) removeHere(store, claimed, running, clock) {
+            if (copied != null && carried(context, claimed, source(), target, identity, store, current, clock)) removeHere(store, claimed, running, clock) {
                 attempt.record?.let { finishFullJobMove(moves, owner, it, copied.source, transfer, local, target.id,
                     TransferActionOrigin.ROUTING) { current() && neverStarted(running, here, grant, registration, identity) } }
             }
             return true
         } finally { owner.cancel(ticket) }
+    }
+
+    /** False when a rule that was to be carried is not in place there: the job here, which still has it, is then kept. */
+    private suspend fun carried(context: Context, claimed: LateRouteGrant, here: ClientOperations, target: ProtocolMoveTarget,
+                                identity: TorrentIdentity, store: LateRouteGrantStore, current: () -> Boolean, clock: () -> Long): Boolean {
+        if (!claimed.carryRules) return true
+        val notes = CarryJobRules.carry(context, here.client, EnvironmentSnapshots.LOCAL.value, "This device", target, identity, current)
+        if (notes.all { it.carried }) return true
+        store.read()?.singleOrNull { it.id == claimed.id && it.state == LateRouteGrant.State.COPIED }
+            ?.let { store.settle(it, LateRouteGrant.State.RULES, clock()) }
+        return false
     }
 
     /** Only after a settled verified copy, and only when that was allowed too. Anything short of confirmed absence keeps the job listed. */
@@ -346,7 +360,7 @@ internal object LateRouteGrants {
 
     fun grant(hash: String, place: String, addedAt: Long, targetId: String, binding: String, directory: String,
               policyRevision: Long, ruleId: String, now: Long = System.currentTimeMillis(), removeHere: Boolean = false,
-              standing: Boolean = false) =
+              standing: Boolean = false, carryRules: Boolean = false) =
         LateRouteGrant(UUID.randomUUID().toString(), hash, place, addedAt, targetId, binding, directory, policyRevision, ruleId,
-            now, now + LateRouteGrant.LIFETIME_MS, removeHere, standing)
+            now, now + LateRouteGrant.LIFETIME_MS, removeHere, standing, carryRules = carryRules)
 }

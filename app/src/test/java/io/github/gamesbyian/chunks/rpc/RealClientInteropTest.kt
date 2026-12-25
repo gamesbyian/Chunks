@@ -648,6 +648,13 @@ class RealClientInteropTest {
             }
             assertTrue("Destination bytes and old payload path absence must both be verified", arrived)
             stage("payload_moved=independently_observed")
+            // O102: the client's own check, followed to its end, finds every byte in the new folder.
+            assertTrue(ops.recheck(hash) is ClientOperationOutcome.Pending)
+            val check = ClientFileCheck.follow(client, hash)
+            val checked = (check as? ClientFileCheck.Result.Finished)?.row ?: (check as? ClientFileCheck.Result.NotSeen)?.row
+            assertEquals("$check", checked?.totalBytes, checked?.completedBytes)
+            assertTrue(ClientHashes.sameDirectory(checked?.downloadDirectory, moved.absolutePath))
+            stage("moved_files_checked=${check.javaClass.simpleName}")
             finalDir = moved.absolutePath
         }
 

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.model.SplitZip
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.ZipArchiveInventory
 import io.github.gamesbyian.chunks.model.ZipCentralDirectoryTypes
@@ -12,12 +13,12 @@ import io.github.gamesbyian.chunks.model.ZipPreflightStatus
 import java.io.File
 
 /**
- * O052: one RAR or 7z archive whose volumes are spread over the ZIP files of one folder, as many releases are packed.
+ * O052: one RAR, 7z or split ZIP archive whose volumes are spread over the ZIP files of one folder, as many releases are packed.
  * The volumes are copied out of the ZIPs privately, each checked, and then opened as the transfer's own volumes are.
  */
 internal object LocalZipPack {
     const val MAX_ZIPS = LocalArchiveOutputManifest.MAX_RAR_VOLUMES
-    const val NOT_ONE = "These ZIP files do not hold exactly one complete RAR or 7z archive between them."
+    const val NOT_ONE = "These ZIP files do not hold exactly one complete RAR, 7z or split ZIP archive between them."
 
     /** The ZIPs of [file]'s own folder, in name order, when there are enough to hold a pack. */
     fun folder(zips: List<LocalTransferFile>, file: LocalTransferFile): List<LocalTransferFile>? {
@@ -37,6 +38,12 @@ internal object LocalZipPack {
             // The first volume of a set looks like a whole archive by its name alone.
             names.filter { LocalZipInnerSets.isVolume(it.first) }.let { it.size == 1 && it.single().first in whole }
     }
+
+    /**
+     * Whether opening [files] together is worth the work: one of the first two holds [onlyAPart]. The second is asked too,
+     * because the last volume of a split ZIP is named like a whole one, and only one ZIP can hold it.
+     */
+    fun worthOpening(files: List<LocalTransferFile>, onlyAPart: (LocalTransferFile) -> Boolean) = files.take(2).any(onlyAPart)
 
     /**
      * Private checked copies of the volumes that [zips] hold between them, for [use]. Refused unless they are exactly one
@@ -65,7 +72,9 @@ internal object LocalZipPack {
                 }
                 if (entries.size > limits.maxEntries) refuse("The ZIP files hold too many files to review together.")
             }
-            val volumes = entries.filter { LocalZipInnerSets.isVolume(it.second.name) }
+            // The last volume of a split ZIP is known only by the others.
+            val split = SplitZip.sets(entries.map { it.second.name }.distinct()).flatten().toSet()
+            val volumes = entries.filter { LocalZipInnerSets.isVolume(it.second.name) || it.second.name in split }
             val set = LocalZipInnerSets.find(volumes.map { it.second.name to it.second.size }.distinctBy { it.first }).singleOrNull()
             if (set == null || set.volumes.size != volumes.size || volumes.map { it.first }.toSet().size != zips.size) refuse(NOT_ONE)
             val byName = volumes.associate { it.second.name to it.second }
