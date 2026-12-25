@@ -239,6 +239,51 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             listOf("", kib))
     }
 
+    /**
+     * O041: the peer port and the one address rTorrent uses for peers. It has no getter for its encryption rule. Null
+     * when this rTorrent does not have one of these commands.
+     */
+    internal suspend fun peerBinding(): ClientPeerBinding? = try {
+        val (ports, address) = bindingValues()
+        ports.split('-').mapNotNull { it.toLongOrNull()?.takeIf { port -> port in 0L..65_535L } }.takeIf { it.size == 2 }?.let {
+            ClientPeerBinding(it[0]..it[1], random = null, randomIsNow = false, NativeNetwork.Encryption.UNKNOWN, emptyList(),
+                everyPeerOn = address.takeUnless { value -> value == "0.0.0.0" }.orEmpty())
+                .now(openPort = number(call("network.listen.port")).takeIf { port -> port in 0L..65_535L })
+        }
+    } catch (fault: RpcFault) {
+        if (!fault.isUnsupportedOptionalGetter()) throw fault
+        null
+    }
+
+    private suspend fun bindingValues(): Pair<String, String> {
+        val ports = call("network.port_range") as? String ?: error("Malformed rTorrent port range")
+        return ports to (call("network.bind_address") as? String ?: error("Malformed rTorrent bind address"))
+    }
+
+    /**
+     * A new port or address takes effect only when rTorrent opens its peer port again, which setting the address does. A
+     * port it cannot open leaves it with none, so a refusal puts the earlier port and address back before it is reported.
+     */
+    internal suspend fun setPeerBinding(port: Long?, address: String?) {
+        val (ports, bound) = bindingValues()
+        val earlier = bound.ifEmpty { "0.0.0.0" }
+        try {
+            if (port != null) call("network.port_range.set", listOf("", "$port-$port"))
+            call("network.bind_address.set", listOf("", address ?: earlier))
+            if (port == null || number(call("network.listen.port")) == port) return
+        } catch (fault: RpcFault) {
+            if (fault.isUnsupportedOptionalGetter()) throw ClientRefusedException("This rTorrent cannot change its peer port or address")
+        }
+        try {
+            if (port != null) call("network.port_range.set", listOf("", ports))
+            call("network.bind_address.set", listOf("", earlier))
+        } catch (_: RpcFault) {
+            throw ClientRefusedException("rTorrent could not open that port and address, or its earlier ones, so it accepts no peers now. " +
+                "Choose another port or address")
+        }
+        throw ClientRefusedException("rTorrent could not open that port and address. Its earlier ones are in use again")
+    }
+
     /** Read network defaults together. A fault for the optional slot getter leaves peer edits available. */
     internal suspend fun nativeNetwork(): NativeNetwork? {
         val reply = call("system.multicall", listOf(NETWORK_GETTERS)) as? List<*> ?: return null

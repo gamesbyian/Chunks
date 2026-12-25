@@ -41,12 +41,14 @@ internal fun peerBindingLines(binding: ClientPeerBinding): List<String> = listOf
         "${binding.ports.first}" + if (binding.ports.first == binding.ports.last) "" else " to ${binding.ports.last}",
     binding.random?.takeUnless { binding.randomIsNow }?.let { "Random port at each start · " + if (it) "On" else "Off" },
     binding.openPort?.let { if (it == 0L) "Open for peers now · No" else "Open for peers now · Port $it" },
-    "Encryption · " + encryptionName(binding.encryption),
+    "Encryption · " + if (binding.encryptions.isEmpty()) "Not reported by this client" else encryptionName(binding.encryption),
     binding.network?.let { value -> "Network for peers · " + if (value.isEmpty()) "Any" else
         binding.networks.firstOrNull { it.value == value }?.name ?: "$value (not on the client's device now)" },
     binding.address?.takeIf { !binding.network.isNullOrEmpty() || it.isNotEmpty() }?.let { "Address on that network · " + it.ifEmpty { "Any" } },
     binding.listenOn?.let { "Accept peers on · " + it.ifEmpty { "Every network" } },
-    binding.connectFrom?.let { "Connect to peers from · " + it.ifEmpty { "Any" } })
+    binding.connectFrom?.let { "Connect to peers from · " + it.ifEmpty { "Any" } },
+    binding.everyPeerOn?.let { "Address for all peers · " + it.ifEmpty { "Every network" } },
+    "Changes here last until the client restarts. Its own settings file then applies again.".takeIf { binding.everyPeerOn != null })
 
 /** O041: the port, network and encryption a client uses with peers, changed one reviewed setting at a time. */
 @Composable
@@ -75,12 +77,13 @@ private fun PeerBindingActions(binding: ClientPeerBinding, edit: (PeerBindingFie
     @Composable fun action(text: String, field: PeerBindingField) = OutlinedButton(onClick = { edit(field) }, modifier = touch) { Text(text) }
     if (binding.random != true || !binding.randomIsNow) action("Change peer port", PeerBindingField.PORT)
     binding.random?.let { action(if (it) "Turn random port off" else "Turn random port on", PeerBindingField.RANDOM) }
-    action("Change encryption", PeerBindingField.ENCRYPTION)
+    if (binding.encryptions.isNotEmpty()) action("Change encryption", PeerBindingField.ENCRYPTION)
     if (binding.network != null && (binding.networks.isNotEmpty() || binding.network.isNotEmpty())) action("Change network", PeerBindingField.NETWORK)
     if (!binding.address.isNullOrEmpty() || (!binding.network.isNullOrEmpty() && binding.address != null && binding.addresses.isNotEmpty()))
         action("Change address", PeerBindingField.ADDRESS)
     if (binding.listenOn != null) action("Change where it accepts peers", PeerBindingField.LISTEN_ON)
     if (binding.connectFrom != null) action("Change where it connects from", PeerBindingField.CONNECT_FROM)
+    if (binding.everyPeerOn != null) action("Change address for peers", PeerBindingField.EVERY_PEER)
 }
 
 @Composable
@@ -96,8 +99,9 @@ private fun PeerBindingEdit(label: String, binding: ClientPeerBinding, field: Pe
             binding.networks.map { it.name to PeerBindingTarget.Place(it.value) }, target) { target = it }
         PeerBindingField.ADDRESS -> PeerBindingChoices(listOf("Any address" to PeerBindingTarget.Place("")) +
             binding.addresses.map { it to PeerBindingTarget.Place(it) }, target) { target = it }
-        PeerBindingField.LISTEN_ON, PeerBindingField.CONNECT_FROM -> {
-            PlaceOrPort("Interface name or address on the client's device", 64, KeyboardType.Ascii) { text ->
+        PeerBindingField.LISTEN_ON, PeerBindingField.CONNECT_FROM, PeerBindingField.EVERY_PEER -> {
+            PlaceOrPort(if (field == PeerBindingField.EVERY_PEER) "IPv4 address on the client's device" else
+                "Interface name or address on the client's device", 64, KeyboardType.Ascii) { text ->
                 target = text.trim().takeIf { it.isNotEmpty() }?.let(PeerBindingTarget::Place) }
             if (!PeerBindingEditor.place(binding, field).isNullOrEmpty()) OutlinedButton(onClick = { apply(PeerBindingTarget.Place("")) }, modifier = touch) {
                 Text("Remove this restriction")
