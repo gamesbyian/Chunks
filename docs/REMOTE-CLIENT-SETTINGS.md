@@ -360,6 +360,17 @@ The editor also offers the following settings when XMWebUI reports them.
 | `encryption` | Required or preferred. BiglyBT treats Transmission's two softer choices alike. |
 | `download-dir` | Default folder for later additions. An absolute path that BiglyBT reports back. Existing jobs stay where they are. |
 
+**Recovery, sources and blocklist** (O035, O044, O066, O219, O220). `BiglyBtInteropTest` proves each on a real daemon.
+
+- Details can ask trackers again (`torrent-reannounce`). BiglyBT keeps its own shortest time between announces, so the request can wait.
+- Details can check the files of a job that is stopped or stopped by an error (`torrent-verify`). Checking a running job would leave it stopped, so that is not offered.
+- A download that an error stopped (native state 100) can be started again while every other job is stopped. The stall watch offers the same after consent.
+- Details lists real tracker addresses and web seeds. XMWebUI reports DHT, local discovery and web seeds as trackers too; those are left out. A tracker can be added while the transfer has no limit of its own, because XMWebUI clears both limits in the same edit. XMWebUI cannot remove one.
+- The client settings show the IP filter: `blocklist-enabled`, `blocklist-url` and `blocklist-size`. BiglyBT downloads a new address at once; `blocklist-update` answered without loading it again.
+- `torrent-rename-path` on one file renamed the job's whole folder, so no rename is offered.
+
+These requests bind to the exact registration, not to the whole queue, so other jobs may run meanwhile. Only Start after an error needs the others stopped.
+
 XMWebUI accepted global and per-job peer counts, PEX, DHT, an incomplete folder, and per-job
 ratio, idle, speed and priority requests without applying them, so none are offered.
 
@@ -509,6 +520,24 @@ requires consecutive matching reads before continuing. A lost response may
 leave earlier changes in effect. Refresh before deciding what to do next.
 The daemon has no atomic compare-and-write operation or immutable registration
 nonce. Identical re-registration within the same timestamp remains ambiguous.
+
+### What a client cannot do (O043, O062 to O066, O069, O070, O075, O078, O121)
+
+Each client's settings end with **What … cannot do**. `ClientCannot` is the one source of these answers. Do not probe them again unless the client's interface changes.
+
+| Client | Not possible | How it was found |
+| --- | --- | --- |
+| Transmission | Ban one peer; timeouts, request sizes and piece order | No such RPC method or session key |
+| qBittorrent | Port test from the internet | No such Web API method |
+| Deluge | Ban one peer; list or change web seeds; disk cache | No core method; libtorrent 2 ignores the cache settings |
+| rTorrent | Limit for one transfer; alternative limits | Only named throttle groups |
+| rTorrent | Confirm encryption or DHT mode | `protocol.encryption.set` and `dht.mode.set` have no getter in `system.listMethods` |
+| rTorrent | Blocklist, lift a ban | `ipv4_filter.load` reads a file on its own device and 0.9.8 removes ranges wrongly; `p.banned` needs a connected peer |
+| aria2 1.37.0 | Port, DHT, disk cache | `changeGlobalOption` answers OK and `getGlobalOption` or behaviour stays the same: startup only |
+| aria2 1.37.0 | Bans, blocklist, announce, recheck, alternative limits | No such option or method |
+| BiglyBT 4.2.0.0 | See the XMWebUI section above | Accepted without effect, or no field in XMWebUI |
+
+rTorrent, qBittorrent, aria2 and BiglyBT have no port test of their own. Chunks connects to their reported port from this device, which is an outside test whenever the device is on another network.
 
 ### Find a setting on one client (O150)
 

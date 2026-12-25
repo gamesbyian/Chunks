@@ -82,7 +82,8 @@ private fun PeerFilterEdit(label: String, filter: ClientPeerFilter, field: PeerF
             else "Turn on the blocklist on $label? It can disconnect peers that its list names. It also applies to trackers and web seeds on " +
                 "some clients."
         PeerFilterField.SOURCE -> if (filter.sourceIsFile) "$label reads this file from its own server, now and at each start."
-            else "$label downloads the list itself. This changes only the address. Download the list afterwards. The full address is " +
+            else "$label downloads the list itself. " + (if (filter.loadsAtOnce) "It does so as soon as the address changes, and later from time to time. "
+                else "This changes only the address. Download the list afterwards. ") + "The full address is " +
                 "not shown again, because it can contain a sign-in."
         PeerFilterField.TRACKERS -> if (filter.trackers == true) "Stop using the list for trackers on $label?"
             else "Use the list for trackers on $label too? A tracker it names stops answering."

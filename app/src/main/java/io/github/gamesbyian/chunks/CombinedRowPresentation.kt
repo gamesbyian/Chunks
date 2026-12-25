@@ -89,7 +89,12 @@ internal fun CombinedExpertRowFields(row: UnifiedTransferObservation, fields: Se
     val values = TransferRowField.entries.filter { it in fields }.map { field ->
         field.label() + " · " + (field.reported(row) ?: "Not reported")
     }
-    Text(values.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+    Text(values.joinToString("\n"), style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues {
+        if (TransferRowField.ADDED_DATE in fields) time("Added", row.addedAtEpochMillis)
+        if (TransferRowField.FINISHED_DATE in fields) time("Finished", row.finishedAtEpochMillis)
+        if (TransferRowField.LAST_ACTIVE in fields) time("Last activity", row.lastActiveAtEpochMillis)
+        if (TransferRowField.AVAILABILITY in fields) ratio("Available copies", row.swarm?.availabilityThousandths?.toLong())
+    })
 }
 
 /** The value as this row's own client reported it, or null when it did not. */

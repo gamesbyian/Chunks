@@ -358,7 +358,7 @@ private fun FileSearchMatchFacts(match: SelectedFileSearch.Match) {
         (match.completedBytes?.let { "$it bytes" } ?: "unknown"), style = MaterialTheme.typography.bodySmall)
     Text("Reported priority · ${match.priority.label()}", style = MaterialTheme.typography.bodySmall)
     Text("Observed " + DateFormat.getDateTimeInstance().format(Date(match.observedAtMillis)),
-        style = MaterialTheme.typography.bodySmall)
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { time("Observed", match.observedAtMillis) })
 }
 
 @Composable

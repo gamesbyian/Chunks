@@ -16,7 +16,9 @@ internal data class ClientPeerFilter(
     /** Deluge: whether the list is loaded again when the daemon starts. */
     val onStart: Boolean? = null,
     /** Whether the client can be asked to download its list again now. */
-    val updates: Boolean = false
+    val updates: Boolean = false,
+    /** BiglyBT: a new address is downloaded at once, and there is no separate request for it. */
+    val loadsAtOnce: Boolean = false
 ) {
     /** What the client last loaded. Both change by themselves, so neither is part of a review. */
     var rules: Long? = null

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.exactValues
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import android.content.Context
 import android.content.Intent
@@ -589,6 +590,7 @@ private fun CreateReview(source: CreateTorrentSource, clipboard: InformationClip
                 "${Units.bytes(source.totalBytes)} (${source.totalBytes} bytes)")
             source.entries.take(5).forEach {
                 Text(it.path.joinToString("/") + " · " + Units.bytes(it.sizeBytes),
+                    modifier = Modifier.exactValues { bytes("Size", it.sizeBytes) },
                     style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             }
             if (source.entries.size > 5) Text("and ${source.entries.size - 5} more", style = MaterialTheme.typography.bodySmall,
@@ -692,7 +694,7 @@ private fun SelectiveMagnetPicker(result: CreatedFileSelection, copy: (String) -
             selected = if (it) selected + file.index else selected - file.index
         }), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = checked, onCheckedChange = null)
-            Text("#${file.index} · ${file.path} · ${Units.bytes(file.bytes)}", Modifier.padding(start = 8.dp))
+            Text("#${file.index} · ${file.path} · ${Units.bytes(file.bytes)}", Modifier.padding(start = 8.dp).exactValues { bytes("Size", file.bytes) })
         }
     }
     if (start > 0) OutlinedButton(onClick = { start -= 12 }, modifier = button) { Text("Previous files") }

@@ -138,6 +138,8 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
             }
             limits?.takeIf { !busy && current() }?.let { read ->
                 ForegroundTrafficPanel(rpc, "BiglyBT", ::current, rpc::trafficTotals)
+                PeerFilterSettings("BiglyBT", "BiglyBT", remember(rpc) {
+                    io.github.gamesbyian.chunks.rpc.PeerFilterEditor(io.github.gamesbyian.chunks.rpc.BiglyBtPeerFilter(rpc, ::current)) }, ::current)
                 ClientPortFromHere("BiglyBT", rpc, ::current) {
                     val host = java.net.URI(account.credentials.endpoint).host?.removePrefix("[")?.removeSuffix("]")
                     if (host == null) null else read.listenPort?.let { RemotePeerSource.listener(host, it, "BiglyBT") }
@@ -145,6 +147,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                 io.github.gamesbyian.chunks.snapshots.ListedClientInventory(
                     remember(rpc) { io.github.gamesbyian.chunks.snapshots.InventoryRoster.of(rpc) }, "BiglyBT", ::current)
             }
+            ClientCannotSection(io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT)
             OutlinedButton(enabled = !busy && current(), onClick = {
                 busy = true
                 scope.launch { refresh() }

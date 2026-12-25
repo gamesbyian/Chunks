@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.exactValues
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
@@ -1441,7 +1442,7 @@ private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
     val checked = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(listing.snapshot.atMillis))
     Text("From ${listing.label} · ${listing.host}", style = MaterialTheme.typography.bodySmall)
     Text(if (listing.earlier) "Earlier results · checked $checked" else "Checked $checked",
-        style = MaterialTheme.typography.bodySmall)
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { time("Checked", listing.snapshot.atMillis) })
     val facts = listOfNotNull(
         e.sizeBytes?.let(::sizeText) ?: "Size unknown",
         e.publishedAtMillis?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) }
@@ -1451,7 +1452,8 @@ private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
         e.seeders?.let { "$it seeders" + (e.peers?.let { p -> " · $p peers" } ?: "") + " (reported by indexer)" }
             ?: e.peers?.let { "$it peers (reported by indexer) · Seeders unknown" },
         if (seen) "Reviewed before" else "New")
-    Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+    Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.exactValues { bytes("Size", e.sizeBytes); time("Published", e.publishedAtMillis) })
     e.terms.describe().takeIf { it.isNotEmpty() }?.let {
         Text("Indexer says: " + it.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("chunks.discover.listing_terms"))

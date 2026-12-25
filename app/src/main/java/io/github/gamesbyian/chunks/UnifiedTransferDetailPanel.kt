@@ -282,7 +282,8 @@ internal fun UnifiedTransferDetailPanel(
                 Column {
                     val format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
                     dates.forEach { (label, timestamp) ->
-                        Text("$label: ${format.format(Date(timestamp))}", style = MaterialTheme.typography.bodySmall)
+                        Text("$label: ${format.format(Date(timestamp))}", style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.exactValues { time(label, timestamp) })
                     }
                 }
             }
@@ -343,9 +344,11 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
         val progress = transfer.progressPpm?.let {
             String.format(Locale.ROOT, "%.1f%%", it / 10_000.0)
         } ?: "unknown"
-        Text("Progress: " + progress, style = MaterialTheme.typography.bodyMedium)
+        Text("Progress: " + progress, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.exactValues { percent("Progress", transfer.progressPpm) })
         Text("Size: " + (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
-            ?: "unknown"), style = MaterialTheme.typography.bodyMedium)
+            ?: "unknown"), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.exactValues { bytes("Size", transfer.sizeBytes) })
         Text("Save folder reported by engine: " +
             (transfer.reportedSaveFolder ?: "not reported"),
             style = MaterialTheme.typography.bodyMedium)
@@ -359,15 +362,18 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
                 transfer.key.infoHash.takeIf { it.length == 40 })
         Text("Download rate: " + (transfer.downloadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
-        } ?: "not reported"), style = MaterialTheme.typography.bodyMedium)
+        } ?: "not reported"), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.exactValues { rate("Download rate", transfer.downloadBytesPerSecond) })
         Text("Upload rate: " + (transfer.uploadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
-        } ?: "not reported"), style = MaterialTheme.typography.bodyMedium)
+        } ?: "not reported"), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.exactValues { rate("Upload rate", transfer.uploadBytesPerSecond) })
         Text("Peers: " + (transfer.peers?.toString() ?: "not reported"),
             style = MaterialTheme.typography.bodyMedium)
         Text("Share ratio: " + (transfer.ratioThousandths?.let {
             String.format(Locale.ROOT, "%.2f", it / 1_000.0)
-        } ?: "not reported"), style = MaterialTheme.typography.bodyMedium)
+        } ?: "not reported"), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.exactValues { ratio("Share ratio", transfer.ratioThousandths?.toLong()) })
         if (transfer.hasError) {
             Text("An error was reported. Inspect the owning engine for its cause.",
                 style = MaterialTheme.typography.bodyMedium,

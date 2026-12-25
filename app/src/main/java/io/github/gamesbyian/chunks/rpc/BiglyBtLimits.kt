@@ -126,6 +126,9 @@ internal data class BiglyBtLimits private constructor(
             }
     }
 
+    /** With every other job stopped, whether BiglyBT may run one. Zero is no limit. */
+    val admitsOne get() = total == 0L || downloads in 1L..total
+
     fun belongsTo(owner: Any) = binding === owner
 
     fun unchangedExcept(other: BiglyBtLimits, field: BiglyLimit) =

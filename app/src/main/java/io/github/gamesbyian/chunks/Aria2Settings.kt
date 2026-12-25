@@ -130,6 +130,7 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
                 current() && bound === registration
             }
         }
+        ClientCannotSection(io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2)
         if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         OutlinedButton(onClick = {
             busy = true
@@ -189,7 +190,7 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
                     Text("aria2 can close slow web seed connections at or below this speed. This threshold does not apply to peer connections.")
                 if (field == Aria2Limit.NOT_FOUND && target > 0)
                     Text("Missing file responses before receiving any bytes can fail a whole torrent with web seeds as well as HTTP or FTP downloads. The attempt limit still applies.")
-                if (field == Aria2Limit.SELECTOR) Aria2RangeExplanation()
+                Aria2ChoiceExplanation(field, target)
                 if (field == Aria2Limit.MIN_SPLIT)
                     Text("aria2 needs at least ${2 * target} bytes in a range to split it.")
                 if (field == Aria2Limit.RETRY && target > 0) Text("aria2 will also retry HTTP 503 responses.")
@@ -205,8 +206,8 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
             if (timed && OverallRateClient.field(field) != null && before[field] in field.range)
                 TimedSwitchChoice(until, limit = true) { until = it }
             Button(onClick = { submit(field, target, until) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply aria2 limit") }
-        } else if (field == Aria2Limit.SELECTOR) {
-            Aria2RangeChoices(before[field]) { input = it.toString(); reviewing = true }
+        } else if (field.choices != null) {
+            Aria2Choices(field, before[field]) { input = it.toString(); reviewing = true }
         } else {
             OutlinedTextField(input, { typed ->
                     val text = if (field == Aria2Limit.SEED_RATIO) typed.replace(',', '.') else typed
@@ -215,6 +216,7 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
                 label = { Text(field.label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = if (field == Aria2Limit.SEED_RATIO) KeyboardType.Decimal else KeyboardType.Number))
             Text(when (field) {
                 Aria2Limit.STOP_TIMEOUT -> "Enter 1 to 604,800 seconds or 0 to disable."
+                Aria2Limit.TRACKER_INTERVAL -> "Enter 1 to 86,400 seconds or 0 to follow the tracker."
                 Aria2Limit.CONCURRENT -> "Enter 1 to 10,000 downloads."
                 Aria2Limit.OPEN_FILES -> "Enter 1 to 1,024 open files for the daemon."
                 Aria2Limit.LOW_SPEED -> "Enter 0 to 2,147,483,647 bytes/s. Zero disables this threshold."
@@ -246,6 +248,36 @@ internal fun Aria2RangeExplanation() {
         "Default reduces new connections. Earlier ranges first favours the start of the file. " +
         "Geometric spacing starts near the beginning and increases the gaps. " +
         "The server must support ranges. Parallel requests may finish out of order.")
+}
+
+/** What a named or switched torrent default does, once [target] is chosen (null while choosing). */
+@Composable
+private fun Aria2ChoiceExplanation(field: Aria2Limit, target: Long?) {
+    when (field) {
+        Aria2Limit.SELECTOR -> Aria2RangeExplanation()
+        Aria2Limit.REQUIRE_ENCRYPTION -> Text(if (target == 1L) "New torrents refuse peers that cannot encrypt the handshake. Fewer peers may connect."
+            else "New torrents also take peers that do not encrypt.")
+        Aria2Limit.ENCRYPTION_LEVEL -> Text("Handshake only leaves the rest of a connection as the peers agree. All peer traffic encrypts it with ARC4, " +
+            "and has full effect together with ${Aria2Limit.REQUIRE_ENCRYPTION.label.lowercase()}.")
+        Aria2Limit.PEER_EXCHANGE -> Text("Peers tell each other about more peers. Private torrents never use it.")
+        Aria2Limit.LOCAL_DISCOVERY -> Text("aria2 looks for peers on its own local network. Private torrents never use it.")
+        Aria2Limit.PIECE_PRIORITY -> Text("aria2 asks for the first or last 1 MiB of each file first, which lets some players open a file early. " +
+            "It does not download the rest in order.")
+        Aria2Limit.TRACKER_INTERVAL -> if (target != 0L) Text("aria2 then ignores the interval that trackers ask for. Some trackers refuse requests that come too often.")
+        Aria2Limit.ALLOCATION -> Text("Reserving space first avoids a full disk part way and a scattered file. Writing zeros can take long for large files. " +
+            "Reserving by the file system needs ext4, btrfs, XFS or NTFS, and otherwise blocks aria2 until it is done.")
+        else -> Unit
+    }
+}
+
+@Composable
+private fun Aria2Choices(field: Aria2Limit, current: Long, choose: (Long) -> Unit) {
+    if (field == Aria2Limit.SELECTOR) return Aria2RangeChoices(current, choose)
+    Aria2ChoiceExplanation(field, null)
+    for (value in field.range) {
+        OutlinedButton(onClick = { choose(value) }, enabled = value != current,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(field.display(value)) }
+    }
 }
 
 @Composable
