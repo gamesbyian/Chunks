@@ -192,7 +192,8 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
                 "download-queue-enabled", "seed-queue-enabled", "seedratiolimit", "seedratiolimited",
                 "idle-seeding-limit", "idle-seeding-limit-enabled", "download-dir", "incomplete-dir",
                 "incomplete-dir-enabled", "cache-size-mb", "blocklist-enabled", "blocklist-url", "peer-port", "peer-port-random-on-start",
-                "dht-enabled", "pex-enabled", "lpd-enabled", "port-forwarding-enabled", "encryption"),
+                "dht-enabled", "pex-enabled", "lpd-enabled", "port-forwarding-enabled", "encryption") +
+                io.github.gamesbyian.chunks.rpc.AdvancedSetting.transmission.map { it.key },
             "qBittorrent" to io.github.gamesbyian.chunks.rpc.QueueField.entries.mapNotNull { it.thresholdKey } +
                 listOf("dont_count_slow_torrents", "add_to_top_of_queue", "start_paused_enabled", "add_stopped_enabled",
                 "max_active_downloads", "max_active_uploads", "max_active_torrents", "max_active_checking_torrents",
@@ -204,13 +205,15 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
                 "max_ratio_enabled", "max_ratio", "max_ratio_act", "max_seeding_time_enabled", "max_seeding_time",
                 "max_inactive_seeding_time_enabled", "max_inactive_seeding_time", "save_path", "temp_path",
                 "temp_path_enabled", "listen_port", "encryption", "current_network_interface", "current_interface_address", "dht", "pex", "lsd", "upnp", "max_connec",
-                "max_connec_per_torrent", "connection_speed", "max_uploads"),
+                "max_connec_per_torrent", "connection_speed", "max_uploads") +
+                io.github.gamesbyian.chunks.rpc.AdvancedSetting.qBittorrent.map { it.key },
             "Deluge" to listOf("dont_count_slow_torrents", "queue_new_to_top", "add_paused", "pre_allocate_storage", "max_active_downloading",
                 "max_active_seeding", "max_active_limit", "max_upload_slots_global", "max_upload_slots_per_torrent",
                 "max_download_speed", "max_upload_speed", "stop_seed_at_ratio", "stop_seed_ratio", "remove_seed_at_ratio",
                 "download_location", "move_completed", "move_completed_path", "listen_ports", "enc_in_policy", "enc_out_policy", "random_port", "listen_interface", "outgoing_interface",
                 "dht", "utpex", "lsd", "upnp", "max_connections_global", "max_connections_per_torrent", "max_connections_per_second",
-                "cache_size", "cache_expiry", "blocklist"),
+                "cache_size", "cache_expiry", "blocklist") +
+                io.github.gamesbyian.chunks.rpc.AdvancedSetting.deluge.map { it.key },
             "rTorrent" to io.github.gamesbyian.chunks.model.RemoteCapabilities.settingKeys
         )
     }

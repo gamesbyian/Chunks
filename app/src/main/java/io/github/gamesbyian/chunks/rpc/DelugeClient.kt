@@ -56,7 +56,7 @@ internal class DelugeClient(
     wire: DelugeReadOnlyRpc.Wire = DelugeReadOnlyRpc.HttpWire,
     private val routing: DelugeRoutingOwner = DelugeRoutingOwner.forEndpoint(
         DelugeReadOnlyRpc.validateEndpoint(credentials.endpoint))
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient {
     private val core = DelugeClientCore(credentials, daemonHostId, wire, routing)
     private val host = daemonHostId
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE, credentials, daemonHostId) }
@@ -130,6 +130,9 @@ internal class DelugeClient(
     suspend fun weekScheduleNow(): DelugeWeekSchedule.Mode? = routed { core.weekScheduleNow() }
     suspend fun setWeekSchedule(field: DelugeScheduleField, target: DelugeScheduleTarget) = routed { core.setWeekSchedule(field, target) }
 
+    override val advancedSettings get() = AdvancedSetting.deluge
+    override suspend fun advancedValues() = routed { core.advancedValues() }
+    override suspend fun setAdvanced(setting: AdvancedSetting, value: Any) = routed { core.setAdvanced(setting, value) }
     override suspend fun peerBinding(): ClientPeerBinding? = routed { core.peerBinding() }
     override suspend fun setPeerBinding(field: PeerBindingField, target: PeerBindingTarget) = routed { core.setPeerBinding(field, target) }
     override suspend fun peerFilter(): ClientPeerFilter? = routed { core.peerFilter() }
@@ -893,6 +896,20 @@ internal class DelugeClientCore(
         1L -> NativeNetwork.Encryption.PREFERRED
         2L -> NativeNetwork.Encryption.DISABLED
         else -> NativeNetwork.Encryption.UNKNOWN
+    }
+
+    suspend fun advancedValues(): ClientAdvancedSettings? {
+        connect()
+        if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
+        val reply = call("core.get_config_values", JSONArray().put(JSONArray(AdvancedSetting.deluge.map { it.key }))) as? JSONObject ?: return null
+        return ClientAdvancedSettings(AdvancedSetting.read(AdvancedSetting.deluge, reply))
+    }
+
+    suspend fun setAdvanced(setting: AdvancedSetting, value: Any) {
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty() || setting !in AdvancedSetting.deluge || !setting.accepts(value))
+            throw ClientRefusedException("Deluge cannot change that setting")
+        call("core.set_config", JSONArray().put(JSONObject().put(setting.key, value)), mutating = true, reauthenticate = false)
     }
 
     suspend fun peerBinding(): ClientPeerBinding? {

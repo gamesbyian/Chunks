@@ -25,7 +25,8 @@ import org.json.JSONObject
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, FullIdentityJobPort, FullIdentitySeedPort {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient,
+    FullIdentityJobPort, FullIdentitySeedPort {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, credentials) }
@@ -535,6 +536,14 @@ internal class QBittorrentClient(
         1L -> NativeNetwork.Encryption.REQUIRED
         2L -> NativeNetwork.Encryption.DISABLED
         else -> NativeNetwork.Encryption.UNKNOWN
+    }
+
+    override val advancedSettings get() = AdvancedSetting.qBittorrent
+    override suspend fun advancedValues() = ClientAdvancedSettings(AdvancedSetting.read(advancedSettings,
+        ExactRpcJson.objectBody(request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))))
+    override suspend fun setAdvanced(setting: AdvancedSetting, value: Any) {
+        if (setting !in advancedSettings || !setting.accepts(value)) throw ClientRefusedException("qBittorrent has no such setting")
+        form("app/setPreferences", "json" to JSONObject().put(setting.key, value).toString(), reauthenticate = false)
     }
 
     override suspend fun peerBinding(): ClientPeerBinding? {

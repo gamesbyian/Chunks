@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal class TransmissionClient(
     credentials: RemoteCredentials,
     private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient {
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION, credentials) }
@@ -223,6 +223,14 @@ internal class TransmissionClient(
         val kib = (target as? DiskCacheTarget.Value)?.value?.takeIf { field == DiskCacheField.CACHE_SIZE }
             ?: throw ClientRefusedException("Transmission has only a cache size")
         call("session-set", JSONObject().put("cache-size-mb", kib / 1024), mutating = true)
+    }
+
+    override val advancedSettings get() = AdvancedSetting.transmission
+    override suspend fun advancedValues() = ClientAdvancedSettings(AdvancedSetting.read(advancedSettings,
+        call("session-get", JSONObject().put("fields", JSONArray(advancedSettings.map { it.key })), mutating = false)))
+    override suspend fun setAdvanced(setting: AdvancedSetting, value: Any) {
+        if (setting !in advancedSettings || !setting.accepts(value)) throw ClientRefusedException("Transmission has no such setting")
+        call("session-set", JSONObject().put(setting.key, value), mutating = true)
     }
 
     override suspend fun peerBinding(): ClientPeerBinding? {
