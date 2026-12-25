@@ -76,8 +76,8 @@ class PeerBindingSettingsTest {
         assertEquals(listOf(PeerBindingField.NETWORK to PeerBindingTarget.Place("tun0")), client.writes)
         client.networks = client.networks.take(1)
         rule.onNodeWithText("Refresh peer port and network").performScrollTo().performClick()
-        await("The chosen network is not on the server now, so transfers cannot reach peers.")
-        rule.onNodeWithText("Network for peers · tun0 (not on the server now)").assertExists()
+        await("The chosen network is not on the client's device now, so transfers cannot reach peers.")
+        rule.onNodeWithText("Network for peers · tun0 (not on the client's device now)").assertExists()
     }
 
     @Test fun aPortOutsideTheRangeCannotBeApplied() {

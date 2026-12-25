@@ -236,7 +236,7 @@ class MainActivity : ComponentActivity() {
                     }
                 ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    ChunksApp(localAddAttemptOwner, remoteSessionOwner, credentialActions)
+                    InPlaceTextSelection { ChunksApp(localAddAttemptOwner, remoteSessionOwner, credentialActions) }
                 }
                 }
                 }

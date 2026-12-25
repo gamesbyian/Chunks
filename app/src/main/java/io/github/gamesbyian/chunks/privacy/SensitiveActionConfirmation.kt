@@ -1,0 +1,156 @@
+package io.github.gamesbyian.chunks.privacy
+
+import android.app.Activity
+import android.content.Context
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.LocalEngineService
+import io.github.gamesbyian.chunks.TransferCollectionStore
+
+/**
+ * Asks Android for a fresh confirmation before a sensitive action while a transfer lock is on.
+ * It only adds to the action's own review: that review still names the exact target, and an
+ * authentication by itself never chooses or widens it. With no lock, or with the option off,
+ * the action runs at once.
+ */
+internal object SensitiveActionConfirmation {
+    /** A batch of this many jobs counts as a broad change even when it can be undone. */
+    const val BROAD_BATCH = 10
+
+    /** One Android prompt. Replaced in tests, which have no biometric or keyguard screen. */
+    internal var prompt: (Activity, String, TransferUnlockMethod, (Boolean) -> Unit) -> Unit = ::askAndroid
+
+    private var waiting: Activity? = null
+
+    fun request(context: Context, title: String, scope: String?, action: () -> Unit) {
+        val needed = TransferPrivacyPolicyStore(context).sensitiveMethods(scope)
+        if (needed.isEmpty()) return action()
+        val activity = context.activityOrNull()
+        if (activity == null || !TransferDeviceAuthenticator.hasSecureLock(activity)) {
+            refused(context, "Set up a screen lock in Android Settings first. Nothing was changed.")
+            return
+        }
+        if (waiting?.isDestroyed == false) return
+        waiting = activity
+        ask(activity, title, needed.toList()) { confirmed ->
+            waiting = null
+            if (confirmed && !activity.isDestroyed) action()
+            else refused(context, "Not confirmed. Nothing was changed.")
+        }
+    }
+
+    /** Locks can ask for different methods; each one asked for has to pass. */
+    private fun ask(activity: Activity, title: String, methods: List<TransferUnlockMethod>, finished: (Boolean) -> Unit) {
+        prompt(activity, title, methods.first()) { passed ->
+            if (!passed || methods.size == 1) finished(passed) else ask(activity, title, methods.drop(1), finished)
+        }
+    }
+
+    private fun refused(context: Context, message: String) =
+        Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
+
+    /** One system confirmation, on every supported Android version. */
+    fun askAndroid(activity: Activity, title: String, method: TransferUnlockMethod, finished: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT != Build.VERSION_CODES.Q) {
+            val foreground = TransferPrivacyRuntime.lifecycleRevision
+            TransferDeviceAuthenticator.authenticate(activity, title, method) {
+                finished(it && foreground == TransferPrivacyRuntime.lifecycleRevision)
+            }
+            return
+        }
+        // Android 10 opens its own screen, so Chunks goes to the background and relocks what it must.
+        // The same person just passed the same check: what was open before it is open again after it.
+        val intent = TransferDeviceAuthenticator.android10CredentialIntent(activity, title)
+        val registry = (activity as? ComponentActivity)?.activityResultRegistry
+        if (intent == null || registry == null) return finished(false)
+        val session = TransferPrivacyRuntime.session
+        val open = session.unlockedScopes()
+        var launcher: ActivityResultLauncher<android.content.Intent>? = null
+        launcher = registry.register("chunks-sensitive-action", ActivityResultContracts.StartActivityForResult()) { result ->
+            launcher?.unregister()
+            val passed = result.resultCode == Activity.RESULT_OK && TransferDeviceAuthenticator.hasSecureLock(activity)
+            if (passed) open.forEach { scope -> session.beginUnlock(scope)?.let { session.finishUnlock(it, true) } }
+            finished(passed)
+        }
+        try { launcher.launch(intent) } catch (_: Exception) {
+            launcher.unregister()
+            finished(false)
+        }
+    }
+}
+
+/** Runs an action, after a fresh Android confirmation when the lock asks for one. */
+internal typealias SensitiveActionGate = (title: String, action: () -> Unit) -> Unit
+
+/** A change to [SensitiveActionConfirmation.BROAD_BATCH] or more transfers asks first; a smaller one runs at once. */
+@Composable
+internal fun rememberBroadChangeGate(): (count: Int, action: () -> Unit) -> Unit {
+    val gate = rememberSensitiveActionGate()
+    return remember(gate) { { count, action ->
+        if (count >= SensitiveActionConfirmation.BROAD_BATCH) gate("Change $count transfers", action) else action()
+    } }
+}
+
+/** For controls of one client, [scope] is its lock. Without one, any enabled lock asks. */
+@Composable
+internal fun rememberSensitiveActionGate(scope: String? = LocalPrivacyScope.current): SensitiveActionGate {
+    val context = LocalContext.current
+    return remember(context, scope) { { title, action -> SensitiveActionConfirmation.request(context, title, scope, action) } }
+}
+
+/**
+ * The first-run offer of a transfer lock for this device. Android's own prompt runs first, so a lock is
+ * never turned on that this person cannot open; success also opens it for this session.
+ */
+@Composable
+internal fun FirstRunLockOffer() {
+    val context = LocalContext.current
+    val activity = remember(context) { context.activityOrNull() } ?: return
+    val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+    val on = remember(TransferPrivacyPolicyStore.revision) { TransferPrivacyPolicyStore(context).mode(scope) != TransferLockMode.NEVER }
+    var asking by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    Text(if (on) "Your transfers on this device are locked with Android's screen lock. Change this in Options, Privacy & authentication."
+        else "You can lock your transfers with this device's fingerprint, face or screen lock. Downloads keep running while they are " +
+            "locked. A connected client has its own lock in its Options.",
+        style = MaterialTheme.typography.bodyMedium)
+    if (!on) TextButton(enabled = !asking, modifier = Modifier.heightIn(min = 48.dp).testTag(FIRST_RUN_LOCK_TAG), onClick = {
+        problem = null
+        if (!TransferDeviceAuthenticator.hasSecureLock(activity)) problem = "Set up a screen lock in Android Settings first."
+        else {
+            asking = true
+            SensitiveActionConfirmation.prompt(activity, "Lock Chunks transfers", TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK) { passed ->
+                asking = false
+                val session = TransferPrivacyRuntime.session
+                if (!passed) problem = "Not confirmed. The lock is off."
+                else if (TransferPrivacyPolicyStore(context).setMode(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = false)) {
+                    session.configure(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = false)
+                    session.beginUnlock(scope)?.let { session.finishUnlock(it, true) }
+                    LocalEngineService.redactActiveNotification(context)
+                } else problem = "The lock could not be saved."
+            }
+        }
+    }) { Text("Lock transfers") }
+    problem?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}
+
+internal const val FIRST_RUN_LOCK_TAG = "chunks.first_run_lock"

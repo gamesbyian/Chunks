@@ -8,7 +8,8 @@ import androidx.compose.ui.window.DialogProperties
 /**
  * The app's confirmation and review dialog. A dialog is its own window, so it
  * carries its own [SelectTextAction] beside its buttons; that review covers
- * only this dialog's text and never presses either button.
+ * only this dialog's text and never presses either button. Its text also
+ * selects in place with a long press.
  */
 @Composable
 internal fun ReviewableAlertDialog(
@@ -21,17 +22,19 @@ internal fun ReviewableAlertDialog(
     text: (@Composable () -> Unit)? = null,
     properties: DialogProperties = DialogProperties()
 ) {
+    val selection = rememberProseSelection()
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = confirmButton,
         modifier = modifier,
         dismissButton = {
+            CopySelectedText(selection)
             SelectTextAction()
             dismissButton?.invoke()
         },
         icon = icon,
         title = title,
-        text = text,
+        text = text?.let { shown -> { ProseSelectionArea(selection, shown) } },
         properties = properties
     )
 }

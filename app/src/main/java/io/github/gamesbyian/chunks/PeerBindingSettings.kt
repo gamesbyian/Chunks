@@ -43,7 +43,7 @@ internal fun peerBindingLines(binding: ClientPeerBinding): List<String> = listOf
     binding.openPort?.let { if (it == 0L) "Open for peers now · No" else "Open for peers now · Port $it" },
     "Encryption · " + encryptionName(binding.encryption),
     binding.network?.let { value -> "Network for peers · " + if (value.isEmpty()) "Any" else
-        binding.networks.firstOrNull { it.value == value }?.name ?: "$value (not on the server now)" },
+        binding.networks.firstOrNull { it.value == value }?.name ?: "$value (not on the client's device now)" },
     binding.address?.takeIf { !binding.network.isNullOrEmpty() || it.isNotEmpty() }?.let { "Address on that network · " + it.ifEmpty { "Any" } },
     binding.listenOn?.let { "Accept peers on · " + it.ifEmpty { "Every network" } },
     binding.connectFrom?.let { "Connect to peers from · " + it.ifEmpty { "Any" } })
@@ -57,7 +57,7 @@ internal fun PeerBindingSettings(label: String, kind: String, editor: PeerBindin
             status = { binding -> when {
                 binding.openPort == 0L -> "This client is not accepting peers on any port now. Check the network and port below."
                 !binding.network.isNullOrEmpty() && binding.networks.isNotEmpty() && binding.networks.none { it.value == binding.network } ->
-                    "The chosen network is not on the server now, so transfers cannot reach peers."
+                    "The chosen network is not on the client's device now, so transfers cannot reach peers."
                 else -> "Confirmed by this client."
             } },
             values = { binding, current ->
@@ -97,7 +97,7 @@ private fun PeerBindingEdit(label: String, binding: ClientPeerBinding, field: Pe
         PeerBindingField.ADDRESS -> PeerBindingChoices(listOf("Any address" to PeerBindingTarget.Place("")) +
             binding.addresses.map { it to PeerBindingTarget.Place(it) }, target) { target = it }
         PeerBindingField.LISTEN_ON, PeerBindingField.CONNECT_FROM -> {
-            PlaceOrPort("Interface name or address on the server", 64, KeyboardType.Ascii) { text ->
+            PlaceOrPort("Interface name or address on the client's device", 64, KeyboardType.Ascii) { text ->
                 target = text.trim().takeIf { it.isNotEmpty() }?.let(PeerBindingTarget::Place) }
             if (!PeerBindingEditor.place(binding, field).isNullOrEmpty()) OutlinedButton(onClick = { apply(PeerBindingTarget.Place("")) }, modifier = touch) {
                 Text("Remove this restriction")

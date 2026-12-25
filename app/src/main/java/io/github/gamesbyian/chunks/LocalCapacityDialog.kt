@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -94,6 +95,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
         } != false
         else -> true
     }
+    val confirmSensitive = rememberSensitiveActionGate(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
     val list = androidx.compose.runtime.key(preview, deleting) { rememberLazyListState() }
     val touch = Modifier.heightIn(min = 48.dp)
     Dialog(onDismissRequest = { finish(null) }) {
@@ -238,6 +240,9 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                             waiting -> finish(Approval(emptyMap(), emptySet(), false, queueNext = true))
                             !preview -> preview = true
                             deletes.isNotEmpty() && !deleting -> deleting = true
+                            deletes.isNotEmpty() -> confirmSensitive("Delete the listed files") {
+                                finish(Approval(choices, deletes, choices.isEmpty()))
+                            }
                             else -> finish(Approval(choices, deletes, choices.isEmpty()))
                         }
                     }, enabled = choices.isEmpty() || plan.approved(choices), modifier = touch) {

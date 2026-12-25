@@ -1,0 +1,76 @@
+package io.github.gamesbyian.chunks
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi", shadows = [NoMagnifier::class])
+class InPlaceTextSelectionTest {
+    @get:Rule val rule = createComposeRule()
+    private val clipboard get() = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+
+    @Test fun aLongPressSelectsProseInPlaceAndTheButtonCopiesIt() {
+        rule.setContent { ChunksTheme { InPlaceTextSelection { Column { Text("Explanation") } } } }
+        rule.onNodeWithTag(COPY_SELECTED_TEXT).assertDoesNotExist()
+        rule.onNodeWithText("Explanation").performTouchInput { longClick() }
+        rule.onNodeWithTag(COPY_SELECTED_TEXT).performClick()
+        assertEquals("Explanation", clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        rule.onNodeWithTag(COPY_SELECTED_TEXT).assertDoesNotExist()
+    }
+
+    @Test fun aRowStillOpensOnTapAndSelectingItsTextNeverOpensIt() {
+        var opened = 0
+        rule.setContent { ChunksTheme { InPlaceTextSelection {
+            Column(Modifier.clickable { opened++ }) { Text("Transfer") }
+        } } }
+        rule.onNodeWithText("Transfer").performClick()
+        assertEquals(1, opened)
+        rule.onNodeWithText("Transfer").performTouchInput { longClick() }
+        rule.onNodeWithTag(COPY_SELECTED_TEXT).assertExists()
+        assertEquals(1, opened)
+    }
+
+    @Test fun aDialogsTextSelectsInPlaceBesideItsButtons() {
+        var confirmed = 0
+        rule.setContent { ChunksTheme { ReviewableAlertDialog(onDismissRequest = {}, text = { Text("Consequence") },
+            confirmButton = { TextButton({ confirmed++ }) { Text("Confirm") } }) } }
+        rule.onNodeWithText("Consequence").performTouchInput { longClick() }
+        rule.onNodeWithTag(COPY_SELECTED_TEXT).performClick()
+        assertEquals("Consequence", clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        assertEquals(0, confirmed)
+        rule.onNodeWithText("Confirm").performClick()
+        assertTrue(confirmed == 1)
+    }
+}
+
+/** Android's selection magnifier needs a real window surface, which a JVM test has none of. */
+@Implements(android.widget.Magnifier::class)
+class NoMagnifier {
+    @Implementation fun show(x: Float, y: Float) = Unit
+    @Implementation fun show(x: Float, y: Float, magnifierX: Float, magnifierY: Float) = Unit
+    @Implementation fun update() = Unit
+    @Implementation fun dismiss() = Unit
+}

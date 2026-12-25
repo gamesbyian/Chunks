@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -546,7 +547,11 @@ private fun ReviewedClientMoves(shown: List<ReviewedClientMove>, ready: Boolean,
     Text("Removes only the ticked original jobs. Their downloaded files stay where they are and keep using storage. " +
         "Both clients are checked again before each removal. To stop offering a move, open its original job and choose Keep both jobs.",
         style = MaterialTheme.typography.bodySmall)
-    Button(onClick = { onFinish(shown.filter { it in chosen }) }, enabled = ready && chosen.isNotEmpty(),
+    val confirmSensitive = rememberSensitiveActionGate()
+    Button(onClick = {
+        val run = { onFinish(shown.filter { it in chosen }) }
+        if (chosen.size > 1) confirmSensitive("Remove ${chosen.size} original transfers", run) else run()
+    }, enabled = ready && chosen.isNotEmpty(),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.CLIENT_BATCH_FINISH_CONFIRM)) {
         val originals = chosen.distinctBy { it.source.id to it.record.infoHash }.size
         Text(if (originals == 1) "Remove 1 original job (keep files)" else "Remove $originals original jobs (keep files)")

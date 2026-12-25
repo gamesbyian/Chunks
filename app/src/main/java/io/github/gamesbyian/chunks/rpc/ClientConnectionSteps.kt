@@ -42,8 +42,8 @@ internal object ClientConnectionSteps {
             null, ClientRouteLookup.None -> null
             is ClientRouteLookup.Saved -> saved.route
             ClientRouteLookup.Unreadable -> {
-                report(Result(Step.NAME, Outcome.FAILED, "The saved proxy for this server cannot be read, so Chunks does not connect. " +
-                    "Remove it or save a new one under Proxy for this server."))
+                report(Result(Step.NAME, Outcome.FAILED, "The saved proxy for this client cannot be read, so Chunks does not connect. " +
+                    "Remove it or save a new one under Proxy for this client."))
                 return skip(Step.NAME, report)
             }
         }
@@ -127,7 +127,7 @@ internal object ClientConnectionSteps {
 
     private fun explain(step: Step, failure: IOException, route: ClientRoute?): String {
         val stage = TransportFailure.stageOf(failure)
-        val through = if (route != null && step > Step.PORT) " The proxy may also have refused this server or its sign-in." else ""
+        val through = if (route != null && step > Step.PORT) " The proxy may also have refused this client's address or its sign-in." else ""
         return stage.explanation + through
     }
 }

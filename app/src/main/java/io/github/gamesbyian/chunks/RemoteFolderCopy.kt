@@ -258,8 +258,8 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
             Text("Copy ${if (items.size == 1) "this file" else "these ${items.size} files"} to a folder here…")
         } else if (items.isNotEmpty()) {
             Text("Copy to a folder here", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Text("Reads ${Units.bytes(items.sumOf { it.size })} from the server, checks it against the torrent, writes it to a new folder " +
-                "and reads it back. Nothing on the server or in the folder is replaced. You can leave this screen while it runs.",
+            Text("Reads ${Units.bytes(items.sumOf { it.size })} from the remote client, checks it against the torrent, writes it to a new folder " +
+                "and reads it back. Nothing on the client or in the folder is replaced. You can leave this screen while it runs.",
                 style = MaterialTheme.typography.bodySmall)
             ChooseDeliveryFolder(chosen, "$REMOTE_COPY_TAG.choose") { chosen = it }
             DeliveryField("New folder name", "remote_copy_folder", folder) { folder = it }

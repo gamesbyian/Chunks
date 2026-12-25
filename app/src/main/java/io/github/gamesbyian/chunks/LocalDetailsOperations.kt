@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.engine.LocalVerifiedDeletion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -880,8 +881,9 @@ internal fun LocalDetailsRemove(
         return
     }
     val dataRemovable = dataReview is LocalDeleteDataPreview.Reviewed
+    val confirmSensitive = rememberSensitiveActionGate(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
     OutlinedButton(
-        onClick = {
+        onClick = { confirmSensitive("Delete this transfer's files") {
             reviewed = null
             LocalDetailsRuns.run(infoHash, fullReview?.key?.storedIdentity() ?: infoHash) {
                 val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
@@ -891,7 +893,7 @@ internal fun LocalDetailsRemove(
                 }.getOrElse { LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
                 localDeleteDataFeedback(receipt, awaitDeleteReadback(receipt))
             }
-        },
+        } },
         enabled = !locked && dataRemovable,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA)
@@ -904,6 +906,7 @@ private fun VerifiedFileDeletionReview(
     shown: LocalTransferStatus, locked: Boolean, engine: () -> LocalDetailsPort?, dismiss: () -> Unit
 ) {
     val identity = shown.verifiedV2Identity ?: return
+    val confirmSensitive = rememberSensitiveActionGate(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
     val scope = rememberCoroutineScope()
     var reading by remember { mutableStateOf(false) }
     var blocked by remember { mutableStateOf(false) }
@@ -940,7 +943,7 @@ private fun VerifiedFileDeletionReview(
     } else Text("Permanently delete ${checked.scope.files.single().path} (${checked.scope.bytes} bytes) and remove this transfer? " +
         "This also deletes a matching file that was already here before Add. This cannot be undone. " + LocalDeleteSpace.describe(space))
     OutlinedButton(enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA), onClick = {
+        .testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA), onClick = { confirmSensitive("Delete this transfer's files") {
             dismiss()
             LocalDetailsRuns.run(requireNotNull(identity.v2)) {
                 val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
@@ -953,7 +956,7 @@ private fun VerifiedFileDeletionReview(
                     else "The file is absent. Transfer removal is unconfirmed. Refresh before any further action."
                 else localDeleteDataFeedback(receipt, readback)
             }
-        }) { Text(if (multiple) "Remove transfer and permanently delete all listed files" else "Remove transfer and permanently delete file") }
+        } }) { Text(if (multiple) "Remove transfer and permanently delete all listed files" else "Remove transfer and permanently delete file") }
 }
 
 internal fun localDeleteBackingText(observation: LocalDeleteDataPreview?): String =

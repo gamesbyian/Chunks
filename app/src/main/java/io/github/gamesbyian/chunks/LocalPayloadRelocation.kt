@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -195,8 +196,9 @@ internal fun LocalPayloadRelocation(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_RELOCATE_REMOVE)
             ) { Text("Remove original files…") }
             else {
+                val confirmSensitive = rememberSensitiveActionGate(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
                 Button(
-                    onClick = {
+                    onClick = { confirmSensitive("Delete the original files") {
                         busy = true
                         scope.launch {
                             outcome = try {
@@ -222,7 +224,7 @@ internal fun LocalPayloadRelocation(
                                 } finally { LocalMutationFence.revision.settledMutation() }
                             } finally { busy = false; confirmRemoval = false }
                         }
-                    },
+                    } },
                     enabled = !busy,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError),

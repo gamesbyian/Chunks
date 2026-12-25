@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberBroadChangeGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -361,13 +362,14 @@ internal fun CombinedBatchQueuePriority(
 private fun BatchQueueReview(plans: List<BatchQueuePlan>, enabled: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
     val lines = plans.flatMap { it.lines }
     val moves = plans.any { it.steps.isNotEmpty() }
+    val confirmBroadChange = rememberBroadChangeGate()
     Text(if (moves) "Move these jobs to the ${plans.first().edge.label} of their own client's queue, one at a time. " +
         "They keep their order among themselves, and other jobs keep theirs. The first unconfirmed result stops the batch."
         else "Nothing here can move now.", style = MaterialTheme.typography.bodyMedium)
     lines.take(20).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
     if (lines.size > 20) Text("and ${lines.size - 20} more", style = MaterialTheme.typography.bodySmall)
     ResponsiveActionGroup { actionModifier ->
-        if (moves) Button(onClick = onConfirm, enabled = enabled,
+        if (moves) Button(onClick = { confirmBroadChange(plans.sumOf { it.steps.size }, onConfirm) }, enabled = enabled,
             modifier = actionModifier.heightIn(min = 48.dp).testTag("chunks.batch_queue.confirm")) { Text("Confirm queue change") }
         OutlinedButton(onClick = onCancel, modifier = actionModifier.heightIn(min = 48.dp)) { Text(if (moves) "Cancel" else "Close") }
     }

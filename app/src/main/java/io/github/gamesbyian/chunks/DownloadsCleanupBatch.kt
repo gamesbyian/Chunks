@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import android.content.Context
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -226,7 +227,8 @@ private fun CleanupConfirm(found: DownloadsCleanupBatch.Checked, enabled: Boolea
             "affected and your transfers' own files stay. " + (found.allocated?.let {
                 "Together they use about ${io.github.gamesbyian.chunks.model.Units.bytes(it)}; the space freed can differ. " } ?: "") +
             "Each copy is checked again just before it is removed. Chunks can't undo this.", style = MaterialTheme.typography.bodySmall)
-        Button(onClick = remove, enabled = enabled, colors = ButtonDefaults.buttonColors(
+        val confirmSensitive = rememberSensitiveActionGate(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+        Button(onClick = { confirmSensitive("Delete copies from Downloads", remove) }, enabled = enabled, colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.remove")) {
             Text(if (ready.size == 1) "Remove 1 copy" else "Remove ${ready.size} copies")

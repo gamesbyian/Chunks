@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberBroadChangeGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -188,13 +189,14 @@ private fun BatchLabelChoice(
 @Composable
 private fun BatchLabelReview(plan: BatchLabelPlan, enabled: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
     val changes = plan.steps.isNotEmpty()
+    val confirmBroadChange = rememberBroadChangeGate()
     Text(if (!changes) "Nothing here can change now." else (if (plan.on) "Add" else "Take off") + " “${plan.label}” on " +
         "${plan.steps.size} of ${plan.lines.size} transfers, one at a time. The first unconfirmed result stops the batch.",
         style = MaterialTheme.typography.bodyMedium)
     plan.lines.take(20).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
     if (plan.lines.size > 20) Text("and ${plan.lines.size - 20} more", style = MaterialTheme.typography.bodySmall)
     ResponsiveActionGroup { actionModifier ->
-        if (changes) Button(onClick = onConfirm, enabled = enabled,
+        if (changes) Button(onClick = { confirmBroadChange(plan.steps.size, onConfirm) }, enabled = enabled,
             modifier = actionModifier.heightIn(min = 48.dp).testTag("$BATCH_LABELS_TAG.confirm")) { Text("Confirm label change") }
         OutlinedButton(onClick = onCancel, modifier = actionModifier.heightIn(min = 48.dp)) { Text(if (changes) "Cancel" else "Close") }
     }

@@ -126,7 +126,7 @@ class DelugeScheduleSettingsTest {
         rule.onNodeWithText("Change scheduled hours").performScrollTo().performClick()
         rule.onNodeWithText("Review timetable").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithText("Stopped").performScrollTo().performClick()
-        rule.onNodeWithText("From hour (0–23, server time)").performScrollTo().performTextInput("9")
+        rule.onNodeWithText("From hour (0–23, client time)").performScrollTo().performTextInput("9")
         rule.onNodeWithText("To hour (1–24)").performScrollTo().performTextInput("17")
         rule.onNodeWithText("Review timetable").performScrollTo().performClick()
         rule.onNodeWithText("Stopped hours pause every transfer on this Deluge", substring = true).assertExists()

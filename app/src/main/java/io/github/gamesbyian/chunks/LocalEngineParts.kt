@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import android.Manifest
 import android.content.Context
 import android.net.Uri
@@ -631,6 +632,7 @@ internal fun LocalTransferCard(
                         LocalDeleteDataPreview.Blocked("Payload backing could not be reviewed")
                     }
                 }
+                val confirmSensitive = rememberSensitiveActionGate(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
                 val canRemoveData = !busy && onRemoveData != null && preview is LocalDeleteDataPreview.Reviewed
                 Text("Remove from this device: " + transfer.name,
                     style = MaterialTheme.typography.titleSmall)
@@ -646,7 +648,7 @@ internal fun LocalTransferCard(
                 )
                 OutlinedButton(
                     onClick = {
-                        if (canRemoveData) {
+                        if (canRemoveData) confirmSensitive("Delete this transfer's files") {
                             confirmRemove = false
                             onRemoveData?.invoke()
                         }

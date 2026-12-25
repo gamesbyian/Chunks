@@ -699,7 +699,7 @@ internal fun ProtocolAddScreen(
                 !attempt.busy && !unresolved) { chosenLabel.value = it }
             if (pausedBigly) {
                 Text("BiglyBT accepts plain public v1 documents up to 1 MiB and ${BiglyBtRpc.MAX_FILES} files. Enter an absolute Unix folder. " +
-                    "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +
+                    "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on its own screen. " +
                     "Check for existing files there first. Start separately from Details.",
                     style = MaterialTheme.typography.bodySmall)
                 if (biglyPlan != null) Text("Expected location · ${biglyPlan.parent}/${biglyPlan.name}")
@@ -1083,7 +1083,7 @@ private fun QBittorrentMetadataChoice(checked: Boolean, enabled: Boolean, choose
         Checkbox(checked, onCheckedChange = null, enabled = enabled)
         Text("Fetch metadata on Add, then stop")
     }
-    Text(if (checked) "Allow qBittorrent to contact trackers and peers, exposing the hash and server address. " +
+    Text(if (checked) "Allow qBittorrent to contact trackers and peers, exposing the hash and the client's address. " +
         "The lookup may continue after leaving. qBittorrent will be asked to stop when metadata arrives and may check existing files. " +
         "Requires queueing and automatic tracker additions off, with no separate incomplete folder. Check the folder first. Review files separately before Start."
     else "Register stopped without requesting metadata. If metadata arrives, check trackers and files in qBittorrent before starting.")

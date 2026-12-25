@@ -94,7 +94,7 @@ internal object ServerToLocalCopy {
     fun peerAddress(source: RemotePeerSource, resolve: (String) -> List<InetAddress>, addressOverride: String?): PeerAddress {
         // A torrent connection does not go through a client's proxy, and even the lookup would name the server.
         if (ClientTrusts.routes.covers(source.rpcHost)) return PeerAddress.Refused(
-            "Chunks reaches this server only through a proxy, and this would connect to it directly. " +
+            "Chunks reaches this client only through a proxy, and this would connect to it directly. " +
                 "Remove the proxy from the client's connection to use it.")
         // Announced, then bound, then the web host: a seedbox's rTorrent often
         // listens on a different address from the one serving ruTorrent.

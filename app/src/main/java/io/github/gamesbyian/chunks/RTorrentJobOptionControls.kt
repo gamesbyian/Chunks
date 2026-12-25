@@ -148,7 +148,7 @@ private fun <S : Any> JobOptionReview(
 }
 
 /**
- * F03: the files of one stopped rTorrent transfer are in another folder on the server, for example after a move in
+ * F03: the files of one stopped rTorrent transfer are in another folder on the client, for example after a move in
  * ruTorrent or over FTP. The person chooses that folder; rTorrent then checks what is there.
  */
 @Composable
@@ -183,7 +183,7 @@ private fun FolderChoice(remote: RTorrentRemote, now: RTorrentFolder, enabled: B
     Text("rTorrent looks for this transfer’s files in ${now.directory}.")
     val target = chosen
     when {
-        !now.stopped -> Text("If the files are now in another folder on the server, stop the transfer first. Then check its folder again.")
+        !now.stopped -> Text("If the files are now in another folder on the client, stop the transfer first. Then check its folder again.")
         target == null -> OutlinedButton({ picking = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("The files are in another folder…")
         }

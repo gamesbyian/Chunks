@@ -478,7 +478,7 @@ internal class ClientOperations(
                 catch (e: CancellationException) { throw e }
                 catch (e: ClientRefusedException) { return stopped(e.message ?: "The new name could not be checked") }
                 catch (_: Exception) { return stopped("The new name could not be checked") }
-            if (!free) return stopped("The server does not show the old name, or already has something with the new name")
+            if (!free) return stopped("The client does not show the old name, or already has something with the new name")
             // One receipt covers the sequence, so only its first request crosses the write boundary.
             when (val failed = write(exact, dispatchInAdapter = step > 0) { client.rename(exact, change) }) {
                 null -> Unit
@@ -487,8 +487,8 @@ internal class ClientOperations(
             }
             expected = change.applied(before)
             if (!renamed(exact, folder, before, expected)) return ClientOperationOutcome.Pending(exact, null,
-                if (step == 0) "The new name was not observed on the server"
-                else "$step of ${changes.size} new names are confirmed, and the next one was not observed on the server")
+                if (step == 0) "The new name was not observed on the client"
+                else "$step of ${changes.size} new names are confirmed, and the next one was not observed on the client")
         }
         return ClientOperationOutcome.Verified(exact, null)
     }

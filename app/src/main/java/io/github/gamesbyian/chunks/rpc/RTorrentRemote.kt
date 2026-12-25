@@ -1262,7 +1262,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     suspend fun loadStoppedViaRuTorrentUpload(torrentBytes: ByteArray, destination: String): RemoteAddOutcome {
         val hash = TorrentMetainfoReader.preview(torrentBytes).infoHashV1
         val plan = StoppedRemoteAddPlan.fromMagnet("magnet:?xt=urn:btih:" + hash, destination)
-        val upload = ruTorrentUploadAddress() ?: throw IllegalStateException("This server has no ruTorrent upload endpoint")
+        val upload = ruTorrentUploadAddress() ?: throw IllegalStateException("This client has no ruTorrent upload endpoint")
         if (listTransfers("main").any { it.hash.equals(hash, ignoreCase = true) }) {
             return RemoteAddOutcome.AlreadyPresent(hash)
         }
@@ -1567,7 +1567,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return try {
             val status = readDeleteResource(plugin, "HEAD").first
             if (status in setOf(401, 403, 407)) return snapshot(RemoteCapabilityState.RESTRICTED,
-                null, "This server denied access to the deletion endpoint.")
+                null, "This client denied access to the deletion endpoint.")
             val scriptUri = URI.create(plugin.toString().removeSuffix("action.php") + "init.js")
             val (scriptStatus, script) = readDeleteResource(scriptUri, "GET")
             if (scriptStatus == 200 && script.contains("plugins/erasedata/action.php") &&
@@ -1586,7 +1586,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 else "No safe deletion adapter was verified (endpoint HTTP $status, client HTTP $scriptStatus).")
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
           catch (_: RpcFault) { snapshot(RemoteCapabilityState.RESTRICTED, null,
-              "This server restricts deletion capability introspection.") }
+              "This client restricts deletion capability introspection.") }
           catch (failure: Exception) { snapshot(RemoteCapabilityState.UNKNOWN, null,
               "Remote deletion support could not be checked (${failure.javaClass.simpleName}). Reconnect or recheck.") }
     }
