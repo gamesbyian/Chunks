@@ -1,3 +1,5 @@
+**Reading scope:** This is a reference for the specific domain or procedure below, not a separate active queue or progress authority. Current execution is governed by [AGENTS](../AGENTS.md), [WORK-QUEUE](WORK-QUEUE.md) and [DEVELOPMENT-HANDOFF](DEVELOPMENT-HANDOFF.md). Current functional status and numerical progress belong solely to the [outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md). Preserve binding product and safety requirements and exact historical evidence; do not execute superseded dispatches.
+
 # Chunks dispatch and concurrency coordination
 
 [Accelerated development](ACCELERATED-DEVELOPMENT.md) governs execution. The agent owns its assigned outcome, from implementation through integration. Staffing and work divisions follow real context, dependencies, available tools and contention; there are no permanent lanes, required agent count, fixed specialties, compulsory delegation or central integration queue. The owner's active dispatch defines scope.

@@ -1,3 +1,5 @@
+**Reading scope:** This is a reference for the specific domain or procedure below, not a separate active queue or progress authority. Current execution is governed by [AGENTS](../AGENTS.md), [WORK-QUEUE](WORK-QUEUE.md) and [DEVELOPMENT-HANDOFF](DEVELOPMENT-HANDOFF.md). Current functional status and numerical progress belong solely to the [outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md). Preserve binding product and safety requirements and exact historical evidence; do not execute superseded dispatches.
+
 # Engineering delivery protocol: learn from the Chunks PR/issue archive
 
 **Investigation reference, not onboarding:** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs delivery. This casebook is discoverable if a specific problem benefits from prior lessons; neither reading it nor adopting its methodology is an ordinary development step. Product requirements, real affected safety tests, truthful evidence and final qualification remain binding in their canonical contracts.

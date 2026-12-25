@@ -1,3 +1,7 @@
+# Chunks documentation index
+
+**Start:** [AGENTS](../AGENTS.md) → [active work queue](WORK-QUEUE.md) → [development handoff](DEVELOPMENT-HANDOFF.md) as needed. The [canonical outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) owns functional status and scoring. Historical plans and evidence are reference material, not active assignments.
+
 **Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is binding within the unified Android product completion gate. Its functional and accessibility gates apply to the eligible screens it covers.
 
 **2026-12-07 adopted protocol and client capabilities:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Preserve established-client correctness; all adopted capabilities belong to the same goal and capability qualification applies to each. The [work queue](WORK-QUEUE.md) sets execution order.
