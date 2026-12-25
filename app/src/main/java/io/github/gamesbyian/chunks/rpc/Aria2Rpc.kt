@@ -461,6 +461,33 @@ internal class Aria2Rpc(
 
         suspend fun pieces(row: Torrent) = bound(row) { inspectPieces(row) }
 
+        /** The tracker tiers, or one web seed address per server, exactly as aria2 reports them. Read-only. */
+        suspend fun sources(row: Torrent, kind: ClientSourceKind): List<ClientSource> = bound(row) {
+            if (kind == ClientSourceKind.TRACKER) {
+                val status = result(Method.STATUS, row.gid, keys) as? JSONObject ?: throw IOException("Missing aria2 job")
+                if (status.opt("gid") != row.gid || status.opt("infoHash") != row.infoHash) throw IOException("aria2 registration changed")
+                val bt = status.optJSONObject("bittorrent") ?: throw IOException("Missing tracker report")
+                if (!bt.has("announceList")) return@bound emptyList()
+                val tiers = bt.getJSONArray("announceList")
+                ClientSourceText.rows(tiers) { it as JSONArray }.flatMapIndexed { tier, urls ->
+                    ClientSourceText.rows(urls) { ClientSource(it as String, tier) }
+                }
+            } else {
+                val files = result(Method.FILES, row.gid) as? JSONArray ?: throw IOException("Missing aria2 files")
+                val servers = LinkedHashMap<String, ClientSource>()
+                for (i in 0 until files.length()) {
+                    val uris = files.getJSONObject(i).getJSONArray("uris")
+                    for (j in 0 until uris.length()) {
+                        val address = uris.getJSONObject(j).getString("uri")
+                        val server = ClientSourceText.canonical(address).split('/').take(3).joinToString("/")
+                        servers.putIfAbsent(server, ClientSource(address))
+                        if (servers.size > ClientSourceText.MAX) throw IOException("Too many sources")
+                    }
+                }
+                servers.values.toList()
+            }
+        }
+
         suspend fun selection(row: Torrent): List<ClientFile> = bound(row) {
             inspectFiles(row, pausedOnly = true).mapIndexed { i, file ->
                 ClientFile(i + 1, file.path, file.sizeBytes, file.completedBytes,

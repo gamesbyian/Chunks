@@ -41,6 +41,14 @@ internal class Aria2LifecycleClient(
             setOf(ClientCapability.START_STOP) else emptySet(),
         if (selectable) setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL) else emptySet())
 
+    /** aria2 takes a new tracker on a running job but never contacts it, and does not say whether a torrent is private. */
+    override val sourceKinds: Set<ClientSourceKind> get() = setOf(ClientSourceKind.TRACKER, ClientSourceKind.WEB_SEED)
+
+    override suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources {
+        if (hash != reviewed.infoHash) unsupported()
+        return ClientSourceText.list(read.sources(reviewed, kind), adds = false, removes = false)
+    }
+
     override suspend fun torrents() = read.refresh().torrents.map { it.asClientTorrent() }
 
     override suspend fun torrent(hash: String): ClientTorrent? {
