@@ -1187,6 +1187,7 @@ private fun FeedsSection(
         OutlinedTextField(value = url, onValueChange = { url = it.take(4096) },
             label = { Text(if (indexerForm) "Torznab API address (https://…/api)" else "Feed address (https://…)") },
             singleLine = true, modifier = Modifier.fillMaxWidth().testTag("chunks.discover.feed_url"))
+        io.github.gamesbyian.chunks.HomeServiceAccess(url, io.github.gamesbyian.chunks.HomeServices.Use.SOURCES, enabled = true)
         if (indexerForm) SecurePasswordInput(value = apiKey, onValueChange = { apiKey = it.take(200) },
             label = "API key",
             modifier = Modifier.fillMaxWidth().testTag("chunks.discover.api_key"))

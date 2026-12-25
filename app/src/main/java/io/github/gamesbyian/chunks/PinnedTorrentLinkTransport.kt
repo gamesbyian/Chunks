@@ -258,7 +258,7 @@ internal class PinnedTorrentLinkTransport(
         }
         requireCurrent()
         val pins = addresses.toSet()
-        if (pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed))
+        if (pins.isEmpty() || !pins.all { HomeServices.permits(uri, it) })
             throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
         val proxyRoute = routeLease?.route()
         // A system PAC selector can observe the whole URL and perform DNS.
@@ -298,7 +298,7 @@ internal class PinnedTorrentLinkTransport(
                     throw UnknownHostException("Unexpected source host")
                 pins.toList()
             })
-            .socketFactory(PinnedTorrentSocketFactory(pins, url.port, proxyRoute?.forHost(host)) { address ->
+            .socketFactory(PinnedTorrentSocketFactory(pins, url.port, proxyRoute?.forHost(host), { HomeServices.permits(uri, it) }) { address ->
                 requireCurrent()
                 beforeConnect(address)
                 requireCurrent()
@@ -458,6 +458,7 @@ internal class PinnedTorrentSocketFactory(
     addresses: Set<InetAddress>,
     private val expectedPort: Int,
     private val route: WebProxyRoute? = null,
+    private val permitted: (InetAddress) -> Boolean = TorrentLinkAddressPolicy::allowed,
     private val beforeConnect: (InetSocketAddress) -> Unit = {}
 ) : SocketFactory() {
     private val pins = addresses.toSet()
@@ -468,7 +469,7 @@ internal class PinnedTorrentSocketFactory(
             // Socket.port is zero before connect; compare the frozen route port,
             // never the inherited Java Socket.getPort() property.
             if (target == null || peer == null || target.port != expectedPort ||
-                peer !in pins || !TorrentLinkAddressPolicy.allowed(peer))
+                peer !in pins || !permitted(peer))
                 throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
             beforeConnect(target)
             val proxy = route

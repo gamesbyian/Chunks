@@ -240,11 +240,11 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                     else if (webhook) "Each ${if (errors) "" else "newly completed "}${if (device) (if (errors) "transfer" else "download") + " on this device" else "transfer in the client folder"}" +
                     "${if (errors) " that stops with an error" else ""} sends one POST with only an event " +
                     "name, optional time and ID. Transfer details stay on this device. It is never resent. The address is checked now and " +
-                    "must keep resolving to the same public addresses. An optional signing secret is stored encrypted."
+                    "must keep resolving to the same addresses. An optional signing secret is stored encrypted."
                     else if (action.plex) "Each newly completed transfer in the client folder asks Plex to scan only that " +
                     "transfer's folder, once. The Plex library is the one whose folders contain the folder you give. Plex " +
-                    "reports no scan result. The token is stored encrypted on this device. Plex must be reachable at a " +
-                    "public HTTPS address, such as its plex.direct address with remote access."
+                    "reports no scan result. The token is stored encrypted on this device. Plex must be reachable over " +
+                    "HTTPS, such as at its plex.direct address."
                     else "Newly completed transfers in the client folder are sent to the manager for one copy-only scan, " +
                     "once each. The API key is stored encrypted on this device. Check both folders name the same place.")
                 Text(if (events && errors) "Transfers already failing when you save are left out. One that keeps failing counts " +
@@ -270,6 +270,8 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                 if (here == null) OutlinedTextField(address, { if (it.length <= 2048 && it != address) { key = ""; address = it } }, label = { Text("${action.title} HTTPS address") },
                     singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                if (here == null) HomeServiceAccess(address,
+                    if (webhook) HomeServices.Use.WEBHOOK else HomeServices.Use.MEDIA, enabled = !busy)
                 if (here == null) SecurePasswordInput(key, { if (it.length <= 128) key = it },
                     label = if (webhook) "Signing secret (optional)" else if (action.plex) "Plex token" else "${action.title} API key", enabled = !busy)
                 if (keeps && here == null) Text("Leave this empty to keep the saved one.", style = MaterialTheme.typography.bodySmall)
@@ -419,7 +421,7 @@ private suspend fun saveWebhook(saving: HandoffSaving, profile: HandoffClient, l
                                 onError: Boolean, match: CompletionHandoff.Match?): String? {
     if (secret.length > 128 || secret.any { it.code !in 33..126 }) return "The signing secret must be printable ASCII without spaces."
     val review = withContext(Dispatchers.IO) { CompletionWebhook().review(label, address.trim()) }
-        ?: return "Use a short name and a public HTTPS address without a query. Nothing was saved."
+        ?: return "Use a short name and an HTTPS address without a query. A private address must be allowed first. Nothing was saved."
     val rule = CompletionHandoff.Rule(saving.id, profile.id, profile.binding, null, review.uri.toString(),
         if (profile.id == CompletionHandoff.DEVICE) "" else MediaManagerImport.normalPath(clientRoot)!!, "", label = review.label,
         pins = review.pins.map { it.hostAddress.orEmpty() }, omitTime = omitTime, conditions = conditions, onError = onError, match = match)

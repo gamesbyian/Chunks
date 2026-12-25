@@ -163,6 +163,7 @@ internal fun WebDavReadSetup(enabled: Boolean, test: (String) -> Unit) {
         OutlinedTextField(folder, { if (it.length <= 1400) { password = ""; folder = it } }, enabled = enabled, singleLine = true,
             label = { Text("The same folder's HTTPS address") },
             modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.folder"))
+        HomeServiceAccess(folder, HomeServices.Use.WEBDAV, enabled)
         OutlinedTextField(user, { if (it.length <= 128) { password = ""; user = it } }, enabled = enabled, singleLine = true,
             label = { Text("WebDAV account") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.user"))
         SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "WebDAV password", enabled = enabled)

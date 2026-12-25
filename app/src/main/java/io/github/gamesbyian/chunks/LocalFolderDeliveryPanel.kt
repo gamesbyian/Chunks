@@ -322,6 +322,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
         "replaces nothing there without asking, and continues a large interrupted file where the server allows it. It keeps this transfer and its files here. " +
         "It works while Chunks is open or its transfer notification is showing.", style = MaterialTheme.typography.bodySmall)
     DeliveryField("Existing HTTPS folder ending in /", "dav_address", address) { address = it.take(2048) }
+    HomeServiceAccess(address, HomeServices.Use.WEBDAV, enabled = true)
     DeliveryField("WebDAV account", "dav_user", user) { user = it.take(128) }
     DeliveryField("New folder name", "dav_folder", folder) { folder = it }
     DeliveryPassword(password, true) { password = it.take(512) }

@@ -5,19 +5,33 @@ import io.github.gamesbyian.chunks.model.UniversalAddCoordinator.ExactSessionObs
 import io.github.gamesbyian.chunks.model.UniversalAddPlace
 import io.github.gamesbyian.chunks.model.UniversalAddSource
 import io.github.gamesbyian.chunks.model.UniversalAddTarget
+import io.github.gamesbyian.chunks.model.Units
 
 /**
  * A known refusal before RTorrentRemote could issue any non-idempotent load.
  * Unlike a lost write acknowledgement, this can release the shared ticket.
  * Never expose raw transport/authentication errors or private paths in UI.
  */
-internal class RemotePreWriteRefusal(val artworkPreferenceFailed: Boolean = false, val needsTracker: Boolean = false) : IllegalStateException(
+internal class RemotePreWriteRefusal(val artworkPreferenceFailed: Boolean = false, val needsTracker: Boolean = false,
+                                     val tooLarge: String? = null) : IllegalStateException(
     "rTorrent preflight failed before any Add command"
 )
 
 /** rTorrent with DHT disabled discards a job that names no tracker. Thrown before any load command. */
 internal class RTorrentNeedsTrackerException : ClientRefusedException(
     "rTorrent has DHT turned off, so it cannot keep a job without trackers. Nothing was added")
+
+/** rTorrent answers a request over its own limit with a fault, so a larger .torrent file is refused before it is sent. */
+internal class RTorrentRequestTooLargeException private constructor(message: String) : ClientRefusedException(message) {
+    constructor(accepted: Long, needed: Long) : this(
+        "This .torrent file needs a request of ${Units.bytes(needed)}, and this rTorrent accepts up to ${Units.bytes(accepted)}. " +
+            "Raise \"${AdvancedSetting.LARGEST_REQUEST}\" in its advanced settings, or use the magnet link. Nothing was added")
+    companion object {
+        /** HTTP 413: the web server refused the request by its size and passed nothing on. */
+        fun byWebServer() = RTorrentRequestTooLargeException("This .torrent file is larger than the web server in front of rTorrent accepts. " +
+            "Raise the request size limit of that web server, or use the magnet link. Nothing was added")
+    }
+}
 
 /** Result of the existing rTorrent Add operations, with optional file-priority feedback. */
 internal class RemoteAddExecution(val result: RemoteAddAndStart, val orderNote: String?)
@@ -124,8 +138,9 @@ internal class RemoteUniversalAddAdapter(private val remote: RTorrentRemote) {
         } catch (refusal: RemotePreWriteRefusal) {
             throw refusal
         } catch (failure: Exception) {
-            if (loadEntered) throw failure
-            throw RemotePreWriteRefusal(needsTracker = failure is RTorrentNeedsTrackerException)
+            if (loadEntered && failure !is RTorrentRequestTooLargeException) throw failure
+            throw RemotePreWriteRefusal(needsTracker = failure is RTorrentNeedsTrackerException,
+                tooLarge = (failure as? RTorrentRequestTooLargeException)?.message)
         }
         if (intent.startWhenAdded && !prioritiesBeforeStart) {
             val outcome = try {
@@ -136,8 +151,9 @@ internal class RemoteUniversalAddAdapter(private val remote: RTorrentRemote) {
             } catch (refusal: RemotePreWriteRefusal) {
                 throw refusal
             } catch (failure: Exception) {
-                if (loadEntered) throw failure
-                throw RemotePreWriteRefusal(needsTracker = failure is RTorrentNeedsTrackerException)
+                if (loadEntered && failure !is RTorrentRequestTooLargeException) throw failure
+                throw RemotePreWriteRefusal(needsTracker = failure is RTorrentNeedsTrackerException,
+                tooLarge = (failure as? RTorrentRequestTooLargeException)?.message)
             }
             return RemoteAddExecution(outcome, null)
         }
@@ -312,6 +328,8 @@ internal class RTorrentAddExecutor(
         data object PreWriteRefused : Result
         /** As [PreWriteRefused], because this rTorrent has no DHT and the source names no tracker. */
         data object NeedsTracker : Result
+        /** As [PreWriteRefused], because the .torrent file is larger than this rTorrent accepts. [reason] says both sizes. */
+        data class TooLarge(val reason: String) : Result
         data class Executed(
             val result: RemoteAddAndStart,
             val orderNote: String?,
@@ -351,6 +369,7 @@ internal class RTorrentAddExecutor(
             return when {
                 refusal.artworkPreferenceFailed -> Result.PreparationRefused
                 refusal.needsTracker -> Result.NeedsTracker
+                refusal.tooLarge != null -> Result.TooLarge(refusal.tooLarge)
                 else -> Result.PreWriteRefused
             }
         }
@@ -366,7 +385,7 @@ internal class RTorrentAddExecutor(
         ticket: UniversalAddCoordinator.Ticket,
         result: Result
     ): io.github.gamesbyian.chunks.model.UniversalAddSettlement = when (result) {
-        Result.PreparationRefused, Result.PreWriteRefused, Result.NeedsTracker ->
+        Result.PreparationRefused, Result.PreWriteRefused, Result.NeedsTracker, is Result.TooLarge ->
             io.github.gamesbyian.chunks.model.UniversalAddSettlement.KnownNoWrite
         is Result.Executed -> if (result.existingWithoutWrite)
             io.github.gamesbyian.chunks.model.UniversalAddSettlement.KnownNoWrite

@@ -57,6 +57,8 @@ internal data class AdvancedSetting(val key: String, val group: Group, val label
         ?: (value as? kotlin.Number)?.toDouble()?.takeIf { it % 1.0 == 0.0 && it in -1e9..1e9 }?.toLong()
 
     companion object {
+        const val LARGEST_REQUEST = "Largest request accepted"
+
         /** Settings of a JSON reply that this client version has, by native name. */
         fun read(settings: List<AdvancedSetting>, reply: JSONObject): Map<String, Any> =
             settings.mapNotNull { setting -> setting.parse(reply.opt(setting.key))?.let { setting.key to it } }.toMap()
@@ -139,7 +141,9 @@ internal data class AdvancedSetting(val key: String, val group: Group, val label
             AdvancedSetting("network.http.max_open", Group.TRACKERS, "Web requests at the same time", Number(1L..1_000L)),
             AdvancedSetting("network.http.dns_cache_timeout", Group.TRACKERS, "Remember a tracker's address for", Number(0L..86_400L, "seconds")),
             AdvancedSetting("pieces.hash.on_completion", Group.TRANSFERS, "Check files again when a download finishes", Switch),
-            AdvancedSetting("session.on_completion", Group.TRANSFERS, "Save progress when a download finishes", Switch))
+            AdvancedSetting("session.on_completion", Group.TRANSFERS, "Save progress when a download finishes", Switch),
+            AdvancedSetting("network.xmlrpc.size_limit", Group.TRANSFERS, LARGEST_REQUEST, Number(524_288L..67_108_863L, "bytes"),
+                "A .torrent file grows by a third when it is sent. This decides how large a file can be added. rTorrent returns to its own file's value when it restarts."))
 
         val deluge = listOf(
             AdvancedSetting("enc_level", Group.PEERS, "What is encrypted", Choice(mapOf(0L to "Only the start", 1L to "Everything", 2L to "Either"))),

@@ -57,6 +57,7 @@ internal fun CompletionWebhookDialog(
                     label = { Text("Public HTTPS endpoint") }, singleLine = true, enabled = enabled,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth())
+                HomeServiceAccess(endpoint, HomeServices.Use.WEBHOOK, enabled = enabled)
                 SecurePasswordInput(signingKey, { if (it.length <= 128) { signingKey = it; reviewed = null; status = null } },
                     label = "Signing key (optional)", enabled = enabled,
                     modifier = Modifier.fillMaxWidth())
@@ -96,7 +97,7 @@ internal fun CompletionWebhookDialog(
                             val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl, proposedOmission) }
                             if (current() && proposedName == name && proposedUrl == endpoint && proposedOmission == omitTime) {
                                 reviewed = checked
-                                if (checked == null) status = "Use a named public HTTPS endpoint without query parameters or sign-in in the URL."
+                                if (checked == null) status = "Use a named HTTPS endpoint without query parameters or sign-in in the URL. A private address must be allowed first."
                             }
                         } finally {
                             checking = false
@@ -147,6 +148,7 @@ internal fun CompletionRuleWebhookFields(
         label = { Text("Public HTTPS endpoint") }, singleLine = true, enabled = enabled && !checking,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth())
+    HomeServiceAccess(endpoint, HomeServices.Use.WEBHOOK, enabled = enabled && !checking)
     SecurePasswordInput(signingKey, { if (it.length <= 128) { signingKey = it; changed() } },
         label = "Signing key (optional)", enabled = enabled && !checking,
         modifier = Modifier.fillMaxWidth())
@@ -167,7 +169,7 @@ internal fun CompletionRuleWebhookFields(
                 val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl, proposedOmission) }
                 if (proposedName != name || proposedUrl != endpoint || proposedKey != signingKey || proposedOmission != omitTime) return@launch
                 reviewed = checked
-                if (checked == null) status = "Use a named public HTTPS endpoint without query parameters or sign-in in the URL."
+                if (checked == null) status = "Use a named HTTPS endpoint without query parameters or sign-in in the URL. A private address must be allowed first."
                 onReviewed(checked?.let { LocalCompletionWatches.WebhookAction(it, proposedKey, privacyRevision, webhook) })
             } finally {
                 checking = false

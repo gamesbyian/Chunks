@@ -259,7 +259,9 @@ internal class TorrentLinkFetcher(
                 return TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE)
             }
             if (addresses.isEmpty()) return TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST)
-            if (!addresses.all(TorrentLinkAddressPolicy::allowed)) return TorrentLinkResult.Refused(TorrentLinkResult.LOCAL_NETWORK)
+            if (!(if (HomeServices.origin(hop.uri) == HomeServices.origin(start.uri) && encrypted) 
+                    HomeServices.admits(hop.uri, addresses, HomeServices.Use.SOURCES)
+                else addresses.all(TorrentLinkAddressPolicy::allowed))) return TorrentLinkResult.Refused(TorrentLinkResult.LOCAL_NETWORK)
             // A signed fetch stays on its own site: a redirect elsewhere stops, so the sign-in is never sent there and
             // the link is never quietly fetched without it.
             if (signIn != null && DownloadSignIn.origin(uri) != signIn.origin)

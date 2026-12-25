@@ -119,6 +119,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                     Text("Checking sends this separate sign-in to the destination using the WebDAV remote copy destination route. No file is copied until you confirm.")
                     OutlinedTextField(address, { if (it.length <= 1400) { secret = ""; address = it } }, label = { Text("Destination HTTPS folder") },
                         singleLine = true, enabled = !busy)
+                    HomeServiceAccess(address, HomeServices.Use.WEBDAV, enabled = true)
                     OutlinedTextField(username, { if (it.length <= 128) { secret = ""; username = it } }, label = { Text("Destination username") },
                         singleLine = true, enabled = !busy)
                     SecurePasswordInput(secret, { if (it.length <= 512) secret = it }, label = "Destination password", enabled = !busy)
