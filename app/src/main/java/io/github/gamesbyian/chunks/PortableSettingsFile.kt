@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import android.content.Context
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,13 +89,15 @@ internal object PortableSettingsFile {
 
     data class Contents(val preferences: String?, val setup: PortableSetup.Parsed.Ok?, val seeding: List<PortableSeedingRules.Entry>,
                         val routes: List<Route>, val unknownParts: Int, val proxies: List<PortableProxies.Entry> = emptyList(),
-                        val discovery: PortableDiscovery.Contents? = null)
+                        val discovery: PortableDiscovery.Contents? = null,
+                        val templates: List<LocalCompletionWatches.Rule> = emptyList())
 
     data class Export(val text: String, val notes: List<String>)
 
     fun export(preferences: Map<String, String>?, clients: List<SavedClientName>?, seeding: List<SeedingRule>?,
                routing: List<SmartRoutingPreview.Rule>?, names: List<SavedClientName>, proxies: PortableProxies.Saved? = null,
-               discovery: PortableDiscovery.Saved? = null): Export? {
+               discovery: PortableDiscovery.Saved? = null,
+               templates: List<LocalCompletionTemplates.Template>? = null): Export? {
         val parts = JSONObject()
         val notes = mutableListOf<String>()
         fun left(count: Int, what: String) { if (count > 0) notes += "$count $what left out." }
@@ -142,6 +145,12 @@ internal object PortableSettingsFile {
             left(saved.left, "feeds or indexers with private or unclear addresses were")
             left(saved.unreadable, "Discover lists that could not be read were")
         }
+        templates?.let { saved ->
+            // A file selection belongs to one job on this device, so a restricted template is never widened by moving it.
+            val rows = saved.filter { it.selection == null }.map { JSONObject(PortableCompletionTemplate.encode(it.rule)) }
+            if (rows.isNotEmpty()) parts.put("completionTemplates", JSONArray(rows))
+            left(saved.size - rows.size, "download templates limited to one file selection were")
+        }
         if (parts.length() == 0) return null
         val text = JSONObject().put("format", FORMAT).put("version", VERSION).put("parts", parts).toString(2)
         return if (text.length > MAX_CHARS) null else Export(text, notes)
@@ -155,7 +164,8 @@ internal object PortableSettingsFile {
             require(root.keys().asSequence().toSet() == setOf("format", "version", "parts") && root.opt("format") == FORMAT &&
                 root.opt("version") == VERSION.toLong())
             val parts = root.getJSONObject("parts")
-            val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules", "proxies", "peerProxy", "discovery")
+            val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules", "proxies", "peerProxy", "discovery",
+                "completionTemplates")
             fun part(name: String): JSONObject? = if (parts.has(name)) parts.getJSONObject(name) else null
             val preferences = if (parts.has("devicePreferences")) parts.get("devicePreferences") as String else null
             require(preferences == null || PortableDevicePreferences.parse(preferences) is PortableDevicePreferences.Parsed.Ok)
@@ -167,8 +177,14 @@ internal object PortableSettingsFile {
                 (if (parts.has("peerProxy")) listOf(PortableProxies.Entry(null, null, (parts.get("peerProxy") as String)
                     .also { requireNotNull(PortableProxies.peerProxy(it)) })) else emptyList()) +
                     if (parts.has("proxies")) PortableProxies.decode(parts.getJSONArray("proxies")) else emptyList(),
-                part("discovery")?.let(PortableDiscovery::decode))
+                part("discovery")?.let(PortableDiscovery::decode),
+                if (parts.has("completionTemplates")) templates(parts.getJSONArray("completionTemplates")) else emptyList())
         } catch (_: Exception) { null }
+    }
+
+    private fun templates(rows: JSONArray): List<LocalCompletionWatches.Rule> {
+        require(rows.length() in 1..LocalCompletionTemplates.LIMIT)
+        return List(rows.length()) { requireNotNull(PortableCompletionTemplate.decode(rows.getJSONObject(it).toString())) }
     }
 
     private fun routes(rows: JSONArray): List<Route> {
@@ -234,7 +250,8 @@ private enum class FilePart(val label: String, val detail: String) {
     SEEDING("Seeding rules", "Names, tracker hosts and limits. No clients or assignments"),
     ROUTING("Smart Routing rules", "Conditions, and the type and name of each client"),
     PROXIES("Proxies", "Addresses for web traffic, clients and this device's peers, and any fixed host addresses. No sign-ins"),
-    DISCOVERY("Discover feeds, filters and searches", "Public feed addresses and your saved words. No indexers, sign-ins or private addresses")
+    DISCOVERY("Discover feeds, filters and searches", "Public feed addresses and your saved words. No indexers, sign-ins or private addresses"),
+    TEMPLATES("Download templates", "Conditions only. No downloads or file selections, and nothing is turned on")
 }
 
 @Composable
@@ -306,9 +323,13 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                 val next = withContext(Dispatchers.IO) {
                     val rules = if (FilePart.SEEDING in parts) SeedingRuleStore(context).load().also { check(!it.unreadable) }.rules else null
                     val routing = if (FilePart.ROUTING in parts) (SmartRoutingPolicyStore(context).read() as SmartRoutingPolicyStore.Read.Ready).policy.rules else null
+                    // Null while this device's downloads are locked or the list is damaged; the other parts still export.
+                    val templates = if (FilePart.TEMPLATES in parts) LocalCompletionTemplates.read(context) else null
                     PortableSettingsFile.export(preferences, known.clients.takeIf { FilePart.CLIENTS in parts }, rules, routing, known.clients,
                         if (FilePart.PROXIES in parts) PortableProxies.read(context) else null,
-                        if (FilePart.DISCOVERY in parts) PortableDiscovery.read(context) else null)
+                        if (FilePart.DISCOVERY in parts) PortableDiscovery.read(context) else null, templates)
+                        ?.let { if (FilePart.TEMPLATES in parts && templates == null)
+                            it.copy(notes = it.notes + "Download templates could not be read and were left out.") else it }
                 }
                 exported = next
                 if (next == null) notice = "There is nothing to export in the chosen parts, or it is too large for one file."
@@ -348,6 +369,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
             if (file.routes.isNotEmpty()) RoutingPart(file.routes, known)
             if (file.proxies.isNotEmpty()) ProxyPart(file.proxies)
             file.discovery?.let { DiscoveryPart(it) }
+            if (file.templates.isNotEmpty()) TemplatePart(file.templates)
             OutlinedButton({ contents = null; notice = "" }, target, enabled = !busy) { Text("Close settings file") }
         }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -467,6 +489,45 @@ private fun DiscoveryPart(contents: PortableDiscovery.Contents) {
             } finally { busy = false }
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text("Add to Discover") }
+}
+
+@Composable
+private fun TemplatePart(rules: List<LocalCompletionWatches.Rule>) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember(rules) { mutableStateOf(false) }
+    var said by remember(rules) { mutableStateOf<String?>(null) }
+    PartHeading("Download templates in the file")
+    rules.forEach { Text(it.templateDescription()) }
+    val done = said
+    if (done != null) { Text(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite }); return }
+    Text("A template does nothing until you choose it for a download.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton({
+        busy = true
+        scope.launch {
+            try {
+                said = withContext(Dispatchers.IO) { addTemplates(context, rules) }
+            } finally { busy = false }
+        }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text("Add download templates") }
+}
+
+private fun addTemplates(context: Context, rules: List<LocalCompletionWatches.Rule>): String {
+    var saved = LocalCompletionTemplates.read(context) ?: return "The saved templates could not be read, so nothing was added."
+    val wanted = rules.distinct().filter { rule -> saved.none { it.selection == null && it.rule == rule } }
+    var added = 0
+    for (rule in wanted) {
+        // Saving refuses a rule already kept for one file selection; the copy for any selection is a separate template.
+        val bound = saved.firstOrNull { it.rule == rule }
+        saved = (if (bound == null) LocalCompletionTemplates.save(context, saved, rule)
+            else LocalCompletionTemplates.copyForAnySelection(context, saved, bound)) ?: break
+        added++
+    }
+    return when {
+        wanted.isEmpty() -> "These templates are already saved."
+        added == wanted.size -> "Added $added download templates."
+        else -> "Added $added of ${wanted.size} download templates. The others could not be saved, or the list is full."
+    }
 }
 
 @Composable

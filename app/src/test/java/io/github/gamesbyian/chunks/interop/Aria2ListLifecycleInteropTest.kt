@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.ProtocolOperationReceipts
 import io.github.gamesbyian.chunks.model.LifecycleReply
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.ClientSourceKind
 import io.github.gamesbyian.chunks.planBatchQueue
 import io.github.gamesbyian.chunks.runBatchQueues
 import io.github.gamesbyian.chunks.typedLifecycleAdapter
@@ -68,6 +69,38 @@ class Aria2ListLifecycleInteropTest {
                 { read.operations(it) }) { true })) { true }
         assertEquals("$lines", listOf("$name: Removed from aria2; files kept."), lines)
         assertEquals(emptyList<String>(), rpc.inspectForLifecycle().snapshot.torrents.map { it.name }.filter { it == name })
+        Unit
+    }
+
+    @Test fun theRealAria2ReportsTrackersAndWebSeedsAndTakesNoChange() = runBlocking {
+        val url = env("ARIA2_URL")
+        val secret = env("ARIA2_SECRET")
+        assumeTrue("A real aria2 is not configured", url.isNotEmpty())
+        fun call(method: String, vararg params: Any): Any {
+            val body = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method)
+                .put("params", JSONArray().put("token:$secret").also { list -> params.forEach(list::put) })
+            val connection = URL(url).openConnection() as java.net.HttpURLConnection
+            connection.doOutput = true
+            connection.outputStream.use { it.write(body.toString().encodeToByteArray()) }
+            return JSONObject(connection.inputStream.readBytes().decodeToString()).get("result")
+        }
+        val name = "chunks-aria-" + System.nanoTime()
+        val torrent = ("d8:announce20:http://127.0.0.1:1/a4:infod6:lengthi1048576e4:name" + name.length + ":" + name +
+            "12:piece lengthi1048576e6:pieces20:" + "a".repeat(20) + "e8:url-list22:http://127.0.0.1:2/f.xe").encodeToByteArray()
+        val gid = call("aria2.addTorrent", Base64.getEncoder().encodeToString(torrent), JSONArray(),
+            JSONObject().put("pause", "true")) as String
+        try {
+            ProtocolOperationReceipts.install(ApplicationProvider.getApplicationContext<Context>())
+            val read = Aria2Rpc(url, secret).inspectForLifecycle()
+            val job = read.snapshot.torrents.single { it.name == name }
+            val client = read.operations(job.infoHash).client
+            assertEquals(setOf(ClientSourceKind.TRACKER, ClientSourceKind.WEB_SEED), client.sourceKinds)
+            val trackers = requireNotNull(client.sources(job.infoHash, ClientSourceKind.TRACKER))
+            assertEquals(listOf("http://127.0.0.1:1/a" to 0), trackers.entries.map { it.address to it.tier })
+            val seeds = requireNotNull(client.sources(job.infoHash, ClientSourceKind.WEB_SEED))
+            assertEquals(listOf("http://127.0.0.1:2/f.x"), seeds.entries.map { it.address })
+            assertEquals(listOf(false, false, false, false), listOf(trackers.adds, trackers.removes, seeds.adds, seeds.removes))
+        } finally { call("aria2.remove", gid) }
         Unit
     }
 
