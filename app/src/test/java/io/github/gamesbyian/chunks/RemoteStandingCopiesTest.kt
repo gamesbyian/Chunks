@@ -107,6 +107,48 @@ class RemoteStandingCopiesTest {
     private fun map(tree: String): RemotePathRule = RemotePathRule("/data", tree, RemotePathRule.Proof("a".repeat(40), 1, 1, 1))
         .also { assertTrue(RemotePathRuleStore(app).add("studio", it)) }
 
+    @Test fun finishedTransfersGoToAnotherServerWithItsOwnSavedPassword() {
+        val disk = temp.newFolder("other server")
+        val ssh = io.github.gamesbyian.chunks.storage.LocalOpenSsh(temp.newFolder("ssh"))
+        val tried = ArrayList<String>()
+        var accepted = "right"
+        LocalFolderDeliveries.open = { place, password -> SftpSession(place, password) { typed, _ ->
+            tried += typed
+            if (typed != accepted) throw net.schmizz.sshj.userauth.UserAuthException("no") else ssh.login } }
+        try {
+            val route = SftpReadRoutes.encode(requireNotNull(
+                io.github.gamesbyian.chunks.storage.SftpReadPlace.of("127.0.0.1:${ssh.port}", ssh.user, ssh.pin, disk.path)))
+            val mapping = map("content://server/tree")
+            val rule = RemoteStandingCopies.Rule("studio", binding, "/data", route, unmetered = false, charging = false)
+            assertFalse("a server needs a password", RemoteStandingCopies.add(app, rule, mapping, ""))
+            assertTrue(RemoteStandingCopies.add(app, rule, mapping, "", "right"))
+            pass(); pass()
+            offer("One")
+            pass()
+            for (name in listOf("a.mkv", "b.nfo")) assertArrayEquals(File(server, "One/$name").readBytes(), File(disk, "One/$name").readBytes())
+            assertFalse("right" in File(app.noBackupFilesDir, "remote-standing-copies.json").readText())
+
+            // The password changed there. It is tried once, then the rule waits for the person.
+            accepted = "new"
+            tried.clear()
+            val waiting = listOf(offer("Two"), offer("Three")).map { RemoteFolderCopies.owner("studio", it) }
+            pass(); pass()
+            assertEquals(listOf("right"), tried)
+            assertEquals(RemoteStandingCopies.TARGET_REFUSED, RemoteStandingCopies.rules!!.single().note)
+            assertEquals(null, RemoteStandingCopies.targetPassword(app, rule.id))
+            assertEquals(listOf("One"), disk.list()!!.toList())
+            assertTrue(RemoteStandingCopies.resume(app, rule.id, null, "new"))
+            pass()
+            assertEquals(setOf("One", "Two", "Three"), disk.list()!!.toSet())
+            assertTrue(waiting.all { RemoteFolderCopies.copies[it]?.phase == LocalFolderDeliveries.Phase.DONE })
+            assertTrue(RemoteStandingCopies.remove(app, rule.id))
+            assertEquals(null, RemoteStandingCopies.targetPassword(app, rule.id))
+        } finally {
+            LocalFolderDeliveries.open = { place, password -> SftpSession(place, password) }
+            ssh.close()
+        }
+    }
+
     @Test fun eachNewlyFinishedTransferIsCopiedOnceAndNothingElseIs() {
         val card = temp.newFolder("card")
         val route = SafRoute(WritableTreeProvider.install(card).toString(), "My card")

@@ -22,9 +22,23 @@ internal class SftpFolderDelivery(
     private val connect: () -> SSHClient, private val root: String, private val name: String,
     private val current: () -> Boolean, private val save: (State) -> Unit
 ) {
-    /** [read] lends the verified bytes and their SHA-256, which is empty when only [SafFolderDelivery] will learn it. */
+    /** [read] lends the verified bytes and their SHA-256, which is empty when it is learned while sending ([Learned]). */
     class Member(val path: List<String>, val size: Long, val read: ((InputStream, String) -> Unit) -> Unit) {
         val key = path.joinToString("/")
+    }
+
+    /** The member's bytes, and their SHA-256 once every one of them was read. */
+    class Learned(private val input: InputStream, private val known: String, private val size: Long) : InputStream() {
+        private val digest = MessageDigest.getInstance("SHA-256")
+        private var count = 0L
+        override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 255 }
+        override fun read(target: ByteArray, offset: Int, length: Int): Int = input.read(target, offset, length).also {
+            if (it > 0 && known.isEmpty()) { digest.update(target, offset, it); count += it }
+        }
+        fun sha256(): String = known.ifEmpty {
+            if (count != size) throw IOException("The file was not read completely")
+            (digest.clone() as MessageDigest).digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        }
     }
 
     enum class Folder { NONE, INTENDED, CREATED }
@@ -143,7 +157,8 @@ internal class SftpFolderDelivery(
     private fun upload(sftp: SFTPClient, member: Member, names: DeliveredNames, state: () -> State, record: (State) -> Unit,
                        progress: (Long) -> Unit): Boolean {
         var usable = true
-        member.read { input, sha256 ->
+        member.read { source, sha256 ->
+            val input = Learned(source, sha256, member.size)
             val kept = state().part?.takeIf { state().partOf == member.key }
             val held = kept?.let { heldSize(sftp, "$folder/$it") }
             val part = kept?.takeIf { held != null }
@@ -173,7 +188,7 @@ internal class SftpFolderDelivery(
             }
             if (!usable) return@read
             active()
-            record(state().copy(sent = state().sent + (member.key to sha256)))
+            record(state().copy(sent = state().sent + (member.key to input.sha256())))
             names.makeRoom(member)
             // SFTP v3 rename does not replace, so a name taken meanwhile is a failure rather than a loss.
             sftp.rename(path, "$folder/${member.key}")

@@ -119,11 +119,12 @@ internal class WebDavFolderDelivery(
     private fun upload(member: Member, target: List<String>, progress: (Long) -> Unit) {
         while (pieces.suits(member.size) || ranges.suits(member.size)) {
             var sent = false
-            member.read { input, sha256 ->
+            member.read { source, sha256 ->
+                val input = SftpFolderDelivery.Learned(source, sha256, member.size)
                 val inRangesAlready = state.part != null && state.appends && !state.pieces
-                sent = if (pieces.suits(member.size) && !inRangesAlready) inPieces(member, input, sha256, progress)
+                sent = if (pieces.suits(member.size) && !inRangesAlready) inPieces(member, input, progress)
                     else inRanges(member, input, progress)
-                if (sent) named(member, target, sha256)
+                if (sent) named(member, target, input.sha256())
             }
             if (sent) return
             // Either the kept file could not be continued, or this server does not take part of a file this way.
@@ -131,11 +132,12 @@ internal class WebDavFolderDelivery(
         }
         discardPart()
         begin(member)
-        member.read { input, sha256 ->
+        member.read { source, sha256 ->
+            val input = SftpFolderDelivery.Learned(source, sha256, member.size)
             active()
             if (!server.put(place, listOf(name, requireNotNull(state.part)), input, member.size, progress, current))
                 throw IOException("The server did not accept the upload.")
-            named(member, target, sha256)
+            named(member, target, input.sha256())
         }
     }
 
@@ -158,7 +160,7 @@ internal class WebDavFolderDelivery(
     }
 
     /** False when the file has to be sent again from its start. */
-    private fun inPieces(member: Member, input: InputStream, sha256: String, progress: (Long) -> Unit): Boolean {
+    private fun inPieces(member: Member, input: SftpFolderDelivery.Learned, progress: (Long) -> Unit): Boolean {
         if (state.part == null) begin(member)
         var pending = state.joining
         return when (pieces.send(partPath(), input, member.size, state.pieces,
@@ -166,7 +168,7 @@ internal class WebDavFolderDelivery(
             // Only an earlier request without an answer could still join them after this one was refused.
             { if (it || !pending) record(state.copy(joining = it)) }, progress)) {
             WebDavPieceUpload.Sent.WHOLE -> true
-            WebDavPieceUpload.Sent.CONTINUED -> server.digest(place, partPath(), member.size, current) == sha256
+            WebDavPieceUpload.Sent.CONTINUED -> server.digest(place, partPath(), member.size, current) == input.sha256()
             WebDavPieceUpload.Sent.NO -> false
         }
     }

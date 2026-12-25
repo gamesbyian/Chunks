@@ -18,7 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * "Copy every finished transfer here" (O116/O113): one confirmed rule per mapped folder of a saved client. For each
+ * "Copy every finished transfer" (O116/O113): one confirmed rule per mapped folder of a saved client. For each
  * transfer that finishes in it, the rule finds and checks the files as Details does and starts an ordinary
  * [RemoteFolderCopies] copy, which does all the reading, writing and reading back. The client is only read.
  */
@@ -53,6 +53,8 @@ internal object RemoteStandingCopies {
     const val MAX_RULES = 8
     const val PASSWORD_NEEDED = "Enter the server's password to copy more transfers."
     const val REFUSED = "The server refused the sign-in. Enter the password again."
+    const val TARGET_PASSWORD_NEEDED = "Enter the password of the server that gets the copies."
+    const val TARGET_REFUSED = "The server that gets the copies refused the sign-in. Enter its password again."
     const val CLIENT_CHANGED = "The saved client now points at a different address or account. Stop this rule and set it up again."
     const val NOT_MAPPED = "The client's folder is no longer set up under Files on this device."
     const val UNREACHABLE = "The folder that holds the client's files could not be reached. It is tried again later."
@@ -110,20 +112,43 @@ internal object RemoteStandingCopies {
             rule.copy(begun = rule.begun - owners.toSet(), settled = if (all.size > MAX_SETTLED) all.drop(all.size - MAX_SETTLED).toSet() else all, note = note ?: rule.note)
         }
 
-    /** [password] is kept encrypted for a folder read over SFTP or WebDAV, because a later copy needs it. */
-    @Synchronized fun add(context: Context, rule: Rule, mapping: RemotePathRule, password: String): Boolean {
+    private fun targetKey(id: String) = "$id:to"
+    /** The saved password of the server a rule copies to. */
+    internal fun targetPassword(context: Context, id: String) = LocalFolderDeliveries.standingPassword(context, targetKey(id))
+    private fun toServer(rule: Rule) = SafRoute.of(rule.target) == null
+
+    internal fun targetWasRefused(id: String) = rules.orEmpty().any { it.id == id && it.stopped && it.note == TARGET_REFUSED }
+
+    internal fun targetRefused(context: Context, id: String) {
+        LocalFolderDeliveries.forgetStanding(context, targetKey(id))
+        change(context, id) { it.copy(stopped = true, note = TARGET_REFUSED) }
+    }
+
+    /**
+     * [password] is kept encrypted for a folder read over SFTP or WebDAV, because a later copy needs it, and
+     * [targetPassword] for a server the copies go to.
+     */
+    @Synchronized fun add(context: Context, rule: Rule, mapping: RemotePathRule, password: String, targetPassword: String = ""): Boolean {
         load(context)
         val now = rules ?: return false
         if (now.size >= MAX_RULES || now.any { it.profileId == rule.profileId && it.remoteRoot == rule.remoteRoot } ||
-            mapping.remoteRoot != rule.remoteRoot || SafRoute.of(rule.target) == null ||
-            isServerRoute(mapping.treeUri) && !LocalFolderDeliveries.keepStanding(context, rule.id, password)) return false
-        return save(context, now + rule).also { if (!it) LocalFolderDeliveries.endStanding(context, rule.id) }
+            mapping.remoteRoot != rule.remoteRoot ||
+            toServer(rule) && SftpReadRoutes.place(rule.target) == null && LocalFolderDeliveries.DavRoute.of(rule.target)?.place(targetPassword) == null) return false
+        return ((!isServerRoute(mapping.treeUri) || LocalFolderDeliveries.keepStanding(context, rule.id, password)) &&
+            (!toServer(rule) || LocalFolderDeliveries.keepStanding(context, targetKey(rule.id), targetPassword)) &&
+            save(context, now + rule)).also { if (!it) endPasswords(context, rule.id) }
+    }
+
+    private fun endPasswords(context: Context, id: String) {
+        LocalFolderDeliveries.endStanding(context, id)
+        LocalFolderDeliveries.endStanding(context, targetKey(id))
     }
 
     /** Continues a stopped rule, with a new password where one is needed. */
-    @Synchronized fun resume(context: Context, id: String, password: String?): Boolean {
+    @Synchronized fun resume(context: Context, id: String, password: String?, targetPassword: String? = null): Boolean {
         if (rules?.none { it.id == id } != false ||
-            password != null && !LocalFolderDeliveries.keepStanding(context, id, password)) return false
+            password != null && !LocalFolderDeliveries.keepStanding(context, id, password) ||
+            targetPassword != null && !LocalFolderDeliveries.keepStanding(context, targetKey(id), targetPassword)) return false
         tries.clear()
         return change(context, id) { it.copy(stopped = false, note = null, failures = 0, nextDue = 0) }
     }
@@ -135,8 +160,9 @@ internal object RemoteStandingCopies {
         val now = rules ?: return false
         val rule = now.firstOrNull { it.id == id } ?: return false
         if (!save(context, now - rule)) return false
-        LocalFolderDeliveries.endStanding(context, id)
+        // These still need the saved password to remove an unfinished file.
         RemoteFolderCopies.copies.values.filter { it.standing == id }.forEach { RemoteFolderCopies.forget(context, it.owner) }
+        endPasswords(context, id)
         LocalFolderDeliveries.releaseTree(context, rule.target)
         return true
     }
@@ -206,10 +232,11 @@ internal object RemoteStandingCopies {
                              metainfo: suspend (String) -> ByteArray?, now: Long, trees: (Context, String) -> MappedTree,
                              service: (Context) -> Unit, background: Boolean, ownerCurrent: () -> Boolean) {
         val mapping = mapping(app, rule) ?: run { stop(app, rule, NOT_MAPPED); return }
-        val route = SafRoute.of(rule.target) ?: return
         if (!FolderRequirements(rule.unmetered, rule.charging).guard(app).permits()) return
         if (!signedIn(app, rule, mapping.treeUri, now)) return
+        val targetPassword = if (!toServer(rule)) null else targetPassword(app, rule.id) ?: run { stop(app, rule, TARGET_PASSWORD_NEEDED); return }
         for ((owner, row) in waiting) {
+            if (rules.orEmpty().any { it.id == rule.id && it.stopped }) return
             if (RemoteFolderCopies.active >= MAX_WAITING || !ownerCurrent()) return
             val copy = RemoteFolderCopies.copies[owner]
             val progress = copy?.state?.progress ?: 0
@@ -246,13 +273,14 @@ internal object RemoteStandingCopies {
                     val folder = copy?.folder ?: StandingFolderDeliveries.folderName(exact.name, exact.hash, taken)
                     // Saved before anything is written, so an ended process cannot begin it over and over.
                     if (background && !change(app, rule.id) { it.copy(begun = it.begun + (owner to progress)) }) return
-                    val started = RemoteFolderCopies.start(app, owner, exact.hash, route, folder, items, rule.id, copy?.plex ?: rule.plex,
+                    val started = RemoteFolderCopies.startTo(app, owner, exact.hash, rule.target, targetPassword, folder, items, rule.id, copy?.plex ?: rule.plex,
                         rule.profileId.takeIf { check.others == 0 && items.size == check.files.size }) {
                         rules.orEmpty().any { it.id == rule.id } && mapping(app, rule) == mapping && guard.permits() &&
                             (!background || ownerCurrent())
                     }
                     if (!started) { failed(app, rule, now, "A copy could not start. Check the free space on this device."); return }
-                    change(app, rule.id) { it.copy(failures = 0, nextDue = 0, note = null) }
+                    // The server that gets the copies may have refused already.
+                    change(app, rule.id) { if (it.stopped) it else it.copy(failures = 0, nextDue = 0, note = null) }
                     if (!background) service(app)
                 }
             }

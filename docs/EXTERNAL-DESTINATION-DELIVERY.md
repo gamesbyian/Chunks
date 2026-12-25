@@ -93,23 +93,24 @@ Every folder delivery and every standing rule can send all wanted files, only vi
 
 **Name the copies for Plex** gives the delivered copies the small documented changes of [the Plex name check](PLEX-FILENAME-REPAIR.md). The transfer keeps its own names and keeps seeding.
 
-## Copying a server transfer's files to a folder on this device
+## Copying a server transfer's files to another folder
 
-After **Find on this device** in the Details of a transfer on a connected client, **Copy these files to a folder here** writes the found files to one new folder in a place picked with Android's folder picker. The source is the mapped folder, SFTP or WebDAV place that found them.
+After **Find on this device** in the Details of a transfer on a connected client, **Copy these files to another folder** writes the found files to one new folder: in a place picked with Android's folder picker, or in an existing folder on an SFTP or WebDAV server. The source is the mapped folder, SFTP or WebDAV place that found them.
 
 - Every block read from the server passes the torrent's piece check before it is written. Bytes at the ends of files in a partly downloaded v1 pack that cannot be checked are counted in the result.
-- Writing, private names and reading back are those of a delivery to a picked folder. An existing folder of that name is never used, and nothing on the server changes.
+- A copy to a server passes through this device without being stored here. Its password stays in memory. After a restart Chunks asks for it again, to continue or to remove the unfinished file.
+- Writing, private names and reading back are those of a delivery to a picked folder or server. An existing folder of that name is never used, and nothing on the server changes.
 - One copy runs at a time and others wait. It continues while the app is in the background. **Stop copying** keeps finished files.
 - After a stop or a restart, a copy continues only when the files have been found again. Finished files are not copied twice. An unfinished file continues after Chunks has read back the part it wrote and found exactly its own bytes; the part of the server file before that is not read again. It starts again when those bytes differ, or when the app behind the folder, such as a cloud drive, cannot continue a file. A delivery from this device to a picked folder continues in the same way.
 - Removing the folder mapping stops a running copy within about a second. **End this copy** removes only the unfinished private file.
 
 ### Copying every finished server transfer
 
-**Options → Automation → Copy every finished transfer from a remote client** keeps one rule for each client folder that is already set up under **Files on this device**. The person chooses the folder here, the kind of files and the phone conditions; "Only on an unmetered network" starts on.
+**Options → Automation → Copy every finished transfer from a remote client** keeps one rule for each client folder that is already set up under **Files on this device**. The person chooses the folder here or on an SFTP or WebDAV server, the kind of files and the phone conditions; "Only on an unmetered network" starts on.
 
 - The rule runs with the other saved-client checks while Chunks is open, for Transmission, qBittorrent, Deluge and rTorrent. It only reads the client. Two first checks record what is finished already, and those transfers are not copied.
 - Each later finished transfer that is in that folder, or is moved into it, is found and piece-checked as in Details, then becomes one ordinary copy as above, in its own new folder. Finished, stopped and ended copies are settled and never start again. A copy that Android interrupted continues.
 - **Also during background checks** lets the client's [background monitoring](EVENT-AUTOMATION.md#background-execution-and-recovery) run the rule too, where background handoffs are allowed. Those copies end with Android's check, which lasts some minutes. A large file continues from one check to the next. A transfer that made no progress there waits until Chunks is open, for example because the folder cannot continue a file.
 - An unreachable server or folder is tried again, at most every half hour, and is not counted against a transfer. A transfer that fails five times without progress is given up with a message.
-- A folder read over SFTP or WebDAV needs its password. It is sealed on this device like a standing delivery's, removed with the rule or with remembered sign-ins, and forgotten after the server refuses it once.
+- A folder read over SFTP or WebDAV needs its password, and so does a server the copies go to. Each is sealed on this device like a standing delivery's, removed with the rule or with remembered sign-ins, and forgotten after its server refuses it once. The rule then stops and asks for that password.
 - The rule is bound to the saved client's server and account. If either changes, it stops and must be set up again. Its record holds opaque references, not transfer names.
