@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberBroadChangeGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -172,6 +173,7 @@ internal fun CombinedBatchRequests(
             }
         } else {
             Text("${selected.size} transfers on connected remote clients, one at a time. " + request.explained + " The first lost reply stops the batch.")
+            val confirmBroadChange = rememberBroadChangeGate()
             var typed by remember(request) { mutableStateOf("") }
             val limit = when {
                 request.limits == null || typed.isBlank() -> 0L
@@ -184,7 +186,7 @@ internal fun CombinedBatchRequests(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth().testTag("$BATCH_REQUEST_TAG.limit"))
             ResponsiveActionGroup { cell ->
-                Button({
+                Button({ confirmBroadChange(selected.size) {
                     asked = null
                     val rows = selected
                     onRunning(true)
@@ -194,7 +196,7 @@ internal fun CombinedBatchRequests(
                                 rows.mapTo(mutableSetOf()) { it.key.environment.value })
                         } finally { onRunning(false) }
                     }
-                }, enabled = enabled && limit != null, modifier = cell.then(button).testTag("$BATCH_REQUEST_TAG.confirm")) {
+                } }, enabled = enabled && limit != null, modifier = cell.then(button).testTag("$BATCH_REQUEST_TAG.confirm")) {
                     Text(if (request.limits != null && limit == 0L) "Remove these limits" else request.confirm)
                 }
                 OutlinedButton({ asked = null }, modifier = cell.then(button)) { Text("Cancel") }

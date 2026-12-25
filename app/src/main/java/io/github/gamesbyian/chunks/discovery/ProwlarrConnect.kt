@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.layout.Arrangement
@@ -367,6 +368,7 @@ internal fun ProwlarrConnectSection(
     checkSaved: ((FeedSubscription) -> ProwlarrCheck)? = null,
     disconnect: (suspend (ProwlarrDisconnectReview) -> FeedSubscriptionStore.DisconnectResult)? = null
 ) {
+    val confirmSensitive = rememberSensitiveActionGate()
     val scope = rememberCoroutineScope()
     val stillEnabled by rememberUpdatedState(enabled)
     // The address and key are private: in memory only, never in saved state.
@@ -458,6 +460,8 @@ internal fun ProwlarrConnectSection(
             },
             confirmButton = { OutlinedButton(onClick = {
                 if (busy || reviewDisconnect !== revoke) return@OutlinedButton
+                confirmSensitive("Remove a saved key") confirmed@{
+                if (busy || reviewDisconnect !== revoke) return@confirmed
                 reviewDisconnect = null
                 discardReview()
                 busy = true
@@ -469,6 +473,7 @@ internal fun ProwlarrConnectSection(
                             FeedSubscriptionStore.DisconnectResult.UNCONFIRMED -> "The sign-in removal could not be confirmed. Review the saved sources."
                         }
                     } finally { busy = false }
+                }
                 }
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Disconnect sign-in") } },
             dismissButton = { OutlinedButton(onClick = { reviewDisconnect = null },

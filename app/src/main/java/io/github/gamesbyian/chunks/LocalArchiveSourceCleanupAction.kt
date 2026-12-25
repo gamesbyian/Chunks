@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -131,8 +132,9 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE)
             ) { Text(if (zip) "Delete the ZIP…" else "Delete archive volumes…") }
             else {
+                val confirmSensitive = rememberSensitiveActionGate(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
                 Button(
-                    onClick = {
+                    onClick = { confirmSensitive("Delete the extracted archive") {
                         busy = true
                         scope.launch {
                             message = try {
@@ -157,7 +159,7 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                 } finally { LocalMutationFence.revision.settledMutation() }
                             } finally { busy = false; confirming = false; eligible = null }
                         }
-                    },
+                    } },
                     enabled = !busy,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError),

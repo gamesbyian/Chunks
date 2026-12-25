@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberBroadChangeGate
 import android.app.Activity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.horizontalScroll
@@ -689,9 +690,10 @@ internal fun CombinedBatchSection(
         }
         if (onRemove != null) CombinedBatchRemove(selected, rows, running, onRemove)
         val wanted = confirming ?: return@Column
+        val confirmBroadChange = rememberBroadChangeGate()
         Text(combinedBatchPreview(wanted, selected, labels), style = MaterialTheme.typography.bodyMedium)
         ResponsiveActionGroup { actionModifier ->
-            Button(onClick = { confirming = null; onRun(wanted) }, enabled = !running,
+            Button(onClick = { confirmBroadChange(selected.size) { confirming = null; onRun(wanted) } }, enabled = !running,
                 modifier = actionModifier) { Text(if (wanted) "Start selected" else "Stop selected") }
             OutlinedButton(onClick = { confirming = null }, modifier = actionModifier) { Text("Cancel") }
         }

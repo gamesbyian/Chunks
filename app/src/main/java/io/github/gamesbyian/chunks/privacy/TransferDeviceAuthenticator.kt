@@ -2,12 +2,14 @@ package io.github.gamesbyian.chunks.privacy
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -43,6 +45,29 @@ internal object TransferPrivacyRuntime {
  * authenticator policy. No biometric templates or PIN values are accessible.
  */
 internal object TransferDeviceAuthenticator {
+    /** The unlock methods this device can perform now. The screen lock with biometrics is always offered. */
+    fun availableMethods(context: Context): Set<TransferUnlockMethod> = buildSet {
+        add(TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@buildSet
+        if (can(context, BiometricManager.Authenticators.DEVICE_CREDENTIAL)) add(TransferUnlockMethod.SCREEN_LOCK_ONLY)
+        if (can(context, BiometricManager.Authenticators.BIOMETRIC_STRONG)) add(TransferUnlockMethod.STRONG_BIOMETRIC_ONLY)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun can(context: Context, authenticators: Int): Boolean = try {
+        context.getSystemService(BiometricManager::class.java)?.canAuthenticate(authenticators) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+    } catch (_: RuntimeException) { false }
+
+    /**
+     * The way out when a biometric-only choice can no longer be met: Android itself asks for the
+     * screen lock before it lets anyone remove enrolled biometrics, so the screen lock takes over.
+     */
+    fun effectiveMethod(context: Context, chosen: TransferUnlockMethod): TransferUnlockMethod =
+        if (chosen in availableMethods(context)) chosen
+        else if (chosen == TransferUnlockMethod.STRONG_BIOMETRIC_ONLY) TransferUnlockMethod.SCREEN_LOCK_ONLY
+        else TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK
+
     fun hasSecureLock(activity: Activity): Boolean =
         try {
             activity.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
@@ -73,6 +98,7 @@ internal object TransferDeviceAuthenticator {
     fun authenticate(
         activity: Activity,
         title: String,
+        method: TransferUnlockMethod = TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK,
         finished: (Boolean) -> Unit
     ): CancellationSignal? {
         if (!hasSecureLock(activity) ||
@@ -87,13 +113,24 @@ internal object TransferDeviceAuthenticator {
             if (called.compareAndSet(false, true)) finished(successful)
         }
         return try {
+            val used = effectiveMethod(activity, method)
             val builder = BiometricPrompt.Builder(activity)
                 .setTitle(title)
-                .setSubtitle("Use your device fingerprint, face or screen lock.")
-            builder.setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                .setSubtitle(when {
+                    used != method -> "The biometric you chose is not available now. Use your screen lock."
+                    used == TransferUnlockMethod.SCREEN_LOCK_ONLY -> "Use your device screen lock."
+                    used == TransferUnlockMethod.STRONG_BIOMETRIC_ONLY -> "Use your device fingerprint or face."
+                    else -> "Use your device fingerprint, face or screen lock."
+                })
+            builder.setAllowedAuthenticators(when (used) {
+                TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK -> BiometricManager.Authenticators.BIOMETRIC_STRONG or
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
+                TransferUnlockMethod.SCREEN_LOCK_ONLY -> BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                TransferUnlockMethod.STRONG_BIOMETRIC_ONLY -> BiometricManager.Authenticators.BIOMETRIC_STRONG
+            })
+            // Android requires its own cancel button exactly when the screen lock is not offered.
+            if (used == TransferUnlockMethod.STRONG_BIOMETRIC_ONLY)
+                builder.setNegativeButton("Cancel", activity.mainExecutor) { _, _ -> once(false) }
             val signal = CancellationSignal()
             builder.build().authenticate(
                 signal, activity.mainExecutor,

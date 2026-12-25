@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -164,6 +165,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
     var mode by remember(plan) { mutableStateOf<Mode?>(null) }
     val touch = Modifier.heightIn(min = 48.dp)
     val list = androidx.compose.runtime.key(mode) { rememberLazyListState() }
+    val confirmSensitive = rememberSensitiveActionGate()
     val chosen = mode
     var filter by remember(plan) { mutableStateOf("") }
     val matches = remember(plan, filter) {
@@ -310,8 +312,10 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                                 "Chunks cannot verify the remote disk. Earlier changes remain in place if a later step fails."
                         })
                         Button(onClick = {
-                            if (selected.none { it in excluded } && plan.permits(chosen, selected, removals))
-                                finish(RemoteCapacityDialog.Choice(chosen, selected, removals))
+                            if (selected.none { it in excluded } && plan.permits(chosen, selected, removals)) {
+                                val run = { finish(RemoteCapacityDialog.Choice(chosen, selected, removals)) }
+                                if (removals.size > 1) confirmSensitive("Remove ${removals.size} transfers", run) else run()
+                            }
                         }, modifier = touch) {
                             Text(when (chosen) {
                                 Mode.WAIT -> "Confirm Queue next"

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,7 @@ internal fun BatchMoveRemovalPanel(
 ) {
     if (pending.size < 2) return   // a single move is finished from its own card
     val scope = rememberCoroutineScope()
+    val confirmSensitive = rememberSensitiveActionGate()
     // A new account or a different pending set cannot inherit a prior
     // confirmation. The job list is independently keyed by server scope.
     var confirming by remember(serverScopeDigest, pending) { mutableStateOf(false) }
@@ -67,11 +69,11 @@ internal fun BatchMoveRemovalPanel(
                 style = MaterialTheme.typography.bodySmall)
             pending.take(10).forEach { Text("• " + it.name.take(80), style = MaterialTheme.typography.bodySmall) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                Button(onClick = { confirmSensitive("Remove ${pending.size} original transfers") confirmed@{
                     confirming = false
                     if (!BatchMoveRemoval.matchesRemoteScope(pending, serverScopeDigest)) {
                         onFinished("The destination remote account changed. No original jobs were removed.")
-                        return@Button
+                        return@confirmed
                     }
                     working = true
                     // Acquire and release the mutation lease inside the same
@@ -106,7 +108,7 @@ internal fun BatchMoveRemovalPanel(
                             "(files kept)." + report.results.filter { it.second != BatchMoveRemoval.Result.REMOVED }
                                 .take(10).joinToString("") { "\n• " + it.first.name.take(80) + ": " + it.second.label })
                     }
-                }, enabled = !busy && !working && exactScope,
+                } }, enabled = !busy && !working && exactScope,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                     Text("Remove original jobs")
                 }

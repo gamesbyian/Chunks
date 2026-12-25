@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -572,12 +573,14 @@ internal fun ConnectionScreen(
                     }
                     if (!managingConnected) Text("Disconnected · connect to use remote folder browsing and remote client tools.",
                         style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = {
+                    val confirmSensitive = rememberSensitiveActionGate(
+                        io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAccount(profile.credentials.endpoint, profile.credentials.username))
+                    OutlinedButton(onClick = { confirmSensitive("Change this saved login") {
                         onAddConnection()
                         onSelectProfile(profile)
                         managedProfileId = null
                         showNewConnectionForm = true
-                    }, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    } }, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Edit connection / login")
                     }
                     if (!managingConnected && onOpenProfileTransfers != null) OutlinedButton(
@@ -589,10 +592,10 @@ internal fun ConnectionScreen(
                         Text("Forget saved credentials for this account? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
+                            OutlinedButton(onClick = { confirmSensitive("Forget this saved login") {
                                 pendingForget = null
                                 onForgetProfile(profile)
-                            }, enabled = !loading, modifier = Modifier.weight(1f)
+                            } }, enabled = !loading, modifier = Modifier.weight(1f)
                                 .heightIn(min = 48.dp)) { Text("Forget profile") }
                             OutlinedButton(onClick = { pendingForget = null },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
@@ -721,12 +724,14 @@ internal fun ConnectionScreen(
                     if (pendingForget == profile.id) {
                         Text("Forget this connection's saved login? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
+                        val confirmSensitive = rememberSensitiveActionGate(
+                            CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id))
                         ResponsiveActionGroup(maxColumns = 2) { cell ->
-                            OutlinedButton(onClick = {
+                            OutlinedButton(onClick = { confirmSensitive("Forget this saved login") {
                                 pendingForget = null
                                 managedProfileId = null
                                 onForgetReadOnlyProfile(profile)
-                            }, enabled = !loading, modifier = cell.heightIn(min = 48.dp)) {
+                            } }, enabled = !loading, modifier = cell.heightIn(min = 48.dp)) {
                                 Text("Forget connection")
                             }
                             OutlinedButton(onClick = { pendingForget = null },
@@ -936,7 +941,8 @@ internal fun ConnectionScreen(
                 style = MaterialTheme.typography.bodySmall)
         }
         if (savedLoginPresent) item {
-            OutlinedButton(onClick = onForgetLogin, enabled = !loading,
+            val confirmSensitive = rememberSensitiveActionGate()
+            OutlinedButton(onClick = { confirmSensitive("Forget all saved logins", onForgetLogin) }, enabled = !loading,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Forget all saved logins")
             }
@@ -2074,7 +2080,8 @@ internal fun ServerScreen(
             }
         }
         if (savedLoginPresent) item {
-            OutlinedButton(onClick = onForgetLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            val confirmSensitive = rememberSensitiveActionGate()
+            OutlinedButton(onClick = { confirmSensitive("Forget saved login", onForgetLogin) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Forget saved login")
             }
         }

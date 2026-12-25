@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media.ui
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -1018,6 +1019,7 @@ fun MediaPrivacySettingsPanel(
         }
         Text("Adult content is never looked up and always uses neutral art.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
 
+        val confirmSensitive = rememberSensitiveActionGate()
         Text("Providers", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
         providers.forEach { p ->
             val on = settings.providerOn(p)
@@ -1039,8 +1041,11 @@ fun MediaPrivacySettingsPanel(
                             TextButton(onClick = { keyEditor = null; keyText = "" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                         }
                     } else Row {
-                        TextButton(onClick = { keyEditor = p.id }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (configured(p.id)) "Replace key…" else "Add your key…") }
-                        if (configured(p.id)) TextButton(onClick = { onSetProviderKey(p.id, null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove key") }
+                        TextButton(onClick = {
+                            val edit = { keyEditor = p.id }
+                            if (configured(p.id)) confirmSensitive("Change a saved key", edit) else edit()
+                        }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (configured(p.id)) "Replace key…" else "Add your key…") }
+                        if (configured(p.id)) TextButton(onClick = { confirmSensitive("Remove a saved key") { onSetProviderKey(p.id, null) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove key") }
                     }
                 }
             }

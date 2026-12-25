@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -128,6 +129,8 @@ fun TransferSessionRemoveControl(
             } finally { capabilityChecking = false }
         }
     }
+    val confirmSensitive = rememberSensitiveActionGate(io.github.gamesbyian.chunks.privacy.LocalPrivacyScope.current
+        ?: io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(accountScope))
     val canRequestDataDeletion = capability?.let {
         it.isFresh(accountScope) && it.actionable
     } == true
@@ -176,7 +179,7 @@ fun TransferSessionRemoveControl(
                     Text("Choose what to remove. Removing the transfer keeps downloaded files on the remote client. Custom client hooks could still have additional effects.",
                         style = MaterialTheme.typography.bodySmall)
                     AccentCardOutlinedButton(
-                        onClick = {
+                        onClick = { confirmSensitive("Delete this transfer's files") {
                             if (canRequestDataDeletion && environmentLabel != null &&
                                 mainView && !snapshotStale && !pending && !checking &&
                                 onMutationStarted()) {
@@ -226,7 +229,7 @@ fun TransferSessionRemoveControl(
                                 feedback = "No delete-data command was sent. Refresh the connected remote client and review this transfer again."
                                 confirming = false
                             }
-                        },
+                        } },
                         enabled = canRequestDataDeletion && environmentLabel != null &&
                             !pending && !checking && mainView && !snapshotStale,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)

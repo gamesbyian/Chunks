@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import android.content.Context
 import android.util.Base64
 import androidx.compose.foundation.layout.Arrangement
@@ -101,7 +102,8 @@ internal fun ProxySignInSection(endpoints: List<String>, enabled: Boolean,
 @Composable
 private fun RemoveProxySignIn(endpoint: String, enabled: Boolean, store: ProxySignInStore, changed: () -> Unit) {
     val scope = rememberCoroutineScope()
-    TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { store.remove(endpoint) }; changed() } },
+    val confirmSensitive = rememberSensitiveActionGate()
+    TextButton(onClick = { confirmSensitive("Remove a saved sign-in") { scope.launch { withContext(Dispatchers.IO) { store.remove(endpoint) }; changed() } } },
         enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove the saved sign-in for $endpoint") }
 }
 
@@ -115,7 +117,9 @@ private fun ProxySignInRow(endpoint: String, saved: String?, enabled: Boolean, s
     var busy by remember { mutableStateOf(false) }
     saved?.let { Text(it, modifier = Modifier.testTag("$PROXY_SIGN_IN_TAG.saved")) }
     if (saved != null) RemoveProxySignIn(endpoint, enabled && !busy, store) { message = null; changed() }
-    TextButton(onClick = { open = !open; password = ""; message = null }, enabled = enabled && !busy,
+    val confirmSensitive = rememberSensitiveActionGate()
+    val toggle = { open = !open; password = ""; message = null }
+    TextButton(onClick = { if (!open && saved != null) confirmSensitive("Change a saved sign-in", toggle) else toggle() }, enabled = enabled && !busy,
         modifier = Modifier.heightIn(min = 48.dp).testTag("$PROXY_SIGN_IN_TAG.open")) {
         Text(when { open -> "Close sign-in"; saved != null -> "Change the sign-in for $endpoint"; else -> "$endpoint needs a sign-in" })
     }
