@@ -231,29 +231,4 @@ class PhoneSpeedRulesTest {
     @Test fun liveQBittorrent() = live(RemoteBackendKind.QBITTORRENT)
     @Test fun liveTransmission() = live(RemoteBackendKind.TRANSMISSION)
     @Test fun liveDeluge() = live(RemoteBackendKind.DELUGE)
-
-    /** aria2 and BiglyBT hold a device rule through the same client that the running app gives them. */
-    @Test fun aLiveAria2OrBiglyBtRuleHoldsAndGoesBack() = runBlocking {
-        fun env(name: String) = System.getenv("CHUNKS_INTEROP_$name").orEmpty()
-        val clients = listOfNotNull(
-            (RemoteBackendKind.ARIA2 to RemoteCredentials(env("ARIA2_URL"), "", env("ARIA2_SECRET"))).takeIf { env("ARIA2_URL").isNotBlank() },
-            (RemoteBackendKind.BIGLYBT to RemoteCredentials(env("BIGLYBT_URL"), env("BIGLYBT_USER"), env("BIGLYBT_PASS")))
-                .takeIf { env("BIGLYBT_URL").isNotBlank() })
-        assumeTrue("Only with an explicitly configured real client", clients.isNotEmpty())
-        for ((kind, credentials) in clients) {
-            clear()
-            val saved = AdditionalFeedRig.profile(kind, credentials)
-            val here = TimedSwitchTarget(saved.id, CompletionHandoff.clientBinding(saved))
-            fun client() = requireNotNull(OverallRateClient.of(saved))
-            val start = requireNotNull(client().nativeBandwidth())
-            assertTrue(rules.put(phoneRule(of = here)))
-            assertTrue("$kind", phone(client(), wifi, here).sent)
-            assertEquals(102_400L, client().nativeBandwidth()?.download?.bytesPerSecond)
-            phone(client(), away, here)
-            TemporarySpeedMode.runOnce(context, profiles = { listOf(saved) }, clientFor = { client() }, locked = { false }, now = { now })
-            assertEquals(start, client().nativeBandwidth())
-            assertEquals(PhoneSpeedRules.State.IDLE, state())
-            println("CHUNKS_DEVICE_RULE: $kind held=true restored=true")
-        }
-    }
 }

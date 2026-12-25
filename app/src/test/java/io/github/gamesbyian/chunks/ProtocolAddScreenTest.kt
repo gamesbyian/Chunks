@@ -210,6 +210,7 @@ class ProtocolAddScreenTest {
         fun sibling(id: String) = org.json.JSONObject().put("gid", id.repeat(16)).put("status", "paused")
         val fixture = io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpcTest.Fixture(sibling("1"), sibling("2"))
         fixture.options = org.json.JSONObject().put("dir", "/fixture")
+        // Even with Start chosen the Add itself is paused, and an unconfirmed Add is never started.
         val writes = mutableListOf<String>()
         val client = io.github.gamesbyian.chunks.rpc.Aria2Rpc(
             "https://example.invalid/jsonrpc", "fixture-test-secret") { url, body ->
@@ -244,8 +245,7 @@ class ProtocolAddScreenTest {
         toggle("a")
         toggle("c")
         rule.runOnIdle { start.value = true }
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
-        rule.runOnIdle { start.value = false }
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled()
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsEnabled().performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         assertTrue(attempt.outcome is ClientOperationOutcome.Uncertain)

@@ -2805,7 +2805,7 @@ private fun addOnlyMoveTargets(
         ProtocolMoveTarget(it.id, it.label, aliasScopes[it.environment],
             connectionWitness = it.identityWitness, ownerCurrent = { protocolOwnerCurrent(it) }, host = it.host,
             addOnly = true, copyNote = if (it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT)
-                "${it.label} takes a copy while all its jobs are stopped, from a client that shares the .torrent file, and adds it stopped."
+                "${it.label} takes a copy from a client that shares the .torrent file, and adds it stopped."
             else "${it.label} adds a copy stopped, in its default folder.",
             createOperations = requireNotNull(it.addOnly))
     }

@@ -86,9 +86,10 @@ class BiglyBtInteropTest {
             assertEquals(if (from == 2) first.reversed() else first, order())
         }
         println("CHUNKS_BIGLYBT_RUNNING_QUEUE: moved=2 restored=true")
-        // Another job runs now, so this one offers no Start, but its file check and trackers still work.
+        // Another job runs now, and this one still offers its own commands.
         val beside = client(env("DOWNLOAD"))
-        assertEquals(setOf(ClientCapability.RECHECK), beside.session().capabilities)
+        assertTrue(beside.session().capabilities.containsAll(
+            setOf(ClientCapability.START_STOP, ClientCapability.REMOVE, ClientCapability.RECHECK)))
         assertNotNull(beside.torrent(env("DOWNLOAD")))
         val running = client(hash)
         assertFalse(ClientCapability.RECHECK in running.session().capabilities)
