@@ -79,6 +79,8 @@ internal data class ProtocolMoveTarget(
     val ownerCurrent: () -> Boolean = { true },
     /** Where this client is reached, offered as a peer address only. */
     val host: String? = null,
+    /** This client only takes copies stopped, and cannot give its own jobs away. */
+    val stoppedOnly: Boolean = false,
     val createOperations: () -> ClientOperations
 )
 
@@ -220,7 +222,8 @@ internal fun ProtocolClientOperationsPanel(
         else routingFileNames?.let { suggestForFiles?.invoke(it) }
             ?: if (routingFileNames == null) suggestedTarget else null
     val proposedDestination = moveTargets.singleOrNull { it.id == proposedMove?.first }
-    val verifiedMoveDestination = rememberVerifiedMoveDestination(proposedDestination, observedStarted == true)
+    val verifiedMoveDestination = rememberVerifiedMoveDestination(proposedDestination,
+        observedStarted == true && proposedDestination?.stoppedOnly != true)
     val routingSuggestion = proposedMove?.takeIf { verifiedMoveDestination }
     var copied by remember(operations) { mutableStateOf<VerifiedMoveCopy?>(null) }
     val currentConnections by rememberUpdatedState(moveConnections)
@@ -651,7 +654,8 @@ internal fun ProtocolClientOperationsPanel(
                             when (result) {
                                 is ClientJobTransfer.CopyResult.Copied -> {
                                     copied = VerifiedMoveCopy(target, requireNotNull(transfer), result, attempt.record)
-                                    notice = "Job copied to ${target.label} (confirmed). Its files download there separately." +
+                                    notice = "Job copied to ${target.label} (confirmed). " + (if (target.stoppedOnly) "It is stopped there. Start it when you want its files."
+                                        else "Its files download there separately.") +
                                         if (result.queued) " It is waiting in that client's queue." else ""
                                     // Carry the device-local name only for the still-current pair.
                                     val carriedOver = carryJobPresentation(context, result.hash, sourceClientId, sourceAliasScope,

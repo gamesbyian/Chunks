@@ -40,15 +40,7 @@ internal object AdditionalClientFeedIntake {
     fun copyTarget(profile: RememberedRemoteProtocolProfiles.Profile, ownerCurrent: () -> Boolean): ProtocolMoveTarget? {
         if (profile.backend != RemoteBackendKind.ARIA2 || !RemoteBackgroundMonitor.eligible(profile)) return null
         return ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id), ownerCurrent = ownerCurrent) {
-            val client = Aria2Rpc(profile.credentials.endpoint, profile.credentials.password).AddClient(profile.id, ownerCurrent)
-            var read = false
-            ClientOperations(object : TorrentClient by client {
-                override suspend fun session() = client.session().also { read = true }
-                override suspend fun torrent(hash: String): ClientTorrent? {
-                    if (!read) session()
-                    return client.torrent(hash)
-                }
-            })
+            ClientOperations(sessionFirst(Aria2Rpc(profile.credentials.endpoint, profile.credentials.password).AddClient(profile.id, ownerCurrent)))
         }
     }
 

@@ -50,7 +50,7 @@ internal suspend fun performJobCopy(
                     throw ClientRefusedException("The selected connection changed")
             }
         ) {
-            transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && start, late = late,
+            transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && start && !target.stoppedOnly, late = late,
                 prepareManualLookup = { exact ->
                     withContext(Dispatchers.IO) {
                         ownerCurrent() && io.github.gamesbyian.chunks.media.ChunksMedia.get(context)

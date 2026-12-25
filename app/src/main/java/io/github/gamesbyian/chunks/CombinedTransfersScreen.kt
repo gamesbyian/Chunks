@@ -1283,7 +1283,8 @@ internal fun CombinedTransfersScreen(
                 fileNames, sizeBytes = details.observation?.sizeBytes
             )?.let { it.environmentId to it.basis }
         val protocolMoveTargets = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent)
-        val moveConnections = (protocolMoveTargets + listOfNotNull(localMoveConnection, rtorrentMoveConnection))
+        val stoppedTargets = stoppedCopyTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent)
+        val moveConnections = (protocolMoveTargets + stoppedTargets + listOfNotNull(localMoveConnection, rtorrentMoveConnection))
             .associate { it.id to it.connectionWitness }
         // Transmission / qBittorrent / Deluge: the exact typed profile's own
         // write-capable session, through the ONE shared operation workflow.
@@ -1423,11 +1424,11 @@ internal fun CombinedTransfersScreen(
                         ({ protocolSources.reload(profile.environment) }) else null,
                     listRefreshing = rawProtocolListing?.loading == true,
                     listRefreshFailed = rawProtocolListing?.failed == true,
-                    moveTargets = protocolTargets,
+                    moveTargets = protocolTargets + stoppedTargets,
                     moveConnections = moveConnections,
-                    suggestedTarget = moveSuggestionFor(protocolTargets),
+                    suggestedTarget = moveSuggestionFor(protocolTargets + stoppedTargets),
                     routingMetadataPending = details.observation?.metadataPending,
-                    suggestForFiles = { names -> moveSuggestionFor(protocolTargets, names) },
+                    suggestForFiles = { names -> moveSuggestionFor(protocolTargets + stoppedTargets, names) },
                     sourceAliasScope = aliasScopes[focusedKey.environment],
                     sourceGeneration = profile.identityWitness,
                     canReconcile = focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true,
@@ -1570,7 +1571,7 @@ internal fun CombinedTransfersScreen(
                     val unfinishedMove = rememberUnfinishedClientMove(EnvironmentSnapshots.LOCAL.value, focusedKey.infoHash)
                     val legacyQueueRegistration = localQueueRegistration.takeIf { focusedKey.identity.v2 == null }
                     if (legacyQueueRegistration != null || (localMoveSession && moveReceipt != null) ||
-                        (localMoveReadable && current && (outbound.isNotEmpty() || unfinishedMove))) {
+                        (localMoveReadable && current && (outbound.isNotEmpty() || stoppedTargets.isNotEmpty() || unfinishedMove))) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
                             clientLabel = "this device",
@@ -1579,7 +1580,7 @@ internal fun CombinedTransfersScreen(
                             current = current && localMoveReadable && focusedKey.infoHash.matches(V1_TRANSFER_HASH),
                             createOperations = localClientOperations,
                             onChanged = {},
-                            moveTargets = outbound,
+                            moveTargets = outbound + stoppedTargets,
                             moveConnections = moveConnections,
                             moveOnly = true,
                             localQueueGeneration = legacyQueueRegistration,
@@ -1589,9 +1590,9 @@ internal fun CombinedTransfersScreen(
                                 if (token != null && place != null && row.key == focusedKey && focusedKey.identity.v2 == null)
                                     io.github.gamesbyian.chunks.rpc.LocalJobRegistration(token, place) else null
                             },
-                            suggestedTarget = moveSuggestionFor(outbound),
+                            suggestedTarget = moveSuggestionFor(outbound + stoppedTargets),
                             routingMetadataPending = details.observation?.metadataPending,
-                            suggestForFiles = { names -> moveSuggestionFor(outbound, names) },
+                            suggestForFiles = { names -> moveSuggestionFor(outbound + stoppedTargets, names) },
                             sourceAliasScope = aliasScopes[focusedKey.environment],
                             sourceGeneration = EnvironmentSnapshots.LOCAL.value,
                             canReconcile = localMoveReadable,
@@ -1713,7 +1714,7 @@ internal fun CombinedTransfersScreen(
                     // controls remain authoritative and are never duplicated.
                     val unfinishedMove = rememberUnfinishedClientMove(requireNotNull(serverId).value, focusedKey.infoHash)
                     val connectedTargets = protocolMoveTargets.filter { it.id != requireNotNull(serverId).value } +
-                        listOfNotNull(localMoveTarget)
+                        stoppedTargets + listOfNotNull(localMoveTarget)
                     if (((connectedTargets.isNotEmpty() || unfinishedMove) && !operationsStale) ||
                         (moveReceipt != null && serverMoveSession)) {
                         ProtocolClientOperationsPanel(
@@ -2839,7 +2840,8 @@ private fun CombinedClientBatchMove(
 ) {
     val context = LocalContext.current.applicationContext
     val remote = (server?.authenticatedSession as? RTorrentRemote)?.takeIf { it.addAccountScope() == server.aliasScope }
-    val connections = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) + listOfNotNull(
+    val connections = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) +
+        stoppedCopyTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) + listOfNotNull(
         if (remote == null || serverId == null) null else ProtocolMoveTarget(serverId.value,
             "rTorrent", aliasScopes[serverId], connectionWitness = remote) {
             io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))

@@ -83,6 +83,7 @@ internal fun clientBatchRefusal(job: ClientBatchJob, connections: Map<String, Pr
         from == target.id -> "Already on ${target.label}"
         !full && !Regex("[0-9a-f]{40}").matches(hash) -> "This torrent format cannot be copied yet"
         connections[from] == null -> "Its client is not connected"
+        connections.getValue(from).stoppedOnly -> "Its client cannot give its torrents to another one"
         full && !(holdsFullIdentity(connections.getValue(from)) && holdsFullIdentity(target)) ->
             "Its client or ${target.label} cannot copy this torrent format"
         receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(from, hash)) ||
@@ -186,8 +187,8 @@ private suspend fun copyFullJob(
     } finally { receipts.cancel(ticket) }
 }
 
-/** This device reports a held or metadata-less Start as stopped, so its copies are always added stopped. */
-private fun startsCopies(target: ProtocolMoveTarget) = target.id != EnvironmentSnapshots.LOCAL.value
+/** This device reports a held or metadata-less Start as stopped, so its copies are always added stopped. So are those on aria2 and BiglyBT. */
+private fun startsCopies(target: ProtocolMoveTarget) = target.id != EnvironmentSnapshots.LOCAL.value && !target.stoppedOnly
 
 private suspend fun copyOne(
     context: Context, receipts: ProtocolOperationReceiptOwner, ticket: ProtocolOperationReceiptOwner.Ticket,
@@ -477,7 +478,7 @@ private fun ClientBatchCopy(
     }
     if (jobs.any { it.key.identity.v2 != null })
         Text("v2 and hybrid copies are always added stopped.", style = MaterialTheme.typography.bodySmall)
-    if (!startsCopies(target)) Text("Copies on this device are added stopped.", style = MaterialTheme.typography.bodySmall)
+    if (!startsCopies(target)) Text(if (target.stoppedOnly) "Copies on ${target.label} are added stopped." else "Copies on this device are added stopped.", style = MaterialTheme.typography.bodySmall)
     else FilterChip(selected = start, enabled = ready, onClick = { start = !start }, modifier = Modifier.heightIn(min = 48.dp),
         label = { Text(if (start) "Start copies of jobs that are started now" else "Add every copy stopped") })
     Button(onClick = { open = false; onCopy(target, start) }, enabled = ready && count > 0,

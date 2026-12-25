@@ -36,6 +36,8 @@ The normative behavior and failure rules above remain binding regardless of curr
 
 The separate **Copy files to this device** payload capability remains documented and tested on a development Seedhost but is not Copy Transfer. The [active queue](WORK-QUEUE.md) controls implementation priority.
 
+**aria2 and BiglyBT as destinations (O013).** Single and batch Copy also offer a connected aria2 client, and a BiglyBT client on a connection where Chunks may add. Chunks holds only Add authority there, so the copy is always added stopped, in the client's default folder, and the result says so. BiglyBT keeps its own Add conditions: a torrent file and a fully stopped queue. Finishing a Move still needs its own confirmation and a fresh read that shows the copied job on that same client. Neither client is offered as a source, because neither gives its torrents away through this path.
+
 **Copy files to this device** also covers a finished public v2-only or hybrid job on qBittorrent, wherever Chunks shows its full hashes. qBittorrent lists such a job by a shortened v2 hash, which names no torrent by itself, so the magnet carries every full hash the client reported and the registration is confirmed before and after the reads.
 
 The Local Add form accepts up to eight exact `x.pe` peer addresses on a v2 or hybrid magnet (IP address and port only; host names are refused, never looked up). It lists them, asks them for the metadata, and hands them to the added transfer. Checking through one chosen tracker does not contact them. Automatic and remote readers still refuse such a magnet instead of dropping the peers.
