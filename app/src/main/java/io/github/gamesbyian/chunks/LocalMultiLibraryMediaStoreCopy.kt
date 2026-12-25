@@ -17,7 +17,7 @@ import java.io.InputStream
  */
 internal object LocalMultiLibraryMediaStoreCopy {
     /** Every selected file stays open from its check until its copy is made. */
-    const val MAX_FILES = OwnedMediaStoreZipBatchJournal.MAX_LIBRARY_FILES
+    const val MAX_FILES = OwnedMediaStoreZipBatchJournal.MAX_FILES
     /** The most files one review lists. */
     const val MAX_ROSTER = 1_000
     enum class State { COPIED, PARTIAL, BLOCKED, NEEDS_ATTENTION }

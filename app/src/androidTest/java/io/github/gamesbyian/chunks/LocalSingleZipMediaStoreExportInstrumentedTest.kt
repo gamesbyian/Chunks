@@ -274,8 +274,8 @@ class LocalSingleZipMediaStoreExportInstrumentedTest {
         val canary = "protected user data".toByteArray()
         document("preserved.bin", "application/octet-stream", canary) { previous ->
             for (zipBytes in listOf(
-                archive("../escape.txt"), archive("nested/file.txt"),
-                archive("a.txt", "b.txt"), archive("nonmatching.exe")
+                archive("../escape.txt"),
+                archive("a.txt", "b.txt")
             )) {
                 document("invalid-single-zip.zip", "application/zip", zipBytes) { source ->
                     val result = LocalSingleZipMediaStoreExport.extractNew(context, source)

@@ -19,11 +19,15 @@ internal object LocalDownloadsCopyNames {
             file.sizeBytes in 1L..OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES && file.outputPath.length <= MAX_PATH &&
                 file.outputPath.none { it.isISOControl() || it.category == CharCategory.FORMAT || it == '\\' }
         }
-        val alike = named.groupBy { it.outputPath.substringAfterLast('/').lowercase() }
-        val names = named.associate { file ->
-            val leaf = file.outputPath.substringAfterLast('/')
-            file.outputPath to RemoteFileSave.downloadsName(
-                if (alike.getValue(leaf.lowercase()).size == 1) leaf else file.outputPath.replace("/", " - "))
+        return planPaths(named.map { it.outputPath })
+    }
+
+    /** The same for the paths of an archive's files. */
+    fun planPaths(paths: List<String>): Map<String, String> {
+        val alike = paths.groupingBy { it.substringAfterLast('/').lowercase() }.eachCount()
+        val names = paths.associateWith { path ->
+            val leaf = path.substringAfterLast('/')
+            RemoteFileSave.downloadsName(if (alike.getValue(leaf.lowercase()) == 1) leaf else path.replace("/", " - "))
         }.filterValues { OwnedMediaStoreDocumentPublication.zipMemberMime(it) != null }
         val taken = names.values.groupingBy { it.lowercase() }.eachCount()
         return names.filterValues { taken.getValue(it.lowercase()) == 1 }

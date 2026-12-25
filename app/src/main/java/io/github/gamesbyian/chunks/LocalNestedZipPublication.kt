@@ -28,13 +28,13 @@ internal object LocalNestedZipPublication {
             LocalSingleZipMediaStoreExport.supportedExtension(sourceName) == requestedName.substringAfterLast('.')
 
     fun validSelection(selection: List<SelectedOutput>, budget: Long): Boolean =
-        selection.size in 2..LocalMultiZipMediaStoreExport.MAX_FILES &&
+        selection.size in 2..LocalNestedZipReview.MAX_SELECTED &&
             selection.all { output ->
                 output.source.archives.isNotEmpty() &&
-                    output.source.bytes in 0L..LocalMultiZipMediaStoreExport.MAX_EACH_BYTES.toLong() &&
+                    output.source.bytes in 0L..LocalSingleZipMediaStoreExport.MAX_MEMBER_BYTES.toLong() &&
                     validOutputName(output.source.name, output.name)
             } &&
-            selection.sumOf { it.source.bytes } <= minOf(budget, LocalMultiZipMediaStoreExport.MAX_TOTAL_BYTES.toLong()) &&
+            selection.sumOf { it.source.bytes } <= minOf(budget, LocalNestedZipReview.MAX_SELECTED_BYTES.toLong()) &&
             selection.map { it.source.archives to it.source.name }.toSet().size == selection.size &&
             selection.map { it.name.lowercase(Locale.ROOT) }.toSet().size == selection.size
 
@@ -75,7 +75,7 @@ internal object LocalNestedZipPublication {
         val stoppedBeforeSave = "Save stopped before creating any Downloads files."
         if (cancelled()) return BatchResult(stoppedBeforeSave)
         if (!sha256.matches(reviewedSha256) ||
-            !validSelection(selection, LocalMultiZipMediaStoreExport.MAX_TOTAL_BYTES.toLong())) {
+            !validSelection(selection, LocalNestedZipReview.MAX_SELECTED_BYTES.toLong())) {
             return BatchResult("Review two to eight exact nested files and their distinct Downloads names.")
         }
         val operations = selection.map { operationId(reviewedSha256, it.source) }

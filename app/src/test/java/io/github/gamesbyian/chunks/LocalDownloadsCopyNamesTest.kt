@@ -42,12 +42,12 @@ class LocalDownloadsCopyNamesTest {
 
     @Test fun aLargeBatchKeepsAReadableRecord() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val names = (1..OwnedMediaStoreZipBatchJournal.MAX_LIBRARY_FILES).map { "Episode $it \u65e5\u672c.mkv" }
+        val names = (1..OwnedMediaStoreZipBatchJournal.MAX_FILES).map { "Episode $it \u65e5\u672c.mkv" }
         val kind = OwnedMediaStoreZipBatchJournal.Kind.LIBRARY
         OwnedMediaStoreZipBatchJournal.begin(context, names, kind).use { it.stopped(0) }
         assertEquals(listOf("An earlier library copy batch was stopped after 0 of 200 verified new files. Earlier copies were preserved."),
             OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context, kind))
         assertTrue(runCatching { OwnedMediaStoreZipBatchJournal.begin(context, names + "one more.mkv", kind) }.isFailure)
-        assertTrue(runCatching { OwnedMediaStoreZipBatchJournal.begin(context, names.take(9), OwnedMediaStoreZipBatchJournal.Kind.ZIP) }.isFailure)
+        assertTrue(runCatching { OwnedMediaStoreZipBatchJournal.begin(context, names + "one more.mkv", OwnedMediaStoreZipBatchJournal.Kind.ZIP) }.isFailure)
     }
 }

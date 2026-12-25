@@ -282,9 +282,9 @@ class LocalMultiZipMediaStoreExportInstrumentedTest {
     @Test fun nestedUnknownAndTooManyMembersFailWithoutPublishingAnything() {
         val base = freshBase()
         val cases = listOf(
-            zip("nested/" + base + ".txt", "another" + base + ".bin"),
-            zip(base + ".txt", "unsafe" + base + ".exe"),
-            zip(*(1..9).map { "n" + it + base + ".bin" }.toTypedArray()),
+            zip("../" + base + ".txt", "another" + base + ".bin"),
+            zip(base + "?.txt", base + "*.txt"),
+            zip(*(1..LocalMultiZipMediaStoreExport.MAX_FILES + 1).map { "n" + it + base + ".bin" }.toTypedArray()),
             zip(base + ".txt", base + ".txt/child.bin")
         )
         for ((index, original) in cases.withIndex()) {
