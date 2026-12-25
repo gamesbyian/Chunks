@@ -23,6 +23,10 @@ Keep typed text unchanged; show tolerant results without spelling confirmation. 
 
 Keep selected-file limits (24 transfers, 4096 files per transfer, 20000 total, existing path/query/timeout ceilings) and paging. Bound edit-distance work, precompute reusable normalized fields where useful, avoid unbounded caches and main-thread bulk scans, cancel superseded work and discard stale results. Measure representative large inventories and rapid typing; document latency and memory without inventing a device SLA.
 
+### Implemented: selecting transfers to search (O202)
+
+**Select all shown** selects the whole filtered list at once when it is within the 24 transfer limit. A running search and its results stay when the list only changes the order of its rows, as a list sorted by speed does all the time; before, that ended the search.
+
 ### Implemented: change the priority of found files (O202)
 
 Results of **Find files across selected transfers** can be chosen one by one or with **Choose all matches** (up to 1,000 files), given one priority and reviewed per transfer. Searching and choosing change nothing. After confirmation each transfer is a separate change through the shared `ClientOperations` file workflow and the same receipts as Details: its files are read again and must match the search exactly, one write is sent, and the result is read back. Each file reports changed, already set, not yet confirmed, unknown, not changed or not sent. Nothing is retried, and one transfer's refusal does not affect another. **Stop after this transfer** lets the current change settle. v2 and hybrid jobs keep their own reviews in Details.

@@ -90,7 +90,7 @@ class RemoteNumericInventoryIntegrityTest {
             for (metadata in listOf(false, true)) {
                 Gateway { method ->
                     assertEquals("No fallback, partial read or mutation", "d.multicall2", method)
-                    rpc(arrayRow(if (metadata) row + integer(0) + integer(0) + integer(3) + integer(1) + integer(0) + integer(0) + integer(0) + integer(0) + text("") + text("") else row))
+                    rpc(arrayRow(if (metadata) row + integer(0) + integer(0) + integer(3) + integer(1) + integer(0) + integer(0) + integer(0) + integer(0) + text("") + integer(0) + text("") else row))
                 }.use { gateway ->
                     val remote = RTorrentRemote(RemoteCredentials(gateway.endpoint, "", ""))
                     try {
@@ -114,13 +114,14 @@ class RemoteNumericInventoryIntegrityTest {
         }
         Gateway { method ->
             assertEquals("d.multicall2", method)
-            rpc(arrayRow(row + integer(0) + integer(0) + integer(3) + integer(1) + integer(1_700_000_000) + integer(0) + integer(0) + integer(0) + text("1690000000\n") + text("a%20b")))
+            rpc(arrayRow(row + integer(0) + integer(0) + integer(3) + integer(1) + integer(1_700_000_000) + integer(0) + integer(0) + integer(0) + text("1690000000\n") + integer(4096) + text("a%20b")))
         }.use { gateway ->
             val snapshot = RTorrentRemote(RemoteCredentials(gateway.endpoint, "", ""))
                 .listTransfersWithMetadata("main").single()
             assertEquals(exactName, snapshot.name)
             assertEquals(exactDirectory, snapshot.directory)
             assertEquals("a b", snapshot.label)
+            assertEquals(4096L, snapshot.uploadedBytes)
             assertEquals(listOf<Any?>(3, 1, 1_700_000_000_000L, 1_690_000_000_000L), listOf(snapshot.connectedPeers,
                 snapshot.connectedSeeds, snapshot.finishedAtEpochMillis, snapshot.addedAtEpochMillis))
             assertEquals(listOf("d.multicall2"), gateway.methods)

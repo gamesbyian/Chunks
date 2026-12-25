@@ -2344,6 +2344,7 @@ internal fun CombinedTransfersScreen(
                             })
                     }
                     Text("${batchControls.fileSelection.size} selected", style = MaterialTheme.typography.titleSmall)
+                    SelectAllForFileSearch(batchControls.fileSelection, result.transfers) { batchControls.fileSelection = it }
                     if (batchControls.fileSelection.isNotEmpty()) OutlinedButton(onClick = { batchControls.fileSelection = emptySet() },
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear file selection") }
                 }
