@@ -1,5 +1,7 @@
 # Chunks native visual atlas: source-to-capture coverage matrix
 
+**Historical 2026-11-23 source snapshot; superseded for final-v1 acquisition planning on 2026-12-25.** Retain the pilot mapping as genuine historical evidence. The [refreshed v1 acquisition scope](../../VISUAL-SPECIMEN-ATLAS-PLAN.md#final-v1-scope-and-acquisition-order-2026-12-25) governs new inventory and capture; regenerate the route/component and gate-to-visual-key matrix from the actual candidate. The 16 old targets, five-client assumptions, historical names and November gaps are not a ceiling or present-day status. Do not re-run #1977 merely because it appears in this dated document.
+
 **2026-11-23 source snapshot.** Runtime source: [`MainActivity.kt`](../../../app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt) `Section` enum and branch selection, [`AuthenticatedTransfersFooter.kt`](../../../app/src/main/java/io/github/gamesbyian/chunks/AuthenticatedTransfersFooter.kt), native `ChunksMainActivityAtlasTest`, `CombinedDetailIdentityInstrumentedTest`, and screen composables named below. This matrix is an **investigation and acquisition checklist**; it does **not** claim exhaustive states, a completed atlas, or accepted physical UI.
 
 Related: [owner's full plan](../../VISUAL-SPECIMEN-ATLAS-PLAN.md) · [17-frame genuine native pilot receipt](PILOT-2026-11-23.md) · [current proof experiment #1977](https://github.com/gamesbyian/Chunks/pull/1977).
