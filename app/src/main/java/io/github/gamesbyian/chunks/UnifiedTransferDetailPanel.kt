@@ -144,7 +144,8 @@ internal fun UnifiedTransferDetailPanel(
             TransferSeenSection(transfer.key, copyOwner)
             transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
             TransferSwarmHealthSection(detail, copyOwner)
-            SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail, connection))
+            SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.reportedReaderFor(detail, connection),
+                LocalSaveFolderFreeSpace.readerFor(detail, connection))
             similar?.invoke(transfer)
         }
         if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)

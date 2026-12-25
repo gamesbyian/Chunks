@@ -946,6 +946,15 @@ internal class Aria2Rpc(
                 setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
         }
 
+        /** aria2 counts connected peers and web servers together. */
+        override suspend fun connectedPeerCount(hash: String): Int? = withTimeout(40_000) {
+            val row = current().torrents.singleOrNull { it.infoHash == hash && it.state == State.ACTIVE } ?: return@withTimeout null
+            val status = result(Method.STATUS, row.gid, JSONArray(listOf("gid", "infoHash", "connections"))) as? JSONObject
+            checkProcess()
+            status?.takeIf { it.opt("gid") == row.gid && it.opt("infoHash") == hash }
+                ?.exactCounter("connections")?.takeIf { it <= Int.MAX_VALUE }?.toInt()
+        }
+
         private suspend fun current(): Snapshot {
             checkProcess()
             val snapshot = readInventory(allowHandoff = true).snapshot

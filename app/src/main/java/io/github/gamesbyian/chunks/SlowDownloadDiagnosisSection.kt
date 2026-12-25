@@ -58,11 +58,14 @@ internal fun diagnosisLines(findings: List<SlowDownloadDiagnosis.Finding>): List
 
 /**
  * F08.12: user-started, cancellable "Diagnose slow download" for the exact transfer in canonical Details. It
- * watches the CURRENT reads Details already receives. Its only request asks a remote client for its free space, once.
+ * watches the CURRENT reads Details already receives. It asks a remote client once for its free space and for what its
+ * transfer list leaves out.
  */
 @Composable
 internal fun SlowDownloadDiagnosisSection(
     detail: UnifiedTransferDetail,
+    /** Asks a remote client once per check for what its transfer list leaves out. Null: nothing is asked. */
+    readReported: (suspend () -> SlowDownloadDiagnosis.Reported)? = null,
     /** Reads free space where this transfer saves; run off the main thread once per check. Null: no storage stage. */
     readFreeSpace: (suspend () -> SlowDownloadDiagnosis.FreeSpace)? = null
 ) {
@@ -74,7 +77,19 @@ internal fun SlowDownloadDiagnosisSection(
     var window by rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) {
         mutableStateOf(SlowDownloadDiagnosis.Window.TEN_SECONDS)
     }
+    var reported by remember(detail.key, readOwner) { mutableStateOf(SlowDownloadDiagnosis.Reported()) }
     val watching = run as? DiagnosisRun.Watching
+
+    if (readReported != null && nextToken > 0) LaunchedEffect(detail.key, readOwner, nextToken) {
+        reported = SlowDownloadDiagnosis.Reported()
+        reported = try {
+            withContext(Dispatchers.IO) { readReported() }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            SlowDownloadDiagnosis.Reported(asked = true)
+        }
+    }
 
     // One free-space reading per started check, on the IO dispatcher (no Compose-time I/O). A remote client is
     // asked once for its own disk; every other fact comes from the reads Details already receives.
@@ -135,7 +150,7 @@ internal fun SlowDownloadDiagnosisSection(
                 }
                 is DiagnosisRun.Done -> {
                     val context = if (current) emptyList() else listOf("Results from the last check. ${detail.readState.explanation}")
-                    context + diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace)) +
+                    context + diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace, reported)) +
                         "Tested: read from the client during this check. Inferred: a likely cause. Unknown: unavailable evidence."
                 }
                 DiagnosisRun.Cancelled -> listOf("Check cancelled. Nothing was changed.")
@@ -188,6 +203,24 @@ internal object LocalSaveFolderFreeSpace {
             val folder = detail.observation?.reportedSaveFolder
             ({ read(folder) })
         }
+
+    /** Null for this device, whose transfer list already carries these. */
+    fun reportedReaderFor(detail: UnifiedTransferDetail, remote: ProtocolMoveTarget?):
+        (suspend () -> SlowDownloadDiagnosis.Reported)? {
+        val hash = detail.key.infoHash.takeIf { detail.key.identity.v1 != null && detail.key.identity.v2 == null }
+        if (remote == null || hash == null || remote.id != detail.key.environment.value) return null
+        return {
+            if (!remote.ownerCurrent()) SlowDownloadDiagnosis.Reported() else withTimeoutOrNull(15_000) {
+                val client = remote.createOperations().client
+                suspend fun <T> optional(read: suspend () -> T?): T? = try { read() }
+                    catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+                val facts = SlowDownloadDiagnosis.Reported(
+                    if (client.reportsTrackerStatus) optional { client.trackerStatus(hash) } else null,
+                    optional { client.connectedPeerCount(hash) }, optional { client.checkingData(hash) }, asked = true)
+                facts.takeIf { remote.ownerCurrent() }
+            } ?: SlowDownloadDiagnosis.Reported(asked = true)
+        }
+    }
 
     /** One read from the exact connected client of this transfer. */
     private suspend fun remoteSpace(detail: UnifiedTransferDetail, remote: ProtocolMoveTarget?): SlowDownloadDiagnosis.FreeSpace {

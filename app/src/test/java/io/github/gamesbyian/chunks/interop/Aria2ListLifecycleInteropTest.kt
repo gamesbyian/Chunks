@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,6 +101,11 @@ class Aria2ListLifecycleInteropTest {
             val seeds = requireNotNull(client.sources(job.infoHash, ClientSourceKind.WEB_SEED))
             assertEquals(listOf("http://127.0.0.1:2/f.x"), seeds.entries.map { it.address })
             assertEquals(listOf(false, false, false, false), listOf(trackers.adds, trackers.removes, seeds.adds, seeds.removes))
+            val adding = Aria2Rpc(url, secret).AddClient("p") { true }.also { it.session() }
+            assertEquals("a paused job has no connections to report", null, adding.connectedPeerCount(job.infoHash))
+            call("aria2.unpause", gid)
+            val count = adding.connectedPeerCount(job.infoHash)
+            assertTrue("aria2 answered $count", count != null && count >= 0)
         } finally { call("aria2.remove", gid) }
         Unit
     }

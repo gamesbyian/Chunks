@@ -309,6 +309,12 @@ internal interface TorrentClient {
      */
     suspend fun freeSpaceFor(hash: String): Long? = null
 
+    /** O031: connected peers of one transfer, for a client whose transfer list carries no count. Read-only. */
+    suspend fun connectedPeerCount(hash: String): Int? = null
+
+    /** O031: whether the client is checking this transfer's files now, where its transfer list does not say. */
+    suspend fun checkingData(hash: String): Boolean? = null
+
     /** O014: whether this client may keep its own labels for a transfer. */
     val reportsLabels: Boolean get() = false
 
