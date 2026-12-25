@@ -344,7 +344,7 @@ class RemoteBackgroundMonitorTest {
         assertFalse(store.setPhone(profile.id, true, true))
         assertTrue(store.set(profile.id, CompletionHandoff.clientBinding(profile)) && store.setAutomation(profile.id, true))
         go()
-        assertEquals("the phone's state is never assumed to matter", 1, ran)
+        assertEquals("the device's state is never assumed to matter", 1, ran)
         assertTrue(store.setPhone(profile.id, unmetered = true, charging = true))
         client.put(1)
         go()

@@ -582,7 +582,7 @@ internal object LocalFolderDeliveryRunner {
         } catch (failure: Exception) {
             val attempts = rule.attempts + 1
             when {
-                guard.stopped -> settle(LocalFolderDeliveries.Phase.WAITING, "Paused until the phone conditions are met.")
+                guard.stopped -> settle(LocalFolderDeliveries.Phase.WAITING, "Paused until the device conditions are met.")
                 !running() || !live() || !mine() -> settle(LocalFolderDeliveries.Phase.RETRY, "Paused.")
                 attempts >= MAX_ATTEMPTS -> settle(LocalFolderDeliveries.Phase.REVIEW,
                     "It failed $attempts times without finishing another file. " + if (chosen != null)

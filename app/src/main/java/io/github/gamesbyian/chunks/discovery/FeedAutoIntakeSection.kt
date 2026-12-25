@@ -140,7 +140,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 }, style = MaterialTheme.typography.bodySmall)
                 if (rule != null && (!rule.localDownloads || current.showLocal)) {
                     val due = if (rule.nextDueMillis > 0) DateFormat.getDateTimeInstance().format(Date(rule.nextDueMillis)) else null
-                    if (rule.conditions.enabled) Text("Requires on this phone · " +
+                    if (rule.conditions.enabled) Text("Requires on this device · " +
                         rule.conditions.unmet(DeviceTransferConditions(null, null, null, null)).joinToString())
                     if (rule.utcDays != 127) Text("UTC days · " + java.time.DayOfWeek.values()
                         .filter(rule::includes).joinToString { it.name.take(3) })
@@ -530,7 +530,7 @@ private fun IntakeInterval(hours: Int, choose: (Int) -> Unit) {
 
 @Composable
 private fun IntakeConditions(current: LocalTransferConditions, update: (LocalTransferConditions) -> Unit) {
-    Text("Require on this phone before an automatic feed check and Add. Unknown conditions delay intake. These checks do not control the remote server or pause downloads.")
+    Text("Require on this device before an automatic feed check and Add. Unknown conditions delay intake. These checks do not control the remote server or pause downloads.")
     SwitchRow("Wi-Fi", current.requireWifi) { update(current.copy(requireWifi = it)) }
     SwitchRow("Unmetered connection", current.requireUnmetered) { update(current.copy(requireUnmetered = it)) }
     SwitchRow("Charging", current.requireCharging) { update(current.copy(requireCharging = it)) }

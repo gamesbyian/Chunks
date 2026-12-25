@@ -892,7 +892,7 @@ private fun BackgroundChecksSection(
             Switch(checked = settings.enabled, onCheckedChange = null)
         }
         Text("Chunks asks Android to check your chosen feeds and scheduled searches when a network is available. Android " +
-            "decides the exact time and may delay checks to save battery; after the phone restarts, checks resume once " +
+            "decides the exact time and may delay checks to save battery; after the device restarts, checks resume once " +
             "you open Discover. The first check of a source only notes what is already there. Later, new items that " +
             "match your saved filters (or any new item if you have none) are available to review. " +
             (if (settings.notifyNewItems) "Alerts can post one count-only notification after a check. " else "Alerts are off. ") +

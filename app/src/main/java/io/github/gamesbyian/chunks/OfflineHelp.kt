@@ -84,7 +84,7 @@ internal object OfflineHelp {
         Topic("Check an uncertain WebDAV upload",
             "Keep the original Local download. Reopen the same HTTPS folder with the same account. Find saved " +
                 "receipts and check pending deliveries before sending anything again. A lost reply can mean the file " +
-                "was saved. Verification reads the copy back through this phone and can use metered data."),
+                "was saved. Verification reads the copy back through this device and can use metered data."),
         Topic("Notifications and webhooks",
             "A rule for an exact Local selection can notify you once across restarts. Chunks must observe the " +
                 "event. An offer to review a webhook waits for you to confirm. An automatic webhook can send " +
@@ -102,7 +102,7 @@ internal object OfflineHelp {
             "In a transfer's file list, Check names for Plex suggests the smallest name changes that Plex's naming " +
                 "guide describes. It is a preview only: nothing is renamed, and renaming a transfer inside Chunks " +
                 "does not change what Plex sees."),
-        Topic("Moving to another phone",
+        Topic("Moving to another device",
             "Connections → More offline tools → Export setup shares each saved client's type, name and HTTPS " +
                 "address. Usernames and passwords are never included; after Import setup you sign in to each " +
                 "client yourself."),
@@ -131,7 +131,7 @@ internal object OfflineHelp {
         Release("2026-12-04", listOf(
             "Find moved files: a stopped transfer on this device whose folder was moved by another app can be " +
                 "pointed at the new folder and checked, without moving any file.",
-            "Export setup and Import setup move your list of remote clients to another phone without passwords.",
+            "Export setup and Import setup move your list of remote clients to another device without passwords.",
             "An optional monthly data limit for transfers on this device, and release filters in Discover " +
                 "(resolution, codec, source, HDR, language and age).",
             "Details on this device: show connected peers and block one exact address.",

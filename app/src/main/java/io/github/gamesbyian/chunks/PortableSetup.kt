@@ -292,7 +292,7 @@ internal fun PortableSetupPanel(
     }
     val exportPlan = remember(saved, savedIds) { PortableSetup.savedExportPlan(saved, savedIds) }
     Column(Modifier.fillMaxWidth().testTag(TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Move your setup to another phone", style = MaterialTheme.typography.titleSmall,
+        Text("Move your setup to another device", style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {

@@ -105,7 +105,7 @@ internal fun LocalPayloadAccessPanel(infoHash: String, engine: () -> LocalDetail
             Text(if (expanded) "Hide open and share" else "Open or share a completed file…")
         }
         if (!expanded) return@Column
-        Text("One completed file on this phone. The chosen app receives temporary read-only access for up to 10 minutes. It may retain bytes it has already read. No copy is made by Chunks, and protected Local transfers are unavailable here.",
+        Text("One completed file on this device. The chosen app receives temporary read-only access for up to 10 minutes. It may retain bytes it has already read. No copy is made by Chunks, and protected Local transfers are unavailable here.",
             style = MaterialTheme.typography.bodySmall)
         val shown = review
         if (shown != null) {

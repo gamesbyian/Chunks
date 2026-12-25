@@ -310,7 +310,7 @@ private fun HandoffConditions(chosen: LocalCompletionWatches.Rule?, enabled: Boo
             Text(option?.conditionText() ?: "Always")
         }
     }
-    if (chosen != null) Text("The conditions are checked on this phone when Chunks sees the event. If they are not met or not " +
+    if (chosen != null) Text("The conditions are checked on this device when Chunks sees the event. If they are not met or not " +
         "known then, that transfer is recorded and never sent.", style = MaterialTheme.typography.bodySmall)
 }
 
