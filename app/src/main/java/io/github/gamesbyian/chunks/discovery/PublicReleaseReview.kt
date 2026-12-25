@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -43,7 +44,7 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
         checked = false
     }
     val found = result
-    AlertDialog(onDismissRequest = { permission = null }, title = { Text("Check a shared release") }, text = {
+    ReviewableAlertDialog(onDismissRequest = { permission = null }, title = { Text("Check a shared release") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("Scan or paste a checked GitHub or Gitea release URL from the sender. Confirm the expected author separately.")
             if (url.isEmpty()) QrAddSourceButton(

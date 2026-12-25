@@ -9,7 +9,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -324,7 +323,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                     TextButton(onClick = { review = null; chosen = null }, enabled = !busy,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                 }
-                if (confirm) AlertDialog(
+                if (confirm) ReviewableAlertDialog(
                     onDismissRequest = { confirm = false },
                     title = { Text("Rename this file?") },
                     text = {
@@ -403,7 +402,7 @@ private fun RenameListReview(title: String, changes: List<LocalFileRenamePlan.Ch
     val problem = chosen.firstNotNullOfOrNull {
         LocalFileRenamePlan.nameProblem(it.name, LocalFileRenamePlan.leaf(it.source.path))
     }
-    AlertDialog(
+    ReviewableAlertDialog(
         onDismissRequest = dismiss,
         title = { Text(title) },
         text = {

@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -30,7 +29,7 @@ internal fun DeliverySelection(
     }
     if (!selecting) return
     // A separate modal leaves the page, checks and scroll position in place.
-    AlertDialog(onDismissRequest = { selecting = false }, title = { Text("Reviewed file details") },
+    ReviewableAlertDialog(onDismissRequest = { selecting = false }, title = { Text("Reviewed file details") },
         text = {
             val clipboard = rememberInformationClipboard(sources, sensitive = true) { selecting && allowed() }
             Column(Modifier.verticalScroll(rememberScrollState())) {

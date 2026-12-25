@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -200,7 +199,7 @@ internal fun RemoteBackgroundMonitorSection() {
         if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
     }
     automating?.let { row ->
-        AlertDialog(onDismissRequest = { automating = null },
+        ReviewableAlertDialog(onDismissRequest = { automating = null },
             title = { Text("Run automation for ${row.label} in the background?") },
             text = { Text((if (row.automatable) "During background checks, feed intake rules for this client can add " +
                 "transfers, and completion handoff rules can contact Sonarr, Radarr or a webhook, without Chunks being open. "
@@ -215,7 +214,7 @@ internal fun RemoteBackgroundMonitorSection() {
             dismissButton = { TextButton(onClick = { automating = null }) { Text("Cancel") } })
     }
     confirming?.let { row ->
-        AlertDialog(onDismissRequest = { confirming = null },
+        ReviewableAlertDialog(onDismissRequest = { confirming = null },
             title = { Text("Monitor ${row.label} in the background?") },
             text = { Text("Chunks will sign in to this client with its saved login from the background and read its " +
                 "transfer list, using network data. Nothing is changed. Notifications show counts only, not names. " +

@@ -61,7 +61,10 @@ internal object RemoteProtocolObservations {
             metadataPending = true.takeIf { row.metadataPending },
             reportedSaveFolder = row.reportedDirectory.takeIf { it.isNotBlank() },
             waitingToDownload = row.state == Aria2Rpc.State.WAITING && row.seeder != true,
-            completedPayloadBytes = validCompletedBytes(row.totalBytes, row.completedBytes)
+            completedPayloadBytes = validCompletedBytes(row.totalBytes, row.completedBytes),
+            // aria2 narrows both lengths to the selected files (measured on 1.37.0).
+            remainingWantedBytes = validCompletedBytes(row.totalBytes, row.completedBytes)
+                ?.takeIf { !row.metadataPending }?.let { requireNotNull(row.totalBytes) - it }
         )
     })
 

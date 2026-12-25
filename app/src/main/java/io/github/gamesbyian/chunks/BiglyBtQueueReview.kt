@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -184,7 +183,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
     val roster = current?.roster
     val active = request != null
     val unresolved = target != null && receipts.checkable(target.queueScope).isNotEmpty()
-    AlertDialog(onDismissRequest = ::dismiss, title = { Text("Review BiglyBT queue") }, text = {
+    ReviewableAlertDialog(onDismissRequest = ::dismiss, title = { Text("Review BiglyBT queue") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (account != null) Text(account.saved?.label ?: account.label ?: "Connected BiglyBT account")
             if (target == null && account == null) {

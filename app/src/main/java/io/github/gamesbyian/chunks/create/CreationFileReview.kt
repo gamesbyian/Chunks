@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -96,7 +97,7 @@ internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current
     val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(source to shown, sensitive = true) {
         open && page == shown && allowed()
     }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Included paths · page ${shown + 1}") },
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Included paths · page ${shown + 1}") },
         text = {
             key(shown) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {

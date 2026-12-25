@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -114,7 +113,7 @@ internal object RemoteFileSave {
 
 @Composable
 internal fun RemoteFileHandoffDialog(file: RemoteHandoffFile, source: String, close: () -> Unit) {
-    AlertDialog(onDismissRequest = close, title = { Text("Use ${file.name}") },
+    ReviewableAlertDialog(onDismissRequest = close, title = { Text("Use ${file.name}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 RemoteFileHandoff(file, source)

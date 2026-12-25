@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -223,7 +222,7 @@ private fun FolderName(choice: LocalFolderRenamePlan.Choice, name: String, enabl
             modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.review")) { Text("Rename…") }
         TextButton(onClick = cancel, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
     }
-    if (confirm) AlertDialog(
+    if (confirm) ReviewableAlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Rename this folder?") },
         text = {

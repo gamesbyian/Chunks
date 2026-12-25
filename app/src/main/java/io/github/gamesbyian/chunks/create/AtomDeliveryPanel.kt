@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
 import io.github.gamesbyian.chunks.WebTraffic
 import androidx.compose.foundation.layout.*
@@ -95,7 +96,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
         }
     }
 
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Deliver an Atom snapshot") },
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Deliver an Atom snapshot") },
         confirmButton = { TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -59,7 +58,7 @@ internal fun DeliveryMediaReview(source: LocalWebDavDelivery.Source, record: Loc
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Inspect delivered copy") },
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Inspect delivered copy") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("$place\n${record.name} · ${record.size} bytes\nFrom ${source.memberPath}")

@@ -1,0 +1,156 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleEventEffect
+
+/**
+ * C1 Select text for any screen or dialog. It lists the text the window has
+ * already composed, so it can never show more than the person is looking at:
+ * nothing is fetched, a locked screen contributes only its lock text, and
+ * editable and password fields are left out. The review is modal, so no row,
+ * selection, drag or button underneath can act while text is being selected.
+ */
+internal data class ScreenTextItem(val nodeId: Int, val text: String)
+
+/** Marks the part of the window that one Select text action covers. */
+internal val SelectTextRegion = SemanticsPropertyKey<Boolean>("ChunksSelectTextRegion")
+internal var SemanticsPropertyReceiver.selectTextRegion by SelectTextRegion
+
+internal const val SELECT_TEXT_ACTION = "select-screen-text"
+internal const val SELECT_TEXT_REVIEW = "select-screen-text-review"
+
+/** Visible information under [root] in layout order. Button labels, editors and secrets are not information. */
+internal fun screenTextItems(root: SemanticsNode): List<ScreenTextItem> {
+    val items = ArrayList<ScreenTextItem>()
+
+    fun texts(node: SemanticsNode): List<ScreenTextItem> {
+        val config = node.config
+        if (config.getOrNull(SemanticsProperties.Password) != null ||
+            config.getOrNull(SemanticsProperties.EditableText) != null ||
+            config.getOrNull(SemanticsProperties.HideFromAccessibility) != null ||
+            config.getOrNull(SemanticsProperties.TestTag) == SELECT_TEXT_ACTION) return emptyList()
+        val own = config.getOrNull(SemanticsProperties.Text).orEmpty()
+            .map { ScreenTextItem(node.id, it.text) }
+            .filter { it.text.isNotBlank() }
+        val all = own + node.children.flatMap(::texts)
+        // A lone label names an action. A button holding several texts is a row of information.
+        return if (config.getOrNull(SemanticsProperties.Role) == Role.Button && all.size <= 1) emptyList() else all
+    }
+
+    items += texts(root)
+    return items
+}
+
+private fun selectTextRegionOf(node: SemanticsNode): SemanticsNode? =
+    if (node.config.getOrNull(SelectTextRegion) == true) node
+    else node.children.firstNotNullOfOrNull(::selectTextRegionOf)
+
+/** The "Select text" action and its review. It reads the marked region, or the whole window of a dialog. */
+@Composable
+internal fun SelectTextAction(modifier: Modifier = Modifier) {
+    val view = LocalView.current
+    var open by remember(view) { mutableStateOf<List<ScreenTextItem>?>(null) }
+
+    fun read(): List<ScreenTextItem> {
+        val root = (view as? RootForTest)?.semanticsOwner?.unmergedRootSemanticsNode ?: return emptyList()
+        return screenTextItems(selectTextRegionOf(root) ?: root)
+    }
+
+    TextButton(
+        onClick = { open = read() },
+        modifier = modifier.heightIn(min = 48.dp).testTag(SELECT_TEXT_ACTION)
+    ) { Text("Select text", style = MaterialTheme.typography.labelMedium) }
+
+    open?.let { items ->
+        ScreenTextReview(items, stillShown = { wanted ->
+            // Recheck at dispatch: a lock, a disconnect or a changed screen removes the source nodes.
+            val shown = read().mapTo(HashSet()) { it.nodeId }
+            wanted.all { it.nodeId in shown }
+        }, onDone = { open = null })
+    }
+}
+
+@Composable
+private fun ScreenTextReview(
+    items: List<ScreenTextItem>,
+    stillShown: (List<ScreenTextItem>) -> Boolean,
+    onDone: () -> Unit
+) {
+    var stale by remember(items) { mutableStateOf(false) }
+    // Leaving the app discards the snapshot; nothing is kept for a later return.
+    LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { onDone() }
+    val clipboard = rememberInformationClipboard(items, sensitive = true) { true }
+
+    fun copy(wanted: List<ScreenTextItem>) {
+        if (stillShown(wanted)) clipboard.copy(wanted.joinToString("\n") { it.text }) else stale = true
+    }
+
+    AlertDialog(
+        onDismissRequest = onDone,
+        modifier = Modifier.testTag(SELECT_TEXT_REVIEW),
+        title = { Text("Select text", Modifier.semantics { heading() }) },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (items.isEmpty()) Text("There is no text to select here.")
+                if (stale) Text("This screen has changed. Close and choose Select text again.",
+                    color = MaterialTheme.colorScheme.error)
+                SelectableInformation(clipboard) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items.forEach { item ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f).padding(end = 4.dp)) { Text(item.text) }
+                                androidx.compose.foundation.text.selection.DisableSelection {
+                                    TextButton(
+                                        onClick = { copy(listOf(item)) },
+                                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                                            contentDescription = "Copy " + item.text.take(80)
+                                        }
+                                    ) { Text("Copy") }
+                                }
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDone) { Text("Done") } },
+        dismissButton = {
+            if (items.isNotEmpty()) TextButton(onClick = { copy(items) }) { Text("Copy all") }
+        }
+    )
+}

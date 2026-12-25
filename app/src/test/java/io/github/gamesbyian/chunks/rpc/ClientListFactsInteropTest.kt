@@ -64,6 +64,7 @@ class ClientListFactsInteropTest {
             val before = requireNotNull(row())
             assertNull("$kind nothing is finished yet", before.finishedAtEpochMillis)
             assertEquals("$kind a stopped transfer has no peers", 0, before.peers)
+            assertEquals("$kind everything is still to download", bytes.size.toLong(), before.remainingWantedBytes)
             assertTrue("$kind the add time is this minute",
                 abs(System.currentTimeMillis() - requireNotNull(before.addedAtEpochMillis)) < 120_000)
 
@@ -81,6 +82,7 @@ class ClientListFactsInteropTest {
             val finished = row()?.finishedAtEpochMillis
             assertNotNull("$kind ${row()?.progressPpm}", finished)
             assertTrue("$kind the time is this minute", abs(System.currentTimeMillis() - finished!!) < 120_000)
+            assertEquals("$kind nothing is left", 0L, row()?.remainingWantedBytes)
             println("CHUNKS_LIST_FACTS: $kind stopped=no_peers added=dated finished=dated_after_download")
         } finally {
             runCatching { target.client.remove(made.infoHashV1, deleteData = true) }
