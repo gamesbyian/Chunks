@@ -4,7 +4,7 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 
 ## Current restart — December 25, after #3953
 
-**Functional score: 85.7%** (183.502976190 of 214 equally weighted functional gates; 99 full, 115 partial, 0 zero; 10 separate assurance obligations), reconciled through main `3901617e0` in [#3953](https://github.com/gamesbyian/Chunks/pull/3953). All 224 release obligations remain. No product PR was open when this was written. Dated handoffs below are historical, superseded wherever this section or current source differs.
+**Functional score: 85.7%** (183.502976190 of 214 equally weighted functional gates; 99 full, 115 partial, 0 zero; 10 separate assurance obligations), reconciled through main `3901617e0` in [#3953](https://github.com/gamesbyian/Chunks/pull/3953). All 224 release obligations remain. [#3955](https://github.com/gamesbyian/Chunks/pull/3955) (large torrents and clients; copy, extract and deliver finished files) was opened by another session and is open: inspect it before overlapping work. Dated handoffs below are historical, superseded wherever this section or current source differs.
 
 **Not yet reconciled:** [#3952](https://github.com/gamesbyian/Chunks/pull/3952) merged after that checkpoint and changed no scores. It reports work touching O027, O046, O051–O053, O094, O104, O111, O152, O185 and O186; its PR record lists what was not run on installed Android. Read it before taking any of those residuals.
 
