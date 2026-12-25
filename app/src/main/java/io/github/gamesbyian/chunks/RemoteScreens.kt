@@ -72,7 +72,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferCatalog
@@ -711,6 +710,7 @@ internal fun ConnectionScreen(
                     if (inventoryOnly && pendingForget != profile.id) {
                         BiglyManageActions(!loading) { panel -> onViewReadOnlyProfile(profile, panel) }
                         BiglyReportImport(profile, !loading) { panel -> onViewReadOnlyProfile(profile, panel) }
+                        io.github.gamesbyian.chunks.snapshots.BiglySnapshotImport(profile, !loading) { panel -> onViewReadOnlyProfile(profile, panel) }
                     }
                     if (!inventoryOnly && pendingForget != profile.id && !loading)
                         ProtocolBandwidthSettingsEntry(profile,

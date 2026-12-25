@@ -31,7 +31,11 @@ class RunningQueueInteropTest {
         val client = connect(RemoteCredentials(env(kind, "URL"), env(kind, "USER"), env(kind, "PASS")))
         val queue = client as ReviewedQueueClient
         val hashes = ArrayList<String>()
+        val magnet = "0123456789abcdef".repeat(3).take(24) + "%016x".format(System.nanoTime())
         try {
+            // A stopped magnet without metadata has a place in the queue, but no size.
+            client.add(ClientAddRequest(ClientAddSource.Magnet("magnet:?xt=urn:btih:$magnet&dn=chunks-queue&tr=http%3A%2F%2F127.0.0.1%3A1%2Fannounce"),
+                null, startNow = false))
             repeat(3) { index ->
                 val name = "chunks-running-" + java.lang.Long.toString(System.nanoTime(), 36)
                 val bytes = ByteArray(64 * 1024).also(SecureRandom()::nextBytes)
@@ -69,7 +73,7 @@ class RunningQueueInteropTest {
             assertEquals(ClientRunState.STOPPED, client.torrents().single { it.hash == hashes[1] }.runState)
             println("CHUNKS_RUNNING_QUEUE: $kind moved a running download to the front and back; the stopped job stayed stopped")
         } finally {
-            hashes.forEach { runCatching { client.remove(it, deleteData = true) } }
+            (hashes + magnet).forEach { runCatching { client.remove(it, deleteData = true) } }
         }
     }
 

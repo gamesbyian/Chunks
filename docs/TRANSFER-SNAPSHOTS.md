@@ -109,8 +109,8 @@ The destination, Place and start decision remain separate.
 
 In a connected client's **Client settings**, **Choose a snapshot to restore from**
 compares the snapshot with a fresh complete list from that client. Only
-transfers with a verified original definition that the client does not hold are
-offered. Choose up to 32 and the folder on the client. The snapshot's own folder
+transfers with a verified original definition or a saved magnet that the client
+does not hold are offered. Choose up to 32 and the folder on the client. The snapshot's own folder
 hint is never used.
 
 After one review, each definition is added stopped, one at a time, through the
@@ -120,11 +120,21 @@ restored only where none exists. The first result that cannot be confirmed ends
 the run, nothing is repeated, and Details offers the read-only check. No payload
 is copied and nothing starts. qBittorrent 5.1.0, 5.1.2, 5.1.4 and 5.3.1 also take
 v2 and hybrid definitions, under their complete identity. Their saved Skip and
-High choices are set one file at a time, up to 64, and a choice that cannot be
+High choices are set in one write for each level, and a choice that cannot be
 confirmed is named in the result. aria2
 chooses files inside its Add and has no priority levels: a job with a saved High
-or Low choice is added with all files and the result says so. Magnet records and
-BiglyBT are not covered here; review those one at a time in Add where supported.
+or Low choice is added with all files and the result says so.
+
+A saved magnet is sent only if it names exactly that one v1 transfer, a name and
+trackers. It is added stopped, so the client has no file list until you start it.
+Review any other magnet in Add.
+
+For BiglyBT, choose **Restore from a snapshot** beside its saved account in
+**Connections**, then connect. Its connection closes when a document picker opens,
+so the snapshot is chosen first. Every transfer there must be stopped. It takes
+public v1 definitions only, up to 1 MiB with up to 96 files and plain names, each
+confirmed as its own registration. It takes no file choices, magnets, v2 or hybrid
+definitions. This was checked against a simulated BiglyBT, not a running one.
 
 ## Portable settings
 

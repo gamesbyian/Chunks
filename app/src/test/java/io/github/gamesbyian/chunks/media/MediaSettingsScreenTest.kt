@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.media
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -61,6 +63,12 @@ class MediaSettingsScreenTest {
         rule.waitUntil(5_000) { !media.settingsStore.load().showArtwork }
         rule.onNodeWithText("Add your key…").performScrollTo().performClick()
         rule.onNodeWithText("TMDB API key or token").performScrollTo().assertExists()
+        // The key is hidden until it is asked for.
+        rule.onNodeWithText("TMDB API key or token").performTextInput("typed-key")
+        rule.onNodeWithText("•".repeat(9)).assertExists()
+        rule.onNodeWithContentDescription("Show TMDB API key or token").performClick()
+        rule.onNodeWithText("•".repeat(9)).assertDoesNotExist()
+        rule.onNodeWithText("typed-key").assertExists()
         rule.onNodeWithText("Cancel").performScrollTo().performClick()
         rule.onNodeWithText("Clear artwork, matches & lookup history").performScrollTo().assertExists()
         assertEquals(emptyList<String>(), rule.smallTouchTargets(density))

@@ -40,6 +40,7 @@ internal class BiglyAccount(
         object LIMITS : Panel
         object ORDER : Panel
         class Compare(val report: Map<String, Long>) : Panel
+        class Restore(val snapshot: io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1.Verified) : Panel
     }
 
     val id = RemoteBackendIdentity.of(RemoteBackendKind.BIGLYBT, credentials.endpoint, credentials.username).value
@@ -103,6 +104,8 @@ internal fun BiglyAccountScreen(
             if (panel == BiglyAccount.Panel.ORDER) BiglyBtQueueReviewDialog(account) { panel = BiglyAccount.Panel.INVENTORY }
             else if (panel == BiglyAccount.Panel.LIMITS || panel is BiglyAccount.Panel.Compare)
                 BiglyLimitDialog(account, notice, (panel as? BiglyAccount.Panel.Compare)?.report) { panel = BiglyAccount.Panel.INVENTORY }
+            else if (panel is BiglyAccount.Panel.Restore) io.github.gamesbyian.chunks.snapshots.BiglyBackupRestoreDialog(account,
+                (panel as BiglyAccount.Panel.Restore).snapshot) { panel = BiglyAccount.Panel.INVENTORY }
             else AdditionalClientInspectionDialog(load = ::inspectAdditionalClient, initial = it,
                 openLimits = { panel = BiglyAccount.Panel.LIMITS }, openOrder = { panel = BiglyAccount.Panel.ORDER },
                 openTransfers = { allowAdd ->

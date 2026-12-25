@@ -211,6 +211,8 @@ internal object RemoteFolderCopies {
     private class Bytes(private val source: MediaByteSource) : InputStream() {
         private var position = 0L
         override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 255 }
+        /** What a continued copy already has is not read from the server again. */
+        override fun skip(count: Long): Long = count.coerceIn(0, source.size - position).also { position += it }
         override fun read(target: ByteArray, offset: Int, length: Int): Int {
             if (length == 0) return 0
             if (position >= source.size) return -1

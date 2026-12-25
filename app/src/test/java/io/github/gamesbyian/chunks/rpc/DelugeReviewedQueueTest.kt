@@ -33,6 +33,7 @@ class DelugeReviewedQueueTest {
         var changeDuringReview = false
         var hybrid = false
         var limitState = "Paused"
+        var magnetWithoutMetadata: String? = null
         var multipleHosts = false
         var loseReply = false
         var duplicateQueue = false
@@ -132,7 +133,7 @@ class DelugeReviewedQueueTest {
                         val repeated = if (duplicateQueue) """"queue":0,""" else ""
                         val live = running && hash != second
                         val completed = if (live) ++liveBytes else if (bystanderChanged && hash == first) 16_384 else 0
-                        """"$hash":{"state":"${if (live) "Downloading" else "Paused"}","is_seed":false,"is_finished":false,$repeated"queue":$position,"download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":$completed}"""
+                        """"$hash":{"state":"${if (live) "Downloading" else "Paused"}","is_seed":false,"is_finished":false,$repeated"queue":$position,"download_location":"/fixture","time_added":1500,"total_size":${if (hash == magnetWithoutMetadata) 0 else 32768},"total_done":$completed}"""
                     }
                     nextOrder?.let {
                         staleReadbacks++
@@ -453,6 +454,16 @@ class DelugeReviewedQueueTest {
                 is ClientOperationOutcome.Refused)
         }
         assertEquals(listOf("core.queue_up" to third), wire.writes)
+    }
+
+    @Test fun aStoppedMagnetWithoutMetadataKeepsItsPlaceAndDoesNotBlockTheQueue() = runBlocking {
+        val wire = Wire().apply { magnetWithoutMetadata = first }
+        val client = client(wire)
+        val before = client.queueRoster()
+        assertEquals(1, before.position(first))
+        assertTrue(withContext(ClientOperationWriteBoundary {}) { client.moveInStoppedQueue(third, before, QueueOrderMove.EARLIER) }
+            is ClientOperationOutcome.Verified)
+        assertEquals(listOf(first, third, second), wire.order)
     }
 
     @Test fun exactV1TopicsAllowOneAdjacentWriteAndCompleteReadback() = runBlocking {

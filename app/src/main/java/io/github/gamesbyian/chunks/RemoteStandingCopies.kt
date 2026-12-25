@@ -43,10 +43,10 @@ internal object RemoteStandingCopies {
         /** Also during this client's background checks, where the person allowed its automation there. */
         val background: Boolean = false,
         /**
-         * Transfers a background check began, with their finished files at that moment. Android ends a check after some
-         * minutes and an unfinished file starts again, so without progress the transfer waits until Chunks is open.
+         * Transfers a background check began, with their progress at that moment. Android ends a check after some minutes,
+         * and not every folder's app can continue a file, so without progress the transfer waits until Chunks is open.
          */
-        val begun: Map<String, Int> = emptyMap(),
+        val begun: Map<String, Long> = emptyMap(),
         val id: String = UUID.randomUUID().toString()
     )
 
@@ -65,7 +65,7 @@ internal object RemoteStandingCopies {
     var rules by mutableStateOf<List<Rule>?>(emptyList())
         private set
     @Volatile private var loaded = false
-    private class Try(val count: Int, val verified: Int, val after: Long)
+    private class Try(val count: Int, val progress: Long, val after: Long)
     private val tries = HashMap<String, Try>()
 
     internal fun usesTree(tree: String): Boolean = !loaded || rules?.any { SafRoute.of(it.target)?.tree == tree } != false
@@ -212,18 +212,18 @@ internal object RemoteStandingCopies {
         for ((owner, row) in waiting) {
             if (RemoteFolderCopies.active >= MAX_WAITING || !ownerCurrent()) return
             val copy = RemoteFolderCopies.copies[owner]
-            val verified = copy?.state?.verified?.size ?: 0
-            if (background && rule.begun[owner]?.let { verified <= it } == true) continue
+            val progress = copy?.state?.progress ?: 0
+            if (background && rule.begun[owner]?.let { progress <= it } == true) continue
             // A copy that stopped for its phone conditions was not a failure, and progress starts the count again.
             val before = synchronized(this) { tries[rule.id + owner] }
-                ?.takeIf { it.verified == verified && copy?.note != RemoteFolderCopies.INTERRUPTED }
+                ?.takeIf { it.progress == progress && copy?.note != RemoteFolderCopies.INTERRUPTED }
             if (before != null && now < before.after) continue
             val count = (before?.count ?: 0) + 1
             if (count > MAX_TRIES) {
                 settle(app, rule.id, listOf(owner), "One transfer could not be copied. It is not tried again; copy it from its Details.")
                 continue
             }
-            synchronized(this) { tries[rule.id + owner] = Try(count, verified, now + (60_000L shl count)) }
+            synchronized(this) { tries[rule.id + owner] = Try(count, progress, now + (60_000L shl count)) }
             val exact = client.torrent(row.hash)?.takeIf { CompletionHandoff.complete(it, client.kind) } ?: continue
             if (exact.downloadDirectory?.let { RemotePaths.below(rule.remoteRoot, it) } == null) continue
             val tree = trees(app, mapping.treeUri)
@@ -245,7 +245,7 @@ internal object RemoteStandingCopies {
                     val taken = RemoteFolderCopies.copies.values.filter { it.route == rule.target && it.owner != owner }.map { it.folder.lowercase() }
                     val folder = copy?.folder ?: StandingFolderDeliveries.folderName(exact.name, exact.hash, taken)
                     // Saved before anything is written, so an ended process cannot begin it over and over.
-                    if (background && !change(app, rule.id) { it.copy(begun = it.begun + (owner to verified)) }) return
+                    if (background && !change(app, rule.id) { it.copy(begun = it.begun + (owner to progress)) }) return
                     val started = RemoteFolderCopies.start(app, owner, exact.hash, route, folder, items, rule.id, copy?.plex ?: rule.plex,
                         rule.profileId.takeIf { check.others == 0 && items.size == check.files.size }) {
                         rules.orEmpty().any { it.id == rule.id } && mapping(app, rule) == mapping && guard.permits() &&
@@ -303,7 +303,7 @@ internal object RemoteStandingCopies {
                 one.getBoolean("unmetered"), one.getBoolean("charging"), LocalFolderDeliveries.Files.valueOf(one.getString("files")),
                 (0 until settled.length()).mapTo(LinkedHashSet()) { settled.getString(it) }, one.getInt("checks"), one.getInt("failures"),
                 one.getLong("due"), if (one.isNull("note")) null else one.getString("note"), one.getBoolean("stopped"), one.optBoolean("plex"), one.optBoolean("background"),
-                one.optJSONObject("begun")?.let { begun -> begun.keys().asSequence().associateWith(begun::getInt) }.orEmpty(), one.getString("id"))
+                one.optJSONObject("begun")?.let { begun -> begun.keys().asSequence().associateWith(begun::getLong) }.orEmpty(), one.getString("id"))
         }
     }
 }

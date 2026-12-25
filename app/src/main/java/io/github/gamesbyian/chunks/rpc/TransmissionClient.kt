@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal class TransmissionClient(
     credentials: RemoteCredentials,
     private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient {
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION, credentials) }
@@ -225,6 +225,72 @@ internal class TransmissionClient(
         call("session-set", JSONObject().put("cache-size-mb", kib / 1024), mutating = true)
     }
 
+    override val advancedSettings get() = AdvancedSetting.transmission
+    override suspend fun advancedValues() = ClientAdvancedSettings(AdvancedSetting.read(advancedSettings,
+        call("session-get", JSONObject().put("fields", JSONArray(advancedSettings.map { it.key })), mutating = false)))
+    override suspend fun setAdvanced(setting: AdvancedSetting, value: Any) {
+        if (setting !in advancedSettings || !setting.accepts(value)) throw ClientRefusedException("Transmission has no such setting")
+        call("session-set", JSONObject().put(setting.key, value), mutating = true)
+    }
+
+    override suspend fun peerBinding(): ClientPeerBinding? {
+        val args = call("session-get", JSONObject().put("fields",
+            JSONArray(listOf("peer-port", "peer-port-random-on-start", "encryption"))), mutating = false)
+        val port = exactWireInteger(args.opt("peer-port"))?.takeIf { it in 0..65_535 } ?: return null
+        return ClientPeerBinding(port..port, args.opt("peer-port-random-on-start") as? Boolean, randomIsNow = false,
+            encryptionOf(args.opt("encryption")), listOf(NativeNetwork.Encryption.REQUIRED,
+                NativeNetwork.Encryption.PREFERRED, NativeNetwork.Encryption.ALLOWED))
+    }
+
+    /** One `session-set` of exactly one key. */
+    override suspend fun setPeerBinding(field: PeerBindingField, target: PeerBindingTarget) {
+        val change = JSONObject()
+        when {
+            field == PeerBindingField.PORT && target is PeerBindingTarget.Port -> change.put("peer-port", target.port)
+            field == PeerBindingField.RANDOM && target is PeerBindingTarget.Switch -> change.put("peer-port-random-on-start", target.on)
+            field == PeerBindingField.ENCRYPTION && target is PeerBindingTarget.Rule -> change.put("encryption", when (target.encryption) {
+                NativeNetwork.Encryption.REQUIRED -> "required"
+                NativeNetwork.Encryption.PREFERRED -> "preferred"
+                NativeNetwork.Encryption.ALLOWED -> "tolerated"
+                else -> throw ClientRefusedException("Transmission has no such encryption rule")
+            })
+            else -> throw ClientRefusedException("Transmission has no such setting")
+        }
+        call("session-set", change, mutating = true)
+    }
+
+    private fun encryptionOf(value: Any?) = when (value) {
+        "required" -> NativeNetwork.Encryption.REQUIRED
+        "preferred" -> NativeNetwork.Encryption.PREFERRED
+        "tolerated" -> NativeNetwork.Encryption.ALLOWED
+        else -> NativeNetwork.Encryption.UNKNOWN
+    }
+
+    override suspend fun peerFilter(): ClientPeerFilter? {
+        val args = call("session-get", JSONObject().put("fields",
+            JSONArray(listOf("blocklist-enabled", "blocklist-url", "blocklist-size"))), mutating = false)
+        return ClientPeerFilter(args.opt("blocklist-enabled") as? Boolean ?: return null,
+            args.opt("blocklist-url") as? String ?: return null, sourceIsFile = false, updates = true)
+            .loaded(exactWireInteger(args.opt("blocklist-size"))?.takeIf { it >= 0 })
+    }
+
+    /** One `session-set` of exactly one blocklist key. */
+    override suspend fun setPeerFilter(field: PeerFilterField, target: PeerFilterTarget) {
+        val change = JSONObject()
+        when {
+            field == PeerFilterField.ON && target is PeerFilterTarget.Switch -> change.put("blocklist-enabled", target.on)
+            field == PeerFilterField.SOURCE && target is PeerFilterTarget.Source -> change.put("blocklist-url", target.value)
+            else -> throw ClientRefusedException("Transmission has no such setting")
+        }
+        call("session-set", change, mutating = true)
+    }
+
+    /** Transmission answers when the download has ended, with the number of rules it now has. */
+    override suspend fun updatePeerFilter(reviewed: ClientPeerFilter): (ClientPeerFilter) -> Boolean {
+        val rules = exactWireInteger(call("blocklist-update", JSONObject(), mutating = true).opt("blocklist-size"))
+        return { it.rules != null && it.rules == rules }
+    }
+
     /** Network settings from one projected `session-get`; Transmission peer limits are always numbers. */
     override suspend fun nativeNetwork(): NativeNetwork? {
         val fields = JSONArray(listOf("peer-port", "peer-port-random-on-start",
@@ -236,12 +302,7 @@ internal class TransmissionClient(
             ?.let { NativeNetwork.Limit(true, it) }
         return NativeNetwork(
             exactWireInteger(args.opt("peer-port"))?.takeIf { it in 0..65_535 },
-            when (args.opt("encryption")) {
-                "required" -> NativeNetwork.Encryption.REQUIRED
-                "preferred" -> NativeNetwork.Encryption.PREFERRED
-                "tolerated" -> NativeNetwork.Encryption.ALLOWED
-                else -> NativeNetwork.Encryption.UNKNOWN
-            },
+            encryptionOf(args.opt("encryption")),
             flag("dht-enabled") ?: return null, flag("pex-enabled") ?: return null,
             flag("lpd-enabled") ?: return null, flag("port-forwarding-enabled") ?: return null,
             peers("peer-limit-global") ?: return null, peers("peer-limit-per-torrent") ?: return null,

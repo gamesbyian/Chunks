@@ -1,0 +1,95 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.AdvancedSetting
+import io.github.gamesbyian.chunks.rpc.AdvancedSettingsEditor
+import io.github.gamesbyian.chunks.rpc.ClientAdvancedSettings
+
+private val touch = Modifier.heightIn(min = 48.dp)
+
+private fun line(setting: AdvancedSetting, reading: ClientAdvancedSettings) = "${setting.label} · ${setting.show(reading.values.getValue(setting.key))}"
+
+/** The less common native settings of one client, one group at a time and changed one reviewed setting at a time. */
+@Composable
+internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSettingsEditor, ownerCurrent: () -> Boolean) {
+    var group by rememberSaveable(editor) { mutableStateOf<AdvancedSetting.Group?>(null) }
+    val setting = remember(editor, label, kind) {
+        ReviewedClientSetting<ClientAdvancedSettings, AdvancedSetting, Any>(
+            title = "$kind · Advanced settings", noun = "advanced settings", read = editor::read, apply = editor::apply,
+            status = { reading -> "${reading.values.size} advanced settings confirmed by this client." },
+            values = { reading, current ->
+                val present = editor.settings.filter { it.key in reading.values }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AdvancedSetting.Group.entries.filter { option -> present.any { it.group == option } }.forEach { option ->
+                        FilterChip(group == option, { group = option.takeIf { group != option } }, { Text(option.title) }, modifier = touch)
+                    }
+                }
+                group?.let { shown ->
+                    CopyableClientSettingValues(editor, listOf(shown.title), "Copy these settings",
+                        present.filter { it.group == shown }.map { line(it, reading) }, current = current)
+                }
+            },
+            actions = { reading, edit ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    editor.settings.filter { it.group == group && it.key in reading.values }.forEach { setting ->
+                        OutlinedButton(onClick = { edit(setting) }, modifier = touch.fillMaxWidth()) { Text(line(setting, reading)) }
+                    }
+                }
+            },
+            editor = { reading, field, cancel, apply -> AdvancedSettingEdit(label, reading, field, cancel, apply) })
+    }
+    ReviewedClientSection(editor, setting, ownerCurrent)
+}
+
+@Composable
+private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, field: AdvancedSetting, cancel: () -> Unit, apply: (Any) -> Unit) {
+    val now = reading.values.getValue(field.key)
+    var target by remember(reading, field) { mutableStateOf<Any?>(if (field.shape is AdvancedSetting.Switch) now != true else null) }
+    Text(field.label, style = MaterialTheme.typography.titleSmall)
+    when (val shape = field.shape) {
+        is AdvancedSetting.Switch -> Unit
+        is AdvancedSetting.Choice -> shape.options.forEach { (value, name) ->
+            FilterChip(target == value, { target = value }, { Text(name) }, enabled = value != now, modifier = touch)
+        }
+        is AdvancedSetting.Number -> {
+            var text by remember(reading, field) { mutableStateOf("") }
+            OutlinedTextField(text, { text = it.filter(Char::isDigit).take(9); target = text.toLongOrNull() }, singleLine = true,
+                label = { Text("${shape.range.first} to ${shape.range.last}" + if (shape.unit.isEmpty()) "" else " ${shape.unit}") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+            shape.none?.let { none -> FilterChip(target == none, { text = ""; target = none }, { Text("No limit") }, enabled = none != now, modifier = touch) }
+        }
+    }
+    val problem = target?.let { AdvancedSettingsEditor.representable(reading, field, it) }
+    if (problem != null) Text("$problem.")
+    Text(buildString {
+        append("Change this on $label from ${field.show(now)}")
+        target?.takeIf { problem == null }?.let { append(" to ${field.show(it)}") }
+        append("? It applies to the whole client.")
+        if (field.note.isNotEmpty()) append(" ").append(field.note)
+    })
+    Text("The client calls it ${field.key}.", style = MaterialTheme.typography.bodySmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { target?.let(apply) }, enabled = target != null && problem == null, modifier = touch) { Text("Apply advanced change") }
+        OutlinedButton(onClick = cancel, modifier = touch) { Text("Cancel") }
+    }
+}

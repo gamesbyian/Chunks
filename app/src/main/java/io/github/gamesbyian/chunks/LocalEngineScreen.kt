@@ -3980,12 +3980,15 @@ private class LocalOptionsNavigation(
     private val scope: CoroutineScope
 ) {
     private var collectionNamesPending = false
+    /** When the action was first brought into view. Panels above it can still finish loading and push it away. */
+    private var collectionNamesShownAt: Long? = null
     private var viewportCoordinates: LayoutCoordinates? = null
 
     fun showsIndex() = category.value == null || search.value.isNotBlank()
 
     fun requestCollectionNames() {
         collectionNamesPending = true
+        collectionNamesShownAt = null
     }
 
     fun onViewportPlaced(coordinates: LayoutCoordinates) {
@@ -3996,12 +3999,15 @@ private class LocalOptionsNavigation(
         if (!collectionNamesPending || category.value != OptionsCategory.DOWNLOADS || search.value.isNotBlank()) return
         val viewport = viewportCoordinates?.takeIf { it.isAttached } ?: return
         if (coordinates.size.height == 0 || viewport.size.height == 0) return
-        collectionNamesPending = false
+        val now = android.os.SystemClock.uptimeMillis()
+        val shownAt = collectionNamesShownAt ?: now.also { collectionNamesShownAt = it }
+        if (now - shownAt > COLLECTION_SETTLE_MS) { collectionNamesPending = false; return }
         // Use the measured action, including its position outside the clipped viewport.
         // Center it with room for the archive controls above it to finish loading.
         val actionCenter = coordinates.positionInRoot().y + coordinates.size.height / 2
         val viewportCenter = viewport.positionInRoot().y + viewport.size.height / 2
         val destination = scroll.value + (actionCenter - viewportCenter).toInt()
+        if (destination.coerceIn(0, scroll.maxValue) == scroll.value) return
         scope.launch { scroll.scrollTo(destination.coerceIn(0, scroll.maxValue)) }
     }
 
@@ -4025,6 +4031,8 @@ private class LocalOptionsNavigation(
         category.value = target
         if (resetScroll) scope.launch { scroll.scrollTo(0) }
     }
+
+    private companion object { const val COLLECTION_SETTLE_MS = 1_000L }
 }
 
 /** Search stays attached to the caller-provided state when Local is reached through Combined. */

@@ -36,6 +36,7 @@ import io.github.gamesbyian.chunks.rememberGuardedSettingApply
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
+import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientHashes
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
@@ -62,8 +63,18 @@ internal class ClientBackupPlan(
     val archive: SnapshotManifestV1.Verified, val missing: List<Pair<String, String>>, val present: Int,
     val defaultDirectory: String?, val priorities: Collection<ClientFilePriority>,
     /** v2 and hybrid definitions this client cannot take. */
-    val unsupported: Int = 0
+    val unsupported: Int = 0,
+    /** Links this client cannot take stopped. */
+    val unsupportedMagnets: Int = 0
 ) {
+    private val links = archive.manifest.items.filter { it.recovery == SnapshotManifestV1.Recovery.MAGNET }.associateBy { it.infoHashV1 }
+    fun isMagnet(key: String) = key in links
+
+    /** The saved link of this exact v1 topic, or null when it names anything else. */
+    fun magnet(key: String): ClientAddSource.Magnet? = links[key]?.let { item ->
+        runCatching { ClientAddSource.Magnet(SnapshotAddDraft.Magnet.prepare(archive, item).link) }.getOrNull()?.takeIf { it.infoHash == key }
+    }
+
     private val full = archive.manifest.bep52.filter { it.hasDefinition }.associateBy { it.identity.storedIdentity() }
     fun full(key: String): SnapshotManifestV1.Bep52Inventory? = full[key]
 
@@ -83,11 +94,15 @@ internal class ClientBackupPlan(
                 rows.any { it.reportedBep52?.identity?.v2 == row.identity.v2 } || requireNotNull(row.identity.v2).take(40) in held ||
                     row.identity.v1?.let { it in held } == true
             }
-            val (there, missing) = archive.manifest.items.filter { it.recovery == SnapshotManifestV1.Recovery.METAINFO }
+            val takesMagnets = session.capabilities.containsAll(setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED))
+            val magnets = archive.manifest.items.count { it.recovery == SnapshotManifestV1.Recovery.MAGNET && it.infoHashV1 !in held }
+            val (there, missing) = archive.manifest.items.filter { it.recovery == SnapshotManifestV1.Recovery.METAINFO ||
+                it.recovery == SnapshotManifestV1.Recovery.MAGNET && (takesMagnets || it.infoHashV1 in held) }
                 .partition { it.infoHashV1 in held }
             return ClientBackupPlan(archive, missing.map { it.infoHashV1 to it.originalName } +
                 fullMissing.map { it.identity.storedIdentity() to it.originalName }, there.size + fullThere.size,
-                session.defaultDownloadDirectory, session.filePriorities, full.size - offered.size)
+                session.defaultDownloadDirectory, session.filePriorities, full.size - offered.size,
+                if (takesMagnets) 0 else magnets)
         }
     }
 
@@ -125,18 +140,15 @@ internal class QBittorrentBackupPort(private val client: QBittorrentClient) : Fu
         var review = client.reviewReportedPriorities(registration) ?: return false
         val choice = saved.match(review.files.map { DeclaredAddFile(it.index, it.path, it.sizeBytes) },
             setOf(ClientFilePriority.NORMAL, ClientFilePriority.HIGH)) ?: return false
-        val levels = choice.priorities.keys.associateWith { QBittorrentClient.WantedPriority.HIGH } +
-            choice.skipped.associateWith { QBittorrentClient.WantedPriority.SKIP }
-        // Each write is one file, checked against the whole file list before and after.
-        if (levels.size > MAX_CHOICES) return false
-        for ((index, level) in levels) {
-            if (review.set(index, level) !is ClientOperationOutcome.Verified) return false
+        val high = choice.priorities.filterValues { it == ClientFilePriority.HIGH }.keys
+        // One write for each level, checked against the whole file list before and after.
+        for ((files, level) in listOf(high to QBittorrentClient.WantedPriority.HIGH, choice.skipped to QBittorrentClient.WantedPriority.SKIP)) {
+            if (files.isEmpty()) continue
+            if (review.set(files.toSet(), level) !is ClientOperationOutcome.Verified) return false
             review = client.reviewReportedPriorities(registration) ?: return false
         }
         return true
     }
-
-    private companion object { const val MAX_CHOICES = 64 }
 }
 
 /**
@@ -161,14 +173,17 @@ internal suspend fun restoreBackupTo(
             if (line.stopped) return
             continue
         }
-        val source = plan.archive.verifiedMetainfo(hash)?.let { runCatching { ClientAddSource.TorrentFile(it) }.getOrNull() }
+        val source: ClientAddSource? = if (plan.isMagnet(hash)) plan.magnet(hash)
+            else plan.archive.verifiedMetainfo(hash)?.let { runCatching { ClientAddSource.TorrentFile(it) }.getOrNull() }
         if (source == null || source.infoHash != hash) {
-            onResult(ClientBatchResult(name, "Not changed. Its definition no longer matches", done = false))
+            onResult(ClientBatchResult(name, if (plan.isMagnet(hash)) "Not changed. Review its magnet in Add instead"
+                else "Not changed. Its definition no longer matches", done = false))
             continue
         }
-        val saved = plan.choices(source)
+        val definition = source as? ClientAddSource.TorrentFile
+        val saved = definition?.let(plan::choices)
         val choices = saved?.takeIf(plan::stores)
-        val paths = source.preview.files.map { it.path }
+        val paths = definition?.preview?.files.orEmpty().map { it.path }
         val request = ClientAddRequest(source, directory.takeUnless { ClientHashes.sameDirectory(it, plan.defaultDirectory) }, startNow = false,
             skippedFiles = choices?.skipped.orEmpty().associateWith { paths[it] },
             filePriorities = choices?.priorities.orEmpty().mapValues { (file, level) -> ReviewedFilePriority(paths[file], level) })
@@ -214,7 +229,8 @@ private suspend fun added(plan: ClientBackupPlan, key: String, name: String, cho
                           saveName: suspend (String, String) -> Boolean, ownerCurrent: () -> Boolean): ClientBatchResult {
     val alias = plan.alias(key)
     val named = alias == null || ownerCurrent() && saveName(key, alias)
-    return ClientBatchResult(name, "Added stopped" + (if (chosen == true) " with its file choices" else "") +
+    return ClientBatchResult(name, "Added stopped" + (if (plan.isMagnet(key)) " as a magnet. It has no file list until you start it" else "") +
+        (if (chosen == true) " with its file choices" else "") +
         (if (chosen == false) ". Its file choices were not restored. Check them before starting it" else "") +
         (if (named) "" else ". Its display name was not restored"), done = true, attention = !named || chosen == false)
 }
@@ -269,20 +285,26 @@ internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, clien
     ClientBackupRestore(profile, remember(client) { ClientOperations(client) }, ownerCurrent)
 
 @Composable
-internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, operations: ClientOperations, ownerCurrent: () -> Boolean) {
+internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, operations: ClientOperations, ownerCurrent: () -> Boolean) =
+    ClientBackupRestore(profile.id, profile.label, profile.aliasScope, operations, ownerCurrent = ownerCurrent)
+
+/** [snapshot] is one chosen before connecting, for a client whose connection closes when a document picker opens. */
+@Composable
+internal fun ClientBackupRestore(clientId: String, label: String, aliasScope: String, operations: ClientOperations,
+                                 snapshot: SnapshotManifestV1.Verified? = null, ownerCurrent: () -> Boolean) {
     val guard = rememberGuardedSettingApply(operations, ownerCurrent)
     key(operations, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision, RemoteCredentialLock.capture()) {
         val app = LocalContext.current.applicationContext
         val owner = remember(guard) { guard.capture() }
-        ClientBackupRestorePanel(profile.label, owner::current, read = { uri ->
+        ClientBackupRestorePanel(label, owner::current, given = snapshot?.let { { ClientBackupPlan.read(it, operations) } }, read = { uri ->
             ClientBackupPlan.read(withContext(Dispatchers.IO) { SnapshotDocumentReaderV1.inspect(app.contentResolver, uri) }, operations)
         }) { plan, chosen, directory, onResult ->
             ProtocolOperationReceipts.install(app)
-            restoreBackupTo(ProtocolOperationReceipts.owner, operations, profile.id, plan, chosen, directory, { key, alias ->
+            restoreBackupTo(ProtocolOperationReceipts.owner, operations, clientId, plan, chosen, directory, { key, alias ->
                 withContext(Dispatchers.IO) {
                     val names = TransferAliasStore(app)
-                    plan.full(key)?.let { names.saveVerifiedRestoredAlias(EnvironmentId(profile.id), it.identity, alias) }
-                        ?: names.saveVerifiedNewAddAlias(profile.aliasScope, key, alias)
+                    plan.full(key)?.let { names.saveVerifiedRestoredAlias(EnvironmentId(clientId), it.identity, alias) }
+                        ?: names.saveVerifiedNewAddAlias(aliasScope, key, alias)
                 }
             }, owner::current, onResult = onResult)
         }
@@ -292,6 +314,7 @@ internal fun ClientBackupRestore(profile: CombinedReadOnlyProtocolProfile, opera
 @Composable
 internal fun ClientBackupRestorePanel(
     label: String, current: () -> Boolean, read: suspend (android.net.Uri) -> ClientBackupPlan,
+    given: (suspend () -> ClientBackupPlan)? = null,
     restore: suspend (ClientBackupPlan, List<String>, String, (ClientBatchResult) -> Unit) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -304,24 +327,23 @@ internal fun ClientBackupRestorePanel(
     var notice by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<ClientBatchResult>>(emptyList()) }
     val touch = Modifier.heightIn(min = 48.dp)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (!awaiting) return@rememberLauncherForActivityResult
-        awaiting = false
-        if (uri == null || busy || !current()) return@rememberLauncherForActivityResult
+    fun compare(load: suspend () -> ClientBackupPlan) {
+        if (busy || !current()) return
         busy = true
         notice = "Checking the snapshot and $label…"
         scope.launch {
             try {
-                val found = read(uri)
+                val found = load()
                 if (!current()) return@launch
                 plan = found
                 folder = found.defaultDirectory.orEmpty()
                 val left = if (found.unsupported == 0) "" else " ${found.unsupported} v2 or hybrid transfers cannot be restored here."
+                val links = if (found.unsupportedMagnets == 0) "" else " ${found.unsupportedMagnets} magnets cannot be added stopped here."
                 notice = when {
-                    found.missing.isEmpty() && found.present == 0 -> "This snapshot has no .torrent definitions to restore here."
-                    found.missing.isEmpty() -> "$label already has all ${found.present} transfers with definitions in this snapshot."
+                    found.missing.isEmpty() && found.present == 0 -> "This snapshot has no .torrent definitions or magnets to restore here."
+                    found.missing.isEmpty() -> "$label already has all ${found.present} transfers with definitions or magnets in this snapshot."
                     else -> "${found.missing.size} missing on $label · ${found.present} already there"
-                } + left
+                } + left + links
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -329,19 +351,25 @@ internal fun ClientBackupRestorePanel(
             } finally { busy = false }
         }
     }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (!awaiting) return@rememberLauncherForActivityResult
+        awaiting = false
+        if (uri != null) compare { read(uri) }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Restore transfers to $label from a Chunks snapshot. Only transfers with an original .torrent definition that " +
+        Text("Restore transfers to $label from a Chunks snapshot. Only transfers with an original .torrent definition or a magnet that " +
             "$label does not have are offered. They are added stopped, without any files.")
         OutlinedButton(enabled = !busy && !awaiting, modifier = touch, onClick = {
             if (!busy && !awaiting && current()) {
                 plan = null; chosen = emptyMap(); results = emptyList(); notice = ""
+                if (given != null) return@OutlinedButton compare(given)
                 awaiting = true
                 try { picker.launch(arrayOf("*/*")) } catch (_: Exception) {
                     awaiting = false
                     notice = "Could not open the document picker."
                 }
             }
-        }) { Text("Choose a snapshot to restore from") }
+        }) { Text(if (given != null) "Compare the snapshot with $label" else "Choose a snapshot to restore from") }
         val ready = plan
         if (ready != null && ready.missing.isNotEmpty()) {
             SnapshotSelection(ready.missing, chosen, !busy, ClientBackupPlan.MAX_ITEMS, minimum = 1) { if (!busy) chosen = it }
@@ -360,9 +388,12 @@ internal fun ClientBackupRestorePanel(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Added stopped in $folder. $label may check files that are already there. No files are copied and nothing is started. " +
                     "It stops at the first result it cannot confirm.")
-                Text("Definitions can hold private tracker addresses, which $label receives. File choices and display names saved in the " +
+                val links = chosen.keys.count(ready::isMagnet)
+                if (links > 0) Text("$links of these ${if (links == 1) "is a magnet" else "are magnets"}. $label gets the file list from other " +
+                    "peers only after you start it, so check the files then.")
+                Text("Definitions and magnets can hold private tracker addresses, which $label receives. File choices and display names saved in the " +
                     "snapshot are restored where $label can store them. An existing display name is kept.")
-                chosen.forEach { (hash, name) -> Text("$name · $hash") }
+                chosen.forEach { (hash, name) -> Text((if (ready.isMagnet(hash)) "Magnet · " else "") + "$name · $hash") }
             }
         },
         confirmButton = {

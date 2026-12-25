@@ -436,6 +436,10 @@ internal object RemoteBackgroundMonitor {
             RemoteTrafficHistory.Sample(now(), totals.downloadedBytes, totals.uploadedBytes, totals.scope))
     }
 
+    /** The person's own choice for this client; a check still verifies the rest before it acts. */
+    fun automationOn(context: Context, profileId: String) =
+        Store(context).entriesOrNull()?.any { it.profileId == profileId && it.automation } == true
+
     private fun feedsAllowedConsent(context: Context, profile: RememberedRemoteProtocolProfiles.Profile) =
         Store(context).entriesOrNull()?.any { it.profileId == profile.id && it.automation && it.feeds } == true
 
@@ -471,6 +475,14 @@ internal object RemoteBackgroundMonitor {
         } catch (_: Exception) {
             // The limit stays for a later try.
         }
+        // O035/O044: a stall watch that was also allowed here.
+        if (RemoteStallStore(context).read().orEmpty().any { it.profileId == profile.id && it.background && !it.finished }) try {
+            stallWatches(context, profile, client, owner)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // Nothing was judged, so the watch keeps waiting.
+        }
         // O153: only while this device's own engine is already running and its transfers have no lock.
         val copies = when {
             !StandingRoutes.pending(context, profile.id) -> null
@@ -505,11 +517,40 @@ internal object RemoteBackgroundMonitor {
             background = true) { client }
     }
 
+    private suspend fun stallWatches(context: Context, profile: RememberedRemoteProtocolProfiles.Profile, client: TorrentClient,
+                                     owner: () -> Boolean) {
+        if (profile.backend == RemoteBackendKind.RTORRENT) {
+            val remote = signedInRTorrent(profile, owner) ?: return
+            RemoteStallRecovery.tick(context, profile.id, profile.id, owner, reserve = { AutoCloseable { } }, background = true) {
+                io.github.gamesbyian.chunks.rpc.ClientOperations(RTorrentStallClient(remote))
+            }
+            return
+        }
+        RemoteStallRecovery.tick(context, profile.id, CompletionHandoff.clientBinding(profile), owner, background = true) {
+            io.github.gamesbyian.chunks.rpc.ClientOperations(when (profile.backend) {
+                RemoteBackendKind.ARIA2 -> AriaStallClient {
+                    io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient().inspect(
+                        io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient.Configuration(profile.backend, profile.credentials, null))
+                        .also { if (it.environment.value != profile.id) throw java.io.IOException("Another client answered") }.registration
+                }
+                RemoteBackendKind.BIGLYBT -> BiglyStallClient(io.github.gamesbyian.chunks.rpc.BiglyBtRpc(profile.credentials))
+                else -> client
+            })
+        }
+    }
+
     /**
      * Where a saved permission may copy a job on a saved rTorrent client. Null unless the server asked for this exact
      * login just now, since an open server cannot show which account answered.
      */
     suspend fun rTorrentCopyTarget(p: RememberedRemoteProtocolProfiles.Profile, owner: () -> Boolean): ProtocolMoveTarget? {
+        val remote = signedInRTorrent(p, owner) ?: return null
+        return ProtocolMoveTarget(p.id, p.label, remote.addAccountScope(), connectionWitness = remote, ownerCurrent = owner) {
+            io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
+        }
+    }
+
+    private suspend fun signedInRTorrent(p: RememberedRemoteProtocolProfiles.Profile, owner: () -> Boolean): io.github.gamesbyian.chunks.rpc.RTorrentRemote? {
         val remote = io.github.gamesbyian.chunks.rpc.RTorrentRemote(p.credentials)
         try {
             remote.listCompleteSessionTransfers(withMetadata = false)
@@ -520,9 +561,7 @@ internal object RemoteBackgroundMonitor {
         }
         if (remote.readAuthenticationEvidence() != io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED ||
             RTorrentStallClient.idOf(remote) != p.id || !owner()) return null
-        return ProtocolMoveTarget(p.id, p.label, remote.addAccountScope(), connectionWitness = remote, ownerCurrent = owner) {
-            io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
-        }
+        return remote
     }
 
     fun notice(found: Found): String = listOfNotNull(

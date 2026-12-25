@@ -1,15 +1,23 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient.WantedPriority
@@ -212,34 +220,12 @@ private fun ReportedPriorityControl(
         if (failed) Text("Could not verify the stopped file list. Check the job in qBittorrent.")
         return
     }
-    var index by remember(shown) { mutableIntStateOf(0) }
-    val file = shown.files[index]
-    val priority = shown.priority(index)
-    Text("File ${index + 1} of ${shown.files.size} · ${file.path}")
-    Text("Current priority · ${priority.label}")
-    OutlinedButton(enabled = index > 0, modifier = touch, onClick = { if (index > 0) index-- }) { Text("Previous file") }
-    OutlinedButton(enabled = index < shown.files.lastIndex, modifier = touch,
-        onClick = { if (index < shown.files.lastIndex) index++ }) { Text("Next file") }
     fun valid() = enabled && review === shown && latest() && RemoteCredentialLock.current(credentials) &&
         policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
-    val wanted = shown.files.count { shown.priority(it.index) != WantedPriority.SKIP }
-    if (shown.canSelect) Text("Keep at least one file selected. Skip changes the file priority. " +
-        "On Start, qBittorrent can still allocate space for skipped files.")
-    else if (shown.startSelected != null) Text("Resume keeps these file choices. You can still change the priority of wanted files.")
-    else if (shown.files.size > 1) Text("Changing which files download requires a stopped job before the first download. " +
-        "Preallocation, the incomplete suffix and separate incomplete and unwanted folders must be off. " +
-        "If the selection cannot be verified, check it in qBittorrent.")
-    for (target in WantedPriority.entries) {
-        if (target == priority || target == WantedPriority.SKIP && (wanted <= 1 || !shown.canSelect) ||
-            priority == WantedPriority.SKIP && !shown.canSelect) continue
-        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-            if (!valid() || index != file.index) {
-                review = null
-                return@OutlinedButton
-            }
-            review = null
-            submit(ProtocolOperationKind.QBITTORRENT_PRIORITY) { shown.set(file.index, target) }
-        }) { Text(if (target == WantedPriority.SKIP) "Skip this file" else "Set this file to ${target.label}") }
+    ReportedFileChoices(shown, enabled) { files, target ->
+        val valid = valid()
+        review = null
+        if (valid) submit(ProtocolOperationKind.QBITTORRENT_PRIORITY) { shown.set(files, target) }
     }
     val start = shown.startSelected
     if (start != null) SelectedFileStart(shown, profile.label, registration.place, enabled) {
@@ -249,6 +235,42 @@ private fun ReportedPriorityControl(
         }
     }
     OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Close file review") }
+}
+
+private const val FILES_SHOWN = 50
+
+/** Every file of a v2 or hybrid job with its level. The person ticks any number of them and gives them one level. */
+@Composable
+internal fun ReportedFileChoices(review: QBittorrentClient.PriorityReview, enabled: Boolean, change: (Set<Int>, WantedPriority) -> Unit) {
+    val touch = Modifier.heightIn(min = 48.dp)
+    var ticked by remember(review) { mutableStateOf(emptySet<Int>()) }
+    var shown by remember(review) { mutableIntStateOf(FILES_SHOWN) }
+    val all = review.files.mapTo(LinkedHashSet()) { it.index }
+    Text("${all.size} files · ${all.count { review.priority(it) != WantedPriority.SKIP }} to download")
+    if (review.canSelect) Text("Keep at least one file selected. Skip changes the file priority. " +
+        "On Start, qBittorrent can still allocate space for skipped files.")
+    else if (review.startSelected != null) Text("Resume keeps these file choices. You can still change the priority of wanted files.")
+    else if (all.size > 1) Text("Changing which files download requires a stopped job before the first download. " +
+        "Preallocation, the incomplete suffix and separate incomplete and unwanted folders must be off. " +
+        "If the selection cannot be verified, check it in qBittorrent.")
+    review.files.take(shown).forEach { file ->
+        Row(touch.fillMaxWidth().toggleable(file.index in ticked, enabled = enabled, role = Role.Checkbox) { on ->
+            ticked = if (on) ticked + file.index else ticked - file.index
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(file.index in ticked, onCheckedChange = null, enabled = enabled)
+            Text("${file.path} · ${review.priority(file.index).label} · ${Units.bytes(file.sizeBytes)}", Modifier.padding(start = 8.dp))
+        }
+    }
+    if (shown < review.files.size) OutlinedButton(modifier = touch, onClick = { shown += FILES_SHOWN }) {
+        Text("Show more files (${review.files.size - shown} left)") }
+    if (all.size > 1) OutlinedButton(enabled = enabled, modifier = touch, onClick = { ticked = if (ticked == all) emptySet() else all }) {
+        Text(if (ticked == all) "Clear the ticks" else "Tick all ${all.size} files") }
+    val many = if (ticked.size == 1) "this file" else "these ${ticked.size} files"
+    if (ticked.isNotEmpty()) for (target in WantedPriority.entries) {
+        if (review.allows(ticked, target)) OutlinedButton(enabled = enabled, modifier = touch, onClick = { change(ticked, target) }) {
+            Text(if (target == WantedPriority.SKIP) "Skip $many" else "Set $many to ${target.label}")
+        }
+    }
 }
 
 @Composable

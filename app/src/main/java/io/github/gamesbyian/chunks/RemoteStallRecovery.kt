@@ -44,6 +44,7 @@ import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.RpcFault
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import io.github.gamesbyian.chunks.rpc.asClientTorrent
@@ -76,22 +77,24 @@ internal enum class RemoteStallAction(val label: String, val runs: Int, val expl
     fun offeredBy(client: TorrentClient) = when (this) {
         ANNOUNCE -> client.supportsAnnounce
         STOP -> client !is QBittorrentReportedClient
-        // rTorrent and aria2 do not stop a job in a way that a plain Start retries.
+        // aria2 does not stop a job in a way that a plain Start retries. rTorrent does after a file check that could not finish.
         RESTART -> client !is QBittorrentReportedClient && client.kind in
-            setOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE)
+            setOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE, TorrentClientKind.RTORRENT)
     }
 }
 
 /**
- * O035/O044 for one download on one exact saved client. Consent and used runs are saved; the evidence of a stall is not,
- * so after a restart Chunks observes a whole new window before it acts.
+ * O035/O044 for one download on one exact saved client. Consent and used runs are saved. While Chunks is open the evidence
+ * of a stall is not, so after a restart it observes a whole new window before it acts. Background checks compare two reads.
  */
 internal data class RemoteStallWatch(
     val profileId: String,
     /** The saved server and account at consent ([io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding]). */
     val binding: String,
     val hash: String, val action: RemoteStallAction,
-    val runs: Int = 0, val actedAt: Long = 0, val state: State = State.WATCHING
+    val runs: Int = 0, val actedAt: Long = 0, val state: State = State.WATCHING,
+    /** The person also allowed this in background checks, which the client's own background automation must allow too. */
+    val background: Boolean = false
 ) {
     enum class State { WATCHING, SENDING, DONE, REFUSED, UNCONFIRMED }
     init {
@@ -140,6 +143,33 @@ internal class RemoteStallStore(context: Context) {
         else if (watch.runs == 0) rows - watch else rows.map { if (it == watch) watch.copy(state = RemoteStallWatch.State.DONE) else it }
     }
 
+    /** What the last background check saw of a watched download. An unreadable record only starts a new window. */
+    fun backgroundEvidence(watch: RemoteStallWatch): RemoteStallRecovery.Evidence? = synchronized(LOCK) {
+        try {
+            seen().optJSONObject(key(watch))?.let { o ->
+                fun size(name: String) = if (o.has(name)) o.getLong(name) else null
+                RemoteStallRecovery.Evidence(RemoteStallRecovery.Progress(ClientRunState.valueOf(o.getString("s")), size("d"), size("t")),
+                    o.getLong("since"), o.getLong("last"))
+            }
+        } catch (_: Exception) { null }
+    }
+
+    /** Null forgets it. Records of watches that ended go with the next write. */
+    fun keepBackgroundEvidence(watch: RemoteStallWatch, evidence: RemoteStallRecovery.Evidence?): Unit = synchronized(LOCK) {
+        val old = seen()
+        val live = read().orEmpty().filter { !it.finished && it.background }.map(::key)
+        val progress = evidence?.progress
+        if (progress == null && !old.has(key(watch))) return@synchronized
+        val next = JSONObject()
+        live.filter { it != key(watch) }.forEach { k -> old.optJSONObject(k)?.let { next.put(k, it) } }
+        if (progress != null) next.put(key(watch), JSONObject().put("s", progress.state.name).put("since", evidence.since)
+            .put("last", evidence.last).apply { progress.done?.let { put("d", it) }; progress.total?.let { put("t", it) } })
+        prefs.edit().putString(K_SEEN, next.toString()).commit()
+    }
+
+    private fun seen() = try { JSONObject(prefs.getString(K_SEEN, null) ?: "{}") } catch (_: Exception) { JSONObject() }
+    private fun key(watch: RemoteStallWatch) = "${watch.profileId} ${watch.hash}"
+
     fun forget(watch: RemoteStallWatch): Boolean = change { rows -> (rows - watch).takeIf { it.size != rows.size } }
 
     private fun change(edit: (List<RemoteStallWatch>) -> List<RemoteStallWatch>?): Boolean = synchronized(LOCK) {
@@ -156,14 +186,16 @@ internal class RemoteStallStore(context: Context) {
     companion object {
         private val LOCK = Any()
         private const val K_WATCHES = "watches"
+        private const val K_SEEN = "background_seen"
         const val MAX = 64
         val revision = MutableStateFlow(0L)
 
         private fun encode(w: RemoteStallWatch) = JSONObject().put("p", w.profileId).put("b", w.binding).put("h", w.hash)
-            .put("a", w.action.name).put("n", w.runs).put("t", w.actedAt).put("s", w.state.name)
+            .put("a", w.action.name).put("n", w.runs).put("t", w.actedAt).put("s", w.state.name).put("g", w.background)
 
         private fun decode(o: JSONObject) = RemoteStallWatch(o.getString("p"), o.getString("b"), o.getString("h"),
-            RemoteStallAction.valueOf(o.getString("a")), o.getInt("n"), o.getLong("t"), RemoteStallWatch.State.valueOf(o.getString("s")))
+            RemoteStallAction.valueOf(o.getString("a")), o.getInt("n"), o.getLong("t"), RemoteStallWatch.State.valueOf(o.getString("s")),
+            o.optBoolean("g"))
     }
 }
 
@@ -172,9 +204,14 @@ internal object RemoteStallRecovery {
     const val COOLDOWN_MS = 20 * 60_000L
     /** The policy loop reads about every 30 seconds. A longer gap proves nothing about the time between. */
     const val MAX_GAP_MS = 2 * 60_000L
+    /**
+     * Background checks run about every half hour, and Android may delay them. An unchanged completed size at both ends
+     * still shows that nothing was received between them.
+     */
+    const val MAX_BACKGROUND_GAP_MS = 2 * 60 * 60_000L
 
-    private data class Progress(val state: ClientRunState, val done: Long?, val total: Long?)
-    data class Evidence internal constructor(internal val progress: Any?, val since: Long, val last: Long)
+    internal data class Progress(val state: ClientRunState, val done: Long?, val total: Long?)
+    data class Evidence internal constructor(internal val progress: Progress?, val since: Long, val last: Long)
 
     private val seen = ConcurrentHashMap<Pair<String, String>, Evidence>()
     fun evidence(watch: RemoteStallWatch): Evidence? = seen[watch.profileId to watch.hash]?.takeIf { it.progress != null }
@@ -197,6 +234,7 @@ internal object RemoteStallRecovery {
 
     /**
      * One pass for one exact saved client; it reads nothing unless a download there is being watched.
+     * [background] judges only the watches allowed there, from what the previous checks saved.
      * True when a command was sent, or may have been. [reserve] keeps other commands for this transfer away meanwhile.
      */
     suspend fun tick(
@@ -205,15 +243,18 @@ internal object RemoteStallRecovery {
         receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner,
         elapsed: () -> Long = SystemClock::elapsedRealtime, clock: () -> Long = System::currentTimeMillis,
         reserve: (String) -> AutoCloseable? = { receipts.reservePolicy(profileId, it, ProtocolOperationKind.STALL_RECOVERY) },
+        background: Boolean = false,
         operations: () -> ClientOperations
     ): Boolean = withContext(Dispatchers.IO + RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.STALL)) {
-        val watches = store.read().orEmpty().filter { it.profileId == profileId && !it.finished }
+        val watches = store.read().orEmpty().filter { it.profileId == profileId && !it.finished && (it.background || !background) }
         if (watches.isEmpty() || !ownerCurrent()) return@withContext false
         var sent = false
         ProtocolOperationReceipts.install(context)
         val ops = operations()
         val rows = ops.client.torrents().associateBy { it.hash.lowercase() }
-        val now = elapsed()
+        // The time since boot means nothing to a check that may run in another process or after a restart.
+        val now = if (background) clock() else elapsed()
+        val maximumGap = if (background) MAX_BACKGROUND_GAP_MS else MAX_GAP_MS
         for (watch in watches) {
             if (!ownerCurrent()) return@withContext sent
             val key = profileId to watch.hash
@@ -226,15 +267,16 @@ internal object RemoteStallRecovery {
                 continue
             }
             val progress = stalled(row, watch.action)
-            val before = seen[key]
-            val since = if (before == null || before.progress != progress || now - before.last !in 0..MAX_GAP_MS) now else before.since
-            seen[key] = Evidence(progress, since, now)
+            val before = if (background) store.backgroundEvidence(watch) else seen[key]
+            val since = if (before == null || before.progress != progress || now - before.last !in 0..maximumGap) now else before.since
+            Evidence(progress, since, now).let { if (background) store.keepBackgroundEvidence(watch, it) else seen[key] = it }
             if (progress == null || now - since < WINDOW_MS || clock() < watch.readyAt) continue
             val job = row.reportedBep52
             val lease = reserve(job?.receiptHash ?: watch.hash) ?: continue
             val exact = if (job == null) ops else ClientOperations(QBittorrentReportedClient(ops.client as? QBittorrentClient ?: continue, job))
             if (lease.use { act(store, exact, watch, progress, ownerCurrent, elapsed, clock) }) sent = true
             seen.remove(key)
+            store.keepBackgroundEvidence(watch, null)
         }
         sent
     }
@@ -309,8 +351,11 @@ internal class RTorrentStallClient(private val remote: RTorrentRemote,
         val row = adapter.torrent(hash) ?: return null
         if (row.runState.started != true || row.runState == ClientRunState.SEEDING) return row
         val metadata = remote.readMetadataPending(row.hash)
+        val failed = try { remote.call("d.hashing_failed", listOf(row.hash)) == 1L } catch (_: RpcFault) { false }
         val working = remote.readActivity(row.hash).active == true && remote.call("d.hashing", listOf(row.hash)) == 0L
         return when {
+            // The exact row has no such flag; the list that starts the ten minutes does.
+            failed -> row.copy(runState = ClientRunState.ERROR, stoppedByError = true)
             !working || metadata == null -> row.copy(runState = ClientRunState.UNKNOWN)
             metadata -> row.copy(runState = ClientRunState.METADATA, totalBytes = null, completedBytes = null)
             else -> row
@@ -422,6 +467,9 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
     var loaded by remember(hash, sourceClientId) { mutableStateOf<Pair<TimedSwitchTarget, RemoteStallWatch?>?>(null) }
     var readable by remember(hash, sourceClientId) { mutableStateOf(true) }
     var tick by remember { mutableStateOf(0) }
+    var alsoBackground by rememberSaveable(hash, sourceClientId) { mutableStateOf(false) }
+    var backgroundReady by remember(hash, sourceClientId) { mutableStateOf(false) }
+    var savedEvidence by remember(hash, sourceClientId) { mutableStateOf<RemoteStallRecovery.Evidence?>(null) }
     LaunchedEffect(hash, sourceClientId, revision, tick) {
         val next = withContext(Dispatchers.IO) {
             val all = store.read()
@@ -429,6 +477,11 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
             saved(context)?.let { target ->
                 target to all?.singleOrNull { it.profileId == target.profileId && it.hash == hash.lowercase() }
             }
+        }
+        next?.let { (target, watch) ->
+            withContext(Dispatchers.IO) {
+                RemoteBackgroundMonitor.automationOn(context, target.profileId) to watch?.takeIf { it.background }?.let(store::backgroundEvidence)
+            }.let { (ready, evidence) -> backgroundReady = ready; savedEvidence = evidence }
         }
         loaded = next
         if (next?.second != null) {
@@ -446,7 +499,8 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("If this download stalls or fails", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         Text("Optional. A stall is 10 minutes in which $clientLabel shows this download running without receiving anything. " +
-            "Chunks then does only what you choose here, while it is open and connected.", style = MaterialTheme.typography.bodySmall)
+            "Chunks then does only what you choose here, while it is open and connected" +
+            (if (active && watch?.background == true) " or during background checks." else "."), style = MaterialTheme.typography.bodySmall)
         if (!readable) {
             Text("Saved stall watches could not be read, so none will act.")
             return@Column
@@ -456,14 +510,21 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
                 modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_STALL_TAG.${action.name}"))
         }
         Text((if (active) requireNotNull(watch).action else chosen).let { it.explanation + it.conditionOn(client) }, style = MaterialTheme.typography.bodySmall)
-        Text(remoteStallStatus(watch, watch?.let(RemoteStallRecovery::evidence), now),
+        Text(remoteStallStatus(watch, watch?.let { RemoteStallRecovery.evidence(it) ?: savedEvidence }, now),
             Modifier.testTag("$REMOTE_STALL_TAG.state").semantics { liveRegion = LiveRegionMode.Polite })
+        if (!active) FilterChip(selected = alsoBackground, onClick = { alsoBackground = !alsoBackground },
+            label = { Text("Also during background checks") }, modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_STALL_TAG.background"))
+        if (if (active) watch?.background == true else alsoBackground) Text(
+            "Acts when two checks at least 10 minutes apart show it unchanged, so it can take an hour or longer." +
+                if (backgroundReady) "" else " Background automation for $clientLabel is off, so turn it on in Connections first.",
+            Modifier.testTag("$REMOTE_STALL_TAG.background.note"), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = active || actions.isNotEmpty() && current && (watch == null || now >= watch.readyAt),
             modifier = Modifier.heightIn(min = 48.dp).testTag(REMOTE_STALL_TAG), onClick = {
                 val action = chosen
                 if (active || ownerCurrent()) scope.launch(Dispatchers.IO) {
                     if (active) store.cancel(requireNotNull(watch))
-                    else store.arm(RemoteStallWatch(target.profileId, target.binding, hash.lowercase(), action), System.currentTimeMillis())
+                    else store.arm(RemoteStallWatch(target.profileId, target.binding, hash.lowercase(), action,
+                        background = alsoBackground), System.currentTimeMillis())
                 }
             }) { Text(if (active) "Stop watching" else "Watch this download") }
     }

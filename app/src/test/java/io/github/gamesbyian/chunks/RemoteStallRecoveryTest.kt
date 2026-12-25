@@ -214,6 +214,68 @@ class RemoteStallRecoveryTest {
         assertEquals("another owner reads and sends nothing", 0, sparse.stops)
     }
 
+    @Test fun backgroundChecksCompareWhatThePreviousCheckSavedAndOnlyForAWatchAllowedThere() = runBlocking {
+        val client = Client("e1".repeat(20))
+        val store = RemoteStallStore(context)
+        suspend fun check(minutesLater: Int) {
+            now += minutesLater * 60_000L
+            RemoteStallRecovery.tick(context, "client", "account", { true }, receipts = receipts, elapsed = { now },
+                clock = { now }, background = true) { ClientOperations(client, readbackAttempts = 1, readbackDelayMillis = 0) }
+        }
+        val watch = RemoteStallWatch("client", "account", client.hash, RemoteStallAction.ANNOUNCE)
+        assertTrue(store.arm(watch, now))
+        check(0); check(30)
+        assertEquals("not allowed in the background", 0, client.reads)
+        assertTrue(store.replace(watch, watch.copy(background = true)))
+        check(0)
+        assertEquals("one check proves nothing", 0, client.asked)
+        client.done = 50
+        check(30)
+        assertEquals("it received something", 0, client.asked)
+        check(5)
+        assertEquals("too soon after it", 0, client.asked)
+        check(150)
+        assertEquals("too long without a check", 0, client.asked)
+        check(30)
+        assertEquals(1, client.asked)
+        assertEquals(1, store.read()?.single()?.runs)
+        assertNull(store.backgroundEvidence(store.read()!!.single()))
+        check(10)
+        assertEquals("still waiting", 1, client.asked)
+        check(30)
+        assertEquals(2, client.asked)
+    }
+
+    @Test fun aBackgroundCheckActsOnlyWhileAutomationIsAllowedForThatClient() = runBlocking {
+        val endpoint = "https://seedbox.example/"
+        val backend = io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT
+        val profile = RememberedRemoteProtocolProfiles.Profile(
+            io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(backend, endpoint, "user", null).value,
+            backend, "Seedbox", RemoteCredentials(endpoint, "user", "pass"), null, 1000L)
+        val binding = io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(profile)
+        val client = Client("e2".repeat(20))
+        val stalls = RemoteStallStore(context)
+        assertTrue(stalls.arm(RemoteStallWatch(profile.id, binding, client.hash, RemoteStallAction.ANNOUNCE, background = true), 1))
+        val monitor = RemoteBackgroundMonitor.Store(context)
+        assertTrue(monitor.set(profile.id, binding))
+        suspend fun check() {
+            RemoteBackgroundMonitor.runOnce(context, profiles = { listOf(profile) }, clientFor = { client }, locked = { false },
+                shown = { false }, notify = {})
+        }
+        check()
+        assertNull("automation is off", stalls.backgroundEvidence(stalls.read()!!.single()))
+        assertTrue(monitor.setAutomation(profile.id, true))
+        check()
+        val watch = stalls.read()!!.single()
+        val seen = requireNotNull(stalls.backgroundEvidence(watch))
+        assertEquals(0, client.asked)
+        // Half an hour passes.
+        stalls.keepBackgroundEvidence(watch, seen.copy(since = seen.since - 1_800_000, last = seen.last - 1_800_000))
+        check()
+        assertEquals(1, client.asked)
+        assertEquals(1, stalls.read()!!.single().runs)
+    }
+
     @Test fun aMagnetWithoutMetadataAsksTrackersButIsNotStopped() = runBlocking {
         val magnet = Client("b1".repeat(20), state = ClientRunState.METADATA, done = null)
         arm(magnet, RemoteStallAction.ANNOUNCE)
@@ -252,9 +314,13 @@ class RemoteStallRecoveryTest {
         rule.runOnIdle { saved.value = true }
         rule.waitUntil(5_000) { rule.onAllNodesWithTag(REMOTE_STALL_TAG).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("$REMOTE_STALL_TAG.STOP").performClick()
+        rule.onNodeWithTag("$REMOTE_STALL_TAG.background").performClick()
+        // Allowing it here is not enough while this client's background automation is off.
+        rule.onNodeWithText("turn it on in Connections first", substring = true).assertExists()
         rule.onNodeWithText("Watch this download").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Stop watching").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(RemoteStallAction.STOP, RemoteStallStore(context).find(id, client.hash)?.action)
+        assertEquals(true, RemoteStallStore(context).find(id, client.hash)?.background)
         rule.onNodeWithText("Stop watching").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Watch this download").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(emptyList<RemoteStallWatch>(), RemoteStallStore(context).read())
@@ -285,6 +351,31 @@ class RemoteStallRecoveryTest {
             assertEquals("one pass reports the write", 1, pass(12))
             assertEquals(State.DONE, store.find(id, hash)?.state)
             assertFalse(server.jobs.getValue(hash).started)
+        }
+    }
+
+    @Test fun rTorrentStartsAgainAfterAFileCheckThatCouldNotFinish() = runBlocking {
+        FakeRTorrent().use { server ->
+            val remote = RTorrentRemote(RemoteCredentials(server.endpoint, "", ""))
+            val id = requireNotNull(RTorrentStallClient.idOf(remote))
+            val hash = "b2".repeat(20)
+            server.seed(hash, "One", started = true)
+            server.activationBlocked = true
+            val store = RemoteStallStore(context)
+            assertTrue(store.arm(RemoteStallWatch(id, id, hash, RemoteStallAction.RESTART), now))
+            suspend fun pass(minutes: Int) = (0 until minutes * 2).count {
+                now += 30_000
+                RemoteStallRecovery.tick(context, id, id, { true }, elapsed = { now }, clock = { now }, reserve = { AutoCloseable { } }) {
+                    ClientOperations(RTorrentStallClient(remote), readbackAttempts = 1, readbackDelayMillis = 0)
+                }
+            }
+            assertEquals(0, pass(9))
+            assertEquals(1, pass(2))
+            assertTrue("d.start" in server.methods)
+            assertEquals("it failed again, which spends one run", State.WATCHING, store.find(id, hash)?.state)
+            assertEquals(1, store.find(id, hash)?.runs)
+            server.activationBlocked = false
+            assertEquals("a healthy transfer is left alone", 0, pass(60))
         }
     }
 

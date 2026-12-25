@@ -225,8 +225,8 @@ internal data class ReviewedQueueRoster private constructor(
                 val added = row.exactFileInteger("time_added")?.takeIf { it > 0 }
                     ?: throw IOException("Unknown Deluge registration time")
                 val state = row.exactFilePath("state")
-                // A magnet still looking for its metadata has no size yet.
-                val size = row.exactFileInteger("total_size")?.takeIf { it > 0 || it == 0L && state != "Paused" }
+                // A magnet without its metadata has no size yet, running or stopped. It keeps its place in the order.
+                val size = row.exactFileInteger("total_size")?.takeIf { it >= 0 }
                     ?: throw IOException("Deluge metadata size is unavailable")
                 val completed = row.exactFileInteger("total_done")?.takeIf { it in 0..size }
                     ?: throw IOException("Unknown Deluge completed bytes")

@@ -50,8 +50,15 @@ internal class SftpFolderDelivery(
         val replace: Set<String> = emptySet(),
         /** Private name of the approved old file of [asideOf], kept until the new one was read back. */
         val aside: String? = null,
-        val asideOf: String? = null
+        val asideOf: String? = null,
+        /** [SafFolderDelivery] only: how much of [part] was written, and the digest of exactly those bytes. */
+        val partHeld: Held? = null,
+        /** [SafFolderDelivery] only: the folder's app could not continue a file, so none is kept to continue. */
+        val restarts: Boolean = false
     ) {
+        /** Grows with every finished file and with what an unfinished one can continue from. */
+        val progress: Long get() = (verified.size.toLong() shl 44) + (partHeld?.takeIf { part != null }?.size ?: 0).coerceIn(0, (1L shl 44) - 1)
+
         init { require(part == null || part.startsWith(".chunks-") && '/' !in part &&
             (part.endsWith(".part") || part.endsWith(WebDavFolderDelivery.PRIVATE_SUFFIX)))
             require((aside == null) == (asideOf == null) && (aside == null || aside.startsWith(".chunks-") && '/' !in aside &&

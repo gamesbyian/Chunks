@@ -2661,6 +2661,7 @@ private fun rememberCombinedObservedInventory(
     batchScope: kotlinx.coroutines.CoroutineScope,
     now: Long
 ): List<EnvironmentTransferSnapshot> {
+    RecordSeenChanges(rawSources)
     val aliasRequests = remember(rawSources, aliasScopes) {
         CombinedAliasProjection.requests(rawSources, aliasScopes)
     }

@@ -55,7 +55,8 @@ class ClientBackupRestoreTest {
         val levels = HashMap<String, MutableMap<Int, ClientFilePriority>>()
         val adds = mutableListOf<ClientAddRequest>()
         var onAdd: (String) -> Unit = {}
-        override suspend fun session() = ClientSessionInfo(kind, "5", "/d", ClientCapability.entries.toSet() - ClientCapability.ADD_WITH_FILE_CHOICES,
+        var missing = setOf(ClientCapability.ADD_WITH_FILE_CHOICES)
+        override suspend fun session() = ClientSessionInfo(kind, "5", "/d", ClientCapability.entries.toSet() - missing,
             filePriorities = ClientFilePriority.entries.toSet() - ClientFilePriority.LOW)
         override suspend fun torrents() = jobs.values.toList()
         override suspend fun torrent(hash: String) = jobs[hash]
@@ -64,7 +65,7 @@ class ClientBackupRestoreTest {
         override suspend fun add(request: ClientAddRequest) {
             adds += request
             onAdd(request.source.infoHash)
-            jobs[request.source.infoHash] = ClientTorrent(request.source.infoHash, (request.source as ClientAddSource.TorrentFile).preview.name,
+            jobs[request.source.infoHash] = ClientTorrent(request.source.infoHash, (request.source as? ClientAddSource.TorrentFile)?.preview?.name ?: "link",
                 ClientRunState.STOPPED, 4, 0, 0, 0, request.directory ?: "/d")
         }
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) {
@@ -109,6 +110,30 @@ class ClientBackupRestoreTest {
         assertEquals(2, client.adds.size)
     }
 
+    @Test fun aSavedMagnetIsAddedStoppedFromItsExactLinkOnly() {
+        val (plain, odd) = "1".repeat(40) to "2".repeat(40)
+        fun link(hash: String, more: String) = "magnet:?xt=urn:btih:$hash&dn=link$more"
+        val saved = SnapshotManifestV1.decode(SnapshotManifestV1.encode(SnapshotManifestV1.Manifest("chunks-android",
+            "2026-12-24T00:00:00Z", SnapshotManifestV1.Source.LOCAL, listOf(
+                SnapshotManifestV1.Item(plain, "link", SnapshotManifestV1.Recovery.MAGNET, link(plain, "&tr=http%3A%2F%2Ft.example%2Fa"),
+                    settings = SnapshotManifestV1.Settings("Named link")),
+                SnapshotManifestV1.Item(odd, "odd", SnapshotManifestV1.Recovery.MAGNET, link(odd, "&x.pe=10.0.0.1%3A6881")))), emptyMap()))
+        fun read() = runBlocking { ClientBackupPlan.read(saved, ClientOperations(client, 2, 1)) }
+        client.missing += ClientCapability.ADD_MAGNET
+        assertEquals(2, read().unsupportedMagnets)
+        assertTrue(read().missing.isEmpty())
+        client.missing -= ClientCapability.ADD_MAGNET
+        val plan = read()
+        assertEquals(setOf(plain, odd), plan.missing.map { it.first }.toSet())
+        val lines = restore(plan, listOf(odd, plain))
+        assertEquals(listOf("Not changed. Review its magnet in Add instead",
+            "Added stopped as a magnet. It has no file list until you start it"), lines.map { it.text })
+        assertEquals(link(plain, "&tr=http%3A%2F%2Ft.example%2Fa"), (client.adds.single().source as ClientAddSource.Magnet).uri)
+        assertFalse(client.adds.single().startNow)
+        assertEquals(listOf(plain to "Named link"), names)
+        assertEquals(1, read().present)
+    }
+
     @Test fun aChangedConnectionSendsNothing() {
         val lines = restore(plan(), listOf("one", "three").map(hashes::getValue), current = { false })
         assertTrue(lines.single().stopped)
@@ -146,6 +171,18 @@ class ClientBackupRestoreTest {
         rule.onNodeWithText("Restore stopped").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("1 of 1 restored to Studio.").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf(hashes.getValue("one")), client.adds.map { it.source.infoHash })
+    }
+
+    @Test fun aSnapshotChosenBeforeConnectingIsComparedWithoutAPicker() {
+        rule.setContent { Column(Modifier.verticalScroll(rememberScrollState())) {
+            ClientBackupRestorePanel("Bigly", { true }, { error("no picker here") }, given = { plan() }) { plan, chosen, directory, onResult ->
+                restoreBackupTo(receipts, ClientOperations(client, 2, 1), me, plan, chosen, directory, { _, _ -> true }, { true }, onResult = onResult)
+            }
+        } }
+        rule.onNodeWithText("Choose a snapshot to restore from").assertDoesNotExist()
+        rule.onNodeWithText("Compare the snapshot with Bigly").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("3 missing on Bigly · 0 already there").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(client.adds.isEmpty())
     }
 
     @Test fun fullDefinitionsUseTheirCompleteIdentityAndOwnReceipt() {

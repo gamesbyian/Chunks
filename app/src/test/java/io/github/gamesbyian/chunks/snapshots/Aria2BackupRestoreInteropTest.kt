@@ -24,12 +24,14 @@ class Aria2BackupRestoreInteropTest {
                 TorrentMetainfoBuilder.Entry(listOf(file), 20_000) { ByteArray(20_000) { it.toByte() }.inputStream() }
             }, trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024)))
         }
+        val link = ByteArray(20).also(java.security.SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
         val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(SnapshotManifestV1.Manifest("chunks-android",
             "2026-12-24T00:00:00Z", SnapshotManifestV1.Source.LOCAL, built.map { (name, second, torrent) ->
                 SnapshotManifestV1.Item(torrent.infoHashV1, name, SnapshotManifestV1.Recovery.METAINFO,
                     settings = SnapshotManifestV1.Settings(filePriorities = listOf(SnapshotFilePriorities.Level.SKIP, second)))
-            }.sortedBy { it.infoHashV1 }), built.associate { it.third.infoHashV1 to it.third.torrent }))
-        val hashes = built.map { it.third.infoHashV1 }
+            }.plus(SnapshotManifestV1.Item(link, "chunks-backup-link", SnapshotManifestV1.Recovery.MAGNET,
+                "magnet:?xt=urn:btih:$link&dn=chunks-backup-link&tr=http%3A%2F%2F127.0.0.1%3A1%2Fannounce")).sortedBy { it.infoHashV1 }), built.associate { it.third.infoHashV1 to it.third.torrent }))
+        val hashes = built.map { it.third.infoHashV1 } + link
         suspend fun jobs() = rpc.inspectForCatalog().snapshot.torrents
         val before = jobs().map { it.gid }.toSet()
         try {
@@ -39,13 +41,14 @@ class Aria2BackupRestoreInteropTest {
             restoreBackupTo(ProtocolOperationReceiptOwner(), ops, "c".repeat(64), plan, hashes, requireNotNull(plan.defaultDirectory),
                 { _, _ -> true }, { true }) { lines += it }
             assertEquals(listOf("Added stopped with its file choices",
-                "Added stopped. Its file choices were not restored. Check them before starting it"), lines.map { it.text })
+                "Added stopped. Its file choices were not restored. Check them before starting it",
+                "Added stopped as a magnet. It has no file list until you start it"), lines.map { it.text })
             val added = jobs().filter { it.gid !in before }
             assertEquals(hashes.toSet(), added.map { it.infoHash }.toSet())
             assertTrue(added.all { it.state == Aria2Rpc.State.PAUSED })
             assertEquals(listOf(false, true), rpc.inspectFiles(added.single { it.infoHash == hashes[0] }).map { it.wanted })
             assertTrue(ClientBackupPlan.read(archive, ops).missing.isEmpty())
-            println("CHUNKS_BACKUP_RESTORE: ARIA2 definitions=2 state=stopped choices=verified")
+            println("CHUNKS_BACKUP_RESTORE: ARIA2 definitions=2 magnets=1 state=stopped choices=verified")
         } finally {
             jobs().filter { it.gid !in before && it.infoHash in hashes }.forEach { row ->
                 val body = """{"jsonrpc":"2.0","id":"t","method":"aria2.forceRemove","params":["token:${System.getenv("CHUNKS_INTEROP_ARIA2_SECRET")}","${row.gid}"]}"""

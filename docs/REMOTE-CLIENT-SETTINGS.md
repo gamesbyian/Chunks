@@ -116,6 +116,28 @@ When reported as a Boolean, qBittorrent’s `add_to_top_of_queue` and Deluge’s
 
 **Schedule effect and the speed mode (O037/O043; 2026-12-10).** Real-daemon interop also proves that the daemon itself applies a reviewed window. With a window covering now, Transmission 4.0.5 and qBittorrent 4.6.3 each reported their alternative limits active at the first poll. With a window that starts an hour from now, Transmission switched back at once and qBittorrent within about 30 seconds (`schedule_effect`). The interop run also found that turning the schedule off does not switch a client back to its normal limits. **Switch to normal limits now** / **Switch to alternative limits now** in Speed & bandwidth (`ClientSpeedModeEditor`, the seventh `ClientSettingEdit` family) changes the mode as one reviewed, exact write and verifies that every limit is unchanged. Transmission writes `alt-speed-enabled`. qBittorrent writes `transfer/setSpeedLimitsMode` (present on 4.6.3, WebAPI 2.9.3); a qBittorrent without it answers 404 and is refused. Its `toggleSpeedLimitsMode` is never used, because a replayed toggle lands on the wrong mode. Both panels explain that the schedule switches again at the window's next edge. Tests `ClientSpeedModeEditorTest`, `SpeedModeWireTest`, `NativeBandwidthEditTest`, interop `speed_mode` and `schedule_effect`; controls `speed-mode-sent-as-toggle` and `speed-mode-limits-unchecked` KILLED.
 
+**Peer port, network and encryption (O041; 2026-12-25).** `ClientPeerBinding`, `PeerBindingEditor` and `PeerBindingSettings` change what a client uses for traffic with peers, one reviewed setting at a time. They never change the address Chunks uses to reach the client.
+
+- **Transmission**: the peer port, a random port at each start, and the encryption rule. Its RPC has no network choice.
+- **qBittorrent**: the peer port, the encryption rule, one network from the server's own list, and one of that network's addresses. The network cannot change while an address of the old one is still set. A chosen network that is no longer on the server is shown as missing.
+- **Deluge**: the peer port (a range becomes one port), a random port, one encryption rule for both directions, where it accepts peers and where it connects from. Deluge reports the port that is really open, so a network that does not exist shows that no port is open.
+- rTorrent, aria2 and BiglyBT are not covered here. BiglyBT's port and encryption are in its own limits editor.
+
+`PeerBindingInteropTest` runs this on real clients and puts everything back. It has not been run on installed Android.
+
+**Advanced native settings (O062, O064, O069, O070; 2026-12-25).** `AdvancedSetting` is one table of less common settings: 34 for qBittorrent, 10 for Deluge and 2 for Transmission. They cover uTP and TCP, what speed limits count, upload slot and seeding choices, send buffers, disk access, trackers and new transfers. `ClientAdvancedPanel` shows one group at a time and changes one key after a review. The table gives each value's type and limits, so a new setting is one line. A client version that does not report a key does not show it, and a value the table does not know is shown as it is.
+
+Left out on purpose: Transmission's `tcp-enabled`, which a real 4.0.5 accepts but ignores, and settings that run programs, change the web interface or its sign-in, weaken certificate checks or move existing files. `AdvancedSettingsInteropTest` changes and restores every setting in the table on real clients. It has not been run on installed Android.
+
+**Peer blocklists (O066; 2026-12-25).** `ClientPeerFilter`, `PeerFilterEditor` and `PeerFilterSettings` show and change the client's own list of refused peer addresses, one reviewed setting at a time.
+
+- **Transmission**: on or off, the list address, and a download of the list now (`blocklist-update`). The result shows the number of rules, and a failed download is reported as refused.
+- **Deluge**: the bundled Blocklist plugin, its list address, loading at start, and a download now. Deluge gives the same answer when a download fails, so only a newer `last_update` counts as done. A Deluge without the plugin shows nothing.
+- **qBittorrent**: on or off, the filter file on its own server, and whether it covers trackers. qBittorrent does not report whether it could read the file or how many rules it has, and the screen says so.
+- A list address is shown only as its host, because it can contain a sign-in. rTorrent, aria2 and BiglyBT have no editor for this.
+
+`PeerFilterInteropTest` runs these journeys on real clients and puts the settings back. It has not been run on installed Android.
+
 **Deluge and rTorrent schedules (O037; 2026-12-23).** Both use the client's own scheduler, on the server's clock, with Chunks closed.
 
 - **Deluge** has it as the bundled Scheduler plugin (`DelugeWeekSchedule`, `DelugeScheduleSettings`). Speed & bandwidth shows whether the plugin is on, what applies this hour, and the week by day. Each reviewed change is one `core.enable_plugin`, `core.disable_plugin` or single-key `scheduler.set_config` with readback: turn it on or off, set chosen days and whole hours to Normal, Slow or Stopped, and set the slow download or upload limit. The review says that stopped hours pause every transfer and that turning the plugin on applies a timetable saved earlier. A Deluge without the plugin shows nothing. The slow-hours active-transfer counts are shown, not edited. On a real Deluge 2.2.0 a stopped timetable paused the session, a slow one resumed it, a stale review was refused and the plugin was turned off again (`DelugeWeekScheduleInteropTest`, `DelugeScheduleSettingsTest`).

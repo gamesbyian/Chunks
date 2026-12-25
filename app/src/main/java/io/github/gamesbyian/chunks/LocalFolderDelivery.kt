@@ -361,6 +361,8 @@ internal object LocalFolderDeliveries {
         .put("replace", JSONArray(rule.state.replace)).put("aside", rule.state.aside ?: JSONObject.NULL)
         .put("asideOf", rule.state.asideOf ?: JSONObject.NULL)
         .put("sent", JSONObject(rule.state.sent as Map<*, *>)).put("verified", JSONArray(rule.state.verified))
+        .put("partHeld", rule.state.partHeld?.let { JSONObject().put("size", it.size).put("sha256", it.sha256) } ?: JSONObject.NULL)
+        .put("restarts", rule.state.restarts)
         .put("wanted", rule.wanted ?: JSONObject.NULL).put("plex", rule.plex)
 
     internal fun decode(json: JSONObject): Rule {
@@ -379,7 +381,8 @@ internal object LocalFolderDeliveries {
                 held.keys().asSequence().associateWith { key ->
                     held.getJSONObject(key).let { SftpFolderDelivery.Held(it.getLong("size"), it.getString("sha256")) } },
                 (0 until replace.length()).map(replace::getString).toSet(),
-                if (json.has("aside")) text("aside") else null, if (json.has("asideOf")) text("asideOf") else null),
+                if (json.has("aside")) text("aside") else null, if (json.has("asideOf")) text("asideOf") else null,
+                json.optJSONObject("partHeld")?.let { SftpFolderDelivery.Held(it.getLong("size"), it.getString("sha256")) }, json.optBoolean("restarts")),
             text("note"), json.getInt("attempts"), json.getString("id"), if (json.has("standing")) text("standing") else null,
             Files.valueOf(json.optString("files", Files.ALL.name)), if (json.isNull("wanted")) null else json.getLong("wanted"),
             json.optBoolean("plex"))
@@ -572,13 +575,15 @@ internal object LocalFolderDeliveryRunner {
         } catch (conflict: SftpFolderDelivery.Conflict) {
             stop(app, rule, conflict.message ?: "The server's files differ.")
         } catch (_: UserAuthException) {
+            // Its rule first, so no other delivery can try the refused password meanwhile.
+            rule.standing?.let { StandingFolderDeliveries.refused(app, it) }
             settle(LocalFolderDeliveries.Phase.SIGN_IN, "The server refused the sign-in.")
             LocalFolderDeliveries.finished(app, rule)
-            rule.standing?.let { StandingFolderDeliveries.refused(app, it) }
         } catch (_: WebDavDelivery.SignInRefused) {
+            // Its rule first, so no other delivery can try the refused password meanwhile.
+            rule.standing?.let { StandingFolderDeliveries.refused(app, it) }
             settle(LocalFolderDeliveries.Phase.SIGN_IN, "The server refused the sign-in.")
             LocalFolderDeliveries.finished(app, rule)
-            rule.standing?.let { StandingFolderDeliveries.refused(app, it) }
         } catch (failure: Exception) {
             val attempts = rule.attempts + 1
             when {

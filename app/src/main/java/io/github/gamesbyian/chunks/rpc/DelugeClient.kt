@@ -56,7 +56,7 @@ internal class DelugeClient(
     wire: DelugeReadOnlyRpc.Wire = DelugeReadOnlyRpc.HttpWire,
     private val routing: DelugeRoutingOwner = DelugeRoutingOwner.forEndpoint(
         DelugeReadOnlyRpc.validateEndpoint(credentials.endpoint))
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient {
     private val core = DelugeClientCore(credentials, daemonHostId, wire, routing)
     private val host = daemonHostId
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE, credentials, daemonHostId) }
@@ -129,6 +129,15 @@ internal class DelugeClient(
     suspend fun weekSchedule(): DelugeWeekSchedule? = routed { core.weekSchedule() }
     suspend fun weekScheduleNow(): DelugeWeekSchedule.Mode? = routed { core.weekScheduleNow() }
     suspend fun setWeekSchedule(field: DelugeScheduleField, target: DelugeScheduleTarget) = routed { core.setWeekSchedule(field, target) }
+
+    override val advancedSettings get() = AdvancedSetting.deluge
+    override suspend fun advancedValues() = routed { core.advancedValues() }
+    override suspend fun setAdvanced(setting: AdvancedSetting, value: Any) = routed { core.setAdvanced(setting, value) }
+    override suspend fun peerBinding(): ClientPeerBinding? = routed { core.peerBinding() }
+    override suspend fun setPeerBinding(field: PeerBindingField, target: PeerBindingTarget) = routed { core.setPeerBinding(field, target) }
+    override suspend fun peerFilter(): ClientPeerFilter? = routed { core.peerFilter() }
+    override suspend fun setPeerFilter(field: PeerFilterField, target: PeerFilterTarget) = routed { core.setPeerFilter(field, target) }
+    override suspend fun updatePeerFilter(reviewed: ClientPeerFilter) = routed { core.updatePeerFilter(reviewed) }
 
     override suspend fun nativeSeedingLimits() = routed { core.nativeSeedingLimits() }
     override suspend fun nativeNetwork() = routed { core.nativeNetwork() }
@@ -791,12 +800,7 @@ internal class DelugeClientCore(
         val port = ports?.takeIf { it.length() == 2 }?.let { exactWireInteger(it.opt(0)) }
             ?.takeIf { it == exactWireInteger(ports.opt(1)) && it in 0..65_535 }
         return NativeNetwork(port,
-            when (exactWireInteger(result.opt("enc_in_policy"))) {
-                0L -> NativeNetwork.Encryption.REQUIRED
-                1L -> NativeNetwork.Encryption.PREFERRED
-                2L -> NativeNetwork.Encryption.DISABLED
-                else -> NativeNetwork.Encryption.UNKNOWN
-            },
+            encryptionOf(result.opt("enc_in_policy")),
             flag("dht") ?: return null, flag("utpex") ?: return null, flag("lsd") ?: return null,
             flag("upnp") ?: return null,
             peers("max_connections_global") ?: return null, peers("max_connections_per_torrent") ?: return null,
@@ -885,6 +889,110 @@ internal class DelugeClientCore(
                 ((target as? DelugeScheduleTarget.Limit) ?: throw ClientRefusedException("Choose a limit")).let { it.kib ?: -1L }
         }
         call("scheduler.set_config", JSONArray().put(JSONObject().put(key, value)), mutating = true, reauthenticate = false)
+    }
+
+    private fun encryptionOf(policy: Any?) = when (exactWireInteger(policy)) {
+        0L -> NativeNetwork.Encryption.REQUIRED
+        1L -> NativeNetwork.Encryption.PREFERRED
+        2L -> NativeNetwork.Encryption.DISABLED
+        else -> NativeNetwork.Encryption.UNKNOWN
+    }
+
+    suspend fun advancedValues(): ClientAdvancedSettings? {
+        connect()
+        if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
+        val reply = call("core.get_config_values", JSONArray().put(JSONArray(AdvancedSetting.deluge.map { it.key }))) as? JSONObject ?: return null
+        return ClientAdvancedSettings(AdvancedSetting.read(AdvancedSetting.deluge, reply))
+    }
+
+    suspend fun setAdvanced(setting: AdvancedSetting, value: Any) {
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty() || setting !in AdvancedSetting.deluge || !setting.accepts(value))
+            throw ClientRefusedException("Deluge cannot change that setting")
+        call("core.set_config", JSONArray().put(JSONObject().put(setting.key, value)), mutating = true, reauthenticate = false)
+    }
+
+    suspend fun peerBinding(): ClientPeerBinding? {
+        connect()
+        if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
+        val result = call("core.get_config_values", JSONArray().put(JSONArray(listOf("listen_ports", "random_port", "enc_in_policy",
+            "enc_out_policy", "listen_interface", "outgoing_interface")))) as? JSONObject ?: return null
+        val ports = result.optJSONArray("listen_ports")?.takeIf { it.length() == 2 } ?: return null
+        fun port(index: Int) = exactWireInteger(ports.opt(index))?.takeIf { it in 0..65_535 }
+        val incoming = encryptionOf(result.opt("enc_in_policy"))
+        // Deluge 1.3 has no outgoing interface. It then answers with null for that key.
+        return ClientPeerBinding((port(0) ?: return null)..(port(1) ?: return null), result.opt("random_port") as? Boolean, randomIsNow = true,
+            incoming.takeIf { it == encryptionOf(result.opt("enc_out_policy")) } ?: NativeNetwork.Encryption.UNKNOWN,
+            listOf(NativeNetwork.Encryption.REQUIRED, NativeNetwork.Encryption.PREFERRED, NativeNetwork.Encryption.DISABLED),
+            listenOn = result.opt("listen_interface") as? String, connectFrom = result.opt("outgoing_interface") as? String)
+            .now(openPort = if ("core.get_listen_port" in daemonMethods.orEmpty())
+                exactWireInteger(call("core.get_listen_port", JSONArray()))?.takeIf { it in 0..65_535 } else null)
+    }
+
+    /** One `core.set_config` of one setting. Deluge keeps a port as a range, and encryption as one rule for each direction. */
+    suspend fun setPeerBinding(field: PeerBindingField, target: PeerBindingTarget) {
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty()) throw ClientRefusedException("Deluge cannot change its settings")
+        val change = JSONObject()
+        when {
+            field == PeerBindingField.PORT && target is PeerBindingTarget.Port ->
+                change.put("listen_ports", JSONArray().put(target.port).put(target.port))
+            field == PeerBindingField.RANDOM && target is PeerBindingTarget.Switch -> change.put("random_port", target.on)
+            field == PeerBindingField.ENCRYPTION && target is PeerBindingTarget.Rule -> {
+                val policy = when (target.encryption) {
+                    NativeNetwork.Encryption.REQUIRED -> 0
+                    NativeNetwork.Encryption.PREFERRED -> 1
+                    NativeNetwork.Encryption.DISABLED -> 2
+                    else -> throw ClientRefusedException("Deluge has no such encryption rule")
+                }
+                change.put("enc_in_policy", policy).put("enc_out_policy", policy)
+            }
+            field == PeerBindingField.LISTEN_ON && target is PeerBindingTarget.Place -> change.put("listen_interface", target.value)
+            field == PeerBindingField.CONNECT_FROM && target is PeerBindingTarget.Place -> change.put("outgoing_interface", target.value)
+            else -> throw ClientRefusedException("Deluge has no such setting")
+        }
+        call("core.set_config", JSONArray().put(change), mutating = true, reauthenticate = false)
+    }
+
+    /** Deluge's bundled Blocklist plugin, or null when this Deluge does not have it. */
+    suspend fun peerFilter(): ClientPeerFilter? {
+        connect()
+        if (!daemonMethods.orEmpty().containsAll(setOf("core.get_enabled_plugins", "core.get_available_plugins"))) return null
+        val enabled = plugins("core.get_enabled_plugins") ?: throw IOException("Deluge did not report its plugins")
+        if (ClientPeerFilter.PLUGIN !in enabled) return ClientPeerFilter(false, null, sourceIsFile = false)
+            .takeIf { ClientPeerFilter.PLUGIN in plugins("core.get_available_plugins").orEmpty() }
+        val config = call("blocklist.get_config", JSONArray()) as? JSONObject ?: throw IOException("Deluge reported no list settings")
+        val status = call("blocklist.get_status", JSONArray()) as? JSONObject ?: throw IOException("Deluge reported no list state")
+        return ClientPeerFilter(true, config.opt("url") as? String ?: "", sourceIsFile = false,
+            onStart = config.opt("load_on_start") as? Boolean, updates = true)
+            .loaded(exactWireInteger(status.opt("num_blocked"))?.takeIf { it >= 0 },
+                (config.opt("last_update") as? Number)?.toDouble()?.takeIf { it.isFinite() })
+    }
+
+    /** One plugin switch, or one `blocklist.set_config` of exactly one key. */
+    suspend fun setPeerFilter(field: PeerFilterField, target: PeerFilterTarget) {
+        connect()
+        if (field == PeerFilterField.ON && target is PeerFilterTarget.Switch) {
+            val method = if (target.on) "core.enable_plugin" else "core.disable_plugin"
+            if (method !in daemonMethods.orEmpty()) throw ClientRefusedException("Deluge cannot change its plugins")
+            call(method, JSONArray().put(ClientPeerFilter.PLUGIN), mutating = true, reauthenticate = false)
+            return
+        }
+        val change = JSONObject()
+        when {
+            field == PeerFilterField.SOURCE && target is PeerFilterTarget.Source -> change.put("url", target.value)
+            field == PeerFilterField.ON_START && target is PeerFilterTarget.Switch -> change.put("load_on_start", target.on)
+            else -> throw ClientRefusedException("Deluge has no such setting")
+        }
+        call("blocklist.set_config", JSONArray().put(change), mutating = true, reauthenticate = false)
+    }
+
+    /** Deluge answers the same when the download failed. Only its own time of the last good download then stays as it was. */
+    suspend fun updatePeerFilter(reviewed: ClientPeerFilter): (ClientPeerFilter) -> Boolean {
+        connect()
+        val before = peerFilter()?.loadedAt ?: 0.0
+        call("blocklist.check_import", JSONArray().put(true), mutating = true, reauthenticate = false)
+        return { (it.loadedAt ?: 0.0) > before }
     }
 
     /** One `core.set_config` of exactly one network key. */

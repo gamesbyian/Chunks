@@ -28,6 +28,7 @@ class WritableTreeProvider : DocumentsProvider() {
         }
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         opened += mode to documentId
+        if (writesOnce && "r" in mode && "w" in mode) throw FileNotFoundException("no such mode")
         return ParcelFileDescriptor.open(file(documentId), ParcelFileDescriptor.parseMode(mode))
     }
     override fun isChildDocument(parentDocumentId: String, documentId: String) = documentId.startsWith("$parentDocumentId/")
@@ -81,6 +82,8 @@ class WritableTreeProvider : DocumentsProvider() {
     companion object {
         lateinit var root: File
         var fault = Fault.NONE
+        /** As cloud drives do: a file can be written from its start, but not continued. */
+        var writesOnce = false
         /** Every open, by mode. */
         val opened = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
         private const val AUTHORITY = "io.github.gamesbyian.chunks.test.writable"
@@ -90,6 +93,7 @@ class WritableTreeProvider : DocumentsProvider() {
         fun install(dir: File): Uri {
             root = dir
             fault = Fault.NONE
+            writesOnce = false
             opened.clear()
             Robolectric.buildContentProvider(WritableTreeProvider::class.java).create(ProviderInfo().apply {
                 authority = AUTHORITY; exported = true; grantUriPermissions = true
