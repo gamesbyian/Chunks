@@ -88,13 +88,22 @@ internal class FakeRTorrent(
                 else workingDirectory?.let(::str) ?: return fault(-506, "Method not found")
             "d.multicall2" -> {
                 val view = p.getOrNull(1) ?: "main"
-                val metadata = xml.contains("d.is_meta=")
                 val rows = jobs.values.sortedBy { it.name }.filter {
                     when (view) { "started" -> it.started; "stopped" -> !it.started; else -> true }
                 }.map { j ->
-                    array(listOf(str(j.hash), str(j.name), num(1000), num(0), num(if (j.started) 1 else 0),
-                        str(j.directory), num(0), num(0), num(0)) + if (metadata) listOf(num(if (metadataPending) 1 else 0), num(if (activationBlocked) 1 else 0),
-                        num(0), num(0), num(0), str(""), str(j.label)) else emptyList())
+                    // One value for each field the client asks for, so a new field cannot leave this row in an old layout.
+                    array(p.drop(2).map { field -> when (field) {
+                        "d.hash=" -> str(j.hash)
+                        "d.name=" -> str(j.name)
+                        "d.size_bytes=" -> num(1000)
+                        "d.state=" -> num(if (j.started) 1 else 0)
+                        "d.directory=" -> str(j.directory)
+                        "d.is_meta=" -> num(if (metadataPending) 1 else 0)
+                        "d.hashing_failed=" -> num(if (activationBlocked) 1 else 0)
+                        "d.custom=addtime" -> str("")
+                        "d.custom1=" -> str(j.label)
+                        else -> num(0)
+                    } })
                 }
                 array(rows)
             }
