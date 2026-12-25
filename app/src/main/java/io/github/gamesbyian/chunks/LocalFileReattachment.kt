@@ -6,6 +6,7 @@ import android.system.Os
 import android.system.OsConstants
 import io.github.gamesbyian.chunks.engine.LocalBackingIdentity
 import io.github.gamesbyian.chunks.engine.LocalFileRelink
+import io.github.gamesbyian.chunks.engine.LocalPayloadCopy
 import java.io.File
 import java.io.FileDescriptor
 
@@ -14,10 +15,11 @@ import java.io.FileDescriptor
  * (TRANSFER-FILE-RECOVERY, Local per-file mapping admission).
  *
  * The selected Android document is bound to exactly one regular file inside the transfer's
- * own Place by device, inode and length; a same-content copy elsewhere proves content only and
- * is refused. Immediately before dispatch the grant is reopened and the backing identity and
+ * own Place by device, inode and length. A matching document anywhere else proves content only, so
+ * the offer is to copy it into a new folder of that Place first ([LocalFoundFileCopy]) and use the copy;
+ * the original stays where it is. Immediately before dispatch the grant is reopened and the backing identity and
  * complete-piece comparison are repeated. The engine then commits the map without moving,
- * renaming, creating or deleting any file, and its own stopped recheck decides verification.
+ * renaming or deleting any file, and its own stopped recheck decides verification.
  */
 internal object LocalFileReattachment {
     sealed interface Outcome {
@@ -41,14 +43,20 @@ internal object LocalFileReattachment {
 
     class Offer(val review: LocalRenamedFileCheck.Review, val documents: List<Uri>,
                 val place: LocalReattachmentBackingProof.Place, val relative: String,
-                val pins: List<LocalPinnedReadIdentity>)
+                val pins: List<LocalPinnedReadIdentity>,
+                /** The document is outside the Place: [relative] does not exist yet and becomes a verified copy. */
+                val copyIn: Boolean = false)
 
     /** While the checked descriptor is still open, resolve the exact name shown for approval. */
     fun offer(review: LocalRenamedFileCheck.Review, documents: List<Uri>, port: LocalDetailsPort?,
-              fd: FileDescriptor, pins: List<LocalPinnedReadIdentity>, cancelled: () -> Boolean): Offer? {
+              fd: FileDescriptor, pins: List<LocalPinnedReadIdentity>,
+              copyFolder: String = LocalFoundFileCopy.newFolder(), cancelled: () -> Boolean): Offer? {
         val row = port?.status(review.hash)?.takeIf { review.current(port) } ?: return null
         val place = LocalReattachmentBackingProof.Place.observe(File(row.savePath)) ?: return null
-        val path = candidate(place, fd, review.window.length, cancelled) ?: return null
+        val path = candidate(place, fd, review.window.length, cancelled)
+        if (path == null) return LocalFoundFileCopy.target(place, copyFolder, review.window.path)?.takeIf {
+            !cancelled() && pins.size == documents.size && pins.isNotEmpty() && review.current(port)
+        }?.let { Offer(review, documents.toList(), place, it, pins.toList(), copyIn = true) }
         if (cancelled() || pins.size != documents.size || pins.isEmpty() ||
             LocalReattachmentBackingProof.observe(place, path, review.window.length, fd) != pins.first()) return null
         return Offer(review, documents.toList(), place, path, pins.toList())
@@ -56,7 +64,7 @@ internal object LocalFileReattachment {
 
     fun reattach(
         resolver: ContentResolver, offer: Offer, port: () -> LocalDetailsPort?, cancelled: () -> Boolean = { false }
-    ): Outcome = reattachAll(resolver, listOf(offer), port, cancelled)
+    ): Outcome = reattachAll(resolver, listOf(offer), port, cancelled = cancelled)
 
     /** An edge supplied by another selected document must be bound to that
      * exact file index, grant and pin in the same commit. */
@@ -75,8 +83,17 @@ internal object LocalFileReattachment {
 
     /** One reviewed map, one native commit. Never apply a prefix if a later document changes. */
     fun reattachAll(resolver: ContentResolver, selection: List<Offer>, port: () -> LocalDetailsPort?,
+                    copying: (Long) -> Unit = {}, switching: () -> Unit = {},
                     cancelled: () -> Boolean = { false }): Outcome {
         val offers = selection.toList()
+        // An outcome that is not established keeps its copies: the saved layout may already use them.
+        return LocalFoundFileCopy().use { copies -> reattachAll(resolver, offers, port, copies, copying, switching, cancelled)
+            .also { if (it !is Outcome.Refused) copies.keep() } }
+    }
+
+    private fun reattachAll(resolver: ContentResolver, offers: List<Offer>, port: () -> LocalDetailsPort?,
+                            copies: LocalFoundFileCopy, copying: (Long) -> Unit, switching: () -> Unit,
+                            cancelled: () -> Boolean): Outcome {
         val changed = Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
         if (offers.size !in 1..LocalSelectedFileSearch.MAX_FILES || cancelled()) return changed
         val hash = offers.first().review.hash
@@ -88,20 +105,27 @@ internal object LocalFileReattachment {
             offers.size > 1 && !coversSiblings(offers) ||
             offers.distinctBy { it.pins.first().let { pin -> pin.dev to pin.inode } }.size != offers.size) return changed
         val expected = mutableMapOf<Int, LocalBackingIdentity>()
+        val backing = mutableMapOf<Offer, LocalPinnedReadIdentity>()
+        val needed = offers.filter { it.copyIn }.sumOf { it.review.window.length }
+        if (needed > 0 && offers.first().place.root.usableSpace < needed + LocalPayloadCopy.SPACE_MARGIN_BYTES)
+            return Outcome.Refused("There is not enough free space to copy these files into the transfer's folder. Nothing was changed.")
         try {
             for (offer in offers) {
                 val review = offer.review
                 val selected = offer.pins.first()
                 if (cancelled() || !review.current(port()) ||
-                    !LocalReattachmentBackingProof.stillCurrent(offer.place, offer.relative, selected)) return changed
+                    !offer.copyIn && !LocalReattachmentBackingProof.stillCurrent(offer.place, offer.relative, selected)) return changed
                 val document = offer.documents.first()
                 val checked = LocalRenamedFileCheck.check(resolver, document, review, port, offer.documents.drop(1),
                     expected = selected, expectedSiblings = offer.pins.drop(1), cancelled = cancelled)
                 if (checked != LocalRenamedFileCheck.Result.MATCH) return Outcome.Refused(review.message(checked))
-                val pin = resolver.openFileDescriptor(document, "r")?.use { parcel ->
+                val pin = if (offer.copyIn) copies.copy(resolver, document, selected, offer.place, offer.relative, copying, cancelled)
+                    ?: return Outcome.Refused(if (cancelled()) "Copying was stopped. The transfer is unchanged."
+                        else "The file could not be copied into the transfer's folder. The transfer is unchanged.")
+                else resolver.openFileDescriptor(document, "r")?.use { parcel ->
                     LocalReattachmentBackingProof.observe(offer.place, offer.relative, review.window.length, parcel.fileDescriptor)
-                }
-                if (pin == null || pin != selected) return changed
+                }.takeIf { it == selected } ?: return changed
+                backing[offer] = pin
                 expected[review.window.index] = LocalBackingIdentity(pin.dev, pin.inode, pin.size)
             }
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -109,8 +133,9 @@ internal object LocalFileReattachment {
         val engine = port() ?: return changed
         if (cancelled() || offers.any { !it.review.current(engine) } ||
             engine.status(hash)?.nativeReviewToken != status.nativeReviewToken) return changed
+        switching()
         return when (val result = engine.relinkFiles(hash, status.nativeReviewToken, status.savePath, paths, expected) {
-            !cancelled() && offers.all { LocalReattachmentBackingProof.stillCurrent(it.place, it.relative, it.pins.first()) }
+            !cancelled() && offers.all { LocalReattachmentBackingProof.stillCurrent(it.place, it.relative, backing.getValue(it)) }
         }) {
             is LocalFileRelink.Relinked -> if (offers.size == 1)
                 Outcome.Reattached(offers.single().relative, result.verified, result.status?.progressPpm)

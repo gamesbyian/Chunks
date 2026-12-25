@@ -21,12 +21,12 @@ import kotlinx.coroutines.*
 internal object LocalSelectedFileSearch {
     const val MAX_FILES = 8
     private const val MAX_PAIRS = 32
-    private const val MAX_PASS = 256L * 1024 * 1024
+    private const val MAX_PASS = LocalPinnedPayloadRead.MAX_BYTES
 
-    class Report(val matches: List<LocalFileReattachment.Offer>, val checked: Int, val outside: Int) {
+    class Report(val matches: List<LocalFileReattachment.Offer>, val checked: Int) {
         // Never choose among alternatives, even when one path already has the declared name.
         val together = matches.filter { it.relative != it.review.window.path }.takeIf {
-            it.size >= 2 && outside == 0 && matches.distinctBy { match -> match.relative }.size == matches.size &&
+            it.size >= 2 && matches.distinctBy { match -> match.relative }.size == matches.size &&
                 matches.distinctBy { match -> match.review.window.index }.size == matches.size &&
                 LocalFileReattachment.coversSiblings(it)
         }
@@ -71,7 +71,7 @@ internal object LocalSelectedFileSearch {
             }
         }
         val matches = mutableListOf<LocalFileReattachment.Offer>()
-        var outside = 0
+        val copyFolder = LocalFoundFileCopy.newFolder()
         for ((review, assignment) in checks) {
             if (cancelled()) return null
             val chosen = assignment.map { inputs[it].first }
@@ -79,20 +79,21 @@ internal object LocalSelectedFileSearch {
             var offer: LocalFileReattachment.Offer? = null
             val result = LocalRenamedFileCheck.check(resolver, chosen.first(), review, port, chosen.drop(1),
                 expected.first(), expected.drop(1), matched = { fd, pins ->
-                    offer = LocalFileReattachment.offer(review, chosen, port(), fd, pins, cancelled)
+                    offer = LocalFileReattachment.offer(review, chosen, port(), fd, pins, copyFolder, cancelled)
                 }, cancelled = cancelled)
             when (result) {
-                LocalRenamedFileCheck.Result.MATCH -> {
-                    val found = offer
-                    if (found == null) outside++ else matches += found
-                }
+                LocalRenamedFileCheck.Result.MATCH -> matches += offer ?: return null
                 LocalRenamedFileCheck.Result.MISMATCH -> Unit
                 else -> return null
             }
         }
-        if (cancelled() || matches.any { !it.review.current(port()) ||
+        // Equal documents have equal bytes, so one copy is enough, and none when the folder already holds the file.
+        val (copies, inPlace) = matches.partition { it.copyIn }
+        val offers = inPlace + copies.filter { copy -> inPlace.none { it.review.window.index == copy.review.window.index } }
+            .distinctBy { it.review.window.index }
+        if (cancelled() || offers.any { !it.review.current(port()) || !it.copyIn &&
                 !LocalReattachmentBackingProof.stillCurrent(it.place, it.relative, it.pins.first()) }) return null
-        return Report(matches, checks.size, outside)
+        return Report(offers, checks.size)
     }
 }
 
@@ -127,8 +128,8 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
                 if (permitted.current() && fence.isCurrent(revision)) {
                     report = found
                     message = if (found == null) "Could not complete the search. Check the transfer and choose fewer distinct files."
-                    else "Checked ${found.checked} file combinations. Matches in this folder · ${found.matches.size}. " +
-                        "Other matching documents without a confirmed path · ${found.outside}."
+                    else "Checked ${found.checked} file combinations. Matches in this folder · ${found.matches.count { !it.copyIn }}. " +
+                        "Matches elsewhere that can be copied in · ${found.matches.count { it.copyIn }}."
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { message = "The selected documents could not be verified." }
@@ -137,7 +138,7 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
         work?.start()
     }
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Choose up to 8 local documents. For shared v1 pieces include up to two neighbours per file. Check up to 32 file combinations and 256 MiB per pass. Review unique matches together or confirm individual files.")
+    Text("Choose up to 8 local documents. For shared v1 pieces include up to two neighbours per file. The files can be in different folders. Up to 32 file combinations are checked, and large files take a while. Review unique matches together or confirm individual files.")
     OutlinedButton({
         if (permitted.current() && !fence.blocksMutations()) {
             report = null
@@ -175,7 +176,8 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
                 choose(listOf(offer))
             }
         }, touch, enabled = enabled) {
-            Text("Review ${offer.review.window.path} → ${offer.relative} · ${offer.review.window.length} bytes")
+            Text(if (offer.copyIn) "Review a copy for ${offer.review.window.path} · ${offer.review.window.length} bytes"
+                else "Review ${offer.review.window.path} → ${offer.relative} · ${offer.review.window.length} bytes")
         }
     }
 }
