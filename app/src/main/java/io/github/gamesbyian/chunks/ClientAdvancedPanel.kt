@@ -31,9 +31,10 @@ private fun line(setting: AdvancedSetting, reading: ClientAdvancedSettings) = "$
 
 /** The less common native settings of one client, one group at a time and changed one reviewed setting at a time. */
 @Composable
-internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSettingsEditor, ownerCurrent: () -> Boolean) {
+internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSettingsEditor, restartNote: String? = null,
+                                 ownerCurrent: () -> Boolean) {
     var group by rememberSaveable(editor) { mutableStateOf<AdvancedSetting.Group?>(null) }
-    val setting = remember(editor, label, kind) {
+    val setting = remember(editor, label, kind, restartNote) {
         ReviewedClientSetting<ClientAdvancedSettings, AdvancedSetting, Any>(
             title = "$kind · Advanced settings", noun = "advanced settings", read = editor::read, apply = editor::apply,
             status = { reading -> "${reading.values.size} advanced settings confirmed by this client." },
@@ -56,13 +57,13 @@ internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSe
                     }
                 }
             },
-            editor = { reading, field, cancel, apply -> AdvancedSettingEdit(label, reading, field, cancel, apply) })
+            editor = { reading, field, cancel, apply -> AdvancedSettingEdit(label, reading, field, restartNote, cancel, apply) })
     }
     ReviewedClientSection(editor, setting, ownerCurrent)
 }
 
 @Composable
-private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, field: AdvancedSetting, cancel: () -> Unit, apply: (Any) -> Unit) {
+private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, field: AdvancedSetting, restartNote: String?, cancel: () -> Unit, apply: (Any) -> Unit) {
     val now = reading.values.getValue(field.key)
     var target by remember(reading, field) { mutableStateOf<Any?>(if (field.shape is AdvancedSetting.Switch) now != true else null) }
     Text(field.label, style = MaterialTheme.typography.titleSmall)
@@ -76,7 +77,7 @@ private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, 
             OutlinedTextField(text, { text = it.filter(Char::isDigit).take(9); target = text.toLongOrNull() }, singleLine = true,
                 label = { Text("${shape.range.first} to ${shape.range.last}" + if (shape.unit.isEmpty()) "" else " ${shape.unit}") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-            shape.none?.let { none -> FilterChip(target == none, { text = ""; target = none }, { Text("No limit") }, enabled = none != now, modifier = touch) }
+            shape.none?.let { none -> FilterChip(target == none, { text = ""; target = none }, { Text(shape.noneName) }, enabled = none != now, modifier = touch) }
         }
     }
     val problem = target?.let { AdvancedSettingsEditor.representable(reading, field, it) }
@@ -87,6 +88,7 @@ private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, 
         append("? It applies to the whole client.")
         if (field.note.isNotEmpty()) append(" ").append(field.note)
     })
+    restartNote?.let { Text(it) }
     Text("The client calls it ${field.key}.", style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { target?.let(apply) }, enabled = target != null && problem == null, modifier = touch) { Text("Apply advanced change") }

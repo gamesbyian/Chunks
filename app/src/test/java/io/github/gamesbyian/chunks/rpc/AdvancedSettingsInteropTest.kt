@@ -51,6 +51,12 @@ class AdvancedSettingsInteropTest {
         journey(kind, QBittorrentClient(login(kind)), 30)
     }
 
+    @Test fun rtorrent(): Unit = runBlocking {
+        val kind = RemoteBackendKind.RTORRENT
+        assumeTrue(env(kind, "URL").isNotBlank())
+        journey(kind, RTorrentClientAdapter(RTorrentRemote(login(kind))), 12)
+    }
+
     @Test fun deluge(): Unit = runBlocking {
         val kind = RemoteBackendKind.DELUGE
         assumeTrue(env(kind, "URL").isNotBlank())

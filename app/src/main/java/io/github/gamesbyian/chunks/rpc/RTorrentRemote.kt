@@ -299,6 +299,18 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             ?.let { mapOf(DiskCacheField.FILE_POOL to it) }.orEmpty())
     }
 
+    /** Every known advanced value in one multicall. A getter that this version lacks answers with a fault and is left out. */
+    internal suspend fun advancedValues(): ClientAdvancedSettings? {
+        val settings = AdvancedSetting.rTorrent
+        val reply = call("system.multicall", listOf(ADVANCED_GETTERS)) as? List<*> ?: return null
+        if (reply.size != settings.size) return null
+        return ClientAdvancedSettings(settings.mapIndexedNotNull { index, setting ->
+            val value = (reply[index] as? List<*>)?.singleOrNull()
+            setting.parse(if (setting.shape is AdvancedSetting.Switch) when (value) { 0L -> false; 1L -> true; else -> null } else value)
+                ?.let { setting.key to it }
+        }.toMap())
+    }
+
     /**
      * Folder and space reservation for later Adds, from one multicall. A folder that is not a literal absolute
      * path is left out, so it cannot be replaced unseen. Live values: rTorrent restores `rtorrent.rc` at restart.
@@ -3212,6 +3224,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         private val DOWNLOAD_GETTERS = listOf("directory.default", "system.file.allocate")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
+        private val ADVANCED_GETTERS = AdvancedSetting.rTorrent.map { mapOf("methodName" to it.key, "params" to emptyList<Any>()) }
         private val DISK_GETTERS = listOf("pieces.memory.max", "network.max_open_files")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         // No method is retryable just because its name *looks* like a getter.
@@ -3275,7 +3288,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             if (method == "system.multicall") {
                 val nested = params.singleOrNull() as? List<*> ?: return false
                 if (nested == TRAFFIC_GETTERS || nested == BANDWIDTH_GETTERS || nested == NETWORK_GETTERS || nested == DISK_GETTERS ||
-                    nested == DOWNLOAD_GETTERS) return true
+                    nested == DOWNLOAD_GETTERS || nested == ADVANCED_GETTERS) return true
                 // Production paging emits one exact-hash getter per entry.
                 // Refuse nested multicall recursion and unrecognized methods.
                 return nested.isNotEmpty() && nested.size <= PAGE_SIZE * METADATA_FIELDS.size &&

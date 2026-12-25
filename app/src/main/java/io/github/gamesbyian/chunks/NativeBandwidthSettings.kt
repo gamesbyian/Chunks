@@ -112,6 +112,8 @@ internal fun RTorrentBandwidthSettingsEntry(
                     ownerCurrent = { latestIdentity.value == boundIdentity }) {
                     remote.nativeDiskCache()
                 }
+                ClientAdvancedPanel(label, "rTorrent", remember(adapter) { io.github.gamesbyian.chunks.rpc.AdvancedSettingsEditor(adapter) },
+                    RTORRENT_LIVE_ONLY_NOTE) { latestIdentity.value == boundIdentity }
             }
         }
     }

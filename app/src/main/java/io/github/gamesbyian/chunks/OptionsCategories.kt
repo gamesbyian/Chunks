@@ -214,7 +214,8 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
                 "dht", "utpex", "lsd", "upnp", "max_connections_global", "max_connections_per_torrent", "max_connections_per_second",
                 "cache_size", "cache_expiry", "blocklist") +
                 io.github.gamesbyian.chunks.rpc.AdvancedSetting.deluge.map { it.key },
-            "rTorrent" to io.github.gamesbyian.chunks.model.RemoteCapabilities.settingKeys
+            "rTorrent" to io.github.gamesbyian.chunks.model.RemoteCapabilities.settingKeys +
+                io.github.gamesbyian.chunks.rpc.AdvancedSetting.rTorrent.map { it.key }
         )
     }
 }

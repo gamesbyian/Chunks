@@ -15,8 +15,8 @@ internal data class AdvancedSetting(val key: String, val group: Group, val label
 
     sealed interface Shape
     data object Switch : Shape
-    /** Whole numbers. [none] is the value that means no limit, when the client has one. */
-    data class Number(val range: LongRange, val unit: String = "", val none: Long? = null) : Shape
+    /** Whole numbers. [none] is one more value that the client understands in its own way, called [noneName]. */
+    data class Number(val range: LongRange, val unit: String = "", val none: Long? = null, val noneName: String = "No limit") : Shape
     data class Choice(val options: Map<Any, String>) : Shape
 
     /** The value in this setting's own type, or null when it is something else. */
@@ -34,7 +34,7 @@ internal data class AdvancedSetting(val key: String, val group: Group, val label
 
     fun show(value: Any): String = when (shape) {
         Switch -> if (value == true) "On" else "Off"
-        is Number -> if (value == shape.none) "No limit" else "$value ${shape.unit}".trim()
+        is Number -> if (value == shape.none) shape.noneName else "$value ${shape.unit}".trim()
         is Choice -> shape.options[value] ?: "Another value ($value)"
     }
 
@@ -99,6 +99,24 @@ internal data class AdvancedSetting(val key: String, val group: Group, val label
                 Choice(mapOf("None" to "Never", "MetadataReceived" to "After its details arrive", "FilesChecked" to "After its files are checked")),
                 "This applies to transfers added from now on without their own choice."),
             AdvancedSetting("recheck_completed_torrents", Group.TRANSFERS, "Check files again when a download finishes", Switch))
+
+        /** rTorrent has no yes or no type: 0 is off and 1 is on. */
+        val rTorrent = listOf(
+            AdvancedSetting("network.send_buffer.size", Group.DISK, "Send buffer of a connection",
+                Number(4_096L..67_108_864L, "bytes", none = 0, noneName = "Chosen by the system")),
+            AdvancedSetting("network.receive_buffer.size", Group.DISK, "Receive buffer of a connection",
+                Number(4_096L..67_108_864L, "bytes", none = 0, noneName = "Chosen by the system")),
+            AdvancedSetting("pieces.preload.type", Group.DISK, "Read pieces ahead of sending",
+                Choice(mapOf(0L to "Off", 1L to "Ask the system to", 2L to "rTorrent does it"))),
+            AdvancedSetting("pieces.preload.min_size", Group.DISK, "Read ahead for pieces from", Number(0L..67_108_864L, "bytes")),
+            AdvancedSetting("pieces.preload.min_rate", Group.DISK, "Read ahead for peers from", Number(0L..104_857_600L, "bytes a second")),
+            AdvancedSetting("pieces.sync.always_safe", Group.DISK, "Wait for the disk after each piece", Switch, "This is safer when power fails, and slower."),
+            AdvancedSetting("trackers.use_udp", Group.TRACKERS, "Use UDP trackers", Switch),
+            AdvancedSetting("trackers.numwant", Group.TRACKERS, "Peers asked for at a time", Number(1L..1_000L, none = -1, noneName = "Chosen by the tracker")),
+            AdvancedSetting("network.http.max_open", Group.TRACKERS, "Web requests at the same time", Number(1L..1_000L)),
+            AdvancedSetting("network.http.dns_cache_timeout", Group.TRACKERS, "Remember a tracker's address for", Number(0L..86_400L, "seconds")),
+            AdvancedSetting("pieces.hash.on_completion", Group.TRANSFERS, "Check files again when a download finishes", Switch),
+            AdvancedSetting("session.on_completion", Group.TRANSFERS, "Save progress when a download finishes", Switch))
 
         val deluge = listOf(
             AdvancedSetting("enc_level", Group.PEERS, "What is encrypted", Choice(mapOf(0L to "Only the start", 1L to "Everything", 2L to "Either"))),

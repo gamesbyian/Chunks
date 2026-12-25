@@ -73,7 +73,7 @@ class ClientAdvancedPanelTest {
     }
 
     @Test fun nativeNamesAreUniqueAndChoicesHaveOneType() {
-        for (table in listOf(AdvancedSetting.transmission, AdvancedSetting.qBittorrent, AdvancedSetting.deluge)) {
+        for (table in listOf(AdvancedSetting.transmission, AdvancedSetting.qBittorrent, AdvancedSetting.deluge, AdvancedSetting.rTorrent)) {
             assertEquals(table.size, table.map { it.key }.toSet().size)
             for (setting in table) (setting.shape as? AdvancedSetting.Choice)?.options?.keys?.forEach { assertEquals(setting.key, it, setting.parse(it)) }
         }
