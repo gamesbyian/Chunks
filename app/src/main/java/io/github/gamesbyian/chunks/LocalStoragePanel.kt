@@ -226,6 +226,7 @@ private fun LocalStorageReadings(
             if (total != null && free != null) {
                 // Numeric values stay in the readable sans at 200% (UX visual-language target).
                 Text(Units.bytes(free) + " free of " + Units.bytes(total),
+                    modifier = Modifier.exactValues { bytes("Free", free); bytes("Total", total); bytes("Occupied", total - free) },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold)
                 val occupied = snapshot.occupiedFraction
@@ -253,14 +254,16 @@ private fun LocalStorageReadings(
             Text("Chunks' download folder on this device",
                 fontWeight = FontWeight.SemiBold)
             Text(if (volume == null) "Selected volume capacity unavailable"
-                else "Selected volume · ${Units.bytes(volume.available)} available of ${Units.bytes(volume.total)}")
+                else "Selected volume · ${Units.bytes(volume.available)} available of ${Units.bytes(volume.total)}",
+                modifier = Modifier.exactValues { bytes("Available", volume?.available); bytes("Volume", volume?.total) })
             val usage = folderUsage
             when {
                 usage == null -> Text("Measuring Chunks' local files…")
                 usage.logicalBytes == null -> Text("Couldn't check the size of the Chunks download folder.")
                 else -> {
                     Text(Units.bytes(usage.logicalBytes) + " in " + usage.regularFiles +
-                        (if (usage.regularFiles == 1) " file" else " files"))
+                        (if (usage.regularFiles == 1) " file" else " files"),
+                        modifier = Modifier.exactValues { bytes("Folder size", usage.logicalBytes) })
                     if (!usage.complete) {
                         Text("Some files couldn't be counted, so this total may be incomplete.",
                             color = MaterialTheme.colorScheme.error)
@@ -290,7 +293,8 @@ private fun LocalStorageReadings(
                         color = MaterialTheme.colorScheme.error)
                 else -> {
                     Text(Units.bytes(observed.allocatedBytes) + " of filesystem blocks across " +
-                        observed.uniqueInodes + (if (observed.uniqueInodes == 1) " unique file" else " unique files"))
+                        observed.uniqueInodes + (if (observed.uniqueInodes == 1) " unique file" else " unique files"),
+                        modifier = Modifier.exactValues { bytes("Allocated", observed.allocatedBytes) })
                     if (observed.externalHardlinkPossible)
                         Text("Some files may have hardlinks outside this folder. Their blocks may remain allocated if these paths are removed.",
                             color = MaterialTheme.colorScheme.error)
@@ -347,7 +351,8 @@ private fun LocalStorageReadings(
             val assessment = LocalCapInput.assessment(savedCap, folderUsage, volume?.available)
             val currentCap = savedCap
             if (currentCap != null) {
-                Text("Current advisory limit: " + Units.bytes(currentCap))
+                Text("Current advisory limit: " + Units.bytes(currentCap),
+                    modifier = Modifier.exactValues { bytes("Advisory limit", currentCap) })
                 val logical = folderUsage?.takeIf { it.complete }?.logicalBytes
                 LocalCapInput.warningStatus(currentCap, logical, savedPercent)?.let { Text(it) }
                 val warning = assessment.warning
@@ -375,11 +380,11 @@ private fun LocalStorageReadings(
                 val remaining = assessment.remainingWithinCapBytes
                 assessment.estimatedHeadroomBytes?.let {
                     Text("Estimated room within both the folder limit and available volume space · " + Units.bytes(it),
-                        style = MaterialTheme.typography.bodySmall)
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { bytes("Room", it) })
                 }
                 if (remaining != null)
                     Text(Units.bytes(remaining) + " logical headroom within the advisory limit. This is not free disk allocation.",
-                        style = MaterialTheme.typography.bodySmall)
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { bytes("Headroom", remaining) })
             }
             if (capMessage != null)
                 Text(requireNotNull(capMessage), style = MaterialTheme.typography.bodySmall)

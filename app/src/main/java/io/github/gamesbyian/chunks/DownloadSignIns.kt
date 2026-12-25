@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import android.content.Context
 import android.util.Base64
 import java.net.URI
@@ -209,6 +210,7 @@ internal fun DownloadSignInOptions(
     clock: () -> Long = System::currentTimeMillis,
     showSiteCopy: () -> Boolean = { true }
 ) {
+    val confirmSensitive = rememberSensitiveActionGate()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val port = androidx.compose.runtime.remember(context) { portFactory(context) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -269,9 +271,9 @@ internal fun DownloadSignInOptions(
                     }
                     androidx.compose.material3.Text("$what · $state", style = small)
                 }
-                androidx.compose.material3.TextButton(onClick = { change {
+                androidx.compose.material3.TextButton(onClick = { confirmSensitive("Remove a saved sign-in") { change {
                     if (port.remove(entry.origin)) "Removed the sign-in for ${entry.origin.removePrefix("https://")}."
-                    else "The sign-in could not be removed." } }, enabled = !busy,
+                    else "The sign-in could not be removed." } } }, enabled = !busy,
                     modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp).testTag("$DOWNLOAD_SIGNIN_TAG.remove.${entry.origin.removePrefix("https://")}")) {
                     androidx.compose.material3.Text("Remove")
                 }

@@ -20,6 +20,9 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         private val policyRevision = mutableIntStateOf(0)
         // Coordinate migration and policy edits across independently-created stores.
         private val policyWriteLock = Any()
+        private const val POLICY = "policy_"
+        private const val METHOD = "method_"
+        private const val CONFIRM = "confirm_"
         val revision: Int get() = policyRevision.intValue
         private fun changed() {
             synchronized(policyRevision) {
@@ -33,11 +36,12 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         "chunks_transfer_privacy_policy_v1", Context.MODE_PRIVATE
     )
 
-    private fun key(scope: String): String {
+    private fun key(scope: String): String = POLICY + digest(scope)
+
+    private fun digest(scope: String): String {
         require(scope.isNotBlank() && scope.length <= 512) { "Invalid privacy scope" }
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(scope.toByteArray(Charsets.UTF_8))
-        return "policy_" + digest.joinToString("") { "%02x".format(it.toInt() and 255) }
+        return MessageDigest.getInstance("SHA-256").digest(scope.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
     }
 
     private fun storedMode(scope: String): TransferLockMode {
@@ -93,6 +97,8 @@ internal class TransferPrivacyPolicyStore(context: Context) {
                 LocalCompletionNotices.withdraw(app)
             }
             val editor = prefs.edit()
+            // Each new lock starts with the defaults: any accepted method, and asking before sensitive actions.
+            if (mode == TransferLockMode.NEVER) editor.remove(METHOD + digest(scope)).remove(CONFIRM + digest(scope))
             val legacy = RemoteTransferPrivacyScope.legacyForScope(scope)
             // Disabling a migrated lock leaves a marker: otherwise the old
             // legacy key would re-enable protection at the next process start.
@@ -107,6 +113,48 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         } catch (_: RuntimeException) {
             false
         }
+    }
+
+    /** How this scope is unlocked. An unreadable value means Android's own default, never a missing check. */
+    fun method(scope: String): TransferUnlockMethod = methodAt(digest(scope))
+
+    private fun methodAt(digest: String): TransferUnlockMethod {
+        val wire = try { prefs.getString(METHOD + digest, null) } catch (_: ClassCastException) { null }
+        return TransferUnlockMethod.entries.firstOrNull { it.name == wire } ?: TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK
+    }
+
+    /** Ask again before deleting files, removing several jobs or changing logins. On unless turned off. */
+    fun confirmsSensitive(scope: String): Boolean = confirmsAt(digest(scope))
+
+    private fun confirmsAt(digest: String): Boolean =
+        try { prefs.getBoolean(CONFIRM + digest, true) } catch (_: ClassCastException) { true }
+
+    fun setMethod(scope: String, method: TransferUnlockMethod, authenticatedForChange: Boolean): Boolean =
+        setOption(scope, authenticatedForChange) { putString(METHOD + digest(scope), method.name) }
+
+    fun setConfirmsSensitive(scope: String, on: Boolean, authenticatedForChange: Boolean): Boolean =
+        setOption(scope, authenticatedForChange) { putBoolean(CONFIRM + digest(scope), on) }
+
+    private fun setOption(scope: String, authenticatedForChange: Boolean,
+                          write: android.content.SharedPreferences.Editor.() -> Unit): Boolean = synchronized(policyWriteLock) {
+        if (mode(scope) != TransferLockMode.NEVER && !authenticatedForChange) return@synchronized false
+        try { prefs.edit().apply(write).commit().also { if (it) changed() } } catch (_: RuntimeException) { false }
+    }
+
+    /**
+     * The unlock methods a sensitive action must pass; empty when none is asked for. With no [scope]
+     * the action is not bound to one client (a mixed batch, or a login not signed in yet), so every
+     * enabled lock counts.
+     */
+    fun sensitiveMethods(scope: String?): Set<TransferUnlockMethod> = synchronized(policyWriteLock) {
+        val digests = if (scope != null) {
+            if (mode(scope) == TransferLockMode.NEVER) emptyList() else listOf(digest(scope))
+        } else prefs.all.filter { (key, value) ->
+            key.startsWith(POLICY) && value != TransferLockMode.NEVER.name
+        }.keys.map { it.removePrefix(POLICY) }
+        val asked = digests.filter(::confirmsAt).map(::methodAt).toSet()
+        // A stricter single method also satisfies "either".
+        if (asked.size > 1) asked - TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK else asked
     }
 
     /** A new controller always starts enabled scopes locked. */

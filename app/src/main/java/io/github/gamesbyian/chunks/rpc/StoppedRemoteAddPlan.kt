@@ -60,7 +60,7 @@ class StoppedRemoteAddPlan private constructor(
          */
         fun fromMagnetAtRemoteDefault(magnet: String, observedDefault: String = ""): StoppedRemoteAddPlan {
             require(observedDefault.isEmpty() || RuTorrentDeleteData.safeDirectory(observedDefault, allowRoot = true)) {
-                "Invalid observed server default"
+                "Invalid observed client default"
             }
             return StoppedRemoteAddPlan(magnet, magnetIdentity(magnet),
                 observedDefault, Kind.MAGNET, useRemoteDefault = true)

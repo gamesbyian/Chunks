@@ -42,7 +42,7 @@ internal fun RemoteFilePageRow(
         val stacked = maxWidth < 380.dp || fontScale >= 1.5f
         if (stacked) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(fileFacts, style = MaterialTheme.typography.bodySmall)
+                Text(fileFacts, modifier = Modifier.exactValues { bytes("Size", file.sizeBytes) }, style = MaterialTheme.typography.bodySmall)
                 RemoteFilePriorityToggle(index, file, expanded, actionEnabled, onToggle,
                     modifier = Modifier.fillMaxWidth())
             }
@@ -53,7 +53,7 @@ internal fun RemoteFilePageRow(
                     // The condensed row stays compact; expanding the exact file
                     // reveals its complete path without truncation. Speak the
                     // complete identity even when only three lines fit visually.
-                    modifier = Modifier.weight(1f).semantics {
+                    modifier = Modifier.exactValues { bytes("Size", file.sizeBytes) }.weight(1f).semantics {
                         contentDescription = fileFacts
                     },
                     maxLines = if (expanded) Int.MAX_VALUE else 3,

@@ -105,9 +105,9 @@ internal class PeerBindingEditor(private val client: PeerBindingClient, readback
             else -> (target as? PeerBindingTarget.Place)?.value.let { value -> when {
                 value == null || place(reviewed, field) == null -> "This client cannot be told which network to use"
                 value.isEmpty() -> null
-                field == PeerBindingField.NETWORK && reviewed.networks.none { it.value == value } -> "Choose a network that the server has now"
+                field == PeerBindingField.NETWORK && reviewed.networks.none { it.value == value } -> "Choose a network that the client's device has now"
                 field == PeerBindingField.NETWORK && !reviewed.address.isNullOrEmpty() -> "Set the address back to every address first"
-                field == PeerBindingField.ADDRESS && value !in reviewed.addresses -> "Choose an address that the server has now"
+                field == PeerBindingField.ADDRESS && value !in reviewed.addresses -> "Choose an address that the client's device has now"
                 value.length > 64 || value.any { it.isISOControl() || it.isWhitespace() || it == ',' || it == '/' } ->
                     "Enter one interface name or address"
                 // Deluge adds ":port" itself, so an unbracketed IPv6 address would be read as something else.

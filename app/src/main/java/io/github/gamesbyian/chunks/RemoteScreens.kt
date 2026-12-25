@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -572,12 +573,14 @@ internal fun ConnectionScreen(
                     }
                     if (!managingConnected) Text("Disconnected · connect to use remote folder browsing and remote client tools.",
                         style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = {
+                    val confirmSensitive = rememberSensitiveActionGate(
+                        io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAccount(profile.credentials.endpoint, profile.credentials.username))
+                    OutlinedButton(onClick = { confirmSensitive("Change this saved login") {
                         onAddConnection()
                         onSelectProfile(profile)
                         managedProfileId = null
                         showNewConnectionForm = true
-                    }, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    } }, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Edit connection / login")
                     }
                     if (!managingConnected && onOpenProfileTransfers != null) OutlinedButton(
@@ -589,10 +592,10 @@ internal fun ConnectionScreen(
                         Text("Forget saved credentials for this account? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
+                            OutlinedButton(onClick = { confirmSensitive("Forget this saved login") {
                                 pendingForget = null
                                 onForgetProfile(profile)
-                            }, enabled = !loading, modifier = Modifier.weight(1f)
+                            } }, enabled = !loading, modifier = Modifier.weight(1f)
                                 .heightIn(min = 48.dp)) { Text("Forget profile") }
                             OutlinedButton(onClick = { pendingForget = null },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
@@ -721,12 +724,14 @@ internal fun ConnectionScreen(
                     if (pendingForget == profile.id) {
                         Text("Forget this connection's saved login? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
+                        val confirmSensitive = rememberSensitiveActionGate(
+                            CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id))
                         ResponsiveActionGroup(maxColumns = 2) { cell ->
-                            OutlinedButton(onClick = {
+                            OutlinedButton(onClick = { confirmSensitive("Forget this saved login") {
                                 pendingForget = null
                                 managedProfileId = null
                                 onForgetReadOnlyProfile(profile)
-                            }, enabled = !loading, modifier = cell.heightIn(min = 48.dp)) {
+                            } }, enabled = !loading, modifier = cell.heightIn(min = 48.dp)) {
                                 Text("Forget connection")
                             }
                             OutlinedButton(onClick = { pendingForget = null },
@@ -936,7 +941,8 @@ internal fun ConnectionScreen(
                 style = MaterialTheme.typography.bodySmall)
         }
         if (savedLoginPresent) item {
-            OutlinedButton(onClick = onForgetLogin, enabled = !loading,
+            val confirmSensitive = rememberSensitiveActionGate()
+            OutlinedButton(onClick = { confirmSensitive("Forget all saved logins", onForgetLogin) }, enabled = !loading,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Forget all saved logins")
             }
@@ -1214,7 +1220,10 @@ internal fun TransfersScreen(
         if ((optionsOpen || advancedToolsOpen) && toolsOpen) item {
             val down = remember(list) { RemoteRateEvidence.download(list) }
             val up = remember(list) { RemoteRateEvidence.upload(list) }
-            RemoteRateStatTiles(down, up, list.count { it.started })
+            Column(Modifier.exactValues {
+                if (!down.beyondRange) rate("Download", down.knownBytesPerSecond)
+                if (!up.beyondRange) rate("Upload", up.knownBytesPerSecond)
+            }) { RemoteRateStatTiles(down, up, list.count { it.started }) }
             down.caveat("Download")?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
@@ -1647,7 +1656,12 @@ internal fun TransferCard(
                 Text(if (transfer.metadataPending == true) "Payload size and progress pending metadata" else
                     (transfer.fractionComplete * 100).toInt().toString() + "% · " +
                     Units.bytes(transfer.completedBytes) + " of " + Units.bytes(transfer.sizeBytes),
-                    style = MaterialTheme.typography.bodySmall)
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues {
+                        if (transfer.metadataPending != true) {
+                            bytes("Completed", transfer.completedBytes)
+                            bytes("Size", transfer.sizeBytes)
+                        }
+                    })
                 // Same words as the local device, from observed facts only: the started
                 // flag alone never reads as "Downloading".
                 val status = RemoteStatusLabel.of(transfer, stale)
@@ -1674,16 +1688,21 @@ internal fun TransferCard(
             val disclosureLabel = if (detailsOpen) "Hide details" else "More details"
             val disclosureModifier = Modifier.heightIn(min = 48.dp)
                 .semantics { stateDescription = if (detailsOpen) "Expanded" else "Collapsed" }
+            val exactRates = Modifier.exactValues {
+                rate("Download", transfer.downBytesPerSecond)
+                rate("Upload", transfer.upBytesPerSecond)
+                ratio("Ratio", transfer.ratioThousandths?.toLong())
+            }
             if (inlineDisclosure) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (!detailsOpen) conciseRates else "", style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f))
+                        modifier = exactRates.weight(1f))
                     androidx.compose.material3.TextButton(onClick = { detailsOpen = !detailsOpen },
                         modifier = disclosureModifier) { Text(disclosureLabel) }
                 }
             } else {
                 if (!detailsOpen && conciseRates.isNotBlank()) {
-                    Text(conciseRates, style = MaterialTheme.typography.bodySmall)
+                    Text(conciseRates, style = MaterialTheme.typography.bodySmall, modifier = exactRates)
                 }
                 OutlinedButton(
                     onClick = { detailsOpen = !detailsOpen },
@@ -2074,7 +2093,8 @@ internal fun ServerScreen(
             }
         }
         if (savedLoginPresent) item {
-            OutlinedButton(onClick = onForgetLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            val confirmSensitive = rememberSensitiveActionGate()
+            OutlinedButton(onClick = { confirmSensitive("Forget saved login", onForgetLogin) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Forget saved login")
             }
         }

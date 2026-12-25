@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberBroadChangeGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,12 +60,13 @@ internal fun RemoteBatchLifecyclePanel(
                 "any reply is lost or refused, Chunks stops there without retrying and refreshes " +
                 "so you can check. No files are moved or deleted.",
                 style = MaterialTheme.typography.bodySmall)
+            val confirmBroadChange = rememberBroadChangeGate()
             ResponsiveActionGroup { actionModifier ->
-                Button(onClick = {
+                Button(onClick = { confirmBroadChange(count) confirmed@{
                     confirming = null
                     if (!onMutationStarted()) {
                         message = "Another remote change or refresh is in progress. Nothing was sent."
-                        return@Button
+                        return@confirmed
                     }
                     running = true
                     val targets = selected.map { RemoteBatchLifecycle.Target(it.hash, it.started) }
@@ -78,7 +80,7 @@ internal fun RemoteBatchLifecyclePanel(
                             onSettled()
                         }
                     }
-                }, enabled = enabled && !running && count > 0,
+                } }, enabled = enabled && !running && count > 0,
                     modifier = actionModifier) {
                     Text(if (wanted) "Confirm Start" else "Confirm Stop")
                 }

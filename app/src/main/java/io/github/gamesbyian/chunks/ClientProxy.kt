@@ -76,18 +76,18 @@ internal class ClientProxyStore internal constructor(context: Context) : ClientR
 internal object ClientProxy {
     fun describe(found: ClientRouteLookup?): String = when (found) {
         null -> "Reading the saved proxy…"
-        ClientRouteLookup.None -> "No proxy is set for this server."
+        ClientRouteLookup.None -> "No proxy is set for this client."
         ClientRouteLookup.Unreadable -> "The saved proxy cannot be read, so Chunks does not connect. Remove it or save a new one."
         is ClientRouteLookup.Saved -> "Connects only through ${found.route.text}."
     }
 
-    fun problem(error: Exception): String = "The server was not reached through this proxy. Nothing was saved. " + when (error) {
+    fun problem(error: Exception): String = "The client was not reached through this proxy. Nothing was saved. " + when (error) {
         is IOException -> when (TransportFailure.stageOf(error)) {
             TransportFailure.Stage.TLS_CERTIFICATE, TransportFailure.Stage.TLS_CHANGED ->
-                "The certificate shown was refused. If the server uses its own, accept it under Private certificate first."
+                "The certificate shown was refused. If the client uses its own, accept it under Private certificate first."
             TransportFailure.Stage.REFUSED, TransportFailure.Stage.TIMEOUT, TransportFailure.Stage.NO_ROUTE ->
-                "The proxy or the server did not accept the connection."
-            else -> "Check the proxy's address, type and sign-in, and that it allows this server and port."
+                "The proxy or the client did not accept the connection."
+            else -> "Check the proxy's address, type and sign-in, and that it allows this client's address and port."
         }
         else -> ""
     }
@@ -100,7 +100,7 @@ internal const val CLIENT_PROXY_TAG = "chunks.connection.proxy"
 internal fun ClientProxySection(address: String, name: String, enabled: Boolean) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp).testTag("$CLIENT_PROXY_TAG.open")) {
-        Text(if (open) "Close proxy for this server" else "Proxy for this server")
+        Text(if (open) "Close proxy for this client" else "Proxy for this client")
     }
     if (open) ClientProxyForm(ClientAccount.of(address, name).takeIf { address.isNotBlank() }, enabled)
 }
@@ -134,8 +134,8 @@ internal fun ClientProxyForm(account: ClientAccount?, enabled: Boolean,
     }
     val ready = enabled && !busy && account != null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Sends everything Chunks asks this server's client, including background checks, through one proxy. If the proxy fails, " +
-            "Chunks does not connect directly. The proxy sees the server's address but not your login or data. Copies that use " +
+        Text("Sends everything Chunks asks this client, including background checks, through one proxy. If the proxy fails, " +
+            "Chunks does not connect directly. The proxy sees the client's address but not your login or data. Copies that use " +
             "the server's torrent port, and SFTP or WebDAV files, are not covered.", style = MaterialTheme.typography.bodySmall)
         Text(if (account == null) "Enter the client's https:// address first." else ClientProxy.describe(saved),
             modifier = Modifier.testTag("$CLIENT_PROXY_TAG.saved"))
@@ -153,16 +153,16 @@ internal fun ClientProxyForm(account: ClientAccount?, enabled: Boolean,
             Text(if (busy) "Checking…" else "Check this proxy")
         }
         reviewed?.let { (route, seen) ->
-            Text("Reached the server through ${route.text}. Its certificate is for $seen. No login was sent.",
+            Text("Reached the client through ${route.text}. Its certificate is for $seen. No login was sent.",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             Button(onClick = {
                 val origin = account?.origin
                 if (origin != null) run {
-                    if (ClientProxyStore.shared(context).save(origin, route)) "Saved. Every new connection to this server uses it."
+                    if (ClientProxyStore.shared(context).save(origin, route)) "Saved. Every new connection to this client uses it."
                     else "The proxy could not be saved."
                 }
             }, enabled = ready, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$CLIENT_PROXY_TAG.accept")) {
-                Text("Always use this proxy for this server")
+                Text("Always use this proxy for this client")
             }
         }
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$CLIENT_PROXY_TAG.message")) }

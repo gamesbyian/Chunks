@@ -16,7 +16,9 @@ internal data class ClientPeerFilter(
     /** Deluge: whether the list is loaded again when the daemon starts. */
     val onStart: Boolean? = null,
     /** Whether the client can be asked to download its list again now. */
-    val updates: Boolean = false
+    val updates: Boolean = false,
+    /** BiglyBT: a new address is downloaded at once, and there is no separate request for it. */
+    val loadsAtOnce: Boolean = false
 ) {
     /** What the client last loaded. Both change by themselves, so neither is part of a review. */
     var rules: Long? = null
@@ -40,7 +42,7 @@ internal data class ClientPeerFilter(
         fun sourceProblem(value: String, file: Boolean): String? {
             if (value.length !in 1..MAX_SOURCE || value.any(Char::isISOControl)) return "Enter where the list is"
             if (file) return if ((value.startsWith("/") || Regex("[A-Za-z]:[/\\\\].+").matches(value)) &&
-                files.any { value.endsWith(it, ignoreCase = true) }) null else "Enter the full path of a .dat, .p2p or .p2b file on that server"
+                files.any { value.endsWith(it, ignoreCase = true) }) null else "Enter the full path of a .dat, .p2p or .p2b file on the device that runs that client"
             val uri = try { URI(value) } catch (_: Exception) { null }
             return if (uri?.scheme?.lowercase() in setOf("http", "https") && !uri?.host.isNullOrBlank() && uri?.fragment == null) null
                 else "Enter a full http or https address"

@@ -191,7 +191,8 @@ internal fun LocalArchiveInventoryPanel(
                             val file = volume.file
                             Text(file.path.substringAfterLast('/') + " · " + Units.bytes(file.doneBytes) +
                                 " of " + Units.bytes(file.sizeBytes) + " verified" + if (!file.wanted) " · Skipped" else "",
-                                style = MaterialTheme.typography.bodySmall)
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.exactValues { bytes("Verified", file.doneBytes); bytes("Size", file.sizeBytes) })
                         }
                     }
                 }

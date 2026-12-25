@@ -125,11 +125,11 @@ enum class RemoteDeleteRefusal(val explanation: String) {
     UNSAFE_FILES("The payload paths could not be safely validated. Inspect this transfer's files in ruTorrent."),
     SHARED_FILES("Another remote transfer shares these payload files, or its file mapping could not be verified."),
     SESSION_CHANGED("The remote jobs or file mappings changed during review. Refresh before a new review."),
-    AUTHENTICATION("The server rejected authentication or access. Reconnect this exact profile."),
-    CAPABILITY_RESTRICTED("The server restricts data-deletion capability discovery. Session-only Remove remains available; inspect permissions in ruTorrent."),
+    AUTHENTICATION("The client rejected authentication or access. Reconnect this exact profile."),
+    CAPABILITY_RESTRICTED("The client restricts data-deletion capability discovery. Session-only Remove remains available; inspect permissions in ruTorrent."),
     CAPABILITY_UNKNOWN("A safe data-deletion adapter could not be verified. Recheck client capabilities; session-only Remove remains available."),
     PLUGIN_METHOD_REFUSED("The selected deletion endpoint rejected this HTTP method (405). No alternative deletion was attempted."),
-    PLUGIN_UNAVAILABLE("The ruTorrent erasedata endpoint is unavailable on this exact server route.")
+    PLUGIN_UNAVAILABLE("The ruTorrent erasedata endpoint is unavailable on this exact client route.")
 }
 
 enum class RemoteRemovalStage(val label: String) {
@@ -137,7 +137,7 @@ enum class RemoteRemovalStage(val label: String) {
     TARGET("Checking the reviewed transfer…"),
     SESSION("Checking complete remote session coverage…"),
     FILES("Checking payload paths and shared files…"),
-    AUTHORIZATION("Checking access to this server's deletion plugin…"),
+    AUTHORIZATION("Checking access to this client's deletion plugin…"),
     SUBMITTING("Sending the approved removal once…"),
     VERIFYING("Checking exact remote session after removal…")
 }

@@ -2,7 +2,33 @@
 
 Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
 
-## Current restart — December 24, after #3943
+## Current restart — December 25, after #3953
+
+**Functional score: 85.7%** (183.502976190 of 214 equally weighted functional gates; 99 full, 115 partial, 0 zero; 10 separate assurance obligations), reconciled through main `3901617e0` in [#3953](https://github.com/gamesbyian/Chunks/pull/3953). All 224 release obligations remain. [#3955](https://github.com/gamesbyian/Chunks/pull/3955) (large torrents and clients; copy, extract and deliver finished files) was opened by another session and is open: inspect it before overlapping work. Dated handoffs below are historical, superseded wherever this section or current source differs.
+
+**Solo restart directive (owner request, December 25 UTC):** One autonomous Claude agent owns the entire remaining product, including integration. Earlier lane assignments are historical, not reservations. Recover #3955 first (head `d6ecfcf2986d358e04a6ea77377c1dd7a01617a7`, mergeable at inspection; accelerated development 51709637011 and docs 51709636953 passed; hosted interop and installed checks skipped). Preserve its local real-client and engine evidence; obtain only affected consequential proof required by AGENTS.md, split safe portions if necessary. Do not repeat its large-definition, large-inventory, Downloads, ZIP or selected delivery work. No credit until merged.
+
+**Completion order:** finish O148/O146 together using existing privacy/authentication owners; close O194/O196/O198 dialog and in-place selection residuals and O017 terminology/count semantics where applicable. Then choose finite related residual groups from the canonical register, completing supported variants before moving on. Prioritize actual missing Add/policy/identity and receipt behavior, typed settings and portability, then verified file/publication/automation and specialist residuals according to dependencies. Use actual capability evidence for intrinsic limitations, not speculative parity or invented scope. Finish the approved contract and stop expanding each satisfied feature. No blanket audit, standalone refactor, reliability campaign or redundant full-suite runs. Continue independent work during checks and self-integrate continuously. Record exact delivered behavior and residuals in ordinary PRs; leave numerical reconciliation to the between-session reviewer.
+
+**Integrated since December 24:** #3940 and #3944–#3952 are merged. #3945 adds remote peer/network/encryption and blocklist editors, advanced settings, background stall recovery, magnet/BiglyBT restore and picked-folder resume; BiglyBT restore fixture-only. #3946 adds shared text selection and secret controls, account folder cleanup and bytes-left facts; #3947 portable download templates and read-only aria2 sources; #3948 Local listener/router mapping (no outside reachability test); #3949 device wording; #3950 rTorrent advanced settings, portable advanced settings, list facts, cross-ZIP volume sets and stable file search; #3951 remote diagnosis. #3953–#3954 and #3956 are documentation. The 16 stale rTorrent fixtures from #3939 were addressed in merged #3940. #3946 reports seven baseline failures in its root/local environment and three full-suite timeouts passing alone; do not treat these as newly established product defects or a reason to restart broad testing.
+
+**Not yet reconciled:** [#3952](https://github.com/gamesbyian/Chunks/pull/3952) merged after that checkpoint and changed no scores. It reports work touching O027, O046, O051–O053, O094, O104, O111, O152, O185 and O186; its PR record lists what was not run on installed Android. Read it before taking any of those residuals.
+
+**Concrete gaps found by source check on December 25, not yet built:**
+
+- **O148 (suggested first):** [TRANSFER-PRIVACY-LOCK](TRANSFER-PRIVACY-LOCK.md) asks for optional re-authentication, on by default with the lock, before deleting data, remote delete-with-data, broad bulk changes and credential export or change. `TransferDeviceAuthenticator` is called only for unlock and lock-policy change.
+- **O146:** no lock offer in first-run (`NoTransfersWelcome.kt`), and no device-credential-only or strong-biometric-only choice.
+- **O194/O196/O198:** `snapshots/BiglyBackupRestore.kt` has a dialog without Select text. O194 also asks for selection of prose in place where gestures allow; today it is a mode.
+- **O017:** some visible text says "server" where it means a remote client, for example in `ClientProxy.kt`. SFTP, web and certificate servers are named correctly.
+
+**Limits of the December 25 reconciliation:** rows ending "Restated from the register, not re-checked in source" have reworded residuals only. Their scores were not reassessed, so check source before building: some may be complete already or missing something else. O147 (4/4) rests on a source trace with no device run. O096 (4/4) treats stacked row fields as meeting the column requirement.
+
+**Also open from #3940–#3951** (details in the register rows): O031 BiglyBT tracker results and the added reads for hybrid and pure-v2 qBittorrent jobs; O035 error restart on BiglyBT; aria2/BiglyBT device rules (O040); capability decisions for rTorrent, aria2 and BiglyBT blocklists, editors and port tests (O062, O066, O070, O078).
+
+Development model: Anthropic Claude Sonnet 5.6 (claude-sonnet-5-6)
+Development model (solo restart update): OpenAI GPT-6.2 (exact snapshot unavailable)
+
+## Historical restart — December 24, after #3943
 
 **Current functional score: 85.4%** (182.802976190 of 214 equally weighted functional gates; 96 full, 118 partial, 0 zero; 10 separate assurance obligations). [December 24 reconciliation](https://github.com/gamesbyian/Chunks/commit/81f48ede442776f01b6bbea59454e5a170e0c6e6) updates 74 affected rows, 11 numerically, +1.23 percentage points since December 23. All 224 release obligations remain. Dated handoffs below are historical, superseded wherever this section/current source differs.
 

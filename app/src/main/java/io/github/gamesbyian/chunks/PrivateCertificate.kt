@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -245,9 +246,10 @@ private fun PrivateCertificateChoice(choice: PrivateCertificate.Reviewed, enable
 
 @Composable
 private fun SavedCertificates(accounts: List<ClientAccount>, enabled: Boolean, onRemove: (ClientAccount) -> Unit) {
+    val confirmSensitive = rememberSensitiveActionGate()
     if (accounts.isNotEmpty()) Text("Saved certificate choices", style = MaterialTheme.typography.titleSmall)
     accounts.forEach { account ->
-        TextButton(onClick = { onRemove(account) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+        TextButton(onClick = { confirmSensitive("Remove a certificate choice") { onRemove(account) } }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Remove for " + account.origin.removePrefix("https://") + if (account.name.isEmpty()) "" else " (${account.name})")
         }
     }

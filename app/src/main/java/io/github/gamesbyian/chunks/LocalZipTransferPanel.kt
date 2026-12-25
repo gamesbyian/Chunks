@@ -144,7 +144,8 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
     if (root == null) {
         Text(file.path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
         Text(Units.bytes(file.sizeBytes) + if (review.ready(file)) " · verified complete"
-            else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall)
+            else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.exactValues { bytes("Size", file.sizeBytes) })
     } else if (root is LocalArchiveRoot.ZipPack) Text(if (root.ready()) "The volumes are copied out of the ZIPs privately and " +
         "opened together, along with up to two levels of archives inside. Other files in the ZIPs are not listed here."
         else "Every ZIP in this folder must be complete and verified first.", style = MaterialTheme.typography.bodySmall)
@@ -241,7 +242,8 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
     } else Text("None of these files is a supported document, video or subtitle.")
     var shown by remember(verified) { mutableIntStateOf(ARCHIVE_FILES_SHOWN) }
     members.take(shown).forEachIndexed { position, member ->
-        Text((member.archives.drop(level) + member.path).joinToString(" › ") + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall)
+        Text((member.archives.drop(level) + member.path).joinToString(" › ") + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.exactValues { bytes("Size", member.size) })
         member.inner?.let { Text(zipInsideText(it), style = MaterialTheme.typography.bodySmall) }
         member.partOf?.let { Text("Another volume of ${it.substringAfterLast('/')}.", style = MaterialTheme.typography.bodySmall) }
         if (member.supported) {

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -199,6 +200,7 @@ internal fun CombinedBatchRemove(
     onRemove: (List<UnifiedTransferObservation>) -> Unit
 ) {
     var reviewed by remember(selected) { mutableStateOf<List<UnifiedTransferObservation>?>(null) }
+    val confirmSensitive = rememberSensitiveActionGate()
     val button = Modifier.heightIn(min = 48.dp)
     val shown = reviewed
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -207,7 +209,10 @@ internal fun CombinedBatchRemove(
         } else {
             Text(combinedRemovePreview(shown.map { it.displayName }), style = MaterialTheme.typography.bodyMedium)
             ResponsiveActionGroup { actionModifier ->
-                Button(onClick = { reviewed = null; onRemove(shown) }, enabled = !running,
+                Button(onClick = {
+                    val run = { reviewed = null; onRemove(shown) }
+                    if (shown.size > 1) confirmSensitive("Remove ${shown.size} transfers", run) else run()
+                }, enabled = !running,
                     modifier = actionModifier) { Text("Remove selected (keep files)") }
                 OutlinedButton(onClick = { reviewed = null }, modifier = actionModifier) { Text("Keep jobs") }
             }

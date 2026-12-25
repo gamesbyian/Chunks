@@ -43,6 +43,7 @@ internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?)
                 Text("Connections")
             }
         }
+        io.github.gamesbyian.chunks.privacy.FirstRunLockOffer()
     }
 }
 

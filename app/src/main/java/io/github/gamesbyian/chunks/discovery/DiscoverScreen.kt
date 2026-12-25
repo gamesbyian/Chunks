@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.exactValues
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
 import android.app.NotificationManager
@@ -1005,6 +1007,7 @@ private fun FeedsSection(
     onChangeSignIn: (FeedSubscription, DownloadSignIn?, () -> Unit) -> Unit,
     clock: () -> Long
 ) {
+    val confirmSensitive = rememberSensitiveActionGate()
     var label by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf(FeedSubscription.Kind.FEED) }
     // The address and key may be private: kept in memory only, never in saved state.
@@ -1107,12 +1110,12 @@ private fun FeedsSection(
                             } else OutlinedButton(onClick = { confirmRemove = sub.id }, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text("Remove feed")
                             }
-                            if (indexer && replacing != sub.id) OutlinedButton(onClick = { replacing = sub.id; newKey = "" },
+                            if (indexer && replacing != sub.id) OutlinedButton(onClick = { confirmSensitive("Change a saved key") { replacing = sub.id; newKey = "" } },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")
                                     .semantics { contentDescription = "Replace key for ${sub.label}" }) { Text("Replace key…") }
                             if (!indexer && editingSignIn != sub.id) OutlinedButton(onClick = {
-                                editingSignIn = sub.id
-                                signInDraft = FeedSignInDraft()
+                                val edit = { editingSignIn = sub.id; signInDraft = FeedSignInDraft() }
+                                if (sub.signIn == null) edit() else confirmSensitive("Change a saved sign-in", edit)
                             }, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.edit_feed_signin")) {
                                 Text(if (sub.signIn == null) "Set feed sign-in" else "Replace feed sign-in")
                             }
@@ -1122,7 +1125,7 @@ private fun FeedsSection(
                         if (revokeSignIn == sub.id) {
                             Text("This feed stays saved. Chunks stops reading it until you save a new sign-in.")
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { onChangeSignIn(sub, null) { revokeSignIn = null } },
+                                Button(onClick = { confirmSensitive("Remove a saved sign-in") { onChangeSignIn(sub, null) { revokeSignIn = null } } },
                                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove feed sign-in") }
                                 OutlinedButton(onClick = { revokeSignIn = null },
                                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
@@ -1439,7 +1442,7 @@ private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
     val checked = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(listing.snapshot.atMillis))
     Text("From ${listing.label} · ${listing.host}", style = MaterialTheme.typography.bodySmall)
     Text(if (listing.earlier) "Earlier results · checked $checked" else "Checked $checked",
-        style = MaterialTheme.typography.bodySmall)
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { time("Checked", listing.snapshot.atMillis) })
     val facts = listOfNotNull(
         e.sizeBytes?.let(::sizeText) ?: "Size unknown",
         e.publishedAtMillis?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) }
@@ -1449,7 +1452,8 @@ private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
         e.seeders?.let { "$it seeders" + (e.peers?.let { p -> " · $p peers" } ?: "") + " (reported by indexer)" }
             ?: e.peers?.let { "$it peers (reported by indexer) · Seeders unknown" },
         if (seen) "Reviewed before" else "New")
-    Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+    Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.exactValues { bytes("Size", e.sizeBytes); time("Published", e.publishedAtMillis) })
     e.terms.describe().takeIf { it.isNotEmpty() }?.let {
         Text("Indexer says: " + it.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("chunks.discover.listing_terms"))

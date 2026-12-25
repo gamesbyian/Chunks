@@ -1176,14 +1176,14 @@ class Aria2ReadOnlyRpcTest {
         val defaults = Aria2Limit.entries.filter { it.forNewJobs }
         for (field in defaults) {
             assertTrue(edit.apply(original, field, 7) is SettingEditOutcome.Refused)
-            options.put(field.key, if (field == Aria2Limit.SELECTOR) "default" else if (field.isSwitch) "false" else if (field == Aria2Limit.MIN_SPLIT) "20971520" else "2")
+            options.put(field.key, field.choices?.getValue(0)?.first ?: if (field.isSwitch) "false" else if (field == Aria2Limit.MIN_SPLIT) "20971520" else "2")
         }
         assertTrue(edit.apply(original, Aria2Limit.UPLOAD, 7) is SettingEditOutcome.ChangedSinceReview)
         assertTrue(fixture.writes.isEmpty())
         for (field in defaults) {
             val before = read.limits()
             assertTrue(edit.apply(before, field, field.range.last + 1) is SettingEditOutcome.Refused)
-            val target = if (field == Aria2Limit.SELECTOR) 3L else if (field.isSwitch) 1L else if (field == Aria2Limit.MIN_SPLIT) 3145728L else 7L
+            val target = if (field.choices != null) field.range.last else if (field.isSwitch) 1L else if (field == Aria2Limit.MIN_SPLIT) 3145728L else 7L
             assertTrue(edit.apply(before, field, target) is SettingEditOutcome.Verified)
             assertEquals(target, read.limits()[field])
         }
@@ -1196,11 +1196,37 @@ class Aria2ReadOnlyRpcTest {
         assertEquals("0 bytes/s", Aria2Limit.PEER_SPEED.display(0))
         assertEquals(defaults.map { it.key to when (it) {
             Aria2Limit.SELECTOR -> "geom"
+            Aria2Limit.ENCRYPTION_LEVEL -> "arc4"
+            Aria2Limit.PIECE_PRIORITY -> "head,tail"
+            Aria2Limit.ALLOCATION -> "falloc"
             Aria2Limit.MIN_SPLIT -> "3145728"
+            Aria2Limit.REQUIRE_ENCRYPTION, Aria2Limit.PEER_EXCHANGE, Aria2Limit.LOCAL_DISCOVERY,
             Aria2Limit.KEEP_ALIVE, Aria2Limit.FTP_REUSE -> "true"
             Aria2Limit.SEED_RATIO -> "0.07"
             else -> "7"
         } }, fixture.writes)
+    }
+
+    /** Each named or switched torrent default on a real aria2 from CHUNKS_INTEROP_ARIA2_URL/SECRET, then put back. */
+    @Test fun liveTorrentDefaultsAreChangedReadBackAndRestored() = runBlocking {
+        val url = System.getenv("CHUNKS_INTEROP_ARIA2_URL").orEmpty()
+        org.junit.Assume.assumeTrue("Only with an explicitly configured real client", url.isNotBlank())
+        val read = Aria2Rpc(url, System.getenv("CHUNKS_INTEROP_ARIA2_SECRET").orEmpty()).inspectForLifecycle()
+        val edit = read.limitEditor { true }
+        val fields = listOf(Aria2Limit.REQUIRE_ENCRYPTION, Aria2Limit.ENCRYPTION_LEVEL, Aria2Limit.PEER_EXCHANGE,
+            Aria2Limit.LOCAL_DISCOVERY, Aria2Limit.PIECE_PRIORITY, Aria2Limit.TRACKER_INTERVAL, Aria2Limit.ALLOCATION)
+        for (field in fields) {
+            val before = read.limits()
+            val targets = if (field == Aria2Limit.TRACKER_INTERVAL) listOf(1_800L) else field.range.toList()
+            for (target in (targets + before[field])) {
+                val now = read.limits()
+                if (now[field] == target) continue
+                val outcome = edit.apply(now, field, target)
+                assertTrue("${field.key}=$target $outcome", outcome is SettingEditOutcome.Verified)
+            }
+            assertEquals(before, read.limits())
+        }
+        println("CHUNKS_ARIA2_TORRENT_DEFAULTS: changed=${fields.size} restored=true")
     }
 
     @Test fun sharedOpenFileLimitRequiresIdleAndNeverChangesNewJobDefaults() = runBlocking {

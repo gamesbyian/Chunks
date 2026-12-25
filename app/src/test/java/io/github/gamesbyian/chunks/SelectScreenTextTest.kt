@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -74,6 +75,29 @@ class SelectScreenTextTest {
             assertEquals(0, opened)
             assertEquals(0, pressed)
         }
+    }
+
+    /** O195: rounded text offers the exact numbers behind it; text that is already exact adds nothing. */
+    @Test fun roundedValuesOfferTheirExactForm() {
+        rule.setContent {
+            Column {
+                SelectTextAction()
+                Column(Modifier.semantics { selectTextRegion = true }) {
+                    Text("1.5 GiB · 12.3 KiB/s · 42%", modifier = Modifier.exactValues {
+                        bytes("Size", 1_610_612_800); rate("Download", 12_595); rate("Upload", 12); percent("Progress", 425_000)
+                        ratio("Ratio", 1_234); time("Added", 1_700_000_000_000); bytes("Missing", null)
+                    })
+                }
+            }
+        }
+        rule.onNodeWithTag(SELECT_TEXT_ACTION).performClick()
+        for ((label, value) in listOf("Size: 1610612800 bytes" to "1610612800", "Download: 12595 bytes per second" to "12595",
+            "Progress: 42.5%" to "42.5%", "Ratio: 1.234" to "1.234", "Added: 2023-11-14T22:13:20Z" to "2023-11-14T22:13:20Z")) {
+            rule.onNode(hasContentDescription("Copy Exact · $label")).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            rule.runOnIdle { assertEquals(value, clip()) }
+        }
+        rule.onAllNodes(hasContentDescription("Upload", substring = true)).assertCountEquals(0)
+        rule.onAllNodes(hasContentDescription("Missing", substring = true)).assertCountEquals(0)
     }
 
     @Test fun aChangedScreenRefusesTheCopy() {

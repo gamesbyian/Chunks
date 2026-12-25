@@ -868,7 +868,7 @@ internal object CompletionHandoff {
     private const val BLOCKED = "The request was blocked before sending. Chunks tries again later."
     private val IPV4 = Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")
     private const val ADDRESS_CHANGED = "The receiver's address changed or is no longer public. Remove and set up this webhook again."
-    private const val CLIENT_CHANGED = "The saved client now points at a different server or account. Change this handoff to confirm it, or remove it."
+    private const val CLIENT_CHANGED = "The saved client now points at a different address or account. Change this handoff to confirm it, or remove it."
     private const val OPEN_LIMIT = "Could not reserve a handoff. Check unconfirmed records and the history limit."
 
     fun runner(context: Context) = Runner(Store(context), { kind ->

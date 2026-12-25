@@ -126,7 +126,7 @@ internal fun Aria2TransferLimitForm(
                     Text("After Start, aria2 can end this transfer with an error if its download speed stays at zero this long. Zero disables the timeout.")
                 else if (field == Aria2TransferLimit.WEB_SELECTOR) Aria2RangeExplanation()
                 else if (field.webConnections) {
-                    Text("After Start, aria2 may request several HTTP ranges at once. More connections can increase server load. " +
+                    Text("After Start, aria2 may request several HTTP ranges at once. More connections can increase the web server's load. " +
                         "A range smaller than twice the minimum split size stays together.")
                     before.available.filter { it.webConnections && it != field }.forEach { other ->
                         Text("${other.label} stays at ${other.display(before[other])}.")

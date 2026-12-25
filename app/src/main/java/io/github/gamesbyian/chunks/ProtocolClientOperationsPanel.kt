@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
 
 import androidx.compose.foundation.layout.Arrangement
@@ -898,14 +899,22 @@ internal fun ProtocolClientOperationsPanel(
             if (deleteData && reviewedFolder != null) {
                 Text("Folder on $clientLabel: $reviewedFolder", style = MaterialTheme.typography.bodySmall)
             }
+            val confirmSensitive = rememberSensitiveActionGate()
             Button(
                 onClick = {
                     val withData = deleteData
                     if (withData && reviewedFolder == null) return@Button
+                    if (withData) {
+                        confirmSensitive("Delete this transfer's files") {
+                            removeReview = null
+                            run("Remove and delete files", ProtocolOperationKind.REMOVE_DATA) {
+                                operations.removeReviewedPayload(hash, requireNotNull(reviewedFolder))
+                            }
+                        }
+                        return@Button
+                    }
                     removeReview = null
-                    if (withData) run("Remove and delete files", ProtocolOperationKind.REMOVE_DATA) {
-                        operations.removeReviewedPayload(hash, requireNotNull(reviewedFolder))
-                    } else run("Remove", ProtocolOperationKind.REMOVE) {
+                    run("Remove", ProtocolOperationKind.REMOVE) {
                         operations.remove(hash, deleteData = false)
                     }
                 },

@@ -16,6 +16,13 @@ internal enum class TransferLockMode {
     EVERY_ENTRY
 }
 
+/** What Android accepts for a lock: its default, only the PIN, pattern or password, or only a strong biometric. */
+internal enum class TransferUnlockMethod(val label: String) {
+    BIOMETRIC_OR_SCREEN_LOCK("Fingerprint, face or screen lock"),
+    SCREEN_LOCK_ONLY("Screen lock only (PIN, pattern or password)"),
+    STRONG_BIOMETRIC_ONLY("Fingerprint or face only")
+}
+
 internal class TransferPrivacySession(
     /**
      * Called after a grant or a manual/EVERY_ENTRY lock changes what a scope may show, so
@@ -196,6 +203,11 @@ internal class TransferPrivacySession(
         if (gate.generation == ticket.generation && gate.challengeNonce == ticket.nonce)
             gate.challengeNonce = null
     }
+
+    /** The scopes a person is looking at under a lock, to restore after Android's own screen replaced Chunks. */
+    @Synchronized
+    fun unlockedScopes(): Set<String> =
+        gates.filterValues { it.mode != TransferLockMode.NEVER && it.authorized }.keys.toSet()
 
     private fun expireBackgroundIfNeeded(gate: Gate) {
         if (gate.mode != TransferLockMode.AFTER_FIVE_MINUTES_BACKGROUND) return

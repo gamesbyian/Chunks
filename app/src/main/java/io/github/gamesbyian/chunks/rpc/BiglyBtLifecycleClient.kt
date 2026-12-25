@@ -15,7 +15,8 @@ internal class BiglyBtLifecycleClient(
             if (reports.snapshot.permitsRunControl(target)) {
                 add(ClientCapability.START_STOP)
                 if (reports.snapshot.permitsRemoval(target)) add(ClientCapability.REMOVE)
-            }
+            } else if (reports.snapshot.permitsRestart(target)) add(ClientCapability.START_STOP)
+            if (target.notRunning) add(ClientCapability.RECHECK)
             if (reports.snapshot.permitsPriorities(target)) add(ClientCapability.FILE_PRIORITIES)
         }, buildSet {
             add(ClientFilePriority.LOW)
@@ -26,13 +27,39 @@ internal class BiglyBtLifecycleClient(
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         if (this.hash != hash) unsupported()
-        val row = reports.refreshOrAbsent(target) ?: return null
+        // A file check can move the job to the other queue. Without queue control here, other jobs may also be running.
+        val wholeQueue = !rechecked && (reports.snapshot.permitsRunControl(target) || reports.snapshot.permitsPriorities(target))
+        val row = (if (wholeQueue) reports.refreshOrAbsent(target) else reports.observe(target)) ?: return null
         // A recheck can discover missing pieces. Never confirm a seed Start from a download.
         val observed = if (target.wholeSeed && (!row.wholeSeed || row.lifecycleState == ClientRunState.DOWNLOADING))
             ClientRunState.UNKNOWN else row.lifecycleState
         return ClientTorrent(hash, row.name, observed, row.totalBytes,
             row.selectedCompletedBytes.takeIf { row.selectedBytes == row.totalBytes },
-            row.downloadBytesPerSecond, row.uploadBytesPerSecond, row.reportedDirectory)
+            row.downloadBytesPerSecond, row.uploadBytesPerSecond, row.reportedDirectory,
+            stoppedByError = row.stoppedByError)
+    }
+
+    @Volatile private var rechecked = false
+
+    override val supportsAnnounce get() = true
+    override suspend fun reannounce(hash: String) {
+        if (this.hash != hash) unsupported()
+        reports.reannounce(target)
+    }
+
+    /** XMWebUI adds a tracker but has no way to remove one or to change web seeds. It shows every tracker in one tier. */
+    override val sourceKinds: Set<ClientSourceKind> get() = ClientSourceKind.entries.toSet()
+    override suspend fun sources(hash: String, kind: ClientSourceKind): ClientSources {
+        if (this.hash != hash) unsupported()
+        // XMWebUI clears both limits of a transfer in the same edit, so one that has a limit keeps its trackers.
+        return ClientSourceText.list(reports.sources(target, kind),
+            adds = kind == ClientSourceKind.TRACKER && target.bothRateLimitsOff, removes = false)
+    }
+    /** The inventory holds public torrents only, and every read here checks that again. */
+    override suspend fun privateTorrent(hash: String): Boolean? = if (this.hash == hash && reports.observe(target) != null) false else null
+    override suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?) {
+        if (this.hash != hash || kind != ClientSourceKind.TRACKER || add == null || remove != null || !fresh.adds) unsupported()
+        reports.addTracker(target, add)
     }
 
     override suspend fun setStarted(hash: String, started: Boolean) {
@@ -71,7 +98,11 @@ internal class BiglyBtLifecycleClient(
     }
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
-    override suspend fun recheck(hash: String): Unit = unsupported()
+    override suspend fun recheck(hash: String) {
+        if (this.hash != hash || !target.notRunning) unsupported()
+        rechecked = true
+        reports.recheck(target)
+    }
 }
 
 // The plugin folds STOPPING and ERROR into status 0, and READY into queued.
@@ -87,6 +118,17 @@ internal val BiglyBtRpc.Job.lifecycleState: ClientRunState get() = when {
     reportedStatus in setOf(3, 5) && nativeState == 75 -> ClientRunState.QUEUED
     else -> ClientRunState.UNKNOWN
 }
+
+internal val BiglyBtRpc.Job.stoppedByError: Boolean get() = hasError == true && reportedStatus == 0 && nativeState == 100
+
+internal val BiglyBtRpc.Job.notRunning: Boolean get() = lifecycleState == ClientRunState.STOPPED || stoppedByError
+
+/** A download that an error stopped can be started again while no other job runs, so it takes no other job's place. */
+internal fun BiglyBtRpc.Snapshot.permitsRestart(target: BiglyBtRpc.Job): Boolean =
+    instance != null && target.stoppedByError && !target.wholeSeed && jobs.any { it === target } && jobs.all { job ->
+        job.forced == false && job.catalogIdentity?.v1 != null && job.registeredAt != null && job.reportedDirectory != null &&
+            (job === target || job.lifecycleState == ClientRunState.STOPPED)
+    }
 
 /** A partial selection is allowed; its selected files must still be incomplete. */
 internal fun BiglyBtRpc.Snapshot.permitsLifecycle(target: BiglyBtRpc.Job): Boolean =

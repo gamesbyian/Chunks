@@ -34,7 +34,7 @@ internal fun AriaMetadataControl(
     if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (receipt != null) Text(receipt.description())
     if (!client.canResolve(hash) || owner.blocksWrite(key)) return
-    Text("Optional · Ask $label to contact trackers and peers for metadata. This exposes the hash and server address. " +
+    Text("Optional · Ask $label to contact trackers and peers for metadata. This exposes the hash and the client's address. " +
         "The request can continue after you leave. Review the paused files in Details before starting them.")
     Text("v1 info hash $hash")
     OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = {
@@ -189,7 +189,7 @@ internal fun AriaPendingMetadata(
     if (reviewed.running) Text("This can change queue order. Other waiting jobs must be paused. If the lookup finishes, the payload is a separate job.")
     else {
         Text("Reported tracker hosts · ${reviewed.hosts.joinToString()}")
-        Text("Allow this existing job to contact trackers and peers, exposing the hash and server address. " +
+        Text("Allow this existing job to contact trackers and peers, exposing the hash and the client's address. " +
             "The original link is unavailable. The lookup may continue after leaving. Requires an idle client and a metadata hold. Review payload files separately.")
     }
     OutlinedButton(enabled = current() && reviewed.available, modifier = Modifier.heightIn(min = 48.dp), onClick = {
