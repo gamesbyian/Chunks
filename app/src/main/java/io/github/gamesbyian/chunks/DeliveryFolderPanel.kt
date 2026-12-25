@@ -15,7 +15,7 @@ import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import kotlinx.coroutines.*
 
 @Composable
-internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, destination: WebDavDelivery.ReviewedPlace,
+internal fun DeliveryFolderPanel(offered: List<LocalWebDavDelivery.Source>, destination: WebDavDelivery.ReviewedPlace,
                                 lastMember: LocalWebDavDelivery.Source?,
                                 sessionResults: Map<String, LocalWebDavDelivery.Outcome>,
                                 recovered: (List<LocalWebDavReceiptJournal.Pending>) -> Unit,
@@ -26,6 +26,8 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val foreground = TransferPrivacyRuntime.lifecycleRevision
+    var find by remember(offered) { mutableStateOf("") }
+    val sources = remember(offered, find) { DeliveryFileFinder.matching(offered, find) }
     val fence = remember(sources) { LocalMutationFence.revision.snapshot() }
     var start by remember(sources) { mutableStateOf(sources.indexOf(lastMember).coerceAtLeast(0) / 5 * 5) }
     var all by remember(sources) { mutableStateOf(false) }
@@ -217,9 +219,14 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     }
 
     KeepScreenOnWhile(busy)
-    Text("Choose one completed file. Only eligible direct files are shown. Choosing a file does not upload it.")
+    Text("Choose one completed file. Choosing a file does not upload it.")
     Text(destination.place.collection.toASCIIString() + " · " + destination.place.principal)
-    if (sources.size > 5) OutlinedButton({ all = !all; start = 0 }, button, enabled = !busy) {
+    DeliveryFileFinder.Field(offered.size, find, !busy) { if (!busy) find = it }
+    if (sources.isEmpty()) {
+        Text("No file name matches.")
+        return
+    }
+    if (sources.size in 6..DeliveryFileFinder.MAX_TOGETHER) OutlinedButton({ all = !all; start = 0 }, button, enabled = !busy) {
         Text(if (all) "Show five at a time" else "Show all ${sources.size} eligible files")
     }
     if (sessionResults.isNotEmpty()) {
@@ -304,7 +311,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 if (shown.map { it.file } == shown.first().inventory) DavToSftpFolder(shown, destination, eligible, !busy) {
                     !busy && plan === rows && enabledNow && active()
                 }
-                else Text("SFTP folder copy requires the complete inventory. Show all files or review individual copies.")
+                else Text("SFTP folder copy requires the complete inventory of up to ${DeliveryFileFinder.MAX_TOGETHER} files. Show all files or review individual copies.")
                 CopyToDav(shown.first(), "${destination.place.collection} · ${destination.place.principal}", eligible.first(),
                     "Sync ${eligible.size} saved copies to another WebDAV folder…", !busy, {
                         !busy && plan === rows && enabledNow && active()

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.DeliveryFileFinder
 import io.github.gamesbyian.chunks.LocalWebDavDelivery
 import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
 import io.github.gamesbyian.chunks.model.TransferActionKind
@@ -53,7 +54,7 @@ class LocalWebDavSourceTest {
             assertTrue(name, LocalWebDavDelivery.localName(name))
     }
 
-    @Test fun v1MemberProofStartsAtItsOwnPieceAndNeverUsesAnotherFilesBytes() {
+    @Test fun v1MemberProofCoversEveryPieceAFileTouches() {
         val device = engine()
         fun review(label: String, sizes: List<Int>): List<LocalWebDavDelivery.Source> {
             val save = temp.newFolder(label)
@@ -79,9 +80,78 @@ class LocalWebDavSourceTest {
             capture(source.file.source.readBytes())) { true })
         assertFalse(LocalWebDavDelivery.verifyCapture(aligned[1], capture(aligned.first().file.source.readBytes())) { true })
         assertFalse(LocalWebDavDelivery.verifyCapture(aligned[1], capture(aligned[1].file.source.readBytes())) { false })
-        val partial = review("partial", listOf(16384, 11, 20000))
-        assertEquals(listOf("part0.bin"), partial.map { it.name })
-        assertTrue(review("shared", listOf(16383, 16385)).isEmpty())
+        // Files that share pieces, including one piece with several files in it.
+        for ((label, sizes) in listOf("partial" to listOf(16384, 11, 20000), "shared" to listOf(16383, 16385), "tiny" to listOf(5, 7, 9, 40000, 3))) {
+            val members = review(label, sizes)
+            assertEquals(sizes.indices.map { "part$it.bin" }, members.map { it.name })
+            for (source in members) {
+                val bytes = source.file.source.readBytes()
+                assertTrue("$label ${source.name}", LocalWebDavDelivery.verifyCapture(source, capture(bytes)) { true })
+                val changed = bytes.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+                assertFalse("$label ${source.name}", LocalWebDavDelivery.verifyCapture(source, capture(changed)) { true })
+                assertEquals(sha256(bytes), LocalWebDavDelivery.localDigest(source) { true })
+            }
+        }
+        val shared = review("neighbour", listOf(16383, 16385))
+        val neighbour = shared[1].file.source
+        neighbour.writeBytes(neighbour.readBytes().apply { this[0] = (this[0].toInt() xor 1).toByte() })
+        assertFalse("A shared piece is proven only with the neighbour's own bytes", LocalWebDavDelivery.verifyCapture(
+            shared[0], capture(shared[0].file.source.readBytes())) { true })
+    }
+
+    @Test fun v1FilesInFoldersAreOfferedUnlessTheyShareAPieceWithASkippedFile() {
+        val device = engine()
+        val save = temp.newFolder("season")
+        val root = File(save, "Show (2026)")
+        // 0-1 share a piece, 2 is alone after 1 ends on a boundary, 3-4 share, 5 is empty.
+        val rows = listOf("Season 1/e01.mkv" to 20000, "Season 1/Extras/note.txt" to 12768, "Season 2/e01.mkv" to 16384,
+            "Season 2/e02.mkv" to 17000, "Season 2/sample.mkv" to 300, "empty.txt" to 0)
+        val entries = rows.mapIndexed { n, (path, size) ->
+            val file = File(root, path).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(size).also { Random(n + 9L).nextBytes(it) }) }
+            TorrentMetainfoBuilder.Entry(path.split('/'), size.toLong()) { file.inputStream() }
+        }
+        val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show (2026)", entries, pieceLength = 16384)).torrent
+        val added = (device.addStoppedChecked(torrent, save) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, device.recheckRegistration(added).outcome)
+        val row = requireNotNull(device.exactStatus(added.infoHash))
+        val sources = LocalWebDavDelivery.reviewSources(device, row)
+        assertEquals(rows.filter { it.second > 0 }.map { "Show (2026)/" + it.first }.toSet(), sources.map { it.memberPath }.toSet())
+        assertEquals("Two files with one name keep separate receipts", 2,
+            sources.filter { it.name == "e01.mkv" }.distinctBy { it.scope }.size)
+        for (source in sources) assertEquals(sha256(source.file.source.readBytes()), LocalWebDavDelivery.localDigest(source) { true })
+        assertEquals(listOf("Show (2026)/Season 1/Extras/note.txt"), DeliveryFileFinder.matching(sources, "NOTE season").map { it.memberPath })
+        assertEquals(sources, DeliveryFileFinder.matching(sources, "  "))
+
+        val preview = TorrentMetainfoReader.preview(torrent)
+        val inventory = sources.first().inventory
+        val skipped = inventory.filterNot { it.outputPath == "Season 2/sample.mkv" }
+        val layout = requireNotNull(LocalWebDavDelivery.V1Layout.of(preview, root, skipped))
+        assertEquals(setOf("Season 1/e01.mkv", "Season 1/Extras/note.txt", "Season 2/e01.mkv"),
+            skipped.filter { layout.window(it) != null }.map { it.outputPath }.toSet())
+        assertNull("A file of another size is another file", LocalWebDavDelivery.V1Layout.of(preview, root,
+            inventory.map { if (it.outputPath == "Season 2/e01.mkv") it.copy(sizeBytes = 16383) else it }))
+        assertNull(LocalWebDavDelivery.V1Layout.of(preview.copy(name = "Other"), root, inventory))
+    }
+
+    @Test fun v1PaddingCompletesAPieceAsZeros() {
+        val device = engine()
+        val save = temp.newFolder("padded")
+        val root = File(save, "padded").apply { mkdir() }
+        val first = File(root, "a.bin").apply { writeBytes(ByteArray(20000).also { Random(3L).nextBytes(it) }) }
+        val second = File(root, "b.bin").apply { writeBytes(ByteArray(9000).also { Random(4L).nextBytes(it) }) }
+        val stream = first.readBytes() + ByteArray(12768) + second.readBytes()
+        val pieces = (stream.indices step 16384).fold(ByteArray(0)) { all, at ->
+            all + java.security.MessageDigest.getInstance("SHA-1").digest(stream.copyOfRange(at, minOf(at + 16384, stream.size))) }
+        fun text(value: String) = "${value.length}:$value"
+        val head = "d4:infod5:filesl" + "d6:lengthi20000e4:pathl5:a.binee" +
+            "d4:attr1:p6:lengthi12768e4:pathl4:.pad5:12768ee" + "d6:lengthi9000e4:pathl5:b.binee" + "e" +
+            text("name") + text("padded") + text("piece length") + "i16384e" + "6:pieces${pieces.size}:"
+        val torrent = head.toByteArray() + pieces + "ee".toByteArray()
+        val added = (device.addStoppedChecked(torrent, save) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, device.recheckRegistration(added).outcome)
+        val sources = LocalWebDavDelivery.reviewSources(device, requireNotNull(device.exactStatus(added.infoHash)))
+        assertEquals(listOf("a.bin", "b.bin"), sources.map { it.name })
+        for (source in sources) assertEquals(sha256(source.file.source.readBytes()), LocalWebDavDelivery.localDigest(source) { true })
     }
 
     @Test fun completedFolderMembersHaveIndependentProofAndReceiptScopes() {

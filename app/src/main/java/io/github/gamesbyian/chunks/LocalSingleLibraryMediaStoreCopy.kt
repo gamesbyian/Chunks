@@ -295,6 +295,28 @@ internal object LocalPinnedPayloadRead {
         return next(0)
     }
 
+    /** One range of a file in [root], for a caller that checks these bytes against a piece hash of its own. */
+    fun readRange(root: File, file: File, expectedLength: Long, offset: Long, count: Long, cancelled: () -> Boolean,
+                  consume: (ByteArray, Int) -> Unit) {
+        if (offset < 0 || count < 0 || offset > expectedLength - count) throw IOException("Range outside the reviewed file")
+        val path = file.toPath()
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
+            !path.toRealPath().startsWith(root.toPath().toRealPath())) throw IOException("Untrusted source path")
+        val fd = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(file)
+        try {
+            if (android.system.Os.fstat(fd).st_size != expectedLength) throw IOException("Source file did not have expected size")
+            val block = ByteArray(minOf(64L * 1024, count).toInt())
+            var done = 0L
+            while (done < count) {
+                if (cancelled()) throw IOException("Read cancelled")
+                val n = android.system.Os.pread(fd, block, 0, minOf(block.size.toLong(), count - done).toInt(), offset + done)
+                if (n <= 0) throw IOException("Incomplete range read")
+                consume(block, n)
+                done += n
+            }
+        } finally { android.system.Os.close(fd) }
+    }
+
     /** The unchanged read-only descriptor stays pinned through piece checks and the publisher-verified pass. */
     fun <T> withVerifiedStream(
         sourceRoot: File, file: File, expectedLength: Long, cancelled: () -> Boolean,

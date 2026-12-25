@@ -534,8 +534,9 @@ jobs:
           assert case.get('name') == 'reopenedFolderReadsOnlyMatchingLocalReceipts'
           assert all(case.find(tag) is None for tag in ('skipped', 'failure', 'error'))
           large = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest.xml')).getroot()
-          case, = large.iter('testcase')
-          assert all(case.find(tag) is None for tag in ('skipped', 'failure', 'error'))
+          assert len(list(large.iter('testcase'))) == 2
+          assert not any(case.find(tag) is not None for case in large.iter('testcase') for tag in ('skipped', 'failure', 'error'))
+          assert 'CHUNKS_WEBDAV_SHARED_PIECES:' in (large.findtext('system-out') or '')
           assert (large.findtext('system-out') or '').count('CHUNKS_WEBDAV_LARGE:') == 2
           rules = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.LocalWebDavFolderDeliveryTest.xml')).getroot()
           assert len(list(rules.iter('testcase'))) == 2
