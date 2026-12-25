@@ -158,8 +158,9 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text(if (rule.localClosed) "Also when minimized or closed during Local transfers" else "Also while minimized during Local transfers")
                 if (rule != null && (!rule.localDownloads || current.showLocal)) {
                     val filter = savedFilters.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == rule.filter }
-                    if (rule.baseline == null && rule.failures > 0)
-                        Text("Waiting for a complete first check. Check access and use a feed with at most 500 items.")
+                    io.github.gamesbyian.chunks.retryLine(rule.failures, rule.issue, rule.nextDueMillis.takeUnless { rule.paused })?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
                     val resume = rule.paused
                     var skipListed by remember(rule) { mutableStateOf(false) }
                     if (resume && rule.baseline != null) {

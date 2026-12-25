@@ -72,6 +72,9 @@ internal object FeedAutoIntake {
     internal fun sameSite(link: String, feedUrl: String): Boolean =
         io.github.gamesbyian.chunks.DownloadSignIn.origin(link)?.let { it == io.github.gamesbyian.chunks.DownloadSignIn.origin(feedUrl) } == true
 
+    internal const val RULE_CHANGED = "The feed or its saved filter changed, so nothing is added. Set this rule up again"
+    internal const val TOO_LONG = "The first check was incomplete. Use a feed with at most 500 items"
+
     data class Rule(
         val feedId: String,
         /** Binds the rule to the exact subscription address and creation time without storing the address. */
@@ -109,7 +112,9 @@ internal object FeedAutoIntake {
         /** An exact folder on the remote client for this rule's Adds. Null is the client's own default. */
         val folder: String? = null,
         /** Post a notification for each transfer this rule sent. */
-        val notify: Boolean = false
+        val notify: Boolean = false,
+        /** Why the last check failed, in this app's own fixed words. */
+        val issue: String? = null
     ) {
         init {
             require(folder == null || !localDownloads && folderProblem(folder) == null)
@@ -257,7 +262,7 @@ internal object FeedAutoIntake {
             val all = rules().toMutableMap()
             if (rule == null) all.remove(feedId) else {
                 if (feedId !in all && all.size >= MAX_RULES) return@synchronized false
-                all[feedId] = rule.copy(baseline = null, nextDueMillis = 0, failures = 0)
+                all[feedId] = rule.copy(baseline = null, nextDueMillis = 0, failures = 0, issue = null)
             }
             writeRules(all, all - feedId) && rules()[feedId] == all[feedId]
         }
@@ -366,7 +371,7 @@ internal object FeedAutoIntake {
          */
         fun reset(): Boolean = synchronized(LOCK) {
             recoveryRules?.let { return@synchronized writeRules(it, it) }
-            val rules = rulesOrNull()?.mapValues { it.value.copy(baseline = null, nextDueMillis = 0, failures = 0) }.orEmpty()
+            val rules = rulesOrNull()?.mapValues { it.value.copy(baseline = null, nextDueMillis = 0, failures = 0, issue = null) }.orEmpty()
             write { putString(K_JOURNAL, "[]").putString(K_SENT, "{}") } && writeRules(rules, rules)
         }
 
@@ -421,6 +426,7 @@ internal object FeedAutoIntake {
             .apply { r.priorBaseline?.let { put("priorBaseline", JSONArray(it)) } }
             .put("paused", r.paused).put("revision", r.revision)
             .put("utcDays", r.utcDays).put("perCheck", r.perCheck).put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
+            .apply { r.issue?.let { put("issue", it) } }
             .put("localFolders", r.localFolders).put("localClosed", r.localClosed).put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
@@ -443,7 +449,7 @@ internal object FeedAutoIntake {
                 if (o.has("maxPayloadMiB")) o.get("maxPayloadMiB") as Int else null,
                 if (o.has("clientLabel")) o.get("clientLabel") as String else null,
                 if (o.has("clientFolder")) o.get("clientFolder") as String else null,
-                o.opt("notify") == true)
+                o.opt("notify") == true, (o.opt("issue") as? String)?.take(200))
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -617,7 +623,7 @@ internal object FeedAutoIntake {
                     ?.takeIf { DiscoveryFilter.parse(it).let { f -> !f.isEmpty && f.invalid.isEmpty() } }
                 if (sub == null || filterText == null) {
                     // The feed or its filter changed: nothing is added until the person reviews the rule again.
-                    store.advance(rule, rule.copy(nextDueMillis = now + rule.intervalMillis, failures = rule.failures + 1))
+                    store.advance(rule, rule.copy(nextDueMillis = now + rule.intervalMillis, failures = rule.failures + 1, issue = RULE_CHANGED))
                     continue
                 }
                 val guard = sourceGuard(sub)
@@ -637,7 +643,7 @@ internal object FeedAutoIntake {
                 }
                 when (val result = fetch(sub, ticket, ::authorized)) {
                     FeedFetch.Stopped -> return sent
-                    is FeedFetch.Refused -> store.advance(rule, rule.copy(failures = rule.failures + 1,
+                    is FeedFetch.Refused -> store.advance(rule, rule.copy(failures = rule.failures + 1, issue = result.message.take(200),
                         nextDueMillis = now + DiscoveryWatchPolicy.backoff(rule.intervalMillis, rule.failures + 1)))
                     // The per-check limit covers every feed bound to this client.
                     is FeedFetch.Fetched -> sent += admit(rule, sub, filterText, result, ops, minOf(rule.perCheck, MAX_PER_CHECK - sent), ::authorized)
@@ -659,14 +665,14 @@ internal object FeedAutoIntake {
             if (baseline == null) {
                 // A partial first sample cannot establish which items were already listed.
                 if (result.parse.truncated) {
-                    store.advance(rule, rule.copy(failures = rule.failures + 1,
+                    store.advance(rule, rule.copy(failures = rule.failures + 1, issue = TOO_LONG,
                         nextDueMillis = now + DiscoveryWatchPolicy.backoff(rule.intervalMillis, rule.failures + 1)))
                     return 0
                 }
                 val present = digests.distinct()
                 val exclusions = (present + rule.priorBaseline.orEmpty()).distinct().take(maxOf(MAX_BASELINE, present.size))
                 store.advance(rule, rule.copy(baseline = exclusions, priorBaseline = null,
-                    nextDueMillis = now + rule.intervalMillis, failures = 0))
+                    nextDueMillis = now + rule.intervalMillis, failures = 0, issue = null))
                 return 0
             }
             val known = baseline.toHashSet()
@@ -758,7 +764,7 @@ internal object FeedAutoIntake {
             // Items left for a later check stay outside the baseline. Everything the feed still lists stays known.
             val kept = digests.filter { it !in deferred }.distinct()
             val next = (kept + baseline).distinct().take(maxOf(MAX_BASELINE, kept.size))
-            store.advance(rule, rule.copy(baseline = next, nextDueMillis = now + rule.intervalMillis, failures = 0))
+            store.advance(rule, rule.copy(baseline = next, nextDueMillis = now + rule.intervalMillis, failures = 0, issue = null))
             return sent
         }
 

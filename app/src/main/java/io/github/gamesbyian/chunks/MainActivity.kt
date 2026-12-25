@@ -2410,6 +2410,8 @@ internal fun ChunksApp(
                             runCatching { protocolProfileRoster.forget(profile.id) }.getOrDefault(false).also { forgotten ->
                                 if (forgotten) CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id)
                                     ?.let { recentPlaceStore.forgetAccount(it) }
+                                if (forgotten) TransferShortcuts(context)
+                                    .forgetAccount(io.github.gamesbyian.chunks.model.EnvironmentId(profile.id))
                             }
                         }
                         val remaining = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
@@ -2444,8 +2446,12 @@ internal fun ChunksApp(
                             val removed = withContext(Dispatchers.IO) {
                                 try {
                                     RemoteProfileForget.forget(profileRoster, vault, profile).also { forgotten ->
-                                        if (forgotten) recentPlaceStore.forgetAccount(
-                                            RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
+                                        if (forgotten) {
+                                            val account = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)
+                                            recentPlaceStore.forgetAccount(account)
+                                            io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(account)
+                                                ?.let { TransferShortcuts(context).forgetAccount(it) }
+                                        }
                                     }
                                 } catch (_: Exception) { false }
                             }

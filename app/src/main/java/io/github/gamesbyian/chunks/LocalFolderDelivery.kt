@@ -331,6 +331,9 @@ internal object LocalFolderDeliveries {
     }
 
     @Synchronized internal fun due(owner: String, now: Long) = (retryAt[owner] ?: 0L) <= now
+    /** When the next automatic try is due on the clock people read, or null when none is planned. */
+    @Synchronized internal fun nextTry(owner: String): Long? = retryAt[owner]?.let {
+        System.currentTimeMillis() + it - SystemClock.elapsedRealtime() }
     @Synchronized internal fun later(owner: String, at: Long) { retryAt[owner] = at }
     @Synchronized internal fun hold(owner: String, waiting: Boolean) { if (waiting) held += owner else held -= owner }
     @Synchronized internal fun isHeld(owner: String) = owner in held

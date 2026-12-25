@@ -220,4 +220,13 @@ class NativeQueueEditTest {
         waitForText("No change sent: the waiting or active jobs changed since this review.")
         assertTrue(daemon.writes.isEmpty())
     }
+
+    @Test fun zeroIsExplainedForTheClientThatTakesItAndTheOneThatDoesNot() {
+        val two = NativeQueue.Limit(true, 2)
+        val qBittorrent = NativeQueue(true, two, two, two, checking = two)
+        assertTrue(queueZeroMeaning(qBittorrent, QueueField.SEEDS)!!.contains("do not start by themselves"))
+        assertEquals("Choose 1 to 10,000 checks.", queueZeroMeaning(qBittorrent, QueueField.CHECKING))
+        assertTrue(queueZeroMeaning(NativeQueue(null, two, two, null), QueueField.DOWNLOADS)!!.endsWith("does not take zero."))
+        assertEquals(null, queueZeroMeaning(qBittorrent, QueueField.QUEUEING))
+    }
 }

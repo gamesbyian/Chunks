@@ -168,10 +168,7 @@ private fun QueueEditReview(
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
     } else if (chosen == null) {
-        if (reviewed.localActivity != null) {
-            Text(if (field == QueueField.CHECKING) "Choose 1 to 10,000 checks or unlimited."
-                else "Choose 1 to 10,000 slots, zero for no automatic slots, or unlimited.")
-        }
+        queueZeroMeaning(reviewed, field)?.let { Text(it) }
         val count = draft.toLongOrNull()
         val interval = field == QueueField.STALLED_MINUTES
         val threshold = field.thresholdKey != null
@@ -209,7 +206,8 @@ private fun QueueEditReview(
             is QueueTarget.StoredSlots -> "unlimited (save ${chosen.count} slots for later)"
             is QueueTarget.Threshold -> "${chosen.count} ${field.thresholdUnit}"
             is QueueTarget.Minutes -> "${chosen.count} minutes"
-            is QueueTarget.Slots -> "${chosen.count} ${if (chosen.count == 1L) "transfer" else "transfers"}"
+            is QueueTarget.Slots -> if (chosen.count == 0L) "0 transfers (waiting ones do not start by themselves)"
+                else "${chosen.count} ${if (chosen.count == 1L) "transfer" else "transfers"}"
             is QueueTarget.Switch -> if (field == QueueField.EXEMPT_SLOW) {
                 if (chosen.on) "on (slow transfers may free slots for waiting jobs)"
                 else "off (slow transfers count against limits and may delay other jobs)"
@@ -266,6 +264,16 @@ private suspend fun readQueueActivity(read: suspend () -> QueueLimitActivity?): 
     throw cancel
 } catch (_: Exception) {
     null
+}
+
+/** F02.06: what zero does differs by client, so the editor says it before a number is typed. */
+internal fun queueZeroMeaning(queue: NativeQueue, field: QueueField): String? {
+    if (field.isSwitch || field.thresholdKey != null || field == QueueField.STALLED_MINUTES) return null
+    val unlimited = ClientQueueEditor.representable(queue, field, QueueTarget.Unlimited) == null
+    if (field == QueueField.CHECKING) return "Choose 1 to 10,000 checks${if (unlimited) " or unlimited" else ""}."
+    return if (ClientQueueEditor.representable(queue, field, QueueTarget.Slots(0)) == null)
+        "Choose 1 to 10,000 slots, zero for no automatic slots, or unlimited. With zero, waiting transfers in this group do not start by themselves."
+    else "Choose 1 to 10,000 slots or unlimited. This client does not take zero."
 }
 
 internal fun queueLines(queue: NativeQueue): List<String> = buildList {

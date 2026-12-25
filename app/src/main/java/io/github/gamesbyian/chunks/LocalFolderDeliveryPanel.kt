@@ -74,7 +74,8 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
         else "${place?.label.orEmpty()} · ${place?.root.orEmpty()}/${rule.folder}")
     val sent = LocalFolderDeliveries.sent[rule.owner]
     Text(rule.phase.label + (sent?.takeIf { rule.phase == LocalFolderDeliveries.Phase.SENDING }?.let { " · ${Units.bytes(it)} so far" } ?: "") +
-        (rule.note?.let { ". $it" } ?: "") + (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " ${rule.files.label}.") +
+        ((retryLine(rule.attempts, rule.note, LocalFolderDeliveries.nextTry(rule.owner)).takeIf { rule.phase == LocalFolderDeliveries.Phase.RETRY }
+            ?: rule.note)?.let { ". $it" } ?: "") + (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " ${rule.files.label}.") +
         (if (rule.plex) " Named for Plex." else ""), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         color = if (rule.phase == LocalFolderDeliveries.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
     if (rule.state.verified.isNotEmpty() && rule.unfinished) Text("${rule.state.verified.size} files delivered and read back")

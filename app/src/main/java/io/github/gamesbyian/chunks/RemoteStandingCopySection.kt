@@ -111,7 +111,7 @@ private fun StandingCopyRow(rule: RemoteStandingCopies.Rule, source: StandingCop
     val own = RemoteFolderCopies.copies.values.filter { it.standing == rule.id }
     Text("${own.count { it.phase == LocalFolderDeliveries.Phase.SENDING }} copying or next, " +
         "${own.count { it.phase == LocalFolderDeliveries.Phase.DONE }} copied", style = MaterialTheme.typography.bodySmall)
-    rule.note?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    (retryLine(rule.failures, rule.note, rule.nextDue).takeUnless { rule.stopped } ?: rule.note)?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (rule.stopped && rule.note != RemoteStandingCopies.CLIENT_CHANGED) {
         val asks = source?.signsIn == true
         if (asks) DeliveryPassword(password, WebDavReadRoutes.isWebDav(source!!.mapping.treeUri)) { password = it.take(512) }

@@ -124,6 +124,7 @@ internal fun DiscoverScreen(
     var watchSourceChanging by remember { mutableStateOf(false) }
     var searchWatchReview by remember(enabled, queryText, searchIds, subscriptions, savedSearches) { mutableStateOf<Pair<FeedSubscription, String>?>(null) }
     var lastWatchCheck by remember { mutableStateOf<Long?>(null) }
+    var watchStates by remember { mutableStateOf<Map<String, DiscoveryWatchPolicy.FeedState>>(emptyMap()) }
     val jobs = DiscoveryResults.foregroundJobs
 
     LaunchedEffect(Unit) {
@@ -146,8 +147,8 @@ internal fun DiscoverScreen(
             val w = DiscoveryWatchStore(context)
             // Background checks are not kept across a phone restart; opening Discover schedules them again.
             runCatching { syncWatch(context) }
-            w.settings() to w.lastCheckMillis
-        }.let { watch = it.first; lastWatchCheck = it.second }
+            Triple(w.settings(), w.lastCheckMillis, w.states())
+        }.let { watch = it.first; lastWatchCheck = it.second; watchStates = it.third }
     }
 
     fun saveWatch(next: DiscoveryWatchStore.Settings) {
@@ -575,7 +576,11 @@ internal fun DiscoverScreen(
         if (!enabled) return@LazyColumn
         val currentWatch = watch
         if (currentWatch != null && (subs.any { it.kind == FeedSubscription.Kind.FEED } || indexers.isNotEmpty())) item(key = "section:watch") {
-            BackgroundChecksSection(currentWatch, lastWatchCheck, ::saveWatch)
+            BackgroundChecksSection(currentWatch, lastWatchCheck, (subs + indexers).distinctBy { it.id }.mapNotNull { source ->
+                watchStates[source.id]?.let { state ->
+                    io.github.gamesbyian.chunks.retryLine(state.failures, state.issue, state.nextDueMillis)?.let { "${source.label}: $it" }
+                }
+            }, ::saveWatch)
         }
         val intakeGate = gate
         if (intakeGate != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item(key = "section:auto-intake") {
@@ -882,6 +887,7 @@ internal fun DiscoverScreen(
 private fun BackgroundChecksSection(
     settings: DiscoveryWatchStore.Settings,
     lastCheck: Long?,
+    failing: List<String>,
     onChange: (DiscoveryWatchStore.Settings) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -916,6 +922,7 @@ private fun BackgroundChecksSection(
                 java.text.DateFormat.SHORT).format(java.util.Date(it))
         } ?: "No background check has run yet.", style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("chunks.discover.watch_status"))
+        if (settings.enabled) failing.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         if (settings.enabled) FeedNotificationAccess()
     }
 }

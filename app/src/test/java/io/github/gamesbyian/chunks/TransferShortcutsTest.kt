@@ -45,6 +45,19 @@ class TransferShortcutsTest {
     private fun source(transfer: UnifiedTransferObservation, availability: EnvironmentAvailability, time: Long = 100L) =
         EnvironmentTransferSnapshot(transfer.key.environment, availability, true, time, listOf(transfer))
 
+    @Test fun aForgottenAccountLeavesNoPinOrRecentAndOthersStay() {
+        val store = TransferShortcuts(context)
+        val other = UnifiedTransferKey.of(EnvironmentId("c".repeat(64)), hash)
+        for (key in listOf(local, remote, other)) {
+            assertTrue(store.setPinned(key, true) { true })
+            assertTrue(store.recordOpened(key) { true })
+        }
+        assertTrue(store.forgetAccount(remote.environment))
+        val reopened = requireNotNull(TransferShortcuts(context).read())
+        assertEquals(listOf(local, other), reopened.pins)
+        assertEquals(listOf(other, local), reopened.recent)
+    }
+
     @Test fun legacyPinsRemainAndHybridPinsNeedBothDigestsAfterReopen() {
         val store = TransferShortcuts(context)
         val id = io.github.gamesbyian.chunks.model.TorrentIdentity(hash, "a".repeat(64))
