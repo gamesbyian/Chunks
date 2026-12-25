@@ -23,6 +23,7 @@ import java.io.FileNotFoundException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
@@ -91,9 +92,31 @@ class SaveFileTest {
         rule.onNodeWithText("Not saved.").assertIsDisplayed()
         val file = temp.newFile("chosen.json")
         answer(Activity.RESULT_OK, Intent().setData(uri(file)))
-        val deadline = System.nanoTime() + 10_000_000_000
-        while (SaveFile.outcome?.finished != true && System.nanoTime() < deadline) { rule.waitForIdle(); shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(20) }
+        settle()
         rule.onNodeWithText("Saved and checked.").assertIsDisplayed()
         assertEquals(PortableSetup.export(listOf(entry)), file.readText())
+    }
+
+    private fun settle() {
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (SaveFile.outcome?.finished != true && System.nanoTime() < deadline) {
+            rule.waitForIdle(); shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(20)
+        }
+    }
+
+    @Test fun aNewActivityStillSavesTheFileThatWasAskedFor() {
+        rule.runOnUiThread { SaveFile.start(rule.activity, "a.txt", "text/plain", bytes) }
+        val request = shadowOf(rule.activity).nextStartedActivityForResult.requestCode
+        val old = rule.activity
+        rule.activityRule.scenario.recreate()
+        assertNotSame(old, rule.activity)
+        val file = temp.newFile("a.txt")
+        rule.runOnUiThread {
+            rule.activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri(file)))
+            SaveFile.reattach(rule.activity)
+        }
+        settle()
+        assertEquals("Saved and checked.", SaveFile.outcome?.text)
+        assertArrayEquals(bytes, file.readBytes())
     }
 }
