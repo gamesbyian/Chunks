@@ -183,6 +183,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.SeedingDryRunRealClientTest \
             --tests io.github.gamesbyian.chunks.rpc.ApplyToExistingInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.AddLargeDefinitionInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSourcesInteropTest \
@@ -353,6 +354,7 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.TimedPeerBansTest.xml", 5, "CHUNKS_TIMED_BAN:"),
                   # O103: files and folders are renamed, undone, and never put onto an unrelated file.
                   ("TEST-io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest.xml", 3, "CHUNKS_RENAME_INTEROP:"),
+                  ("TEST-io.github.gamesbyian.chunks.rpc.AddLargeDefinitionInteropTest.xml", 3, "CHUNKS_LARGE_DEFINITION:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).
@@ -534,8 +536,9 @@ jobs:
           assert case.get('name') == 'reopenedFolderReadsOnlyMatchingLocalReceipts'
           assert all(case.find(tag) is None for tag in ('skipped', 'failure', 'error'))
           large = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest.xml')).getroot()
-          case, = large.iter('testcase')
-          assert all(case.find(tag) is None for tag in ('skipped', 'failure', 'error'))
+          assert len(list(large.iter('testcase'))) == 2
+          assert not any(case.find(tag) is not None for case in large.iter('testcase') for tag in ('skipped', 'failure', 'error'))
+          assert 'CHUNKS_WEBDAV_SHARED_PIECES:' in (large.findtext('system-out') or '')
           assert (large.findtext('system-out') or '').count('CHUNKS_WEBDAV_LARGE:') == 2
           rules = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.LocalWebDavFolderDeliveryTest.xml')).getroot()
           assert len(list(rules.iter('testcase'))) == 2

@@ -226,7 +226,7 @@ private fun LocalNestedZipSetPicker(
     val action = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     val selection = selected.map { (file, name) -> LocalNestedZipPublication.SelectedOutput(file, name) }
     val bytes = selection.sumOf { it.source.bytes }
-    val fits = selection.size in 2..LocalMultiZipMediaStoreExport.MAX_FILES && bytes <= report.selectionBudget
+    val fits = selection.size in 2..LocalNestedZipReview.MAX_SELECTED && bytes <= report.selectionBudget
     val valid = LocalNestedZipPublication.validSelection(selection, report.selectionBudget)
     val visibleReport = { currentReview() && reviewing }
     val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = visibleReport)
@@ -282,7 +282,7 @@ private fun LocalNestedZipSetPicker(
         Text("Choose 2 to 8 files within ${Units.bytes(report.selectionBudget)}.")
         report.choices.forEachIndexed { index, choice ->
             val checked = choice in selected
-            val canCheck = checked || (selected.size < LocalMultiZipMediaStoreExport.MAX_FILES &&
+            val canCheck = checked || (selected.size < LocalNestedZipReview.MAX_SELECTED &&
                 bytes + choice.bytes <= report.selectionBudget)
             Row(action.testTag("chunks.nested-zip.batch-member.$index").toggleable(checked,
                 enabled = !saving && canCheck, role = Role.Checkbox, onValueChange = { choose ->

@@ -604,8 +604,9 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         withCompletedBatch(collision, listOf("A/$collision.bin", "B/$collision.bin"),
             verifiedPureV2 = false) { engine, status, _, _ ->
             val before = ownRows(collision, includePending = true)
-            assertTrue(LocalMultiLibraryMediaStoreCopy.review(engine, status.infoHash,
-                status.nativeReviewToken, flatten = true) == null)
+            val review = requireNotNull(LocalMultiLibraryMediaStoreCopy.review(engine, status.infoHash,
+                status.nativeReviewToken, flatten = true))
+            assertEquals(setOf("A - $collision.bin", "B - $collision.bin"), review.names.values.toSet())
             assertEquals(before, ownRows(collision, includePending = true))
         }
     }

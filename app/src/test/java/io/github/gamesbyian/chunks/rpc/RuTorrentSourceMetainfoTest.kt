@@ -178,7 +178,7 @@ class RuTorrentSourceMetainfoTest {
         }.exceptionOrNull() is IOException)
     }
 
-    @Test fun originalAtExactlyTheTwoMibLimitIsPreserved() {
+    @Test fun originalAtExactlyTheLimitIsPreserved() {
         val original = ByteArray(TorrentMetainfoReader.MAX_BYTES) { index ->
             (index and 0xff).toByte()
         }
@@ -191,7 +191,7 @@ class RuTorrentSourceMetainfoTest {
         }.exceptionOrNull() is IOException)
     }
 
-    @Test fun oversizedSourceBodyCannotEscapeTheTwoMibMetadataLimit() = serve({ exchange ->
+    @Test fun oversizedSourceBodyCannotEscapeTheMetadataLimit() = serve({ exchange ->
         try {
             answerAfterChallenge(exchange, ByteArray(TorrentMetainfoReader.MAX_BYTES + 1))
         } catch (_: IOException) {

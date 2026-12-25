@@ -1014,9 +1014,10 @@ internal class BiglyBtRpc(
         const val FOLDERS_TAG = 33L
         const val TRAFFIC_TAG = 34L
         const val IDENTITY_TAG = 35L
-        const val MAX_ROWS = 2048
+        /** The same number of transfers that an rTorrent list may have. */
+        const val MAX_ROWS = 12_000
         const val MAX_FILES = 512
-        const val MAX_PIECES = 65_536L
+        const val MAX_PIECES = ReportedPieceMap.MAX_PIECES.toLong()
         // The pinned plugin generates a synthetic btih on v2. Every btmh or unexpected
         // parameter disqualifies this entire read, including a plausible 40-character prefix.
         private fun publicV1(locator: String, raw: Any?): TorrentIdentity {

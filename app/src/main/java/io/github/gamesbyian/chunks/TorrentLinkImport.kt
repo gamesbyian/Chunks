@@ -183,7 +183,7 @@ internal sealed class TorrentLinkResult {
         const val NOT_FOUND = "The site says this torrent no longer exists at that link."
         const val BUSY = "The site is busy or unavailable right now. Try again later."
         const val WEB_PAGE = "This link opened a web page, not a .torrent file. Open it in your browser and share the downloaded .torrent with Chunks."
-        const val TOO_LARGE = "This link returned more than 2 MiB, which is too large for a .torrent file. Nothing was added."
+        const val TOO_LARGE = "This link returned more than 10 MiB, which is too large for a .torrent file. Nothing was added."
         const val NOT_TORRENT = "The link did not return a supported BitTorrent .torrent file. Nothing was added."
         const val CLEARTEXT_PRIVATE = "This torrent is private or carries a private tracker key, and it arrived " +
             "unencrypted. Get it from the site's https:// link instead. Nothing was added."
@@ -355,7 +355,7 @@ internal class TorrentLinkFetcher(
     }
 
     companion object {
-        const val MAX_BYTES = 2 * 1024 * 1024
+        const val MAX_BYTES = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_BYTES
     }
 }
 

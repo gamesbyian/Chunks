@@ -41,7 +41,7 @@ object XmlRpcCodec {
 
     private fun encodeValue(value: Any): String = when (value) {
         is ByteArray -> {
-            require(value.size <= 2_097_152) { "Binary RPC payload exceeds 2 MiB" }
+            require(value.size <= TorrentMetainfoReader.MAX_BYTES) { "Binary RPC payload exceeds 10 MiB" }
             "<value><base64>" + java.util.Base64.getEncoder().encodeToString(value) + "</base64></value>"
         }
         is String -> "<value><string>${escape(value)}</string></value>"

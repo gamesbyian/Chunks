@@ -7,7 +7,7 @@ internal data class ReportedPieceLayout(
     private val presence: String?
 ) {
     init {
-        require(total in 1..65536 && nominalPieceBytes > 0)
+        require(total in 1..ReportedPieceMap.MAX_PIECES && nominalPieceBytes > 0)
         require(presence == null || presence.length == total && presence.all { it == '0' || it == '1' })
     }
 
@@ -33,7 +33,7 @@ internal data class ReportedPieceLayout(
     companion object {
         private const val PAGE_SIZE = 64
         fun read(total: Int, size: Long, present: (Int) -> Boolean): ReportedPieceLayout {
-            require(total in 1..65536)
+            require(total in 1..ReportedPieceMap.MAX_PIECES)
             return ReportedPieceLayout(total, size, buildString(total) {
                 repeat(total) { append(if (present(it)) '1' else '0') }
             })

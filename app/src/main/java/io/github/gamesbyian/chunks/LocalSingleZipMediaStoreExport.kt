@@ -16,8 +16,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 /**
- * First deliberately limited #809 production adapter: one regular ZIP member
- * to a *new* owned MediaStore Downloads/Chunks Exports row (Android 10+).
+ * First deliberately limited #809 production adapter: one regular ZIP member,
+ * in any folder of the ZIP, to a *new* owned MediaStore Downloads/Chunks Exports row (Android 10+).
  *
  * No generic SAF tree mutation, replace, rename, deletion, or archive cleanup.
  * The existing MediaStore adapter establishes new-row identity, fsyncs, rereads
@@ -38,8 +38,8 @@ internal object LocalSingleZipMediaStoreExport {
         return output.toByteArray()
     }
 
-    /** A single member is streamed, never held in memory, up to the owned publisher's ceiling. */
-    const val MAX_STREAMED_BYTES: Long = OwnedMediaStoreDocumentPublication.MAX_BYTES.toLong()
+    /** Members are streamed, never held in memory, up to the most that a ZIP document is checked for. */
+    const val MAX_STREAMED_BYTES: Long = ZipPayloadVerifier.MAX_ACCEPTED_EXPANDED_BYTES
 
     /**
      * The member's bytes exactly as its central directory declares them. Reading past the
@@ -151,8 +151,12 @@ internal object LocalSingleZipMediaStoreExport {
             review.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY &&
             review.verification.verifiedFiles == 1 &&
             (review.verification.actualOutputBytes ?: -1L) in 0L..MAX_STREAMED_BYTES &&
-            review.inventory.names.size == 1 &&
-            supports(review.inventory.names.single())
+            review.inventory.fileCount == 1
+
+    /** The one file of a checked ZIP, by its canonical path. Folders carry no bytes. */
+    internal fun files(zip: ZipFile): List<Pair<String, ZipEntry>> = zip.entries().asSequence().filterNot { it.isDirectory }.map {
+        (io.github.gamesbyian.chunks.model.ZipEntryPreflight.canonicalPath(it.name, false, 32) ?: throw IOException("Unsafe ZIP path")) to it
+    }.toList()
 
     fun extractNew(
         context: Context,
@@ -168,27 +172,25 @@ internal object LocalSingleZipMediaStoreExport {
                     if (cancelled()) "Cancelled before destination creation." else owned.failure ?: "The ZIP could not be opened for extraction.")
             // Reinspect the actual newly staged bytes, not the earlier UI review.
             val inventory = ZipArchiveInventory.inspect(file)
-            val verified = ZipPayloadVerifier.verify(file, cancelled = cancelled)
+            val verified = ZipPayloadVerifier.verify(file, maxExpandedBytes = MAX_STREAMED_BYTES, cancelled = cancelled)
             if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
             if (inventory.status == ZipPreflightStatus.BLOCKED ||
                 verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY ||
                 verified.verifiedFiles != 1 ||
                 (verified.actualOutputBytes ?: -1L) !in 0L..MAX_STREAMED_BYTES ||
-                inventory.names.size != 1 ||
-                !supports(inventory.names.single()))
+                inventory.fileCount != 1)
                 return@use Result(State.BLOCKED,
-                    "Save one verified flat file up to 64 MiB. Supported types are .txt, .json, .bin, .torrent, .chunksnap, .mp4, .mkv, .srt and .vtt. Nothing was published.")
+                    "Save one verified file up to 1 GiB. Nothing was created.")
 
-            val name = inventory.names.single()
-            val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name))
+            LocalDownloadsCopyNames.shortage(context, verified.actualOutputBytes ?: 0L)?.let { return@use Result(State.BLOCKED, it) }
             // Set only by the publisher immediately before its provider create request.
             var reached: OwnedMediaStoreDocumentPublication.Stage? = null
             try {
                 ZipFile(file).use { zip ->
-                    val entries = zip.entries()
-                    if (!entries.hasMoreElements()) throw IOException("Missing member")
-                    val entry = entries.nextElement()
-                    if (entries.hasMoreElements() || entry.name != name) throw IOException("Unexpected ZIP structure")
+                    val (path, entry) = files(zip).singleOrNull() ?: throw IOException("Unexpected ZIP structure")
+                    if (path !in inventory.names) throw IOException("Unexpected ZIP structure")
+                    val name = RemoteFileSave.downloadsName(path.substringAfterLast('/'))
+                    val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name))
                     // First pass: size, CRC and digest of the private staged copy, before any
                     // user-visible destination row is created.
                     val sha256 = try { sha256Checked(zip, entry, MAX_STREAMED_BYTES, cancelled) }
@@ -202,7 +204,7 @@ internal object LocalSingleZipMediaStoreExport {
                     val receipt = checkedStream(zip, entry, MAX_STREAMED_BYTES, cancelled).use { input ->
                         OwnedMediaStoreDocumentPublication.publishVerified(
                             context, name, mime, input, entry.size, sha256, cancelled = cancelled,
-                            stage = { reached = it })
+                            stage = { reached = it }, maxBytes = MAX_STREAMED_BYTES)
                     }
                     Result(State.EXPORTED, "Verified new Downloads file; original ZIP preserved.",
                         receipt.publishedName, receipt.uri)

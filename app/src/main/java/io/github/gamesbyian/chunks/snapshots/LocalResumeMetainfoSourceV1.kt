@@ -24,9 +24,9 @@ import org.libtorrent4j.swig.libtorrent
  * with SnapshotManifestV1 independently re-verifying the assembled archive.
  */
 internal object LocalResumeMetainfoSourceV1 {
-    private const val MAX_RESUME = 4L * 1024 * 1024
-    private const val MAX_META = 2 * 1024 * 1024
-    // Never accumulate 512 * 2 MiB native results before ZIP's global guard.
+    private const val MAX_RESUME = 16L * 1024 * 1024
+    private const val MAX_META = SnapshotArchiveV1.MAX_TORRENT_BYTES
+    // Never accumulate 512 * 10 MiB native results before ZIP's global guard.
     private const val MAX_TOTAL_META = 32 * 1024 * 1024
     private val identity = Regex("[a-f0-9]{40}")
 

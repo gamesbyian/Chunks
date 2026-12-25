@@ -31,7 +31,8 @@ internal data class LocalVerifiedPieceMap(
     data class BlockState(val index: Int, val total: Int, val writing: Int, val finished: Int, val requested: Int)
 
     companion object {
-        const val MAX_PIECES = 65_536
+        /** As many v1 hashes as the largest accepted .torrent holds. */
+        const val MAX_PIECES = 524_288
         const val MAX_RANGES = 64
 
         /** Exact contiguous counts. An unavailable native observation must stay unknown. */

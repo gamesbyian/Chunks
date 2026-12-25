@@ -36,7 +36,7 @@ data class LibraryCopyRequest(
  * This does not replace full openat-style parent path/ownership fencing.
  */
 object LibraryCopier {
-    const val MAX_FILES = 10_000
+    const val MAX_FILES = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_FILES
     private const val MAX_SEGMENT_UTF8_BYTES = 255
 
     fun <N : Any> copy(

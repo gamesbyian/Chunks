@@ -473,6 +473,12 @@ internal fun childFolders(parent: String, listed: List<String?>): List<String> {
 }
 
 internal const val MAX_CHILD_FOLDERS = 5_000
+/**
+ * One reply of a client: the list of about 12,000 transfers with long tracker addresses, or the files of the largest
+ * definitions. A selected-file search keeps its own smaller limit.
+ */
+internal const val CLIENT_REPLY_MAX = 24 * 1024 * 1024
+
 internal const val DIRECTORY_MAX_BYTES = 1_048_576
 
 internal data class ClientSessionInfo(

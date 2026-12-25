@@ -66,7 +66,7 @@ internal data class LocalArchivePiecePlan(
                   pieceLength: Int, pieceCount: Int,
                   budget: CaptureBudget = CaptureBudget.MEMORY,
                   verifiedHash: (Int) -> String?): LocalArchivePiecePlan? {
-            if (selected.size !in 1..MAX_SELECTED || layout.size !in 1..10_000 ||
+            if (selected.size !in 1..MAX_SELECTED || layout.size !in 1..io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_FILES ||
                 total <= 0 || pieceLength !in 1..budget.maxPieceBytes ||
                 pieceCount <= 0 || (total - 1) / pieceLength + 1 != pieceCount.toLong() ||
                 selected.any { !it.wanted || it.sizeBytes !in 1L..budget.selectedBytes ||
