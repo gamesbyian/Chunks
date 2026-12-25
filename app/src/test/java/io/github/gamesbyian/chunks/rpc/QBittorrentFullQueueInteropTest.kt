@@ -60,7 +60,7 @@ class QBittorrentFullQueueInteropTest {
                 hashes += made.infoHashV1
             }
             suspend fun observe(hash: String, state: ClientRunState) {
-                for (i in 0 until 80) { if (client.torrent(hash)?.runState == state) return; delay(250) }
+                for (i in 0 until 80) { if (client.torrentIfSettled(hash)?.runState == state) return; delay(250) }
                 assertEquals(state, client.torrent(hash)?.runState)
             }
             hashes.forEach { observe(it, ClientRunState.STOPPED) }

@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.torrentIfSettled
 import java.io.File
 import java.net.InetAddress
 import java.security.SecureRandom
@@ -78,7 +79,7 @@ class LocalToClientFillInteropTest {
                 source(client, hash) }
             ops.add(ClientAddRequest(ClientAddSource.TorrentFile(meta), place.canonicalPath, startNow = true))
             try {
-                for (i in 0 until 80) { if (client.torrent(hash)?.runState == ClientRunState.DOWNLOADING) break; delay(250) }
+                for (i in 0 until 80) { if (client.torrentIfSettled(hash)?.runState == ClientRunState.DOWNLOADING) break; delay(250) }
                 assertTrue("this device lacks the torrent", plan() is LocalToClientFill.Refused)
                 val row = (engine.addStopped(meta, root) as LocalAddResult.AddedStopped).status
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)

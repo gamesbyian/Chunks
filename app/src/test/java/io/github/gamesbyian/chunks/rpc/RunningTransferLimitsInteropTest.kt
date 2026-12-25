@@ -44,7 +44,7 @@ class RunningTransferLimitsInteropTest {
             listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
             trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
         val hash = made.infoHashV1
-        suspend fun state() = client.torrent(hash)?.runState
+        suspend fun state() = client.torrentIfSettled(hash)?.runState
         try {
             client.add(ClientAddRequest(ClientAddSource.TorrentFile(made.torrent), null, startNow = true))
             for (i in 0 until 60) { if (state() == ClientRunState.DOWNLOADING) break; delay(250) }
