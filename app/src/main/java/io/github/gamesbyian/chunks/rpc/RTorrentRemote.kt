@@ -2919,6 +2919,21 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * Free bytes on the disk of this transfer's folder. rTorrent keeps a transfer active when that disk is full. For a
      * closed transfer it answers 0 whatever the disk holds, so only an open transfer has an answer.
      */
+    /** rTorrent does not say how it found a peer. It counts DHT nodes only while its DHT runs, and only checked pieces. */
+    internal suspend fun readPeerOrigins(hash: String): io.github.gamesbyian.chunks.model.PeerOrigins {
+        guardPeerTransfer(hash)
+        val dht = try { call("dht.statistics") as? Map<*, *> } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            null
+        }
+        val pieces = call("d.completed_chunks", listOf(hash)) as? Long
+        val size = call("d.chunk_size", listOf(hash)) as? Long
+        val total = call("d.size_bytes", listOf(hash)) as? Long
+        guardPeerTransfer(hash)
+        return io.github.gamesbyian.chunks.model.PeerOrigins(verifiedBytes = io.github.gamesbyian.chunks.model.PeerOrigins.pieces(pieces, size, total),
+            dhtNodes = if (dht?.get("active") == 0L) 0L else (dht?.get("nodes") as? Long)?.takeIf { it >= 0 })
+    }
+
     internal suspend fun freeSpace(hash: String): Long? {
         guardPeerTransfer(hash)
         val bytes = call("d.free_diskspace", listOf(hash)) as? Long

@@ -40,6 +40,11 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
     val saved by produceState<TimedSwitchTarget?>(null) {
         value = withContext(Dispatchers.IO) { AriaStallClient.saved(context, profile.id) }
     }
+    var earlier by remember { mutableStateOf<Aria2PresetChanges>(emptyList()) }
+    LaunchedEffect(saved) {
+        val key = saved?.presetKey ?: return@LaunchedEffect
+        if (earlier.isEmpty()) earlier = withContext(Dispatchers.IO) { Aria2PresetStore(context).read(key) }
+    }
     suspend fun load() {
         registration = null
         limits = null
@@ -89,6 +94,30 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
             saved?.let {
                 TimedLimitStatus(it, reads) { bytes -> "$bytes bytes/s" }
                 PhoneSpeedRuleSection(it, reads) { bytes -> "$bytes bytes/s" }
+            }
+            Aria2PresetSection(profile.label, before, earlier, enabled = !busy) { changes, reversal ->
+                if (!busy && before === limits && current()) {
+                    busy = true
+                    message = ""
+                    scope.launch {
+                        // Kept before the first change, so an interrupted run can still go back.
+                        if (!reversal) earlier = Aria2ConnectionPreset.earlier(before).also { values ->
+                            saved?.let { client -> withContext(Dispatchers.IO) { Aria2PresetStore(context).write(client.presetKey, values) } }
+                        }
+                        val editor = bound.limitEditor { current() && bound === registration }
+                        val run = Aria2ConnectionPreset.run(before, changes) { now, field, value ->
+                            withTimeoutOrNull(90_000) { editor.apply(now, field, value) }
+                        }
+                        if (reversal && run.limits != null) {
+                            earlier = emptyList()
+                            saved?.let { client -> withContext(Dispatchers.IO) { Aria2PresetStore(context).write(client.presetKey, earlier) } }
+                        }
+                        reads++
+                        limits = if (current()) run.limits else null
+                        busy = false
+                        message = if (current()) run.message else "Account changed. Reconnect to check the result."
+                    }
+                }
             }
             Aria2LimitForm(profile.label, before, portableDraft, timed = saved != null) { field, target, until ->
                 if (!busy && before === limits && current()) {
@@ -292,3 +321,5 @@ internal fun Aria2RangeChoices(current: Long, choose: (Long) -> Unit) {
             modifier = Modifier.heightIn(min = 48.dp)) { Text(field.display(value)) }
     }
 }
+
+private val TimedSwitchTarget.presetKey get() = "$profileId:$binding"

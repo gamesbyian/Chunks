@@ -874,6 +874,20 @@ internal class QBittorrentClient(
         @Suppress("UNREACHABLE_CODE") null
     }
 
+    override val reportsPeerOrigins: Boolean get() = true
+
+    /** The DHT, PeX and LSD rows of the tracker list count connected peers that each of them also named. */
+    override suspend fun peerOrigins(hash: String): io.github.gamesbyian.chunks.model.PeerOrigins {
+        val exact = ClientHashes.requireHash(hash)
+        suspend fun get(path: String) = request("GET", path, maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
+        val found = qBittorrentPeerOrigins(ExactRpcJson.arrayBody(get("torrents/trackers?hash=$exact")))
+        val properties = ExactRpcJson.objectBody(get("torrents/properties?hash=$exact"))
+        return io.github.gamesbyian.chunks.model.PeerOrigins(found.takeIf { it.isNotEmpty() }, overlapping = true,
+            dhtNodes = exactWireInteger(ExactRpcJson.objectBody(get("transfer/info")).opt("dht_nodes"))?.takeIf { it >= 0 },
+            verifiedBytes = io.github.gamesbyian.chunks.model.PeerOrigins.pieces(exactWireInteger(properties.opt("pieces_have")),
+                exactWireInteger(properties.opt("piece_size")), exactWireInteger(properties.opt("total_size"))))
+    }
+
     override val reportsTrackerStatus: Boolean get() = true
     override val supportsAnnounce: Boolean get() = true
 
@@ -2735,4 +2749,13 @@ internal fun qBittorrentTrackerStatus(body: String): io.github.gamesbyian.chunks
         })
     }
     return builder.build()
+}
+
+internal fun qBittorrentPeerOrigins(rows: JSONArray): Map<io.github.gamesbyian.chunks.model.PeerOrigins.Origin, Int> {
+    val names = io.github.gamesbyian.chunks.model.PeerOrigins.qBittorrentRows
+    return (0 until minOf(rows.length(), io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS)).mapNotNull { index ->
+        val row = rows.opt(index) as? JSONObject
+        val origin = names[row?.opt("url")] ?: return@mapNotNull null
+        exactWireInteger(row?.opt("num_peers"))?.takeIf { it in 0..io.github.gamesbyian.chunks.model.PeerOrigins.MAX_PEERS }?.let { origin to it.toInt() }
+    }.toMap()
 }

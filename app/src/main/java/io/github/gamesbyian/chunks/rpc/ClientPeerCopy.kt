@@ -10,7 +10,7 @@ internal object ClientPeerCopy {
     suspend fun source(client: TorrentClient, hash: String, label: String, host: String): RemotePeerSource {
         val job = client.torrent(hash) ?: throw ClientRefusedException("$label no longer lists this transfer.")
         val private = client.privateTorrent(hash) ?: throw ClientRefusedException("$label did not say whether this torrent is private.")
-        val port = client.nativeNetwork()?.listenPort?.takeIf { it in 1L..65_535L }
+        val port = client.peerPort()?.takeIf { it in 1L..65_535L }
             ?: throw ClientRefusedException("$label did not report one exact BitTorrent listening port.")
         return RemotePeerSource(host, null, port, private,
             isActive = job.runState == ClientRunState.DOWNLOADING || job.runState == ClientRunState.SEEDING, client = label)
@@ -36,14 +36,16 @@ internal object ClientPeerCopy {
     ): ServerToLocalCopy.Plan {
         val job = transfer() ?: return refused("$label no longer lists this transfer.")
         // A client counts only the files it was asked for, so its total alone cannot show that it holds everything.
-        val files = client.files(hash)
+        val files = client.reportedFiles(hash)
         if (files.isEmpty()) return refused("$label did not report this transfer's files.")
         val held = files.count { it.completedBytes == it.sizeBytes }
         if (held != files.size) return refused("$label has $held of this transfer's ${files.size} files. " +
             "It can only send what it holds, so finish the rest there first.")
+        if (job.runState == ClientRunState.QUEUED) return refused("$label keeps this transfer waiting in its queue, so it cannot send it yet. " +
+            "It starts when $label gives it a place.")
         val private = privacy()
             ?: return refused("$label did not say whether this torrent is private, so Chunks will not ask it for the files this way.")
-        val port = client.nativeNetwork()?.listenPort?.takeIf { it in 1L..65_535L }
+        val port = client.peerPort()?.takeIf { it in 1L..65_535L }
             ?: return refused("$label did not report one exact BitTorrent listening port.")
         val size = files.sumOf { it.sizeBytes }
         val transfer = RemoteTransfer(job.hash, job.name, size, size, started = true, directory = "")

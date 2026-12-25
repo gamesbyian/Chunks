@@ -1283,7 +1283,8 @@ internal fun CombinedTransfersScreen(
                 fileNames, sizeBytes = details.observation?.sizeBytes
             )?.let { it.environmentId to it.basis }
         val protocolMoveTargets = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent)
-        val moveConnections = (protocolMoveTargets + listOfNotNull(localMoveConnection, rtorrentMoveConnection))
+        val addOnlyTargets = addOnlyMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent)
+        val moveConnections = (protocolMoveTargets + addOnlyTargets + listOfNotNull(localMoveConnection, rtorrentMoveConnection))
             .associate { it.id to it.connectionWitness }
         // Transmission / qBittorrent / Deluge: the exact typed profile's own
         // write-capable session, through the ONE shared operation workflow.
@@ -1303,12 +1304,18 @@ internal fun CombinedTransfersScreen(
         val protocolOperations: (@Composable () -> Unit)? = if (biglyRead != null) ({
             val listing = protocolSources.listings[biglyRead.environment]
             val reports = listing?.biglyReports
+            val biglyTargets = (protocolMoveTargets + addOnlyTargets).filter { it.id != biglyRead.id } +
+                listOfNotNull(rtorrentMoveTarget, localMoveTarget)
             if (reports != null && listing.witness == biglyRead.identityWitness) {
                 val fresh = !listing.loading && !listing.failed && details.readState == TransferDetailReadState.CURRENT
                 val job = reports.snapshot.jobs.singleOrNull { it.catalogIdentity?.v1 == focusedKey.infoHash }
                 if (job?.reportedDirectory != null && fresh) BiglyRegistrationReports(reports, job, biglyRead.aliasScope) {
                     protocolOwnerCurrent(biglyRead)
                 }
+                if (job?.catalogIdentity?.v1 != null && job.reportedDirectory != null && reports.snapshot.instance != null)
+                    BiglyToLocalCopyControl(focusedKey.infoHash, biglyRead, details, { BiglyBtLifecycleClient(reports, job) }) {
+                        protocolOwnerCurrent(biglyRead)
+                    }
                 if (job != null && (reports.snapshot.permitsRunControl(job) || reports.snapshot.permitsSelection(job))) {
                     var reviewed by remember(biglyRead.identityWitness, reports.snapshot.instance, job.nativeId,
                         job.registeredAt, focusedKey, job.reportedDirectory, TransferPrivacyPolicyStore.revision,
@@ -1318,7 +1325,7 @@ internal fun CombinedTransfersScreen(
                         OutlinedButton(onClick = { reviewed = true }, enabled = fresh,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT controls") }
                     } else {
-                        Text("All other reported jobs must be stopped. Where available, Files offers priority changes and Skip for files without reported bytes while stopped. Start needs positive queue limits and may allocate files and contact peers. A complete seed can upload to peers. BiglyBT may keep it waiting.")
+                        Text("Where available, Files offers priority changes and Skip for files without reported bytes while stopped. Start may allocate files and contact peers. A complete seed can upload to peers. BiglyBT may keep a started job waiting, and can start a waiting one when this one stops.")
                         val factory = remember(reports, job) {
                             { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
                         }
@@ -1326,13 +1333,15 @@ internal fun CombinedTransfersScreen(
                             sourceClientId = biglyRead.id, sourceGeneration = biglyRead.identityWitness,
                             observedStarted = details.observation?.started, current = fresh,
                             createOperations = factory, onChanged = { protocolSources.reload(biglyRead.environment) },
+                            moveTargets = biglyTargets, moveConnections = moveConnections,
+                            sourceAliasScope = aliasScopes[focusedKey.environment],
                             isOwnerCurrent = { protocolOwnerCurrent(biglyRead) },
                             onRefreshList = { protocolSources.reload(biglyRead.environment) },
                             listRefreshing = listing.loading, listRefreshFailed = listing.failed)
                     }
                 } else if (job?.catalogIdentity?.v1 != null && job.reportedDirectory != null && reports.snapshot.instance != null) {
                     // Restart, file checks, trackers and stall watches do not depend on the rest of the queue.
-                    Text("BiglyBT · Start, Stop and file changes require a confirmed queue with other jobs stopped.")
+                    Text("BiglyBT · Start, Stop and file changes are not available for this job while BiglyBT forces, checks or does not fully report it.")
                     val factory = remember(reports, job) {
                         { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
                     }
@@ -1340,10 +1349,12 @@ internal fun CombinedTransfersScreen(
                         sourceClientId = biglyRead.id, sourceGeneration = biglyRead.identityWitness,
                         observedStarted = details.observation?.started, current = fresh,
                         createOperations = factory, onChanged = { protocolSources.reload(biglyRead.environment) },
+                        moveTargets = biglyTargets, moveConnections = moveConnections,
+                        sourceAliasScope = aliasScopes[focusedKey.environment],
                         isOwnerCurrent = { protocolOwnerCurrent(biglyRead) },
                         onRefreshList = { protocolSources.reload(biglyRead.environment) },
                         listRefreshing = listing.loading, listRefreshFailed = listing.failed)
-                } else Text("BiglyBT · Read-only transfer. Start and Stop require a confirmed queue with other jobs stopped. Separate download and seed queues require all files selected and confirmed positions in each group.")
+                } else Text("BiglyBT · Read-only transfer. BiglyBT did not fully report this job.")
             }
         }) else ariaDetailsControls(focusedKey,
             protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent,
@@ -1423,7 +1434,7 @@ internal fun CombinedTransfersScreen(
                         ({ protocolSources.reload(profile.environment) }) else null,
                     listRefreshing = rawProtocolListing?.loading == true,
                     listRefreshFailed = rawProtocolListing?.failed == true,
-                    moveTargets = protocolTargets,
+                    moveTargets = protocolTargets + addOnlyTargets,
                     moveConnections = moveConnections,
                     suggestedTarget = moveSuggestionFor(protocolTargets),
                     routingMetadataPending = details.observation?.metadataPending,
@@ -1571,7 +1582,7 @@ internal fun CombinedTransfersScreen(
                     val unfinishedMove = rememberUnfinishedClientMove(EnvironmentSnapshots.LOCAL.value, focusedKey.infoHash)
                     val legacyQueueRegistration = localQueueRegistration.takeIf { focusedKey.identity.v2 == null }
                     if (legacyQueueRegistration != null || (localMoveSession && moveReceipt != null) ||
-                        (localMoveReadable && current && (outbound.isNotEmpty() || unfinishedMove))) {
+                        (localMoveReadable && current && ((outbound + addOnlyTargets).isNotEmpty() || unfinishedMove))) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
                             clientLabel = "this device",
@@ -1580,7 +1591,7 @@ internal fun CombinedTransfersScreen(
                             current = current && localMoveReadable && focusedKey.infoHash.matches(V1_TRANSFER_HASH),
                             createOperations = localClientOperations,
                             onChanged = {},
-                            moveTargets = outbound,
+                            moveTargets = outbound + addOnlyTargets,
                             moveConnections = moveConnections,
                             moveOnly = true,
                             localQueueGeneration = legacyQueueRegistration,
@@ -1651,7 +1662,7 @@ internal fun CombinedTransfersScreen(
                         val peerClient = remember(boundRemote) {
                             io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote)
                         }
-                        RemotePeerDirectionsCheck(boundRow.hash,
+                        RemotePeerChecks(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         RemoteDetailsPeers(boundRow.hash,
@@ -1715,7 +1726,7 @@ internal fun CombinedTransfersScreen(
                     val unfinishedMove = rememberUnfinishedClientMove(requireNotNull(serverId).value, focusedKey.infoHash)
                     val connectedTargets = protocolMoveTargets.filter { it.id != requireNotNull(serverId).value } +
                         listOfNotNull(localMoveTarget)
-                    if (((connectedTargets.isNotEmpty() || unfinishedMove) && !operationsStale) ||
+                    if ((((connectedTargets + addOnlyTargets).isNotEmpty() || unfinishedMove) && !operationsStale) ||
                         (moveReceipt != null && serverMoveSession)) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
@@ -1733,7 +1744,7 @@ internal fun CombinedTransfersScreen(
                                 }
                             },
                             onChanged = owner.refresh,
-                            moveTargets = connectedTargets,
+                            moveTargets = connectedTargets + addOnlyTargets,
                             moveConnections = moveConnections,
                             moveOnly = true,
                             suggestedTarget = moveSuggestionFor(connectedTargets),
@@ -2785,6 +2796,20 @@ private fun availableMoveTargets(
             host = it.host, createOperations = requireNotNull(it.operations))
     }
 
+/** aria2 and BiglyBT take a copied job through their own Add, always stopped. They are no connection to an existing job. */
+private fun addOnlyMoveTargets(
+    protocolProfiles: List<CombinedReadOnlyProtocolProfile>, protocolAllowed: Set<EnvironmentId>,
+    aliasScopes: Map<EnvironmentId, String>, protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
+) = protocolProfiles.filter { it.operations == null && it.addOnly != null && it.environment in protocolAllowed }
+    .distinctBy { it.id }.map {
+        ProtocolMoveTarget(it.id, it.label, aliasScopes[it.environment],
+            connectionWitness = it.identityWitness, ownerCurrent = { protocolOwnerCurrent(it) }, host = it.host,
+            addOnly = true, copyNote = if (it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT)
+                "${it.label} takes a copy while all its jobs are stopped, from a client that shares the .torrent file, and adds it stopped."
+            else "${it.label} adds a copy stopped, in its default folder.",
+            createOperations = requireNotNull(it.addOnly))
+    }
+
 /** Read-only facts of one listed BiglyBT job. Its reports are bound to the read that listed it. */
 private fun biglyReadConnection(profile: CombinedReadOnlyProtocolProfile, sources: CombinedProtocolSources, hash: String,
                                 ownerCurrent: () -> Boolean): ProtocolMoveTarget? {
@@ -2850,7 +2875,8 @@ private fun CombinedClientBatchMove(
 ) {
     val context = LocalContext.current.applicationContext
     val remote = (server?.authenticatedSession as? RTorrentRemote)?.takeIf { it.addAccountScope() == server.aliasScope }
-    val connections = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) + listOfNotNull(
+    val connections = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) +
+        addOnlyMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) + listOfNotNull(
         if (remote == null || serverId == null) null else ProtocolMoveTarget(serverId.value,
             "rTorrent", aliasScopes[serverId], connectionWitness = remote) {
             io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
@@ -2869,7 +2895,7 @@ private fun CombinedClientBatchMove(
             if (it.id != EnvironmentSnapshots.LOCAL.value) it.createOperations()
             else io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context))
         })
-    val remotes = connections.filter { it.id != EnvironmentSnapshots.LOCAL.value }
+    val remotes = connections.filter { it.id != EnvironmentSnapshots.LOCAL.value && !it.addOnly }
     val chosen = if (!controls.selecting) emptyList() else sources.flatMap { it.transfers }.filter { it.key in controls.selected }
     val places = chosen.mapTo(mutableSetOf()) { it.key.environment }
     if (remotes.any { EnvironmentId(it.id) in places }) CombinedBatchRequests(

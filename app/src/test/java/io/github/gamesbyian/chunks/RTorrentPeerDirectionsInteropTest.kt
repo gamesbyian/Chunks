@@ -127,6 +127,9 @@ class RTorrentPeerDirectionsInteropTest {
             assertEquals("rTorrent does not report availability", null, counted.availabilityThousandths)
             // A scrape, when rTorrent has made one, counts rTorrent itself as the one seed.
             counted.trackerReportedSeeds?.let { assertTrue("scrape seeds=$it", it >= 1) }
+            val origins = client.peerOrigins(hash)
+            assertEquals("every piece of the seed is checked", 2L * 1024 * 1024, origins.verifiedBytes)
+            assertEquals("DHT is off on this rTorrent", 0L, origins.dhtNodes)
             println("CHUNKS_RTORRENT_PEERS: connected=${read.connectedPeers} incoming=${read.incomingNow} " +
                 "incoming_private=${read.incomingFromPrivate} incoming_public=${read.incomingFromPublic} before=${alone.incomingNow} " +
                 "trackers=${trackers?.total} trackers_working=${trackers?.working} " +

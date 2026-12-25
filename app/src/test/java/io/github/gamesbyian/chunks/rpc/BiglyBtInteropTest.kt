@@ -72,6 +72,20 @@ class BiglyBtInteropTest {
         assertEquals(false, client(hash).checkingData(hash))
         assertTrue(requireNotNull(client(hash).freeSpaceFor(hash)) > 0)
         println("CHUNKS_BIGLYBT_FACTS: $facts")
+        val origins = requireNotNull(client(hash).peerOrigins(hash))
+        assertEquals("BiglyBT's web interface names no peer source", null, origins.found)
+        assertEquals(0L, origins.verifiedBytes)
+        // O137: the order changes while a job runs, and is put back.
+        suspend fun order() = rpc.reviewQueue().roster.rows.map { it.hash.lowercase() }
+        val first = order()
+        assertFalse(rpc.reviewQueue().roster.allStoppedAndKnown)
+        for ((from, move) in listOf(2 to BiglyBtQueueMove.EARLIER, 1 to BiglyBtQueueMove.LATER)) {
+            val review = rpc.reviewQueue()
+            val moved = asOwner { rpc.moveInQueue(review, review.roster.rows[from - 1], move) }
+            assertTrue("$moved", moved is ClientOperationOutcome.Verified)
+            assertEquals(if (from == 2) first.reversed() else first, order())
+        }
+        println("CHUNKS_BIGLYBT_RUNNING_QUEUE: moved=2 restored=true")
         // Another job runs now, so this one offers no Start, but its file check and trackers still work.
         val beside = client(env("DOWNLOAD"))
         assertEquals(setOf(ClientCapability.RECHECK), beside.session().capabilities)

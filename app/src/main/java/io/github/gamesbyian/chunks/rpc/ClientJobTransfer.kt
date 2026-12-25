@@ -38,7 +38,9 @@ internal class ClientJobTransfer(
     sealed interface CopyResult {
         val hash: String
         /** [queued]: registered and asked to start, but still waiting in the destination's own queue. */
-        data class Copied(override val hash: String, val viaMetainfo: Boolean, val queued: Boolean = false) : CopyResult
+        data class Copied(override val hash: String, val viaMetainfo: Boolean, val queued: Boolean = false,
+            /** What the destination could not take over, in plain words, or null. */
+            val note: String? = null) : CopyResult
         data class NotCopied(override val hash: String, val outcome: ClientOperationOutcome) : CopyResult
         data class Refused(override val hash: String, val reason: String) : CopyResult
     }
@@ -105,7 +107,17 @@ internal class ClientJobTransfer(
             layout = match.files
             match.source
         }
-        val outcome = target.add(ClientAddRequest(approved, targetDirectory, startOnTarget),
+        val choices = if (late == null) choicesFor(exact, approved, present) else JobFileChoices.Plan()
+        if (approved is ClientAddSource.Magnet && ClientCapability.ADD_MAGNET !in choices.capabilities.orEmpty() && choices.capabilities != null)
+            return@withLock CopyResult.Refused(exact,
+                "The destination needs the .torrent file, and this client shares only a link")
+        // aria2 takes a magnet only stopped. A job never starts there with files the person had skipped.
+        val stoppedOnly = targetClient.kind == TorrentClientKind.ARIA2 && !targetClient.startsAfterStoppedAdd(approved)
+        val start = startOnTarget && !stoppedOnly && !choices.skipsLost
+        val directory = targetDirectory ?: choices.directory.takeIf { targetClient.kind == TorrentClientKind.BIGLYBT }
+        val note = listOfNotNull(choices.note, "It was added stopped. Start it there".takeIf { startOnTarget && !start })
+            .joinToString(". ").ifEmpty { null }
+        val outcome = target.add(ClientAddRequest(approved, directory, start, choices.skipped, choices.levels),
             beforeAdd = {
                 val owner = present.localRegistration
                 when {
@@ -123,7 +135,7 @@ internal class ClientJobTransfer(
                 }
             })
         // A queued job is registered exactly as requested. Only when it runs is up to the client.
-        val queued = startOnTarget && outcome is ClientOperationOutcome.Pending &&
+        val queued = start && outcome is ClientOperationOutcome.Pending &&
             outcome.observed?.runState == ClientRunState.QUEUED
         val observed = when {
             outcome is ClientOperationOutcome.Verified -> outcome.observed
@@ -134,9 +146,21 @@ internal class ClientJobTransfer(
             return@withLock CopyResult.NotCopied(exact, ClientOperationOutcome.Pending(exact, null,
                 "Connection changed after registration. Check the original destination. The source job was kept"))
 
-        CopyResult.Copied(exact, recreate is ClientAddSource.TorrentFile, queued).also {
+        CopyResult.Copied(exact, recreate is ClientAddSource.TorrentFile, queued, note).also {
             pendingRetirement = Retirement(it, present, observed?.localRegistration)
         }
+    }
+
+    /** The source's own file choices, in the form this destination can store. Unreadable ones are said, never guessed. */
+    private suspend fun choicesFor(hash: String, form: ClientAddSource, present: ClientTorrent): JobFileChoices.Plan {
+        val session = try { target.session(refresh = true) }
+            catch (e: CancellationException) { throw e }
+            // The Add reads the same session again and refuses in its own words.
+            catch (_: Exception) { return JobFileChoices.Plan() }
+        val files = try { sourceClient.reportedFiles(hash) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+        return JobFileChoices.plan(form, files, (present.totalBytes ?: 0) > 0, session)
     }
 
     private suspend fun sameSource(hash: String, owner: LocalJobRegistration): Boolean = try {

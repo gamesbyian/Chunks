@@ -273,4 +273,50 @@ class Aria2SettingsTest {
         click("Apply aria2 limit")
         assertEquals(listOf(Aria2Limit.UPLOAD to 0L), sent)
     }
+
+    private val binding = Any()
+    private fun defaults(peers: Long, split: Long, host: Long, bind: Any = binding) = Aria2GlobalLimits.from(bind, JSONObject()
+        .put("max-concurrent-downloads", "5").put("max-overall-download-limit", "0").put("max-overall-upload-limit", "0")
+        .put("bt-max-peers", "$peers").put("split", "$split").put("max-connection-per-server", "$host"),
+        Aria2WaitingQueue(1, 0, emptyList()))
+
+    @Test fun aPresetMovesOnlyItsOwnWayAndGoesBackToTheExactValues() {
+        val stock = defaults(55, 5, 1)
+        assertEquals(listOf(Aria2Limit.PEERS to 30L, Aria2Limit.SPLIT to 2L), Aria2ConnectionPreset.LIGHTER.changes(stock))
+        assertEquals(listOf(Aria2Limit.PEERS to 150L, Aria2Limit.SPLIT to 8L, Aria2Limit.HOST to 4L), Aria2ConnectionPreset.MORE.changes(stock))
+        val unlimited = defaults(0, 16, 16)
+        assertTrue("0 peers is no limit, so More leaves it", Aria2ConnectionPreset.MORE.changes(unlimited).isEmpty())
+        assertEquals(Aria2Limit.PEERS to 30L, Aria2ConnectionPreset.LIGHTER.changes(unlimited).first())
+        assertEquals(listOf(Aria2Limit.PEERS to 0L, Aria2Limit.SPLIT to 16L, Aria2Limit.HOST to 16L),
+            Aria2ConnectionPreset.reversal(Aria2ConnectionPreset.earlier(unlimited), defaults(30, 2, 1)))
+    }
+
+    @Test fun anUnconfirmedPresetStepEndsTheRun() = kotlinx.coroutines.runBlocking {
+        val calls = mutableListOf<Aria2Limit>()
+        val run = Aria2ConnectionPreset.run(defaults(55, 5, 1), Aria2ConnectionPreset.MORE.changes(defaults(55, 5, 1))) { now, field, value ->
+            calls += field
+            if (field == Aria2Limit.PEERS) io.github.gamesbyian.chunks.rpc.SettingEditOutcome.Verified(defaults(value, now[Aria2Limit.SPLIT], 1))
+            else io.github.gamesbyian.chunks.rpc.SettingEditOutcome.Uncertain("lost")
+        }
+        assertEquals(listOf(Aria2Limit.PEERS, Aria2Limit.SPLIT), calls)
+        assertNull(run.limits)
+        assertEquals(1, run.confirmed)
+        assertTrue(run.message, run.message.contains("1 of 3 changes confirmed. The rest were not sent."))
+    }
+
+    @Test fun aPresetIsReviewedBeforeItIsSentAndEarlierValuesSurvive() {
+        val applied = mutableListOf<Pair<Aria2PresetChanges, Boolean>>()
+        val now = defaults(30, 2, 1)
+        val store = Aria2PresetStore(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        store.write("home:a", listOf(Aria2Limit.PEERS to 55L, Aria2Limit.SPLIT to 5L))
+        val earlier = store.read("home:a")
+        assertTrue(store.read("home:b").isEmpty())
+        rule.setContent { ChunksTheme { Aria2PresetSection("Studio", now, earlier, true) { changes, back -> applied += changes to back } } }
+        rule.onNodeWithText("Lighter on the client (already set)").assertIsNotEnabled()
+        rule.onNodeWithText("Review going back").performClick()
+        rule.onNodeWithText("New torrent peer limit · 30 peers → 55 peers").assertExists()
+        assertTrue(applied.isEmpty())
+        rule.onNodeWithText("Go back").performClick()
+        assertEquals(listOf(listOf(Aria2Limit.PEERS to 55L, Aria2Limit.SPLIT to 5L) to true), applied)
+    }
 }

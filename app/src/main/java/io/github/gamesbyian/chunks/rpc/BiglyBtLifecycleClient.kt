@@ -17,6 +17,7 @@ internal class BiglyBtLifecycleClient(
                 if (reports.snapshot.permitsRemoval(target)) add(ClientCapability.REMOVE)
             } else if (reports.snapshot.permitsRestart(target)) add(ClientCapability.START_STOP)
             if (target.notRunning) add(ClientCapability.RECHECK)
+            if (reports.snapshot.instance != null) add(ClientCapability.EXPORT_JOB)
             if (reports.snapshot.permitsPriorities(target)) add(ClientCapability.FILE_PRIORITIES)
         }, buildSet {
             add(ClientFilePriority.LOW)
@@ -28,7 +29,7 @@ internal class BiglyBtLifecycleClient(
     override suspend fun torrent(hash: String): ClientTorrent? {
         if (this.hash != hash) unsupported()
         // A file check can move the job to the other queue. Without queue control here, other jobs may also be running.
-        val wholeQueue = !rechecked && (reports.snapshot.permitsRunControl(target) || reports.snapshot.permitsPriorities(target))
+        val wholeQueue = !rechecked && reports.snapshot.settled(target)
         val row = (if (wholeQueue) reports.refreshOrAbsent(target) else reports.observe(target)) ?: return null
         // A recheck can discover missing pieces. Never confirm a seed Start from a download.
         val observed = if (target.wholeSeed && (!row.wholeSeed || row.lifecycleState == ClientRunState.DOWNLOADING))
@@ -47,6 +48,9 @@ internal class BiglyBtLifecycleClient(
         reports.reannounce(target)
     }
 
+    override val reportsPeerOrigins get() = true
+    override suspend fun peerOrigins(hash: String) = if (this.hash == hash) reports.peerOrigins(target) else null
+
     override val reportsTrackerStatus get() = true
     override suspend fun trackerStatus(hash: String) = if (this.hash == hash) reports.trackerStatus(target) else null
     override suspend fun connectedPeerCount(hash: String) = if (this.hash == hash) reports.connectedPeers(target) else null
@@ -62,6 +66,14 @@ internal class BiglyBtLifecycleClient(
         return ClientSourceText.list(reports.sources(target, kind),
             adds = kind == ClientSourceKind.TRACKER && target.bothRateLimitsOff, removes = false)
     }
+    /** BiglyBT's own magnet of this public job, read twice with its registration unchanged. */
+    override suspend fun transferSource(hash: String): ClientAddSource? {
+        if (this.hash != hash) unsupported()
+        return try { reports.snapshotMagnet(target) }
+            catch (_: IllegalArgumentException) { null }
+            catch (_: org.json.JSONException) { null }
+    }
+
     /** The inventory holds public torrents only, and every read here checks that again. */
     override suspend fun privateTorrent(hash: String): Boolean? = if (this.hash == hash && reports.observe(target) != null) false else null
     override suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?) {
@@ -92,6 +104,10 @@ internal class BiglyBtLifecycleClient(
     override suspend fun torrents(): List<ClientTorrent> = unsupported()
     override suspend fun files(hash: String): List<ClientFile> =
         if (this.hash == hash) reports.priorities(target) else unsupported()
+
+    override suspend fun reportedFiles(hash: String): List<ClientFile> =
+        if (this.hash == hash) reports.reportedFiles(target) else unsupported()
+    override suspend fun peerPort(): Long? = reports.peerPort()
 
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>,
         validateSnapshot: (List<ClientFile>) -> Boolean) {
@@ -137,6 +153,20 @@ internal fun BiglyBtRpc.Snapshot.permitsRestart(target: BiglyBtRpc.Job): Boolean
             (job === target || job.lifecycleState == ClientRunState.STOPPED)
     }
 
+/**
+ * Every other job is stopped and in a known place, so a command here can be checked against the whole queue. Otherwise
+ * the other jobs move by themselves, and only this exact registration is checked.
+ */
+internal fun BiglyBtRpc.Snapshot.settled(target: BiglyBtRpc.Job): Boolean =
+    settledRunControl(target) || settledSelection(target) || settledSequential(target) || permitsRestart(target)
+
+/** This job alone is fully identified. BiglyBT keeps deciding about the others, and may start one that waits. */
+private fun BiglyBtRpc.Snapshot.identified(target: BiglyBtRpc.Job): Boolean =
+    instance != null && jobs.any { it === target } && target.forced == false && target.catalogIdentity?.v1 != null &&
+        target.registeredAt != null && target.reportedDirectory != null && (target.selectedBytes ?: 0) > 0 &&
+        target.selectedCompletedBytes != null && target.lifecycleState in setOf(ClientRunState.STOPPED,
+            ClientRunState.DOWNLOADING, ClientRunState.SEEDING, ClientRunState.QUEUED)
+
 /** A partial selection is allowed; its selected files must still be incomplete. */
 internal fun BiglyBtRpc.Snapshot.permitsLifecycle(target: BiglyBtRpc.Job): Boolean =
     settledRoster(target) && target.selectedBytes?.let { selected ->
@@ -145,7 +175,10 @@ internal fun BiglyBtRpc.Snapshot.permitsLifecycle(target: BiglyBtRpc.Job): Boole
     } == true
 
 /** Ordering cannot change the selection that determines the native queue group. */
-internal fun BiglyBtRpc.Snapshot.permitsSequential(target: BiglyBtRpc.Job): Boolean {
+internal fun BiglyBtRpc.Snapshot.permitsSequential(target: BiglyBtRpc.Job): Boolean = settledSequential(target) ||
+    identified(target) && target.bothRateLimitsOff && !target.wholeSeed && target.lifecycleState == ClientRunState.STOPPED
+
+private fun BiglyBtRpc.Snapshot.settledSequential(target: BiglyBtRpc.Job): Boolean {
     if (!target.bothRateLimitsOff || target.lifecycleState != ClientRunState.STOPPED) return false
     if (target.splitPosition == null) return permitsLifecycle(target)
     // The catalog assigns splitPosition only for two contiguous, fully selected groups.
@@ -157,7 +190,10 @@ internal fun BiglyBtRpc.Snapshot.permitsPriorities(target: BiglyBtRpc.Job): Bool
     if (target.splitPosition == null) permitsSelection(target) else permitsSequential(target)
 
 /** Wanted files and priorities of one stopped job, even when its selected files are complete. */
-internal fun BiglyBtRpc.Snapshot.permitsSelection(target: BiglyBtRpc.Job): Boolean =
+internal fun BiglyBtRpc.Snapshot.permitsSelection(target: BiglyBtRpc.Job): Boolean = settledSelection(target) ||
+    identified(target) && target.bothRateLimitsOff && target.lifecycleState == ClientRunState.STOPPED
+
+private fun BiglyBtRpc.Snapshot.settledSelection(target: BiglyBtRpc.Job): Boolean =
     target.bothRateLimitsOff && settledRoster(target) && target.lifecycleState == ClientRunState.STOPPED &&
         target.selectedBytes?.let { it in 0..(target.totalBytes ?: -1) } == true
 
@@ -177,7 +213,10 @@ internal fun hasSeparateBiglyQueues(jobs: List<BiglyBtRpc.Job>): Boolean {
     }
 }
 
-internal fun BiglyBtRpc.Snapshot.permitsRunControl(target: BiglyBtRpc.Job): Boolean {
+internal fun BiglyBtRpc.Snapshot.permitsRunControl(target: BiglyBtRpc.Job): Boolean =
+    settledRunControl(target) || identified(target)
+
+private fun BiglyBtRpc.Snapshot.settledRunControl(target: BiglyBtRpc.Job): Boolean {
     if (target.splitPosition != null) {
         val running = if (target.wholeSeed) ClientRunState.SEEDING else ClientRunState.DOWNLOADING
         return settledRoster(target, running, split = true)
@@ -195,5 +234,5 @@ private fun BiglyBtRpc.Snapshot.settledRoster(target: BiglyBtRpc.Job,
     }
 
 internal fun BiglyBtRpc.Snapshot.permitsRemoval(target: BiglyBtRpc.Job) =
-    permitsLifecycle(target) && target.lifecycleState == ClientRunState.STOPPED &&
+    (permitsLifecycle(target) || identified(target)) && target.lifecycleState == ClientRunState.STOPPED &&
         target.selectedBytes == target.totalBytes

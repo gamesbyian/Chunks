@@ -70,12 +70,12 @@ internal class AdditionalFeedRig(val profile: RememberedRemoteProtocolProfiles.P
     }
 }
 
-/** O027: feed rules of a saved aria2 client register each new item stopped, once, also when the rule asks for Start. */
+/** O027: feed rules of a saved aria2 client register each new item once and start its files, never its magnets. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class AdditionalClientFeedIntakeTest {
     /** aria2 1.37.0 from CHUNKS_INTEROP_ARIA2_URL/SECRET. */
-    @Test fun aLiveAria2GetsEachNewMagnetAndTorrentFileOnceAndPaused() = runBlocking {
+    @Test fun aLiveAria2GetsEachNewMagnetPausedAndStartsEachTorrentFileOnce() = runBlocking {
         val url = System.getenv("CHUNKS_INTEROP_ARIA2_URL").orEmpty()
         assumeTrue("Only with an explicitly configured real client", url.isNotBlank())
         val secret = System.getenv("CHUNKS_INTEROP_ARIA2_SECRET").orEmpty()
@@ -99,14 +99,15 @@ class AdditionalClientFeedIntakeTest {
             assertEquals(0, rig.check())
             val added = jobs().filter { it.gid !in before }
             assertEquals(setOf(magnets[1], built.infoHashV1), added.map { it.infoHash }.toSet())
-            assertTrue(added.all { it.state == Aria2Rpc.State.PAUSED && it.reportedDirectory == folder })
+            assertTrue(added.all { it.reportedDirectory == folder })
+            assertEquals(mapOf(magnets[1] to Aria2Rpc.State.PAUSED, built.infoHashV1 to Aria2Rpc.State.ACTIVE), added.associate { it.infoHash to it.state })
             // A lost confirmation is settled by one later read of the client, never by another Add.
             val record = rig.store.journal().single { it.hash == built.infoHashV1 }
             assertTrue(rig.store.settle(record.key, FeedAutoIntake.State.SUBMITTING, record.atMillis))
             assertEquals(0, rig.check())
             assertEquals(FeedAutoIntake.State.OBSERVED, rig.states()[built.infoHashV1])
             assertEquals(added.size, jobs().count { it.gid !in before })
-            println("CHUNKS_ARIA2_FEED_INTAKE: magnet=paused file=paused repeated=false observed=true")
+            println("CHUNKS_ARIA2_FEED_INTAKE: magnet=paused file=started repeated=false observed=true")
         } finally {
             rig.close()
             jobs().filter { it.gid !in before }.forEach { row ->

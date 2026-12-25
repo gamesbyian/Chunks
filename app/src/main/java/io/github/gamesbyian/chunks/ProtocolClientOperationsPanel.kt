@@ -79,6 +79,10 @@ internal data class ProtocolMoveTarget(
     val ownerCurrent: () -> Boolean = { true },
     /** Where this client is reached, offered as a peer address only. */
     val host: String? = null,
+    /** It can only take a new job, always stopped. Its existing jobs have their own controls. */
+    val addOnly: Boolean = false,
+    /** What this destination needs or does with a copy, shown beside its button. */
+    val copyNote: String? = null,
     val createOperations: () -> ClientOperations
 )
 
@@ -652,7 +656,8 @@ internal fun ProtocolClientOperationsPanel(
                                 is ClientJobTransfer.CopyResult.Copied -> {
                                     copied = VerifiedMoveCopy(target, requireNotNull(transfer), result, attempt.record)
                                     notice = "Job copied to ${target.label} (confirmed). Its files download there separately." +
-                                        if (result.queued) " It is waiting in that client's queue." else ""
+                                        (if (result.queued) " It is waiting in that client's queue." else "") +
+                                        result.note?.let { " $it." }.orEmpty()
                                     // Carry the device-local name only for the still-current pair.
                                     val carriedOver = carryJobPresentation(context, result.hash, sourceClientId, sourceAliasScope,
                                         target, ownerCurrent)
@@ -688,6 +693,7 @@ internal fun ProtocolClientOperationsPanel(
                             captureCopyOwner(target), dispatchCopy)
                     }
                 }
+                target.copyNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 OutlinedButton(onClick = { dispatchCopy(null) }, enabled = enabled && targetKey != null && targetReceipt?.blocksWrites != true,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.PROTOCOL_MOVE + "." + target.id)) {
@@ -923,8 +929,7 @@ internal fun ProtocolClientOperationsPanel(
                     .testTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM)
             ) { Text(if (deleteData) "Remove and delete files" else "Remove, keep files") }
         }
-        if (!moveOnly && operations.client.reportsPeerDirections)
-            RemotePeerDirectionsCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
+        if (!moveOnly) RemotePeerChecks(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
         if (!moveOnly && (operations.client.supportsPeerBans || operations.client.supportsPeerAdd))
             RemoteDetailsPeers(hash, clientLabel, current = current, client = operations.client) { TimedSwitchTarget.saved(it, sourceClientId) }
         else if (!moveOnly) Text("$clientLabel gives Chunks no way to add, disconnect or ban a single peer.",
@@ -1244,6 +1249,8 @@ private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTa
     routingSuggestion: Pair<String, String>?, copyHash: String?) {
     Text("Copies only the torrent job. The other client downloads its files itself; " +
         "nothing on $clientLabel is changed unless you then remove it here.",
+        style = MaterialTheme.typography.bodySmall)
+    Text("Skipped files and priorities go along where the other client can store them. A copy that would lose skipped files stays stopped.",
         style = MaterialTheme.typography.bodySmall)
     Text("If automatic artwork and title lookup is off for this job, Chunks keeps it off at the destination. " +
         "That preference can remain even if Add is unconfirmed. Copying never turns lookup on. " +

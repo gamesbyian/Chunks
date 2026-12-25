@@ -150,7 +150,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                     withContext(ClientOperationWriteBoundary {
                         check(open.get() && currentAccount() && lifecycle.currentState == Lifecycle.State.RESUMED)
                         check(receipts.possibleWrite(ticket))
-                    }) { target.moveInStoppedQueue(current, row, move) }
+                    }) { target.moveInQueue(current, row, move) }
                 }
                 receipts.complete(ticket, outcome)
                 notice = when (outcome) {
@@ -203,7 +203,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                 val row = selected
                 val move = planned
                 if (row == null) {
-                    QueueBlockers(remember(current) { roster.rows.map { it.blockers() } }, roster::positionLabel) { page = it }
+                    QueueBlockers(remember(current) { roster.rows.map { it.blockers(moving = true) } }, roster::positionLabel) { page = it }
                     QueueFinder(remember(current) { roster.rows.map { it.reportName() + " " + it.hash } },
                         "Find by name or hash", roster::positionLabel) { page = it }
                     val displayedPage = page
@@ -212,11 +212,12 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                     val summary = buildList {
                         add("BiglyBT queue · ${roster.rows.size} jobs")
                         if (roster.allStoppedAndKnown) add("All jobs are stopped and have metadata.")
-                        else if (roster.rows.isNotEmpty()) add("Queue changes require all jobs to be stopped with metadata.")
+                        else if (roster.movable) add("Some jobs are running or waiting. A new order can change which ones BiglyBT runs.")
+                        else if (roster.rows.isNotEmpty()) add("Queue changes require metadata and a known folder for all jobs.")
                         displayed.forEachIndexed { index, job ->
                             add("${roster.positionLabel(first + index + 1)} · ${job.reportName()}")
                             add("Reported WebUI hash · ${job.hash}")
-                            if (!job.stoppedAndKnown) add(job.blockers().joinToString(" · "))
+                            if (!job.known) add(job.blockers(moving = true).joinToString(" · "))
                         }
                     }.joinToString("\n")
                     val clipboard = rememberInformationClipboard(current to displayedPage, sensitive = true) {
@@ -224,7 +225,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                     }
                     SelectableInformation(clipboard) { Text(summary) }
                     OutlinedButton(onClick = { clipboard.copy(summary) }, modifier = touch) { Text("Copy displayed queue") }
-                    if (roster.allStoppedAndKnown && roster.rows.size > 1 && !unresolved) displayed.forEachIndexed { index, job ->
+                    if (roster.movable && roster.rows.size > 1 && !unresolved) displayed.forEachIndexed { index, job ->
                         val position = first + index + 1
                         if (BiglyBtQueueMove.entries.any { roster.targetPosition(position, it) != null })
                             OutlinedButton(onClick = { selected = job }, modifier = touch) {
@@ -248,7 +249,8 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                         val destination = roster.targetPosition(position, move)
                         if (destination != null) {
                             Text("Move this job from position ${roster.positionLabel(position)} to ${roster.positionLabel(destination)}. " +
-                                "Other jobs keep their relative order.")
+                                "Other jobs keep their relative order." + if (roster.allStoppedAndKnown) "" else
+                                " BiglyBT may then start or pause jobs by its own queue rules.")
                             OutlinedButton(onClick = { apply(target, current, row, move) }, modifier = touch,
                                 enabled = !unresolved) { Text("Confirm BiglyBT queue move") }
                         }

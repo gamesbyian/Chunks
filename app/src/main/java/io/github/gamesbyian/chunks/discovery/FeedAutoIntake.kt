@@ -477,7 +477,11 @@ internal object FeedAutoIntake {
     data class ObservedJob(val started: Boolean?)
 
     /** What a client's own Add cannot do. Items outside it are skipped, never sent in another form. */
-    data class Limits(val stoppedOnly: Boolean = false, val documentsOnly: Boolean = false)
+    data class Limits(
+        /** Magnets are registered stopped even when a rule starts its files, and no category is set. */
+        val magnetsStopped: Boolean = false,
+        val documentsOnly: Boolean = false
+    )
 
     interface Target {
         val limits: Limits get() = Limits()
@@ -716,7 +720,7 @@ internal object FeedAutoIntake {
                     (definition == null || definition.sizeBytes !in 1L..(rule.maxPayloadMiB * 1048576L))) continue
                 val folder = rule.localDownloads && definition != null && definition.files.isNotEmpty()
                 if (folder && (!rule.localFiles || !rule.localFolders)) continue
-                val start = !folder && !ops.limits.stoppedOnly && rule.start && gate.autoStartAllowed &&
+                val start = !folder && !(ops.limits.magnetsStopped && source is ClientAddSource.Magnet) && rule.start && gate.autoStartAllowed &&
                     (!rule.localDownloads || source !is ClientAddSource.TorrentFile || (rule.localFiles && rule.localFileStart))
                 val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
                 if (!selected() || !store.begin(record)) {

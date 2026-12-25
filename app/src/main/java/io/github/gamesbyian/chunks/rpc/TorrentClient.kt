@@ -117,6 +117,12 @@ internal interface TorrentClient {
     /** Client-wide network and peer settings, or null when they cannot be confirmed. */
     suspend fun nativeNetwork(): NativeNetwork? = null
 
+    /** The one BitTorrent port this client listens on now, or null when it does not state exactly one. */
+    suspend fun peerPort(): Long? = nativeNetwork()?.listenPort
+
+    /** This transfer's files as [files] gives them, also where the client lets nothing be changed. Read-only. */
+    suspend fun reportedFiles(hash: String): List<ClientFile> = files(hash)
+
     /** ONE client-wide write of one network [field]; called only by [ClientNetworkEditor]. */
     suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
         throw ClientRefusedException("This client cannot change its network settings")
@@ -225,6 +231,12 @@ internal interface TorrentClient {
 
     /** Whether [peerDirections] is implemented for this client kind (so Details offers the check). */
     val reportsPeerDirections: Boolean get() = false
+
+    /** F08.11 on request: how this transfer's peers were found, the client's DHT nodes and hash-checked bytes. Read-only. */
+    suspend fun peerOrigins(hash: String): io.github.gamesbyian.chunks.model.PeerOrigins? = null
+
+    /** Whether [peerOrigins] is implemented for this client kind (so Details offers the check). */
+    val reportsPeerOrigins: Boolean get() = false
 
     /** O077: the exact client and account in the command history; null records nothing. */
     val actionEnvironment: String? get() = null
@@ -364,6 +376,9 @@ internal interface TorrentClient {
      * "force reannounce"). Changes no job state; unsupported clients ignore it.
      */
     suspend fun reannounce(hash: String) {}
+
+    /** Its Add always registers stopped, and the job it confirmed for [source] can then be started by one more request. */
+    fun startsAfterStoppedAdd(source: ClientAddSource): Boolean = false
 
     /** Whether [reannounce] sends anything for this client. */
     val supportsAnnounce: Boolean get() = false

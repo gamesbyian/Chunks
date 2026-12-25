@@ -908,7 +908,10 @@ internal class Aria2Rpc(
         val hash: String, val gid: String, val directory: String, val name: String?, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>,
         val seeding: Map<String, String>,
         val used: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean()
-    )
+    ) {
+        /** A Start was requested. The files were confirmed before it, and their progress now moves between reads. */
+        @Volatile var startRequested = false
+    }
 
     /** Add-only authority. A fresh visit never resolves a prior Add by a bare hash. */
     inner class AddClient(val profileId: String, private val ownerCurrent: () -> Boolean) : TorrentClient {
@@ -942,7 +945,7 @@ internal class Aria2Rpc(
             checkProcess()
             ClientSessionInfo(kind, VERSION, folder,
                 setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED,
-                    ClientCapability.ADD_TO_DIRECTORY, ClientCapability.ADD_WITH_FILE_CHOICES),
+                    ClientCapability.ADD_TO_DIRECTORY, ClientCapability.ADD_WITH_FILE_CHOICES, ClientCapability.START_STOP),
                 setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
         }
 
@@ -962,7 +965,11 @@ internal class Aria2Rpc(
             return snapshot
         }
 
-        override suspend fun torrent(hash: String): ClientTorrent? = readRegistration(hash).first
+        /** A new visit first identifies the running process, which every later read is then held to. */
+        override suspend fun torrent(hash: String): ClientTorrent? {
+            if (process == null) session()
+            return readRegistration(hash).first
+        }
 
         /** Every job aria2 holds, to compare with a snapshot. It grants no authority over any of them. */
         suspend fun listed(): List<ClientTorrent> = withTimeout(40_000) { current().torrents.map { it.asClientTorrent() } }
@@ -1001,6 +1008,10 @@ internal class Aria2Rpc(
                 if (row.metadataPending || row.name != sent.name || row.reportedDirectory != sent.directory)
                     throw IOException("The aria2 name or folder changed")
                 if (sent.seeding.isNotEmpty()) confirmSeeding(sent, result(Method.JOB_OPTIONS, sent.gid) as? JSONObject)
+                if (sent.startRequested) {
+                    checkProcess()
+                    return@withTimeout row.asClientTorrent() to null
+                }
                 val files = inspectFiles(row, pausedOnly = sent.skipped.isNotEmpty())
                 checkProcess()
                 if (files.size != sent.files.size || files.indices.any { index ->
@@ -1273,7 +1284,27 @@ internal class Aria2Rpc(
 
         private fun unsupported(): Nothing = throw ClientRefusedException("Use a paused v1 magnet or document in an absolute aria2 folder")
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
-        override suspend fun setStarted(hash: String, started: Boolean): Unit = unsupported()
+        override fun startsAfterStoppedAdd(source: ClientAddSource) = source is ClientAddSource.TorrentFile
+
+        /** Starts only the job this Add registered and confirmed. aria2 runs it, or lets it wait behind its own limit. */
+        override suspend fun setStarted(hash: String, started: Boolean) {
+            val sent = submitted?.takeIf { it.hash == hash && it.name != null && !it.startRequested }
+            if (!started || sent == null) unsupported()
+            checkProcess()
+            // Paused magnets beside it have no part in this.
+            val read = RegistrationRead(requireNotNull(process), readInventory(allowHandoff = true).snapshot)
+            checkProcess()
+            val row = read.snapshot.torrents.singleOrNull { it.gid == sent.gid && it.infoHash == hash && it.state == State.PAUSED }
+                ?: throw ClientRefusedException("The aria2 registration changed")
+            val admission = if (read.snapshot.torrents.none { it.state == State.ACTIVE }) null else try { read.admission(row) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { throw ClientRefusedException("Other aria2 jobs are waiting") }
+            sent.startRequested = true
+            // The shared workflow already crossed the write boundary for this one request.
+            kotlinx.coroutines.withContext(ClientOperationWriteBoundary {}) {
+                if (admission == null) read.change(row, start = true) else read.changeAdmission(row, admission)
+            }
+        }
         override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
@@ -1385,7 +1416,10 @@ internal class Aria2Rpc(
             "paused" -> State.PAUSED
             else -> throw IOException("Unrecognized aria2 waiting state")
         }
-        val torrent = if (row.has("bittorrent") || row.has("infoHash")) torrent(row, gid, state) else null
+        // A magnet without metadata keeps its place in the list, but nothing here can move or start it.
+        val magnet = row.optJSONObject("bittorrent")?.has("info") == false && row.opt("numPieces") == "0" &&
+            (row.opt("infoHash") as? String)?.let(INFOHASH::matches) == true
+        val torrent = if (!magnet && (row.has("bittorrent") || row.has("infoHash"))) torrent(row, gid, state) else null
         val directory = row.exactFilePath("dir").takeIf { it.length <= 4096 && it.none(Char::isISOControl) }
             ?: throw IOException("The aria2 waiting directory is unavailable")
         val total = row.exactCounter("totalLength")

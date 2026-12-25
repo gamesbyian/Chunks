@@ -42,7 +42,7 @@ internal fun ReportedTransferDetails(
     } ?: return
     val hash = registration.locator
     val current = ownerCurrent()
-    RemotePeerDirectionsCheck(hash, profile.label, current, view, copyOwner)
+    RemotePeerChecks(hash, profile.label, current, view, copyOwner)
     RemoteDetailsPeers(hash, profile.label, current, view) { TimedSwitchTarget.saved(it, profile.id) }
     RemoteTrackerStatusCheck(hash, profile.label, current, view, copyOwner)
     RemoteDetailsSources(hash, profile.label, profile.id, current, view)

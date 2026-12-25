@@ -443,12 +443,11 @@ them on listing replacement or a changed privacy epoch. The report is read only.
 ### O186 · Explicit stopped BiglyBT document Add
 
 In the authenticated inventory, enable **Offer stopped Add for this session**
-and select **View in Transfers**. Choose the account in Universal Add, turn off
-Start and enter a specific absolute Unix folder. The saved account on its own
+and select **View in Transfers**. Choose the account in Universal Add and enter a specific absolute Unix folder. The saved account on its own
 cannot authorize this. No automatic route, generic commands or original-file
 cleanup are granted. A new connection or changed WebUI challenge requires
-fresh review. All existing jobs must be stopped, unforced public v1 with a
-corroborated queue. Use a destination without existing data. The plugin can
+fresh review. Every listed job must be public v1 with complete metadata. Other jobs may run (December 25).
+If Start is chosen, one separate request follows the confirmed stopped Add. Use a destination without existing data. The plugin can
 create directories and may open the server's own options dialog.
 
 Only plain public v1 definitions up to 1 MiB and 512 files with simple names

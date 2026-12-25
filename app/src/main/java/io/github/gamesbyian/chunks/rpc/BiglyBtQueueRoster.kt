@@ -17,12 +17,13 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
     data class Row(val hash: String, val id: Long, val name: String, private val stopped: Boolean,
         val metadataComplete: Boolean, private val directory: String?, private val metainfo: String?,
         private val addedAt: Long?, private val downloaded: Long?, private val uploaded: Long?) {
-        val stoppedAndKnown: Boolean get() = stopped && metadataComplete && directory != null &&
+        val known: Boolean get() = metadataComplete && directory != null &&
             metainfo != null && addedAt != null && downloaded != null && uploaded != null
+        val stoppedAndKnown: Boolean get() = stopped && known
 
         /** Explain missing proof without exposing paths, counters or native identifiers. */
-        fun blockers(): List<String> = buildList {
-            if (!stopped) add("Clean stop unconfirmed")
+        fun blockers(moving: Boolean = false): List<String> = buildList {
+            if (!stopped && !moving) add("Clean stop unconfirmed")
             if (!metadataComplete) add("Metadata incomplete")
             if (directory == null || metainfo == null) add("Missing location information")
             if (addedAt == null || downloaded == null || uploaded == null) add("Missing registration time or counters")
@@ -44,6 +45,9 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
 
     val allStoppedAndKnown: Boolean get() = rows.isNotEmpty() && rows.all(Row::stoppedAndKnown)
 
+    /** Every job is identified, so a move can be checked against all of them, running ones included. */
+    val movable: Boolean get() = rows.isNotEmpty() && rows.all(Row::known)
+
     // List positions are for paging. Only the native rank is sent to comparison and review.
     private val downloads get() = rows.size - (seedCount ?: 0)
     fun rank(position: Int) = if (position > downloads) position - downloads else position
@@ -55,12 +59,14 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
 
     fun selectedMatches(raw: JSONObject, row: Row): Boolean {
         val position = rows.indexOf(row) + 1
-        if (position < 1 || readRow(raw, rows.size) != (rank(position) to row)) return false
+        if (position < 1) return false
+        val (rank, observed) = readRow(raw, rows.size)
+        if (rank != rank(position) || observed.withoutLiveCounters() != row.withoutLiveCounters()) return false
         return seedCount == null || isSeed(raw) == (position > downloads)
     }
 
     fun targetPosition(position: Int, move: BiglyBtQueueMove): Int? {
-        if (!allStoppedAndKnown || position !in 1..rows.size) return null
+        if (!movable || position !in 1..rows.size) return null
         val group = if (position > downloads) downloads + 1..rows.size else 1..downloads
         val target = when (move) {
             BiglyBtQueueMove.FRONT -> group.first

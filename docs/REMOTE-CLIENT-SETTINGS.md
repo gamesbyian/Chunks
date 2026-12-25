@@ -372,6 +372,13 @@ The editor also offers the following settings when XMWebUI reports them.
 
 These requests bind to the exact registration, not to the whole queue, so other jobs may run meanwhile. Only Start after an error needs the others stopped.
 
+**Beside running jobs** (O013, O027, O130, O186, O204; December 25). Start, Stop, file choices, sequential download and removal of a stopped job no longer need every other job stopped. While other jobs run, Chunks binds each request to the exact registration (session, native ID, identity, registered time, name, folder and size) and lets BiglyBT decide about the others. A Start at a full limit can make another job wait, and a Stop can let a waiting one start; Details says so. With everything else stopped, the whole queue is still compared as before.
+
+- Add works beside running jobs too. The other registrations must stay the same. Chunks always adds stopped and confirms the job and its files first. If Start was chosen, one further request starts that exact registration. Feed rules and copied jobs use the same path.
+- A finished stopped job can be removed with its files kept.
+- **Copy files to this device** works for a finished public job that BiglyBT is running, when it reports a fixed port. BiglyBT can keep a finished job waiting in its queue; Chunks then says so. `BiglyBtPeerCopyInteropTest` proves the copy, and adds, starts, stops and removes a second job while the first keeps seeding.
+- aria2 also starts an added `.torrent` after confirming it paused. A magnet there stays stopped, because its files are chosen after its metadata arrives. If other aria2 jobs are waiting, the new one stays stopped and Chunks says so.
+
 XMWebUI accepted global and per-job peer counts, PEX, DHT, an incomplete folder, and per-job
 ratio, idle, speed and priority requests without applying them, so none are offered.
 
@@ -536,6 +543,7 @@ Each client's settings end with **What … cannot do**. `ClientCannot` is the on
 | rTorrent | Blocklist, lift a ban | `ipv4_filter.load` reads a file on its own device and 0.9.8 removes ranges wrongly; `p.banned` needs a connected peer |
 | aria2 1.37.0 | Port, DHT, disk cache | `changeGlobalOption` answers OK and `getGlobalOption` or behaviour stays the same: startup only |
 | aria2 1.37.0 | Bans, blocklist, announce, recheck, alternative limits | No such option or method |
+| aria2 1.37.0 | Copy a job or its files elsewhere | `tellStatus` has no private flag, and private torrents may not be handed on |
 | BiglyBT 4.2.0.0 | See the XMWebUI section above | Accepted without effect, or no field in XMWebUI |
 
 rTorrent, qBittorrent, aria2 and BiglyBT have no port test of their own. Chunks connects to their reported port from this device, which is an outside test whenever the device is on another network.

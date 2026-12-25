@@ -114,7 +114,7 @@ internal fun BiglyBackupRestoreDialog(account: BiglyAccount, archive: SnapshotMa
     val operations = remember(account) { ClientOperations(BiglyBackupClient(BiglyBtRpc(account.credentials), current)) }
     ReviewableAlertDialog(onDismissRequest = close, title = { Text("Restore to BiglyBT") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Every transfer in BiglyBT must be stopped first. It takes public v1 .torrent definitions only, up to 1 MiB, with up to " +
+            Text("BiglyBT takes public v1 .torrent definitions only, up to 1 MiB, with up to " +
                 "${BiglyBtRpc.MAX_FILES} files and plain names. File choices are not restored.")
             ClientBackupRestore(account.id, account.label?.takeIf { it.isNotBlank() } ?: "BiglyBT", ProtocolAliasScope.of(account.id), operations,
                 archive, current)

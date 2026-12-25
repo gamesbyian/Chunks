@@ -74,7 +74,7 @@ internal enum class RemoteStallAction(val label: String, val runs: Int, val expl
     /** What this client needs besides, before the person agrees. */
     fun conditionOn(client: TorrentClient) = when {
         client.kind != TorrentClientKind.BIGLYBT -> ""
-        this == STOP -> " BiglyBT confirms a stop only while no other transfer runs there. Otherwise nothing is stopped."
+        this == STOP -> " BiglyBT can then start a waiting one."
         this == RESTART -> " Chunks starts it again only while no other transfer runs in BiglyBT, so it takes no other transfer's place."
         else -> ""
     }
@@ -425,8 +425,7 @@ internal class AriaStallClient(private val inspect: suspend () -> Aria2Rpc.Regis
 }
 
 /**
- * The BiglyBT rows a stall watch judges. It can confirm a Stop or a new Start only while no other transfer runs; asking
- * trackers needs no such quiet. Each exact read binds the job's own registration again.
+ * The BiglyBT rows a stall watch judges. Each exact read binds the job's own registration again.
  */
 internal class BiglyStallClient(private val rpc: BiglyBtRpc) : TorrentClient by
     io.github.gamesbyian.chunks.media.InventoryReadClient(TorrentClientKind.BIGLYBT, read = { emptyList() }) {

@@ -50,6 +50,8 @@ internal class QBittorrentRegisteredView(
     override suspend fun banPeerAddress(address: String) = client.banPeerAddress(address)
     override suspend fun unbanPeerAddress(address: String) = client.unbanPeerAddress(address)
 
+    override val reportsPeerOrigins get() = client.reportsPeerOrigins
+    override suspend fun peerOrigins(hash: String) = read(hash) { client.peerOrigins(hash) }
     override val reportsTrackerStatus get() = client.reportsTrackerStatus
     override suspend fun trackerStatus(hash: String) = read(hash) { client.trackerStatus(hash) }
     override suspend fun freeSpaceFor(hash: String) = read(hash) { client.reportedTransfer(registration)?.let { client.freeSpaceOf(it) } }

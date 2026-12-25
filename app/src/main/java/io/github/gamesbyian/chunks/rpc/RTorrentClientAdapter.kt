@@ -76,6 +76,8 @@ internal class RTorrentClientAdapter(
         catch (fault: RpcFault) { throw ClientRefusedException("rTorrent refused the tracker") }
     }
     override val reportsSwarmHealth: Boolean get() = true
+    override val reportsPeerOrigins: Boolean get() = true
+    override suspend fun peerOrigins(hash: String) = remote.readPeerOrigins(hash)
     override suspend fun swarmHealth(hash: String) = remote.readSwarmHealth(hash)
     override suspend fun checkingData(hash: String) = remote.readChecking(hash)
 

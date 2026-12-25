@@ -358,24 +358,27 @@ internal class BiglyBtRpc(
         QueueReview(queueBinding, session.instance, readQueue(session, QUEUE_TAG))
     }
 
-    suspend fun moveInStoppedQueue(review: QueueReview, row: BiglyBtQueueRoster.Row,
+    suspend fun moveInQueue(review: QueueReview, row: BiglyBtQueueRoster.Row,
         move: BiglyBtQueueMove): ClientOperationOutcome = withContext(Dispatchers.IO) {
         val hash = row.hash.lowercase(Locale.ROOT)
         if (review.binding !== queueBinding)
             return@withContext ClientOperationOutcome.Refused(hash, "Review this authenticated BiglyBT queue again")
         val reviewed = review.roster
-        val expected = reviewed.move(row, move)
-            ?: return@withContext ClientOperationOutcome.Refused(hash, "Review a complete stopped BiglyBT queue first")
+        val expected = reviewed.move(row, move)?.withoutLiveCounters()
+            ?: return@withContext ClientOperationOutcome.Refused(hash, "Review a complete BiglyBT queue first")
+        // Running jobs keep moving bytes. Their registration, folder, state and rank must still be the reviewed ones.
+        val before = reviewed.withoutLiveCounters()
+        suspend fun read(session: Session, tag: Long) = readQueue(session, tag).withoutLiveCounters()
         val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
             ?: return@withContext ClientOperationOutcome.Refused(hash, "A queue move needs an authorized receipt")
         var dispatched = false
         try {
             val session = authenticate()
-            if (session.instance != review.instance || readQueue(session, QUEUE_TAG) != reviewed)
+            if (session.instance != review.instance || read(session, QUEUE_TAG) != before)
                 return@withContext ClientOperationOutcome.Refused(hash, "The BiglyBT queue changed. Review it again.")
             val selected = queueRows(session, QUEUE_SELECTED_TAG, row.id)
             if (selected.length() != 1 || !reviewed.selectedMatches(selected.getJSONObject(0), row) ||
-                readQueue(session, QUEUE_PREWRITE_TAG) != reviewed)
+                read(session, QUEUE_PREWRITE_TAG) != before)
                 return@withContext ClientOperationOutcome.Refused(hash, "The selected BiglyBT registration changed.")
             val request = JSONObject().put("method", move.method).put("tag", QUEUE_WRITE_TAG)
                 .put("arguments", JSONObject().put("ids", JSONArray().put(row.id))).toString().toByteArray(Charsets.UTF_8)
@@ -383,7 +386,7 @@ internal class BiglyBtRpc(
             boundary.beforeWrite()
             dispatched = true
             arguments(exchange(request, session.authorization, session.csrf), QUEUE_WRITE_TAG)
-            if (readQueue(session, QUEUE_READBACK_TAG) == expected) ClientOperationOutcome.Verified(hash, null)
+            if (read(session, QUEUE_READBACK_TAG) == expected) ClientOperationOutcome.Verified(hash, null)
             else ClientOperationOutcome.Pending(hash, null, "The BiglyBT queue did not match the requested order.")
         } catch (cancel: CancellationException) {
             throw cancel
@@ -404,8 +407,12 @@ internal class BiglyBtRpc(
     }
 
     /** Ephemeral row authority. No path, credentials or mutable command client leave this reader. */
-    private class AddedJob(val hash: String, val id: Long, val plan: BiglyBtAddPlan, val prior: List<Job>) {
+    private class AddedJob(val hash: String, val id: Long, val plan: BiglyBtAddPlan, val prior: List<Job>,
+        /** Every other job was stopped, so none of them may differ in anything. */
+        val settled: Boolean) {
         var observed: Job? = null
+        /** From then on this job runs too, so only registrations are compared. */
+        @Volatile var startRequested = false
     }
 
     /** Only this ticket's acknowledged registration may satisfy later observation. */
@@ -424,9 +431,9 @@ internal class BiglyBtRpc(
         private suspend fun inventoryForAdd(session: Session): Snapshot {
             val roster = transfers(session)
             if (instance != roster.instance) throw IOException("Reopen BiglyBT Add")
-            if (roster.jobs.any { it.lifecycleState != ClientRunState.STOPPED || it.forced != false ||
-                    it.queuePosition == null || it.reportedDirectory == null })
-                throw IOException("BiglyBT needs a fully stopped public v1 queue")
+            // Each job's folder is needed to see an overlap with the new one. Running jobs keep running.
+            if (roster.jobs.any { it.reportedDirectory == null })
+                throw IOException("BiglyBT did not report where every job is")
             return roster
         }
 
@@ -435,7 +442,7 @@ internal class BiglyBtRpc(
             inventoryForAdd(session)
             val folder = defaultFolder(session)
             ClientSessionInfo(kind, ENGINE_VERSION, folder, setOf(ClientCapability.ADD_TORRENT_FILE,
-                ClientCapability.ADD_STOPPED, ClientCapability.ADD_TO_DIRECTORY), emptySet())
+                ClientCapability.ADD_STOPPED, ClientCapability.ADD_TO_DIRECTORY, ClientCapability.START_STOP), emptySet())
         }
 
         /** Only a suggestion: this Add always names its folder, so a failed read must not block it. */
@@ -477,6 +484,20 @@ internal class BiglyBtRpc(
             it.copy(downloadBytesPerSecond = null, uploadBytesPerSecond = null)
         }
 
+        /** The new job itself. Only its place can move, and only while other jobs run. */
+        private fun placed(row: Job, settled: Boolean) = unchanged(listOf(row)).single().let {
+            if (settled) it else it.copy(queuePosition = null, splitPosition = null)
+        }
+
+        /**
+         * What the other jobs must still be after the Add. While one of them runs, BiglyBT moves states, places and
+         * progress by itself, so then only what names each registration, its files and its folder is compared.
+         */
+        private fun others(rows: List<Job>, settled: Boolean) = if (settled) unchanged(rows) else unchanged(rows).map {
+            it.copy(reportedStatus = 0, nativeState = null, hasError = null, forced = null, queuePosition = null,
+                splitPosition = null, selectedCompletedBytes = null, ruleHosts = null)
+        }
+
         override suspend fun torrent(hash: String): ClientTorrent? = withContext(Dispatchers.IO) {
             val session = authorizedSession()
             val roster = inventoryForAdd(session)
@@ -489,11 +510,14 @@ internal class BiglyBtRpc(
                 if (hash != sent.hash || row.nativeId != sent.id ||
                     row.name != plan.name || row.reportedDirectory != plan.reportedFolder ||
                     row.totalBytes != plan.size || row.selectedBytes != plan.size ||
-                    unchanged(roster.jobs.filterNot { it === row }) != sent.prior)
+                    sent.settled && !sent.startRequested && unchanged(roster.jobs.filterNot { it === row }) != unchanged(sent.prior) ||
+                    others(roster.jobs.filterNot { it === row }, false) != others(sent.prior, false))
                     throw IOException("BiglyBT registration or queue changed")
+                // The files and the stopped state were confirmed before the Start; from then on progress moves.
+                if (sent.startRequested) return@withContext row.reported(hash, plan.parent)
                 synchronized(sent) {
                     if (sent.observed == null) sent.observed = row
-                    if (unchanged(listOf(requireNotNull(sent.observed))) != unchanged(listOf(row)))
+                    if (placed(requireNotNull(sent.observed), sent.settled) != placed(row, sent.settled))
                         throw IOException("BiglyBT registration changed")
                 }
                 val files = fileFacts(session, row, FILES_TAG, priorities = true)
@@ -502,14 +526,18 @@ internal class BiglyBtRpc(
                         val actual = files[index]
                         actual.path != expected.path || actual.sizeBytes != expected.sizeBytes ||
                             !actual.wanted || actual.priority != ClientFilePriority.NORMAL
-                    } || unchanged(inventoryForAdd(session).jobs) != unchanged(roster.jobs))
+                    } || inventoryForAdd(session).jobs.let { now ->
+                        others(now, sent.settled) != others(roster.jobs, sent.settled) ||
+                            now.singleOrNull { it.nativeId == row.nativeId }?.let { placed(it, sent.settled) } != placed(row, sent.settled) })
                     throw IOException("BiglyBT did not confirm the reviewed files")
             }
             // Multi-file XMWebUI downloadDir includes the exact root name. Return the
             // reviewed parent only after the plugin's full path and file list match.
-            ClientTorrent(hash, row.name, row.lifecycleState, row.totalBytes, row.selectedCompletedBytes,
-                row.downloadBytesPerSecond, row.uploadBytesPerSecond, sent?.plan?.parent ?: row.reportedDirectory)
+            row.reported(hash, sent?.plan?.parent)
         }
+
+        private fun Job.reported(hash: String, parent: String?) = ClientTorrent(hash, name, lifecycleState, totalBytes,
+            selectedCompletedBytes, downloadBytesPerSecond, uploadBytesPerSecond, parent ?: reportedDirectory)
 
         override suspend fun add(request: ClientAddRequest) = withContext(Dispatchers.IO) {
             val file = request.source as? ClientAddSource.TorrentFile ?: unsupported()
@@ -533,13 +561,26 @@ internal class BiglyBtRpc(
             if (result.has("torrent-duplicate") || id <= 0 || prior.any { it.nativeId == id } ||
                 receipt.opt("name") != plan.name || receipt.text("hashString", 40)?.lowercase() != file.infoHash)
                 throw IOException("Ambiguous BiglyBT registration")
-            added = AddedJob(file.infoHash, id, plan, unchanged(prior))
+            val settled = prior.all { it.lifecycleState == ClientRunState.STOPPED && it.forced == false && it.queuePosition != null }
+            added = AddedJob(file.infoHash, id, plan, prior, settled)
         }
 
         private fun unsupported(): Nothing = throw ClientRefusedException("Review a new stopped BiglyBT document and folder")
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
         override suspend fun files(hash: String): List<ClientFile> = unsupported()
-        override suspend fun setStarted(hash: String, started: Boolean): Unit = unsupported()
+        override fun startsAfterStoppedAdd(source: ClientAddSource) = true
+
+        /** Starts only the job this Add registered and confirmed. BiglyBT runs it, or lets it wait behind its own limits. */
+        override suspend fun setStarted(hash: String, started: Boolean) {
+            val sent = added?.takeIf { it.hash == hash && it.observed != null && !it.startRequested }
+            if (!started || sent == null || !authorized()) unsupported()
+            val fresh = this@BiglyBtRpc.transfers()
+            val row = fresh.jobs.singleOrNull { it.nativeId == sent.id && it.catalogIdentity?.v1 == hash }
+            if (fresh.instance != instance || row?.lifecycleState != ClientRunState.STOPPED || !fresh.permitsRunControl(row)) unsupported()
+            sent.startRequested = true
+            // The shared workflow already crossed the write boundary for this one request.
+            withContext(ClientOperationWriteBoundary {}) { Reports(fresh).change(row, start = true) }
+        }
         override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
@@ -559,8 +600,8 @@ internal class BiglyBtRpc(
 
         val queueScope get() = this@BiglyBtRpc.queueScope
         suspend fun reviewQueue(): QueueReview = this@BiglyBtRpc.reviewQueue()
-        suspend fun moveInStoppedQueue(review: QueueReview, row: BiglyBtQueueRoster.Row, move: BiglyBtQueueMove) =
-            this@BiglyBtRpc.moveInStoppedQueue(review, row, move)
+        suspend fun moveInQueue(review: QueueReview, row: BiglyBtQueueRoster.Row, move: BiglyBtQueueMove) =
+            this@BiglyBtRpc.moveInQueue(review, row, move)
 
         private fun exact(row: Job): Job {
             require(row.catalogIdentity != null && snapshot.jobs.any { it === row })
@@ -594,6 +635,15 @@ internal class BiglyBtRpc(
         private suspend fun confirm(session: Session, reviewed: Job, allowRemoval: Boolean = false,
             selectionMayChange: Boolean = false): Job? {
             exact(reviewed)
+            if (!snapshot.settled(reviewed)) {
+                // Other jobs run, so their states and places move by themselves. This registration must be the same one.
+                val now = sameRegistration(session, reviewed)
+                if (now == null && allowRemoval && snapshot.permitsRemoval(reviewed)) return null
+                if (now == null || now.forced != reviewed.forced || now.bothRateLimitsOff != reviewed.bothRateLimitsOff ||
+                    now.sequential != reviewed.sequential || !selectionMayChange && now.selectedBytes != reviewed.selectedBytes)
+                    throw IOException("Changed BiglyBT registration")
+                return now.copy(queuePosition = reviewed.queuePosition, splitPosition = reviewed.splitPosition)
+            }
             val fresh = transfers(session)
             val rows = fresh.jobs.associateBy(Job::nativeId)
             if (fresh.instance == null || fresh.instance != snapshot.instance)
@@ -602,6 +652,9 @@ internal class BiglyBtRpc(
                 // Both inventory reads must have agreed. Only the approved absence can compact ranks.
                 val survivors = snapshot.jobs.filterNot { it === reviewed }
                 if (rows.size == survivors.size && survivors.all { old ->
+                        // Two queues have no one order. The groups can also become one queue without the removed job.
+                        if (old.queuePosition == null || reviewed.queuePosition == null) return@all rows[old.nativeId]
+                            ?.copy(queuePosition = null, splitPosition = null) == old.copy(queuePosition = null, splitPosition = null)
                         val position = requireNotNull(old.queuePosition)
                         val rank = if (position > requireNotNull(reviewed.queuePosition)) position - 1 else position
                         rows[old.nativeId] == old.copy(queuePosition = rank)
@@ -722,6 +775,34 @@ internal class BiglyBtRpc(
             requireNotNull(count?.takeIf { it in 0..Int.MAX_VALUE }).toInt()
         }
 
+        suspend fun peerOrigins(row: Job): io.github.gamesbyian.chunks.model.PeerOrigins = withContext(Dispatchers.IO) {
+            val session = authenticate()
+            requireNotNull(sameRegistration(session, row))
+            transmissionPeerOrigins(selectedRow(session, row, 47L, SELECTED_FIELDS + listOf("peersFrom", "haveValid", "haveUnchecked")))
+        }
+
+        /** The files of a job in any state. Nothing here permits a change. */
+        suspend fun reportedFiles(row: Job): List<ClientFile> = withContext(Dispatchers.IO) {
+            val session = authenticate()
+            requireNotNull(sameRegistration(session, row))
+            val first = fileFacts(session, row, FILES_TAG, priorities = true)
+            val latest = fileFacts(session, row, FILES_READBACK_TAG, priorities = true)
+            require(first.map { it.copy(completedBytes = 0) } == latest.map { it.copy(completedBytes = 0) })
+            latest.mapIndexed { index, fact ->
+                ClientFile(index, fact.path, fact.sizeBytes, fact.completedBytes,
+                    if (fact.wanted) requireNotNull(fact.priority) else ClientFilePriority.SKIP)
+            }
+        }
+
+        /** The fixed port peers reach BiglyBT on, or null when it picks another one at each start. */
+        suspend fun peerPort(): Long? = withContext(Dispatchers.IO) {
+            val session = authenticate()
+            val values = arguments(exchange(accessor("session-get", listOf("peer-port", "peer-port-random-on-start"), 48L),
+                session.authorization, session.csrf), 48L)
+            if (session.instance != snapshot.instance || values.opt("peer-port-random-on-start") != false) null
+            else values.exactFileInteger("peer-port")?.takeIf { it in 1L..65_535L }
+        }
+
         /** Free bytes on the disk that holds this job's folder. */
         suspend fun freeSpace(row: Job): Long? = withContext(Dispatchers.IO) {
             val folder = row.reportedDirectory ?: return@withContext null
@@ -753,8 +834,10 @@ internal class BiglyBtRpc(
                 !snapshot.permitsSequential(row) ||
                 row.sequential != !desired) return@withContext refused
 
-            fun matches(fresh: Snapshot, expected: Job): Boolean =
-                fresh.instance == snapshot.instance && fresh.jobs.size == snapshot.jobs.size &&
+            fun matches(fresh: Snapshot, expected: Job): Boolean = if (!snapshot.settled(row))
+                fresh.instance == snapshot.instance && fresh.jobs.singleOrNull { it.nativeId == row.nativeId }
+                    ?.copy(queuePosition = row.queuePosition, splitPosition = row.splitPosition) == expected
+            else fresh.instance == snapshot.instance && fresh.jobs.size == snapshot.jobs.size &&
                     fresh.jobs.associateBy(Job::nativeId) == snapshot.jobs.associate {
                         it.nativeId to if (it === row) expected else it
                     }
@@ -806,6 +889,8 @@ internal class BiglyBtRpc(
             if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
                 currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
             val restart = snapshot.permitsRestart(row)
+            // Beside running jobs BiglyBT itself decides whether a started one runs or waits.
+            val beside = !snapshot.settled(row)
             if (!restart && !snapshot.permitsRunControl(row)) refuse()
             if (restart) {
                 if (!start) refuse()
@@ -814,10 +899,11 @@ internal class BiglyBtRpc(
             } else if (row.lifecycleState.started != !start) refuse()
             val session = try {
                 val fresh = authenticate()
-                if (start && !limits(fresh, snapshot.takeIf { row.splitPosition != null })
+                if (start && !beside && !limits(fresh, snapshot.takeIf { row.splitPosition != null })
                         .let { if (restart) it.admitsOne else it.permitsStart(snapshot) }) refuse()
                 val now = requireNotNull(confirm(fresh, row))
-                if (now.lifecycleState != row.lifecycleState ||
+                if ((if (beside) now.lifecycleState.started != row.lifecycleState.started
+                        else now.lifecycleState != row.lifecycleState) ||
                     (now.selectedCompletedBytes == now.selectedBytes) != row.wholeSeed) refuse()
                 fresh
             } catch (cancel: CancellationException) { throw cancel }
