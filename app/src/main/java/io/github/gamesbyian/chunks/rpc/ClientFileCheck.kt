@@ -1,0 +1,73 @@
+package io.github.gamesbyian.chunks.rpc
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+/**
+ * O102: follows a client's own piece check to its end with exact reads. The client hashes the files in the folder it
+ * reports, so a finished check says which bytes are really there, also right after it moved them. It never writes.
+ */
+internal object ClientFileCheck {
+    sealed interface Result {
+        /** The check was seen running and then ended. [row] is what the client found. */
+        data class Finished(val row: ClientTorrent) : Result
+        /** The client answered, but never showed a running check. That proves nothing about the files. */
+        data class NotSeen(val row: ClientTorrent) : Result
+        data object Gone : Result
+        /** Still running at the limit, or the client stopped answering. */
+        data object Unfinished : Result
+    }
+
+    suspend fun follow(client: TorrentClient, hash: String, current: () -> Boolean = { true }, pollMillis: Long = 2_000,
+                       limitMillis: Long = 6L * 60 * 60_000, checking: (ClientTorrent) -> Unit = {}): Result {
+        var seen = false
+        var settled = 0
+        var lost = 0
+        var least: Long? = null
+        var waited = 0L
+        while (current() && waited <= limitMillis) {
+            val row = try { client.torrent(hash).also { lost = 0 } }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) {
+                    if (++lost >= LOST) return Result.Unfinished
+                    delay(pollMillis); waited += pollMillis
+                    continue
+                }
+            // qBittorrent can list a stopped transfer at 0% and then whole without ever saying that it checks. Only a
+            // check brings bytes back to a transfer that is not downloading.
+            row?.completedBytes?.takeIf { row.runState != ClientRunState.DOWNLOADING }?.let { done ->
+                if (least?.let { done > it } == true) seen = true
+                least = minOf(least ?: done, done)
+            }
+            when {
+                row == null -> return Result.Gone
+                row.runState == ClientRunState.CHECKING -> { seen = true; settled = 0; checking(row) }
+                row.runState == ClientRunState.MOVING -> settled = 0
+                // One more read, because a client can report another state between two pieces of work.
+                ++settled >= if (seen) 2 else UNSTARTED -> return if (seen) Result.Finished(row) else Result.NotSeen(row)
+            }
+            delay(pollMillis); waited += pollMillis
+        }
+        return Result.Unfinished
+    }
+
+    fun text(result: Result, clientLabel: String): String = when (result) {
+        is Result.Finished -> {
+            val folder = result.row.downloadDirectory?.let { " in $it" }.orEmpty()
+            val total = result.row.totalBytes; val found = result.row.completedBytes
+            when {
+                result.row.runState == ClientRunState.ERROR -> "$clientLabel finished the check with an error. Its files$folder may be missing."
+                total == null || found == null -> "$clientLabel finished the check$folder but did not say how much it found."
+                found >= total -> "$clientLabel checked every piece$folder: all files are complete there."
+                else -> "$clientLabel checked every piece$folder: ${found * 100 / maxOf(total, 1)}% is there and correct. " +
+                    "The rest is missing, damaged or not downloaded."
+            }
+        }
+        is Result.NotSeen -> "$clientLabel accepted the request but did not show a check running, so the files are not confirmed. A small transfer can finish too quickly to see."
+        Result.Gone -> "The transfer is no longer on $clientLabel."
+        Result.Unfinished -> "The check has not finished yet. Refresh to see its result."
+    }
+
+    private const val LOST = 5
+    private const val UNSTARTED = 5
+}

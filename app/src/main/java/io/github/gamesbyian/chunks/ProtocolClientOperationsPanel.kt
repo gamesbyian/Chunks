@@ -246,6 +246,7 @@ internal fun ProtocolClientOperationsPanel(
     var relocateTo by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf("") }
     var moveFiles by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
     var currentFolder by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf<String?>(null) }
+    val fileCheck = remember(hash, sourceClientId, sourceGeneration) { ClientFileCheckState() }
 
     // Move-only (the owning Details screen already has the lifecycle controls)
     // reads the client session lazily, on the first Copy/Move tap: opening
@@ -305,6 +306,7 @@ internal fun ProtocolClientOperationsPanel(
                 } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
                 receiptOwner.complete(ticket, outcome)
+                fileCheck.settled(kind, outcome)
                 if (kind == ProtocolOperationKind.REMOVE && outcome is ClientOperationOutcome.Verified ||
                     outcome is ClientOperationOutcome.Pending && outcome.registrationAbsent)
                     withContext(Dispatchers.IO) { TransferMoveStore(context).forgetAbsentSource(sourceClientId, key.hash) }
@@ -879,6 +881,9 @@ internal fun ProtocolClientOperationsPanel(
                 Text(if (moveFiles) "Move files to this folder" else "Use this folder")
             }
         }
+        if (!moveOnly) ClientFileCheckPanel(fileCheck, operations.client, hash, clientLabel, ClientCapability.RECHECK in caps, enabled,
+            { currentReadOwner === operations && isOwnerCurrent() },
+            { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } }, onChanged)
         val removal = removeReview
         if (!moveOnly && removal != null) {
             Text("Remove this transfer from $clientLabel? By default its downloaded files stay on the remote client.",
