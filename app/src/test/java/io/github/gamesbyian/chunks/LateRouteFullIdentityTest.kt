@@ -97,7 +97,7 @@ class LateRouteFullIdentityTest {
 
     /** A magnet of a new album whose metadata has arrived, stopped, with its permission saved before that. */
     private suspend fun resolved(bothTopics: Boolean, directory: String, removeHere: Boolean, policies: SmartRoutingPolicyStore,
-                                 store: LateRouteGrantStore): Resolved {
+                                 store: LateRouteGrantStore, carryRules: Boolean = false): Resolved {
         val source = device(LocalWriteFence.of(LocalMutationFence.revision))
         val seeder = device()
         val bytes = album(seeder)
@@ -109,7 +109,7 @@ class LateRouteFullIdentityTest {
             listOf(InetSocketAddress("127.0.0.1", seeder.engine.listenPort()))) as LocalAddResult.FetchingMetadata
         val grant = LateRouteGrants.grant(pending.status.infoHash, pending.status.savePath,
             requireNotNull(pending.status.addedAtEpochMillis), targetId, "account", directory,
-            (policies.read() as SmartRoutingPolicyStore.Read.Ready).revision, "music", removeHere = removeHere)
+            (policies.read() as SmartRoutingPolicyStore.Read.Ready).revision, "music", removeHere = removeHere, carryRules = carryRules)
         assertTrue(store.add(grant))
         assertEquals("kept across a restart", grant, LateRouteGrantStore(context).read()?.single { it.id == grant.id })
         waitFor("the seeder's own check") { seeder.engine.status(identity.legacyLocator())?.stopsAfterCheck == false }
@@ -160,6 +160,21 @@ class LateRouteFullIdentityTest {
             System.getenv("CHUNKS_INTEROP_QB5_PASS").orEmpty()))
         copiesOnce(requireNotNull(runBlocking { client.session().defaultDownloadDirectory }), client)
         println("CHUNKS_LATE_ROUTE_FULL: PASS")
+    }
+
+    @Test fun itsOwnLimitGoesWithTheJobAndOneThatCannotGoKeepsTheJobHere() = runBlocking {
+        val target = device()
+        val policies = policies()
+        val store = LateRouteGrantStore(context)
+        for ((limit, moved) in listOf(20L * 1024 to true, 20_000L to false)) {
+            val from = resolved(bothTopics = true, target.place.path, removeHere = true, policies, store, carryRules = true)
+            assertTrue(from.source.engine.setUploadLimit(from.grant.hash, limit))
+            waitFor("one copy with $limit") { tick({ target.client }, from, store, policies, ProtocolOperationReceiptOwner()) == 1 }
+            assertEquals(if (moved) LateRouteGrant.State.MOVED else LateRouteGrant.State.RULES,
+                store.read()?.single { it.id == from.grant.id }?.state)
+            assertEquals("$limit", if (moved) 20L * 1024 else 0L, target.client.ownSpeedLimit(from.identity, upload = true)?.current)
+            assertEquals("$limit", moved, from.source.client.fullJob(from.identity) == null)
+        }
     }
 
     @Test fun aClientWithoutFullIdentityOrAnotherKindOfFileSendsNothingAndKeepsTheJob() = runBlocking {

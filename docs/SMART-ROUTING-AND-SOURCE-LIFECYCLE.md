@@ -109,6 +109,17 @@ The selected rule must match first at 90% confidence or higher and meet its own 
 
 If the outcome is unclear, use **Check both clients without retrying**. The two observations are taken separately. They cannot establish where payload bytes are stored. Review the prior attempt before any manual action.
 
+### Carry speed and seeding rules (O153)
+
+**Carry speed and seeding rules** is one choice on every job copy: from Details, for selected jobs together, for v2 and hybrid jobs, and in the saved permission for a magnet or later magnets. It is off until someone turns it on, and the last choice is kept. Details first lists what the original has now.
+
+After the copy is confirmed, Chunks reads the original again and gives the copy:
+
+- its own download and upload limit, on this device, Transmission, qBittorrent and Deluge. Each limit is sent once and read back. Transmission stores whole 1,000 bytes/s and Deluge and this device whole 1,024 bytes/s. A limit that does not fit exactly is named and left out, never rounded.
+- the Smart Seeding rule it follows, frozen for that copy. It applies once Smart Seeding is on for that client. A rule already chosen for the transfer there is kept. rTorrent takes a rule without an upload limit. aria2 and BiglyBT take none after a job is added.
+
+rTorrent, aria2 and BiglyBT report no limit of one transfer that Chunks can carry. A ratio or time limit set in a client itself is not read, and Chunks says so. The original keeps all its settings. With an automatic copy that should also remove the job here, a rule that could not be carried keeps the job here and is reported.
+
 ### Delivery dependencies
 
 1. **Shared classifier and pure rule evaluator** with precedence, confidence, preview, no side effects, privacy isolation and deterministic fixture tests. Can be specified/implemented without enabling mutations.

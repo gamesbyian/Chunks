@@ -91,7 +91,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
         Action.RETURN -> plan.canReturn(row)
         Action.DELETE -> row.infoHash in request.deletionScopes && row.verifiedV2Identity?.let {
             val scope = request.deletionScopes.getValue(row.infoHash)
-            it.v1 == row.infoHash && scope.owner == it && scope.registration == row.nativeReviewToken
+            it.legacyLocator() == row.infoHash && scope.owner == it && scope.registration == row.nativeReviewToken
         } != false
         else -> true
     }

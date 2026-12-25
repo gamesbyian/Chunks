@@ -381,6 +381,8 @@ internal fun FullIdentityJobMove(
             Text("Copies the torrent job, not its files. It is added stopped in the destination's default folder " +
                 "after its full v2 identity is checked there. Removing the original job is a separate choice.",
                 style = MaterialTheme.typography.bodySmall)
+            CarryRulesChoice(current && !busy) { createSource()?.let { source ->
+                (source as? io.github.gamesbyian.chunks.rpc.TorrentClient)?.let { CarryJobRules.read(context, it, sourceClientId, sourceLabel, identity) } } }
             for (destination in available) {
                 val target = destination.target
                 val targetKey = ProtocolOperationReceiptOwner.Key(target.id, stored)
@@ -399,12 +401,15 @@ internal fun FullIdentityJobMove(
                         // Presentation only; it never changes what the Copy reports.
                         val namesKept = attempt.result !is FullIdentityJobTransfer.CopyResult.Copied ||
                             carryFullJobNames(context, stored, sourceClientId, sourceAliasScope, target, owner)
+                        val rules = if (attempt.result is FullIdentityJobTransfer.CopyResult.Copied && CarryJobRules.chosen(context) &&
+                            source is io.github.gamesbyian.chunks.rpc.TorrentClient)
+                            CarryJobRules.carry(context, source, sourceClientId, sourceLabel, target, identity, owner) else emptyList()
                         onChanged()
                         when (val result = attempt.result) {
                             is FullIdentityJobTransfer.CopyResult.Copied ->
                                 "Job copied to ${target.label} (confirmed, stopped)." +
                                     (if (attempt.record == null) " The move could not be saved; both jobs are kept." else "") +
-                                    (if (namesKept) "" else " Its names in Chunks may not have been kept.")
+                                    (if (namesKept) "" else " Its names in Chunks may not have been kept.") + rules.joinToString("") { " ${it.text}." }
                             is FullIdentityJobTransfer.CopyResult.Refused -> result.reason
                             is FullIdentityJobTransfer.CopyResult.NotCopied ->
                                 ProtocolOperationText.describe("Copy to ${target.label}", result.outcome, target.label)

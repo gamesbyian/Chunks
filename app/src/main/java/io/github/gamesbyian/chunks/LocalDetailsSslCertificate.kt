@@ -50,7 +50,7 @@ internal fun LocalDetailsSslCertificate(
     var view by remember(infoHash) { mutableStateOf<Pair<LocalSslStatus, Boolean>?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
-    LaunchedEffect(infoHash, revision, refresh) {
+    LaunchedEffect(infoHash, revision, refresh, locked) {
         view = withContext(Dispatchers.IO) {
             try {
                 engine()?.sslStatus(infoHash)?.let { it to LocalSslCredentialStore.open(app).has(infoHash.lowercase()) }

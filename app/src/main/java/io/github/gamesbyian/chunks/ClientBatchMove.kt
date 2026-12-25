@@ -101,6 +101,8 @@ internal suspend fun copyClientJobs(
     context: Context, receipts: ProtocolOperationReceiptOwner, jobs: List<ClientBatchJob>,
     connections: Map<String, ProtocolMoveTarget>, target: ProtocolMoveTarget, start: Boolean,
     current: () -> Boolean, read: (ProtocolMoveTarget) -> ClientOperations = { it.createOperations() },
+    /** Also give each copy its original's own speed limits and seeding rule. */
+    carryRules: Boolean = false,
     onResult: (ClientBatchResult) -> Unit
 ) {
     for ((index, job) in jobs.withIndex()) {
@@ -113,7 +115,7 @@ internal suspend fun copyClientJobs(
         }
         val owner = { current() && source.ownerCurrent() && target.ownerCurrent() }
         if (job.key.identity.v2 != null) {
-            val line = copyFullJob(context, receipts, source, target, job, jobs.size - index, owner, read)
+            val line = copyFullJob(context, receipts, source, target, job, jobs.size - index, owner, read, carryRules)
             onResult(line)
             if (line.stopped) return
             continue
@@ -129,7 +131,7 @@ internal suspend fun copyClientJobs(
             val operations = try { read(source) } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { null }
             if (operations == null) ClientBatchResult(job.name, "Not changed. Could not open its client", done = false)
-            else copyOne(context, receipts, ticket, operations, source, target, job, start && job.started && startsCopies(target), owner)
+            else copyOne(context, receipts, ticket, operations, source, target, job, start && job.started && startsCopies(target), owner, carryRules)
         } catch (cancel: CancellationException) {
             // The write fence cancels when the connection changes. The batch itself is still running.
             currentCoroutineContext().ensureActive()
@@ -144,7 +146,7 @@ internal suspend fun copyClientJobs(
 /** One v2 or hybrid job, always added stopped, through the same receipt, journal and readback as a single Copy. */
 private suspend fun copyFullJob(
     context: Context, receipts: ProtocolOperationReceiptOwner, source: ProtocolMoveTarget, target: ProtocolMoveTarget,
-    job: ClientBatchJob, remaining: Int, owner: () -> Boolean, read: (ProtocolMoveTarget) -> ClientOperations
+    job: ClientBatchJob, remaining: Int, owner: () -> Boolean, read: (ProtocolMoveTarget) -> ClientOperations, carryRules: Boolean
 ): ClientBatchResult {
     val stored = job.key.storedIdentity()
     val targetKey = ProtocolOperationReceiptOwner.Key(target.id, stored)
@@ -175,7 +177,8 @@ private suspend fun copyFullJob(
                 val notes = listOfNotNull(
                     "The move could not be saved. Remove the original job in Details if you want to finish it"
                         .takeIf { attempt.record == null },
-                    "Its names in Chunks may not have been kept".takeIf { !namesKept })
+                    "Its names in Chunks may not have been kept".takeIf { !namesKept }) +
+                    carried(context, carryRules, read(source), source, target, job, owner)
                 ClientBatchResult(job.name, (listOf("Copied to ${target.label}") + notes).joinToString(". "),
                     done = true, attention = notes.isNotEmpty())
             }
@@ -193,7 +196,7 @@ private fun startsCopies(target: ProtocolMoveTarget) = target.id != EnvironmentS
 private suspend fun copyOne(
     context: Context, receipts: ProtocolOperationReceiptOwner, ticket: ProtocolOperationReceiptOwner.Ticket,
     operations: ClientOperations, source: ProtocolMoveTarget, target: ProtocolMoveTarget, job: ClientBatchJob,
-    start: Boolean, owner: () -> Boolean
+    start: Boolean, owner: () -> Boolean, carryRules: Boolean
 ): ClientBatchResult {
     val hash = job.key.infoHash
     // Settled before the copy record is touched: a repeated batch must not replace an earlier verified one.
@@ -223,9 +226,15 @@ private suspend fun copyOne(
     if (copied == null) return line
     val notes = listOfNotNull(copied.note,
         "The move could not be saved. Remove the original job in Details if you want to finish it".takeIf { attempt.record == null },
-        "Its names in Chunks may not have been kept".takeIf { !namesKept })
+        "Its names in Chunks may not have been kept".takeIf { !namesKept }) +
+        carried(context, carryRules, operations, source, target, job, owner)
     return if (notes.isEmpty()) line else line.copy(text = (listOf(line.text) + notes).joinToString(". "), attention = true)
 }
+
+private suspend fun carried(context: Context, wanted: Boolean, operations: ClientOperations, source: ProtocolMoveTarget,
+                            target: ProtocolMoveTarget, job: ClientBatchJob, owner: () -> Boolean): List<String> =
+    if (!wanted) emptyList()
+    else CarryJobRules.carry(context, operations.client, source.id, source.label, target, job.key.identity, owner).map { it.text }
 
 /** A journaled Move with its original job as just read for this consent. */
 internal class ReviewedClientMove private constructor(
@@ -421,7 +430,7 @@ internal fun ClientBatchMovePanel(
             ClientBatchCopy(jobs, connections, byId, ready, receipts) { target, start ->
                 val chosen = jobs
                 work(chosen.size, chosen.mapTo(mutableSetOf(target.id)) { it.key.environment.value }) { owner ->
-                    copyClientJobs(context, receipts, chosen, byId, target, start, owner, read) { state.results += it }
+                    copyClientJobs(context, receipts, chosen, byId, target, start, owner, read, CarryJobRules.chosen(context)) { state.results += it }
                 }
             }
         if (state.working) Text("Working, one job at a time. ${results.size} finished.", style = MaterialTheme.typography.bodySmall)
@@ -481,6 +490,7 @@ private fun ClientBatchCopy(
     if (!startsCopies(target)) Text(target.copyNote ?: "Copies on this device are added stopped.", style = MaterialTheme.typography.bodySmall)
     else FilterChip(selected = start, enabled = ready, onClick = { start = !start }, modifier = Modifier.heightIn(min = 48.dp),
         label = { Text(if (start) "Start copies of jobs that are started now" else "Add every copy stopped") })
+    CarryRulesChoice(ready)
     Button(onClick = { open = false; onCopy(target, start) }, enabled = ready && count > 0,
         modifier = button.testTag(ChunksSemantics.CLIENT_BATCH_MOVE_CONFIRM)) {
         Text("Copy $count to ${target.label}")

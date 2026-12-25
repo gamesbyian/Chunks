@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.seeding
 
 import android.content.Context
+import io.github.gamesbyian.chunks.CarryJobRules
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientSeedingLimits
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -81,6 +82,29 @@ internal object SeedingAddChoice {
         return SeedingRuleEngine.resolve(TransferFacts(environment, addresses.trackers, private), rules, fallback)
     }
 
+    /** The policy this exact transfer follows now; null when it has none, is unmanaged or its record is unreadable. */
+    fun current(context: Context, environment: String, transferKey: String): SeedingPolicy? =
+        PreferencesAssignmentStore(context, environment.takeUnless { it == LocalSeeding.ENVIRONMENT }).get(transferKey)?.policy
+
+    /** O153: freeze another client's exact policy for a copy of its job. Null when nothing needs saying, otherwise why or when it applies. */
+    fun carry(context: Context, environment: String, transferKey: String, policy: SeedingPolicy, from: String): CarryJobRules.Note? {
+        val local = environment == LocalSeeding.ENVIRONMENT
+        val store = PreferencesAssignmentStore(context, environment.takeUnless { local })
+        val current = store.get(transferKey)
+        if (current?.policy == policy && !held(current)) return null
+        // A choice made for this transfer on the destination, or anything already done there, is kept.
+        if (current != null && (held(current) || current.source == SeedingResolution.Source.OVERRIDE))
+            return CarryJobRules.Note("Its seeding rule was not carried: the copy already has its own")
+        val next = SeedingController.Assignment(policy, SeedingResolution.Source.OVERRIDE, null, listOf("Carried with the job from $from"))
+        if (!store.replace(transferKey, current, next)) return CarryJobRules.Note("Its seeding rule was not saved for the copy")
+        return if (local || RemoteSeeding.EnforcementSwitch(context).enabled(environment)) null
+        else CarryJobRules.Note("Its seeding rule is saved and applies once Smart Seeding is on for that client", carried = true)
+    }
+
+    /** A record that may carry an unconfirmed write, a finished stop or unreadable bytes. */
+    private fun held(current: SeedingController.Assignment) = current.stopAttemptedReason != null || current.stoppedByRule != null ||
+        current.capPending || (current.policy == null && current.note != null)
+
     /**
      * Freeze [ruleId] as this transfer's own policy and say what happened. [transferKey] is the
      * key the controller reads: the local seeding identity, or a client's lower-case hash.
@@ -93,9 +117,7 @@ internal object SeedingAddChoice {
         val local = environment == LocalSeeding.ENVIRONMENT
         val store = PreferencesAssignmentStore(context, environment.takeUnless { local })
         val current = store.get(transferKey)
-        // A record that may carry an unconfirmed write, a finished stop or unreadable bytes is kept.
-        if (current != null && (current.stopAttemptedReason != null || current.stoppedByRule != null ||
-                current.capPending || (current.policy == null && current.note != null))) return notSaved
+        if (current != null && held(current)) return notSaved
         val next = SeedingController.Assignment(rule.policy, SeedingResolution.Source.OVERRIDE, rule.id,
             listOf("Chosen for this transfer: ${rule.name}"))
         if (!store.replace(transferKey, current, next)) return notSaved

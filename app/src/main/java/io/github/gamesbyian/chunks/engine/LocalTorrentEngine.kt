@@ -7542,6 +7542,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalDeleteDataReceipt = dispatchDelete(
         prepareDelete(infoHash, expectedName, expectedSavePath, expectedReviewToken), null)
 
+    /** The same request for the whole reviewed row. A pure v2 transfer needs its full identity: its short hash is not enough. */
+    @Synchronized
+    internal fun removeReviewedPayload(review: LocalTransferStatus): LocalDeleteDataReceipt =
+        dispatchDelete(prepareReviewedDelete(review), null)
+
+    private fun prepareReviewedDelete(review: LocalTransferStatus): DeletePreparation {
+        val full = review.verifiedV2Identity?.takeIf { it.v1 == null }
+        if (full != null && !deletionOwnershipSettled())
+            return DeletePreparation.Blocked("Another removal, restore or folder change is not finished")
+        return prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken, full, running = true)
+    }
+
     @Synchronized
     internal fun removeQueuePayload(review: LocalTransferStatus, scope: LocalQueueDeletion.Scope): LocalDeleteDataReceipt {
         val prepared = prepareQueueDelete(review)
@@ -7557,9 +7569,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!review.metadataKnown || review.identityUnresolved || review.nativeReviewToken.isBlank()) return blocked
         val live = readVerifiedInfohashes(review.infoHash) ?: return blocked
         val owner = live.identity
-        if (owner.v1 != review.infoHash || live.nativeRegistration != review.nativeReviewToken ||
+        if (owner.legacyLocator() != review.infoHash || live.nativeRegistration != review.nativeReviewToken ||
             owner.takeIf { it.v2 != null } != review.verifiedV2Identity) return blocked
-        val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+        val ready = prepareReviewedDelete(review)
         return if (ready is DeletePreparation.Ready && ready.owner != owner) blocked else ready
     }
 
@@ -7587,7 +7599,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     @Synchronized
     internal fun previewDeleteWithData(review: LocalTransferStatus): LocalDeleteDataPreview =
-        when (val result = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)) {
+        when (val result = prepareReviewedDelete(review)) {
             is DeletePreparation.Ready -> LocalDeleteDataPreview.Reviewed(result.targets.size,
                 io.github.gamesbyian.chunks.LocalDeleteSpace.allocated(result.targets))
             is DeletePreparation.Blocked -> LocalDeleteDataPreview.Blocked(result.reason)
@@ -7604,12 +7616,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
 
+    private fun deletionOwnershipSettled(): Boolean = restoreProblems.isEmpty() && pendingNativeDeletions.isEmpty() &&
+        retiredNativeHandles.values.none { it.isValid } && unresolvedBacking.isEmpty() &&
+        indeterminateLayouts.isEmpty() && promotingMaps.isEmpty() && completeIdentityInventory() != null
+
     private fun fullDeleteTargets(review: LocalTransferStatus): DeletePreparation.Ready? {
         val owner = review.verifiedV2Identity ?: return null
-        if (owner.v1 != null || owner.v2 == null || review.infoHash != owner.legacyLocator() ||
-            restoreProblems.isNotEmpty() || pendingNativeDeletions.isNotEmpty() ||
-            retiredNativeHandles.values.any { it.isValid } || unresolvedBacking.isNotEmpty() ||
-            indeterminateLayouts.isNotEmpty() || promotingMaps.isNotEmpty() || completeIdentityInventory() == null)
+        if (owner.v1 != null || owner.v2 == null || review.infoHash != owner.legacyLocator() || !deletionOwnershipSettled())
             return null
         return prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken,
             owner) as? DeletePreparation.Ready
@@ -7640,7 +7653,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Read-only admission shared by the preview and the fresh dispatch check, under the engine monitor. */
     private fun prepareDelete(infoHash: String, expectedName: String, expectedSavePath: String,
-        expectedReviewToken: String, full: TorrentIdentity? = null): DeletePreparation {
+        expectedReviewToken: String, full: TorrentIdentity? = null, running: Boolean = false): DeletePreparation {
         if (expectedName.isBlank() || !expectedSavePath.startsWith("/") ||
             expectedReviewToken.isBlank())
             return DeletePreparation.Blocked("Invalid reviewed identity")
@@ -7668,7 +7681,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (full == null && native.v1 != key)
                 return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
             if (full != null && (full != native || full.legacyLocator() != key || full != current.verifiedV2Identity ||
-                    !current.stopped || !registrationCurrent(current)))
+                    !current.stopped && !running || !registrationCurrent(current)))
                 return DeletePreparation.Blocked("The verified transfer changed")
             native to info.files()
         } catch (_: Exception) { return DeletePreparation.Blocked("Payload metadata unavailable") }

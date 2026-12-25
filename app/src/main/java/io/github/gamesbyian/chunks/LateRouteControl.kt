@@ -208,6 +208,7 @@ internal fun LateRouteGrantRow(grant: LateRouteGrant, clientLabel: String, store
     var failed by remember(grant) { mutableStateOf(false) }
     val waiting = grant.state == LateRouteGrant.State.WAITING
     Text("Automatic job copy to $clientLabel: ${grant.state.text}." +
+        (if (waiting && grant.carryRules) " Its speed and seeding rules go with it." else "") +
         (if (waiting && grant.removeHere) " The job here is then removed; files stay." else "") +
         if (waiting) " Allowed until ${outcomeTime(grant.expiresAt)}. Works while Chunks is open and connected to that client." else "")
     if (failed) Text("The change could not be saved.")
@@ -234,6 +235,7 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
     var saving by remember(proposed) { mutableStateOf(false) }
     var removeHere by remember(proposed) { mutableStateOf(false) }
     var always by remember(proposed) { mutableStateOf(false) }
+    var carryRules by remember(proposed) { mutableStateOf(CarryJobRules.chosen(app)) }
     LaunchedEffect(target.id) {
         binding = withContext(Dispatchers.IO) { savedClient(app, target.id) }?.binding
     }
@@ -244,6 +246,9 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
     SwitchRow("Then also remove the job here", removeHere) { if (!saving) removeHere = it }
     if (removeHere) Text("Once ${target.label} shows the stopped copy, Chunks removes the job from this device, one time. " +
         "Files are never deleted. If the removal cannot be confirmed, both jobs stay and Chunks says so.")
+    SwitchRow("Carry speed and seeding rules", carryRules) { if (!saving) carryRules = it }
+    if (carryRules) Text("The copy gets this job's own speed limits and seeding rule as they are then. If ${target.label} cannot hold one " +
+        "exactly, it is left out, Chunks says so and the job here is kept.")
     SwitchRow("Also do this for later magnets", always) { if (!saving) always = it }
     if (always) Text("Each magnet you later add stopped on this device is copied once to ${target.label} in ${proposed.directory} " +
         "without asking again, if a rule for that client is the first to match its details within 7 days. The same limits apply. " +
@@ -261,11 +266,11 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
                         !row.metadataKnown && row.nativeReviewToken == proposed.registration.token &&
                         row.savePath == proposed.registration.place && LateRouteGrantStore(app).add(LateRouteGrants.grant(
                             proposed.hash, row.savePath, added, target.id, saved, proposed.directory,
-                            proposed.policy.revision, proposed.rule.id, removeHere = removeHere)) &&
+                            proposed.policy.revision, proposed.rule.id, removeHere = removeHere, carryRules = carryRules)) &&
                         // This magnet now has its own permission; no other one may judge it later.
                         StandingRouteStore(app).drop(proposed.hash) &&
                         (!always || StandingRouteStore(app).allow(StandingRoute(target.id, saved, proposed.directory,
-                            proposed.policy.revision, removeHere)))
+                            proposed.policy.revision, removeHere, carryRules = carryRules)))
                 }
             } finally {
                 saving = false

@@ -76,6 +76,8 @@ class LocalDetailsOperationsTest {
             return LocalVerifiedDeletion(requireNotNull(review.verifiedV2Identity), review.nativeReviewToken,
                 LocalQueueDeletion.Scope(files, 10))
         }
+        override fun removeFullIdentityWithData(review: LocalTransferStatus) =
+            dataReceipt.also { check(review == current); calls += "removeFull:${review.verifiedV2Identity?.encode()}" }
         override fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion): LocalDeleteDataReceipt {
             check(review == current && approval.identity == review.verifiedV2Identity &&
                 approval.registration == review.nativeReviewToken && approval.scope.files.map { it.bytes } ==
@@ -271,6 +273,29 @@ class LocalDetailsOperationsTest {
         waitText("current identity could not be read")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertDoesNotExist()
         assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun aLargeOrRunningPureV2TransferIsRemovedWithItsDataByItsWholeIdentity() {
+        val identity = TorrentIdentity(null, "cd".repeat(32))
+        val short = identity.legacyLocator()
+        val row = status.copy(infoHash = short, verifiedV2Identity = identity, stopped = false,
+            wantedBytes = 9L * 1024 * 1024 * 1024, doneBytes = 9L * 1024 * 1024 * 1024)
+        val port = FakePort(row)
+        val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalDetailsOperations(requireNotNull(identity.v2), current = true, stale = false, reviewedRegistration = observed, engine = { port })
+                }
+            }
+        }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performScrollTo().performClick()
+        waitText("Reviewed 2 torrent file paths")
+        rule.onNodeWithText("Check file for deletion").assertDoesNotExist()
+        assertTrue("a review deletes nothing", port.calls.isEmpty())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).performScrollTo().performClick()
+        waitText("Deletion was not requested: Folder changed")
+        assertEquals(listOf("removeFull:${identity.encode()}"), port.calls.toList())
     }
 
     @Test fun browserStatusRequiresTheSameRegistrationBeforeAndAfterReading() {

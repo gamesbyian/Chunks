@@ -14,13 +14,17 @@ internal data class LocalVerifiedDeletion(
     override fun toString() = "Verified removal review (private)"
 
     companion object {
+        const val MAX_FILES = 32
+        /** What the piece plan holds in memory. */
+        const val MAX_BYTES = 8L * 1024 * 1024
+
         /** Require a complete original roster and independently verify every byte on both reads. */
         fun check(engine: LocalTorrentEngine, row: LocalTransferStatus, targets: List<java.io.File>): LocalVerifiedDeletion? {
             val owner = row.verifiedV2Identity ?: return null
             if (owner.v1 != null || owner.v2 == null || !row.stopped || row.identityUnresolved ||
                 !engine.registrationCurrent(row) || engine.readStoppedFilePriorities(row.infoHash, owner) == null) return null
-            if (targets.size !in 1..32) return null
-            val files = engine.readVerifiedFileInventory(row.infoHash, 32)?.files ?: return null
+            if (targets.size !in 1..MAX_FILES) return null
+            val files = engine.readVerifiedFileInventory(row.infoHash, MAX_FILES)?.files ?: return null
             if (files.map { java.io.File(row.savePath, it.path) } != targets) return null
             val plan = engine.readArchivePiecePlan(row.infoHash, row.nativeReviewToken, row.savePath, files)
                 ?: return null

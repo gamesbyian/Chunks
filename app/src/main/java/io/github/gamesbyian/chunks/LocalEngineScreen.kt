@@ -3012,9 +3012,7 @@ internal fun LocalEngineScreen(
                         message = "Requesting removal of the reviewed transfer and its data..."
                         val receipt = try {
                             withContext(Dispatchers.IO) {
-                                LocalEngineHolder.current()?.removeWithDataIfMatching(
-                                    transfer.infoHash, transfer.name, transfer.savePath,
-                                    transfer.nativeReviewToken)
+                                LocalEngineHolder.current()?.removeReviewedPayload(transfer)
                                     ?: LocalDeleteDataReceipt(LocalDeleteDataDispatch.NOT_FOUND)
                             }
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
