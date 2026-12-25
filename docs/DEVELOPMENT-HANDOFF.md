@@ -1,10 +1,10 @@
 # Development handoff
 
-Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
+Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/V1-COMPLETION-REGISTER.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
 
 ## Current restart — December 25, independent source review after #3963
 
-**Progress:** see the [canonical functional scoring projection](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#functional-completion-measurement-active-baseline-2026-12-22). Check live main for newer work.
+**Progress:** see the [canonical functional scoring projection](audits/V1-COMPLETION-REGISTER.md#functional-completion-measurement-active-baseline-2026-12-22). Check live main for newer work.
 
 **Owner direction:** one Claude agent owns remaining product development and integration. Finish actual adopted v1 behavior, not a new reliability campaign, atlas, physical test campaign, or speculative extensions. Prefer production changes and proportionate targeted checks; merge safe independently useful slices; record affected gate IDs and actual residual in each PR; the between-session reviewer reconciles scores. Existing source owners and precise registration/consent boundaries must survive. Do not spend another session merely restating the entire register.
 
