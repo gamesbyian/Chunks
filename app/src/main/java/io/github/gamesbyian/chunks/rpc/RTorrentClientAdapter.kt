@@ -61,6 +61,7 @@ internal class RTorrentClientAdapter(
     }
     override val reportsSwarmHealth: Boolean get() = true
     override suspend fun swarmHealth(hash: String) = remote.readSwarmHealth(hash)
+    override suspend fun checkingData(hash: String) = remote.readChecking(hash)
 
     override suspend fun nativeDiskCache() = remote.nativeDiskCache()
     override suspend fun nativeDownloads() = remote.nativeDownloads()

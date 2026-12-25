@@ -2905,6 +2905,17 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * report piece availability. A missing getter is unknown, never zero; any other fault, a malformed value or a
      * changed identity is an error. Null when nothing is reported.
      */
+    /** Null when this build does not answer d.is_hash_checking for the exact transfer. */
+    suspend fun readChecking(hash: String): Boolean? {
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        return try {
+            when (call("d.is_hash_checking", listOf(hash)) as? Long) { 0L -> false; 1L -> true; else -> null }
+        } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            null
+        }
+    }
+
     suspend fun readSwarmHealth(hash: String): io.github.gamesbyian.chunks.model.SwarmHealthFacts? {
         require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
         suspend fun guardIdentity() {

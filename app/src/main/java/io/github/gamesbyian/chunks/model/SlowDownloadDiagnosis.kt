@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks.model
 
 /**
- * F08.12 "Diagnose slow download": a user-started, cancellable, staged check of one exact transfer that sends
- * NO request of its own. It only watches CURRENT Details reads the app already makes, for at least
+ * F08.12 "Diagnose slow download": a user-started, cancellable, staged check of one exact transfer. Apart from the
+ * free space and [SlowDownloadDiagnosis.Reported] reads of a remote client, it sends no request. It watches CURRENT Details reads the app already makes, for at least
  * the chosen [Window] and [MIN_READS] reads, then reports each stage as TESTED (read from the client now),
  * INFERRED (a likely cause drawn from tested facts) or UNKNOWN (the client does not report it). It never runs a
  * remote write to "test" anything, never contacts a speed-test or other external server, and never says a
@@ -43,6 +43,10 @@ object SlowDownloadDiagnosis {
             init { require(available >= 0) }
         }
     }
+
+    /** What the client was asked for this check, beyond the reads Details already receives. Each is null when unreported. */
+    data class Reported(val trackers: TrackerFacts? = null, val connectedPeers: Int? = null, val checking: Boolean? = null,
+                        val asked: Boolean = false)
 
     data class Finding(val stage: Stage, val evidence: Evidence, val text: String, val nextAction: String? = null)
 
@@ -155,7 +159,8 @@ object SlowDownloadDiagnosis {
         }
     }
 
-    fun diagnose(latest: UnifiedTransferDetail, samples: List<Sample>, freeSpace: FreeSpace? = null): List<Finding> {
+    fun diagnose(latest: UnifiedTransferDetail, samples: List<Sample>, freeSpace: FreeSpace? = null,
+                 reported: Reported = Reported()): List<Finding> {
         val observation = latest.observation
         if (latest.readState != TransferDetailReadState.CURRENT || observation == null || samples.isEmpty())
             return listOf(Finding(Stage.READ, Evidence.UNKNOWN,
@@ -163,8 +168,15 @@ object SlowDownloadDiagnosis {
                 "Reconnect to this client, then run the check again."))
         val findings = mutableListOf(Finding(Stage.READ, Evidence.TESTED,
             "Watched ${samples.size} current reads over ${(samples.last().atEpochMillis - samples.first().atEpochMillis) / 1000}s. " +
-                if (freeSpace is FreeSpace.Bytes && observation.key.environment != EnvironmentSnapshots.LOCAL)
-                    "The only extra request asked the client for its free space." else "No extra request was sent."))
+                run {
+                    val space = freeSpace is FreeSpace.Bytes && observation.key.environment != EnvironmentSnapshots.LOCAL
+                    when {
+                        space && reported.asked -> "The client was also asked for its free space and what its list leaves out."
+                        space -> "The only extra request asked the client for its free space."
+                        reported.asked -> "The client was also asked for what its list leaves out."
+                        else -> "No extra request was sent."
+                    }
+                }))
 
         // Stage: state. A state that fully explains "no download" ends the check here.
         val stop: Finding? = when {
@@ -173,7 +185,7 @@ object SlowDownloadDiagnosis {
                 "Read the client's message for this transfer before changing anything.")
             observation.started == false -> Finding(Stage.STATE, Evidence.TESTED, "This transfer is stopped, so it is not downloading.",
                 "Start it if you want it to download.")
-            observation.checkingExistingData == true -> Finding(Stage.STATE, Evidence.TESTED,
+            observation.checkingExistingData == true || reported.checking == true -> Finding(Stage.STATE, Evidence.TESTED,
                 "The client is checking data already on disk. Downloading continues after the check.",
                 "Wait for the check to finish.")
             observation.waitingToDownload -> Finding(Stage.STATE, Evidence.TESTED,
@@ -187,13 +199,17 @@ object SlowDownloadDiagnosis {
         findings += when {
             observation.metadataPending == true -> Finding(Stage.STATE, Evidence.TESTED,
                 "Waiting for metadata. A magnet link needs a connected peer that has the torrent's metadata.")
+            // A torrent always has a size, so none on a started transfer is a magnet still without its metadata.
+            observation.started == true && observation.metadataPending == null && observation.sizeBytes == null ->
+                Finding(Stage.STATE, Evidence.INFERRED, "Started, but the client reports no size yet. A magnet link " +
+                    "stays like this until a connected peer sends the torrent's metadata.")
             observation.started == true -> Finding(Stage.STATE, Evidence.TESTED, "Started and not complete.")
             else -> Finding(Stage.STATE, Evidence.UNKNOWN, "The client does not report whether this transfer is started.")
         }
 
         // Stage: peers.
         val swarm = observation.swarm
-        val connected = swarm?.connectedPeers ?: observation.peers
+        val connected = swarm?.connectedPeers ?: observation.peers ?: reported.connectedPeers
         findings += when {
             connected == null -> Finding(Stage.PEERS, Evidence.UNKNOWN, "The client does not report connected peers.")
             connected > 0 -> Finding(Stage.PEERS, Evidence.TESTED,
@@ -211,7 +227,7 @@ object SlowDownloadDiagnosis {
         }
 
         // Stage: trackers, from the announce outcomes the engine already reports (no announce is sent).
-        val trackers = observation.trackers
+        val trackers = observation.trackers ?: reported.trackers
         val noPeers = connected == 0
         findings += when {
             trackers == null -> Finding(Stage.TRACKERS, Evidence.UNKNOWN,

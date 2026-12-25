@@ -43,7 +43,7 @@ class SlowDownloadDiagnosisTest {
         availability: EnvironmentAvailability = EnvironmentAvailability.LIVE, hasError: Boolean = false,
         metadataPending: Boolean? = false, peers: Int? = null, trackers: TrackerFacts? = null,
         queued: Boolean = false, completedBytes: Long? = size * ppm / 1_000_000,
-        payloadSize: Long = size, addedAt: Long? = null
+        payloadSize: Long? = size, addedAt: Long? = null
     ) = UnifiedTransferDetails.resolve(key, listOf(EnvironmentTransferSnapshot(key.environment, availability, true, at,
         listOf(UnifiedTransferObservation(key, "Film", "Film", payloadSize, ppm, started, 0L, 0L, peers, addedAtEpochMillis = addedAt, hasError = hasError,
             metadataPending = metadataPending, swarm = swarm, trackers = trackers,
@@ -148,6 +148,27 @@ class SlowDownloadDiagnosisTest {
             assertEquals(listOf(13000L), result.map { it.atEpochMillis })
             assertFalse(SlowDownloadDiagnosis.enoughWatched(result))
         }
+    }
+
+    @Test fun whatTheClientIsAskedFillsOnlyWhatItsListLeavesOut() {
+        val reads = listOf(detail(0, metadataPending = null, payloadSize = null, ppm = 0, completedBytes = null),
+            detail(12_000, metadataPending = null, payloadSize = null, ppm = 0, completedBytes = null))
+        val asked = SlowDownloadDiagnosis.diagnose(reads.last(), reads.mapNotNull { SlowDownloadDiagnosis.sample(it) },
+            reported = SlowDownloadDiagnosis.Reported(TrackerFacts.of(2, 0, 0, 2), connectedPeers = 0, asked = true))
+        assertEquals(Evidence.INFERRED, asked.single { it.stage == Stage.STATE }.evidence)
+        assertTrue("no size yet" in asked.single { it.stage == Stage.STATE }.text)
+        assertTrue(asked.single { it.stage == Stage.TRACKERS }.text.startsWith("All 2 trackers failed"))
+        assertTrue(asked.single { it.stage == Stage.PEERS }.text.startsWith("Connected to no peers"))
+        assertTrue("also asked" in asked.first().text)
+        val checking = SlowDownloadDiagnosis.diagnose(detail(0), listOfNotNull(SlowDownloadDiagnosis.sample(detail(0))),
+            reported = SlowDownloadDiagnosis.Reported(checking = true, asked = true))
+        assertTrue("checking data" in checking.single { it.stage == Stage.STATE }.text)
+        // The transfer list's own answer wins over the extra read.
+        val listed = detail(0, trackers = TrackerFacts.of(1, 1, 0, 0), peers = 4)
+        val own = SlowDownloadDiagnosis.diagnose(listed, listOfNotNull(SlowDownloadDiagnosis.sample(listed)),
+            reported = SlowDownloadDiagnosis.Reported(TrackerFacts.of(2, 0, 0, 2), connectedPeers = 0, asked = true))
+        assertTrue(own.single { it.stage == Stage.TRACKERS }.text.startsWith("1 of 1"))
+        assertTrue(own.single { it.stage == Stage.PEERS }.text.startsWith("Connected to 4"))
     }
 
     @Test fun unreportedFactsAreUnknownNeverZero() {

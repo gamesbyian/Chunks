@@ -43,6 +43,7 @@ class RTorrentFailedCheckInteropTest {
             val broken = add("/dev/null/chunks")
             val healthy = add(null)
             assertFalse(row(broken)!!.halted)
+            assertEquals("O031: an idle transfer is not being checked", false, client.checkingData(healthy))
             runCatching { client.setStarted(broken, true) }
             client.setStarted(healthy, true)
             val failed = until(broken) { it?.halted == true }
