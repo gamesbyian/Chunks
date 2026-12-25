@@ -430,11 +430,12 @@ internal object LocalFolderDeliveryRunner {
      * has begun. Waiting for a phone condition or a password does not keep it running.
      */
     fun pending(context: Context, inventory: List<LocalTransferStatus>): Int {
+        val copies = RemoteFolderCopies.active + LocalDownloadsCopyRuns.active
         val rules = LocalFolderDeliveries.rules.values.filter {
             it.unfinished && it.phase != LocalFolderDeliveries.Phase.SIGN_IN && !LocalFolderDeliveries.isHeld(it.owner)
         }
-        if (rules.isEmpty() || !permitted(context.applicationContext)) return RemoteFolderCopies.active
-        return RemoteFolderCopies.active + rules.count { rule -> inventory.singleOrNull(rule::owns)?.let(::ready) == true }
+        if (rules.isEmpty() || !permitted(context.applicationContext)) return copies
+        return copies + rules.count { rule -> inventory.singleOrNull(rule::owns)?.let(::ready) == true }
     }
 
     fun observe(context: Context, engine: LocalTorrentEngine, inventory: List<LocalTransferStatus>, observationCurrent: () -> Boolean) {

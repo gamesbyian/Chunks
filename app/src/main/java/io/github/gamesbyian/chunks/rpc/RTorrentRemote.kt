@@ -954,14 +954,28 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * Real hosted-server acceptance is still required.
      */
     /** Refuse a stale default preview before sending even the first Add write. */
-    private suspend fun prepareLoad(plan: StoppedRemoteAddPlan, namesTracker: Boolean, beforeLoad: suspend () -> Unit) {
+    private suspend fun prepareLoad(plan: StoppedRemoteAddPlan, namesTracker: Boolean, beforeLoad: suspend () -> Unit,
+                                    torrentBytes: Int = 0) {
         if (plan.useRemoteDefault && plan.destination.isNotEmpty()) {
             check(defaultDirectory() == plan.destination) {
                 "Remote default location is missing or changed. Review this Add again."
             }
         }
         if (!namesTracker && dhtDisabled()) throw RTorrentNeedsTrackerException()
+        requireRequestAccepted(torrentBytes)
         beforeLoad()
+    }
+
+    /**
+     * A request over `network.xmlrpc.size_limit` is refused whole, by default above 512 KiB. A smaller file is not
+     * asked about, and a version without the getter is left to the exact readback after the load.
+     */
+    private suspend fun requireRequestAccepted(torrentBytes: Int) {
+        // Base64 plus the method, folder and other options around it.
+        val needed = (torrentBytes + 2L) / 3 * 4 + 16_384
+        if (needed <= DEFAULT_REQUEST_LIMIT) return
+        val accepted = try { call("network.xmlrpc.size_limit") as? Long } catch (_: RpcFault) { null } ?: return
+        if (accepted in 1 until needed) throw RTorrentRequestTooLargeException(accepted, needed)
     }
 
     /**
@@ -1034,12 +1048,15 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             return RemoteAddOutcome.AlreadyPresent(hash)
         }
         if (lookupName(hash) != null) return RemoteAddOutcome.AlreadyPresent(hash)
-        prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad)
+        prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad, newMetainfo.size)
         try {
             val params = listOf<Any>("", newMetainfo) + loadOptions(plan)
             call("load.raw_verbose", params, beforeWrite)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
+        } catch (status: RpcHttpStatusException) {
+            if (status.status == 413) throw RTorrentRequestTooLargeException.byWebServer()
+            return RemoteAddOutcome.Uncertain(hash)
         } catch (_: Exception) {
             // A malformed acknowledgement may arrive after load.raw_verbose
             // was applied. Never retry an uncertain non-idempotent Add.
@@ -1090,12 +1107,15 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             lookupName(hash) != null) {
             return RemoteAddAndStart.AddedStopped(RemoteAddOutcome.AlreadyPresent(hash))
         }
-        prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad)
+        prepareLoad(plan, TorrentMetainfoReader.namesTracker(newMetainfo), beforeLoad, newMetainfo.size)
         try {
             val params = listOf<Any>("", newMetainfo) + loadOptions(plan)
             call("load.raw_start", params)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
+        } catch (status: RpcHttpStatusException) {
+            if (status.status == 413) throw RTorrentRequestTooLargeException.byWebServer()
+            return RemoteAddAndStart.StartNotVerified(hash, null)
         } catch (_: Exception) {
             return RemoteAddAndStart.StartNotVerified(hash, null)
         }
@@ -3309,6 +3329,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         private val DOWNLOAD_GETTERS = listOf("directory.default", "system.file.allocate")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         private val ADVANCED_GETTERS = AdvancedSetting.rTorrent.map { mapOf("methodName" to it.key, "params" to emptyList<Any>()) }
+        private const val DEFAULT_REQUEST_LIMIT = 524_288L
         private val DISK_GETTERS = listOf("pieces.memory.max", "network.max_open_files")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         // No method is retryable just because its name *looks* like a getter.
@@ -3325,7 +3346,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             "d.timestamp.finished", "d.throttle_name", "d.tracker_size",
             // Explicit rTorrent read-only diagnostic getters. Never classify
             // methods by name prefix; .set variants remain write-only.
-            "d.custom5", "d.message", "d.hashing", "d.hashing_failed", "d.is_hash_checking", "d.is_meta",
+            "network.xmlrpc.size_limit", "d.custom5", "d.message", "d.hashing", "d.hashing_failed", "d.is_hash_checking", "d.is_meta",
             // F08.11 Check swarm: connected seeds and known-but-unconnected peers.
             "d.load_date", "d.peers_min", "d.peers_max", "d.uploads_min", "d.uploads_max",
             "d.downloads_min", "d.downloads_max", "d.peers_complete", "d.peers_not_connected",

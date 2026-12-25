@@ -1157,7 +1157,8 @@ internal fun VerifiedAddScreen(
                             return@admitAndLaunch
                         }
                         io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.PreWriteRefused,
-                        io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.NeedsTracker -> {
+                        io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.NeedsTracker,
+                        is io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.TooLarge -> {
                             // The engine adapter proved no load was sent. Release
                             // only this exact ticket; a later attempt needs a new click.
                             draft.refusedBeforeAdd()
@@ -1165,6 +1166,7 @@ internal fun VerifiedAddScreen(
                             uncertain = false
                             outcome = if (execution == io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.NeedsTracker)
                                 "This rTorrent has DHT turned off, so it cannot keep a transfer without trackers. Add a tracker or choose another client. Nothing was added."
+                            else if (execution is io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.TooLarge) execution.reason + "."
                             else "The remote client refused the Add preflight before any write. Reconnect or refresh and review again. Nothing was added."
                             return@admitAndLaunch
                         }
