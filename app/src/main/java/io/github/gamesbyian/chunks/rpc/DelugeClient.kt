@@ -145,6 +145,8 @@ internal class DelugeClient(
     override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) =
         routed { core.setNativeDiskCache(reviewed, field, target) }
     override suspend fun freeSpaceFor(hash: String) = routed { core.freeSpaceFor(hash) }
+    override val reportsPeerOrigins: Boolean get() = true
+    override suspend fun peerOrigins(hash: String) = routed { core.peerOrigins(hash) }
     override suspend fun nativeDownloads() = routed { core.nativeDownloads() }
     override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) =
         routed { core.setNativeDownloads(reviewed, field, on) }
@@ -230,6 +232,30 @@ internal class DelugeClientCore(
         val download = delugeBandwidthLimit(result.opt(DELUGE_GLOBAL_RATE_KEYS[0])) ?: return null
         val upload = delugeBandwidthLimit(result.opt(DELUGE_GLOBAL_RATE_KEYS[1])) ?: return null
         return NativeBandwidth(download, upload, alternate = null, nativeStepBytes = null)
+    }
+
+    /** Deluge does not say how it found a peer. Deluge 1.3 and 2 name the DHT node count differently. */
+    override suspend fun peerOrigins(hash: String): io.github.gamesbyian.chunks.model.PeerOrigins? {
+        val exact = ClientHashes.requireHash(hash)
+        connect()
+        val row = call("core.get_torrent_status", JSONArray().put(exact)
+            .put(JSONArray(listOf("hash", "pieces", "is_seed", "piece_length", "total_size"))), searchBounded = true)
+            as? JSONObject ?: return null
+        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) return null
+        val session = if ("core.get_session_status" in daemonMethods.orEmpty()) call("core.get_session_status",
+            JSONArray().put(JSONArray(listOf("dht_nodes", "dht.dht_nodes")))) as? JSONObject else null
+        // A seed leaves its piece states out. Elsewhere state 3 is a piece that passed its check.
+        val total = exactWireInteger(row.opt("total_size"))?.takeIf { it >= 0 }
+        val size = exactWireInteger(row.opt("piece_length"))?.takeIf { it > 0 }
+        val pieces = row.optJSONArray("pieces")?.takeIf { it.length() <= ReportedPieceMap.MAX_PIECES }
+        val verified = when {
+            row.opt("is_seed") == true -> total
+            pieces == null || total == null || size == null -> null
+            else -> (0 until pieces.length()).sumOf { index ->
+                if (exactWireInteger(pieces.opt(index)) == 3L) minOf(size, total - index * size).coerceAtLeast(0) else 0L }
+        }
+        return io.github.gamesbyian.chunks.model.PeerOrigins(verifiedBytes = verified,
+            dhtNodes = (exactWireInteger(session?.opt("dht.dht_nodes")) ?: exactWireInteger(session?.opt("dht_nodes")))?.takeIf { it >= 0 })
     }
 
     override suspend fun freeSpaceFor(hash: String): Long? {

@@ -83,6 +83,7 @@ internal fun clientBatchRefusal(job: ClientBatchJob, connections: Map<String, Pr
         from == target.id -> "Already on ${target.label}"
         !full && !Regex("[0-9a-f]{40}").matches(hash) -> "This torrent format cannot be copied yet"
         connections[from] == null -> "Its client is not connected"
+        connections.getValue(from).addOnly -> "Copy or move this job from its own Details"
         full && !(holdsFullIdentity(connections.getValue(from)) && holdsFullIdentity(target)) ->
             "Its client or ${target.label} cannot copy this torrent format"
         receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(from, hash)) ||
@@ -187,7 +188,7 @@ private suspend fun copyFullJob(
 }
 
 /** This device reports a held or metadata-less Start as stopped, so its copies are always added stopped. */
-private fun startsCopies(target: ProtocolMoveTarget) = target.id != EnvironmentSnapshots.LOCAL.value
+private fun startsCopies(target: ProtocolMoveTarget) = target.id != EnvironmentSnapshots.LOCAL.value && !target.addOnly
 
 private suspend fun copyOne(
     context: Context, receipts: ProtocolOperationReceiptOwner, ticket: ProtocolOperationReceiptOwner.Ticket,
@@ -220,7 +221,7 @@ private suspend fun copyOne(
     val line = describe(job.name, attempt.outcome, "Copied to ${target.label}" +
         if (copied?.queued == true) " and waiting in its queue" else "")
     if (copied == null) return line
-    val notes = listOfNotNull(
+    val notes = listOfNotNull(copied.note,
         "The move could not be saved. Remove the original job in Details if you want to finish it".takeIf { attempt.record == null },
         "Its names in Chunks may not have been kept".takeIf { !namesKept })
     return if (notes.isEmpty()) line else line.copy(text = (listOf(line.text) + notes).joinToString(". "), attention = true)
@@ -247,7 +248,7 @@ internal fun finishableClientMoves(store: TransferMoveStore, connections: Map<St
     return store.all(TransferMove.Direction.CLIENT_TO_CLIENT).mapNotNull { record ->
         val source = byScope[record.serverScopeDigest]
         val target = byScope[record.targetScopeDigest]
-        if (record.stage != TransferMove.Stage.TARGET_VERIFIED || source == null || target == null) null
+        if (record.stage != TransferMove.Stage.TARGET_VERIFIED || source == null || source.addOnly || target == null) null
         else Triple(record, source, target)
     }
 }
@@ -477,7 +478,7 @@ private fun ClientBatchCopy(
     }
     if (jobs.any { it.key.identity.v2 != null })
         Text("v2 and hybrid copies are always added stopped.", style = MaterialTheme.typography.bodySmall)
-    if (!startsCopies(target)) Text("Copies on this device are added stopped.", style = MaterialTheme.typography.bodySmall)
+    if (!startsCopies(target)) Text(target.copyNote ?: "Copies on this device are added stopped.", style = MaterialTheme.typography.bodySmall)
     else FilterChip(selected = start, enabled = ready, onClick = { start = !start }, modifier = Modifier.heightIn(min = 48.dp),
         label = { Text(if (start) "Start copies of jobs that are started now" else "Add every copy stopped") })
     Button(onClick = { open = false; onCopy(target, start) }, enabled = ready && count > 0,

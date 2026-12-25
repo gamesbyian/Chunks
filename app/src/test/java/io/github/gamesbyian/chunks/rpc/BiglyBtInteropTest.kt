@@ -65,9 +65,31 @@ class BiglyBtInteropTest {
         assertTrue("$again", again is ClientOperationOutcome.Verified)
         val announced = asOwner { RemoteAnnounce.ask(BiglyStallClient(rpc), "bigly", hash, { true }) }
         assertEquals(RemoteAnnounce.Result.Accepted, announced)
-        // Another job runs now, so this one offers no Start, but its file check and trackers still work.
+        var facts = requireNotNull(client(hash).trackerStatus(hash))
+        for (i in 1..60) { if (facts.working > 0) break; delay(500); facts = requireNotNull(client(hash).trackerStatus(hash)) }
+        assertTrue("$facts", facts.total == 2 && facts.working > 0)
+        assertEquals(0, client(hash).connectedPeerCount(hash))
+        assertEquals(false, client(hash).checkingData(hash))
+        assertTrue(requireNotNull(client(hash).freeSpaceFor(hash)) > 0)
+        println("CHUNKS_BIGLYBT_FACTS: $facts")
+        val origins = requireNotNull(client(hash).peerOrigins(hash))
+        assertEquals("BiglyBT's web interface names no peer source", null, origins.found)
+        assertEquals(0L, origins.verifiedBytes)
+        // O137: the order changes while a job runs, and is put back.
+        suspend fun order() = rpc.reviewQueue().roster.rows.map { it.hash.lowercase() }
+        val first = order()
+        assertFalse(rpc.reviewQueue().roster.allStoppedAndKnown)
+        for ((from, move) in listOf(2 to BiglyBtQueueMove.EARLIER, 1 to BiglyBtQueueMove.LATER)) {
+            val review = rpc.reviewQueue()
+            val moved = asOwner { rpc.moveInQueue(review, review.roster.rows[from - 1], move) }
+            assertTrue("$moved", moved is ClientOperationOutcome.Verified)
+            assertEquals(if (from == 2) first.reversed() else first, order())
+        }
+        println("CHUNKS_BIGLYBT_RUNNING_QUEUE: moved=2 restored=true")
+        // Another job runs now, and this one still offers its own commands.
         val beside = client(env("DOWNLOAD"))
-        assertEquals(setOf(ClientCapability.RECHECK), beside.session().capabilities)
+        assertTrue(beside.session().capabilities.containsAll(
+            setOf(ClientCapability.START_STOP, ClientCapability.REMOVE, ClientCapability.RECHECK)))
         assertNotNull(beside.torrent(env("DOWNLOAD")))
         val running = client(hash)
         assertFalse(ClientCapability.RECHECK in running.session().capabilities)

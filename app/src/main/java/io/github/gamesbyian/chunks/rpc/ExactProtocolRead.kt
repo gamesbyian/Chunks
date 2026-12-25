@@ -7,6 +7,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
+ * How long a client may take to answer one request. A .torrent of several MB keeps a small server busy before it
+ * replies, and giving up early would leave an accepted Add unconfirmed.
+ */
+internal fun clientReplyTimeoutMs(sentBytes: Int): Int = 15_000 + (sentBytes / (1024 * 1024) * 5_000).coerceAtMost(45_000)
+
+/**
  * A successful exact-filter reply can be empty or contain the requested
  * identity exactly once. Any other reply is inconclusive, never absence.
  * Validate the entire reply before selecting its row.

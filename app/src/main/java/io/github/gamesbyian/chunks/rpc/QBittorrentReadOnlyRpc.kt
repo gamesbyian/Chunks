@@ -274,7 +274,7 @@ internal class QBittorrentReadOnlyRpc(
         override suspend fun exchange(request: Request): Response {
             val connection = ClientTrusts.open(request.url.toURL(), account)
             connection.connectTimeout = 8_000
-            connection.readTimeout = 15_000
+            connection.readTimeout = clientReplyTimeoutMs(request.body?.size ?: 0)
             connection.instanceFollowRedirects = false
             connection.requestMethod = request.method
             // Like other native API clients, send no Origin/Referer: behind a

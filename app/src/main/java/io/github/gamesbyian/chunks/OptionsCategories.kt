@@ -103,11 +103,11 @@ internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) 
     LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.VPN_REQUIRED, LocalOptionsShortcut.PEER_LISTEN_PORT,
     LocalOptionsShortcut.PEER_EXCHANGE, LocalOptionsShortcut.PEER_TRANSPORTS, LocalOptionsShortcut.WEB_SEED_LIMIT, LocalOptionsShortcut.TRACKER_POLICY, LocalOptionsShortcut.ANONYMOUS_MODE, LocalOptionsShortcut.DOWNLOAD_SIGNINS, LocalOptionsShortcut.PRIVACY,
     LocalOptionsShortcut.REMOTE_INVENTORY_REFRESH, LocalOptionsShortcut.COMMAND_HISTORY -> OptionsCategory.PRIVACY
-    LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.TRANSFER_CONDITIONS, LocalOptionsShortcut.SNAPSHOT_RESTORE,
+    LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.STORAGE_AND_DATA, LocalOptionsShortcut.FINISH_IN_ORDER, LocalOptionsShortcut.TRANSFER_CONDITIONS, LocalOptionsShortcut.SNAPSHOT_RESTORE,
     LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.AUTOMATIC_ARCHIVES, LocalOptionsShortcut.DISCOVER, LocalOptionsShortcut.COLLECTION_NAMES,
     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES, LocalOptionsShortcut.WATCHED_FOLDER, LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS,
     LocalOptionsShortcut.SWARM_COMPARISON, LocalOptionsShortcut.SERVER_PLACES, LocalOptionsShortcut.SERVER_ORGANIZE -> OptionsCategory.DOWNLOADS
-    LocalOptionsShortcut.SERVER_NAMES, LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME -> OptionsCategory.APPEARANCE
+    LocalOptionsShortcut.SERVER_NAMES, LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME, LocalOptionsShortcut.CLIENT_COLOURS -> OptionsCategory.APPEARANCE
     else -> OptionsCategory.ABOUT
 }
 
@@ -220,15 +220,30 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
     }
 }
 
+private const val MAX_NAMED_SETTINGS = 3
+
+/** The registered settings behind this result that the search names. */
+@Composable
+private fun NamedSettings(shortcut: LocalOptionsShortcut, query: String) {
+    val named = remember(shortcut, query) {
+        if (shortcut == LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS) ClientSettings.find(query).map { it.section.title + ": " + it.descriptor.label }
+        else findNamed(SettingsRegistry.descriptors.filter { it.shortcut == shortcut && it.label != shortcut.title }, query) { it }.map { it.label }
+    }
+    if (named.isNotEmpty()) Text("Includes " + named.take(MAX_NAMED_SETTINGS).joinToString("; ") +
+        if (named.size > MAX_NAMED_SETTINGS) "; and ${named.size - MAX_NAMED_SETTINGS} more" else "",
+        style = MaterialTheme.typography.bodySmall)
+}
+
 @Composable
 internal fun LocalOptionsShortcutResults(
-    results: List<LocalOptionsShortcut>, onChoose: (LocalOptionsShortcut) -> Unit
+    results: List<LocalOptionsShortcut>, query: String = "", onChoose: (LocalOptionsShortcut) -> Unit
 ) {
     results.forEach { shortcut ->
         OutlinedButton(onClick = { onChoose(shortcut) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Column(Modifier.fillMaxWidth()) {
                 Text(shortcut.title, fontWeight = FontWeight.Bold)
                 Text(shortcut.where, style = MaterialTheme.typography.bodySmall)
+                NamedSettings(shortcut, query)
             }
         }
     }

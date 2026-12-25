@@ -14,7 +14,10 @@ internal enum class TaskEvidence(val label: String, vararg val kinds: TransferAc
     COPIED("Job copied to this client", TransferActionKind.COPY_JOB),
     DELIVERED("Files delivered", TransferActionKind.DELIVER),
     PUBLISHED("Files copied to Downloads", TransferActionKind.PUBLISH),
-    EXTRACTED("Archive files extracted", TransferActionKind.EXTRACT)
+    EXTRACTED("Archive files extracted", TransferActionKind.EXTRACT);
+
+    /** Any client can report the first four; the others are file work this device does for its own transfers. */
+    fun offeredFor(key: UnifiedTransferKey) = ordinal <= COPIED.ordinal || key.environment == EnvironmentSnapshots.LOCAL
 }
 
 /** Whether this goal needs the result, and when it was confirmed. */
@@ -214,6 +217,22 @@ internal data class MultiJobTask(
     fun resultRequirement(job: TaskJob, evidence: TaskEvidence, required: Boolean): MultiJobTask {
         require(!paused && !archived && job in jobs)
         return copy(jobs = jobs.map { if (job == it) it.require(evidence, required) else it }, marked = false)
+    }
+
+    /** One required result across every job. File work this device does itself applies only to its own transfers. */
+    fun resultForAll(evidence: TaskEvidence, required: Boolean): MultiJobTask {
+        require(!paused && !archived)
+        return copy(jobs = jobs.map { if (evidence.offeredFor(it.key)) it.require(evidence, required) else it }, marked = false)
+    }
+
+    fun listingForAll(required: Boolean): MultiJobTask {
+        require(!paused && !archived)
+        return copy(jobs = jobs.map { it.copy(requireListing = required) }, marked = false)
+    }
+
+    fun dataForAll(required: Boolean): MultiJobTask {
+        require(!paused && !archived)
+        return copy(jobs = jobs.map { it.copy(requireData = required) }, marked = false)
     }
 
     fun receiptSummary(): String = buildString {

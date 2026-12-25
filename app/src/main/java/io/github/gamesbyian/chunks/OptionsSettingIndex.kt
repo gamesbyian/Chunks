@@ -122,6 +122,10 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "sign in signin login log account cookie token header authorization api key private tracker passkey download link"),
     DOWNLOAD_LOCATION("Download location", "Where new downloads are saved on this device · in Add",
         "download location place folder storage save path directory downloads"),
+    STORAGE_AND_DATA("Storage and data limits", "Low-space pause, monthly data limit and rolling warning · in Downloads & storage",
+        "storage space free low pause data limit monthly rolling warning cap quota metered reset day"),
+    FINISH_IN_ORDER("Finish in Order default", "Choose it while adding a multi-file download · opens Add",
+        "finish order sequential in-order default new adds episodes videos audio books comics"),
     TRANSFER_CONDITIONS("Transfer conditions", "Local transfer pause rules · in Downloads & storage",
         "pause policy network power battery charging wifi wi-fi metered unmetered local conditions"),
     SEEDING_RULES("Seeding rules", "Ratio and seeding-time rules · opens Seeding rules",
@@ -158,16 +162,23 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "collection collections group groups name names rename label"),
     APP_THEME(SettingsRegistry.appTheme.label, "Dark, light or follow system · in Appearance",
         SettingsRegistry.appTheme.searchAliases.joinToString(" ")),
+    CLIENT_COLOURS("Client colours", "Show or hide client colours · in Appearance",
+        "client colour colours color colors environment"),
     TRANSFER_NAMES("Transfer names", "Review list names for transfers on this device · in Appearance",
         "transfer alias aliases name names rename title clean cleanup tidy display list label identified");
 
     companion object {
         // Search exact native names without initializing JNI or changing ordinary fuzzy rankings.
         fun search(rawQuery: String): List<LocalOptionsShortcut> {
-            val ranked = rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where })
             val key = rawQuery.trim()
-            val named = if (!NativeSettingSearch.knows(key)) ranked
-                else listOf(REMOTE_CLIENT_SETTINGS) + (ranked - REMOTE_CLIENT_SETTINGS)
+            // A setting is found by the name its page shows, after matches of the page itself.
+            val ranked = (rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where }) +
+                findNamed(SettingsRegistry.descriptors, key) { it }.map { it.shortcut }).distinct()
+            val named = when {
+                NativeSettingSearch.knows(key) -> listOf(REMOTE_CLIENT_SETTINGS) + (ranked - REMOTE_CLIENT_SETTINGS)
+                REMOTE_CLIENT_SETTINGS !in ranked && ClientSettings.find(key).isNotEmpty() -> ranked + REMOTE_CLIENT_SETTINGS
+                else -> ranked
+            }
             if ('_' !in key) return named
             fun matches(field: SettingDescriptor) = field.searchAliases.any { it.equals(key, ignoreCase = true) }
             val route = when {

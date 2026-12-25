@@ -608,6 +608,10 @@ internal class TransmissionClient(
         return transmissionPeerDirections(row)
     }
 
+    override val reportsPeerOrigins: Boolean get() = true
+    override suspend fun peerOrigins(hash: String) = transmissionPeerOrigins(readFileRow(ClientHashes.requireHash(hash),
+        listOf("hashString", "peersFrom", "haveValid", "haveUnchecked"), searchBounded = false))
+
     override val reportsTrackerStatus: Boolean get() = true
     override val supportsAnnounce: Boolean get() = true
 
@@ -1170,4 +1174,15 @@ internal fun transmissionTrackerStatus(row: JSONObject): io.github.gamesbyian.ch
         })
     }
     return builder.build()
+}
+
+/** Transmission's `peersFrom` counts each connected peer once. BiglyBT's plugin sends the same reply without any origin. */
+internal fun transmissionPeerOrigins(row: JSONObject): io.github.gamesbyian.chunks.model.PeerOrigins {
+    val from = row.optJSONObject("peersFrom")
+    val found = io.github.gamesbyian.chunks.model.PeerOrigins.transmissionKeys.mapNotNull { (key, origin) ->
+        from?.exactFileInteger(key)?.takeIf { it in 0..io.github.gamesbyian.chunks.model.PeerOrigins.MAX_PEERS }?.let { origin to it.toInt() }
+    }.toMap()
+    return io.github.gamesbyian.chunks.model.PeerOrigins(found.takeIf { it.isNotEmpty() },
+        verifiedBytes = row.exactFileInteger("haveValid")?.takeIf { it >= 0 },
+        uncheckedBytes = row.exactFileInteger("haveUnchecked")?.takeIf { it >= 0 })
 }

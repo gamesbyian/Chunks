@@ -50,8 +50,11 @@ internal class QBittorrentRegisteredView(
     override suspend fun banPeerAddress(address: String) = client.banPeerAddress(address)
     override suspend fun unbanPeerAddress(address: String) = client.unbanPeerAddress(address)
 
+    override val reportsPeerOrigins get() = client.reportsPeerOrigins
+    override suspend fun peerOrigins(hash: String) = read(hash) { client.peerOrigins(hash) }
     override val reportsTrackerStatus get() = client.reportsTrackerStatus
     override suspend fun trackerStatus(hash: String) = read(hash) { client.trackerStatus(hash) }
+    override suspend fun freeSpaceFor(hash: String) = read(hash) { client.reportedTransfer(registration)?.let { client.freeSpaceOf(it) } }
     override val reportsLabels get() = client.reportsLabels
     override suspend fun labels(hash: String) = read(hash) { client.labels(hash) }
     override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) =
@@ -73,7 +76,16 @@ internal class QBittorrentRegisteredView(
     override suspend fun remove(hash: String, deleteData: Boolean) = elsewhere()
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = elsewhere()
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = elsewhere()
-    override suspend fun recheck(hash: String) = elsewhere()
+    /** qBittorrent reads every downloaded byte again. A stopped job is stopped again afterwards. */
+    override suspend fun recheck(hash: String) = write(hash) { client.recheck(hash) }
+
+    /** Qualified by a fresh read of this exact registration before and after the one request. */
+    suspend fun checkFiles(): ClientOperationOutcome = when (val result = ClientOperations(this).recheck(locator)) {
+        is ClientOperationOutcome.Verified -> result.copy(hash = registration.receiptHash)
+        is ClientOperationOutcome.Pending -> result.copy(hash = registration.receiptHash)
+        is ClientOperationOutcome.Uncertain -> result.copy(hash = registration.receiptHash)
+        is ClientOperationOutcome.Refused -> result.copy(hash = registration.receiptHash)
+    }
 
     /** The shared rename workflow, answered under this job's complete identity. */
     suspend fun renameFiles(reviewed: List<ClientFile>, changes: List<ClientRename>): ClientOperationOutcome =

@@ -10,6 +10,9 @@ import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
+import io.github.gamesbyian.chunks.AddFinishOrder
+import io.github.gamesbyian.chunks.DeclaredAddFile
+import io.github.gamesbyian.chunks.enableReportedFinishInOrderAfterAdd
 import io.github.gamesbyian.chunks.stepReportedFinishInOrder
 import io.github.gamesbyian.chunks.FinishInOrderScopes
 import io.github.gamesbyian.chunks.FinishInOrderStore
@@ -345,6 +348,17 @@ class FullIdentityJobInteropTest {
             stepReportedFinishInOrder(a, registration, store, { true }, "d".repeat(64))
             assertEquals(ClientFilePriority.HIGH,
                 requireNotNull(a.reportedOrderFiles(registration)).associate { it.index to it.priority }[order.last()])
+            // An order the person arranged before adding is the one that runs, not the detected one.
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                a.setReportedFileLevels(registration, order.associateWith { ClientFilePriority.NORMAL }) { true }
+            }
+            val arranged = AddFinishOrder(FinishInOrderPlanner.Mode.BALANCED, planner.reversed().map {
+                DeclaredAddFile(it.index, it.path, it.sizeBytes) })
+            val note = enableReportedFinishInOrderAfterAdd(context, a, "d".repeat(64), registration, { true }, arranged)
+            assertTrue(note, note.startsWith("Finish in Order is on"))
+            val own = requireNotNull(a.reportedOrderFiles(registration)).associate { it.index to it.priority }
+            assertEquals("$own", ClientFilePriority.HIGH, own[order.last()])
+            assertEquals("$own", ClientFilePriority.NORMAL, own[order.first()])
             performFullJobRemove(ProtocolOperationReceipts.owner, "d".repeat(64), a,
                 requireNotNull(a.fullJob(identity))) { true }
         }

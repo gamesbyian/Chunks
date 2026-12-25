@@ -289,7 +289,7 @@ internal fun ProtocolAddScreen(
             if (currentOwner.value()) sessionError = "The connection check timed out."
         } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) {
             if (currentOwner.value()) sessionError = if (pausedBigly)
-                "Check the connection and make sure the BiglyBT queue contains only stopped public v1 jobs."
+                "Check the connection. Chunks can add to BiglyBT while it lists only public v1 jobs with complete metadata."
             else RemoteProtocolConnect.explain(failure)
         }
     }
@@ -371,6 +371,7 @@ internal fun ProtocolAddScreen(
         else runCatching { ClientHashes.requireDirectory(folder) }.isSuccess
     // The one engine-neutral capability descriptor decides what this form offers.
     val capabilities = UniversalAddClientCapabilities.protocol(session)
+        .copy(stoppedOnly = pausedAria && source is ClientAddSource.Magnet)
     val biglyDocument = remember(source, pausedBigly) {
         if (pausedBigly && source is ClientAddSource.TorrentFile) BiglyBtAddPlan.document(source) else null
     }
@@ -388,14 +389,12 @@ internal fun ProtocolAddScreen(
             "Use a v2 magnet with only exact topics, a display name and trackers."
         pausedBigly && source != null -> when {
             source !is ClientAddSource.TorrentFile -> "BiglyBT needs a reviewed public v1 .torrent."
-            startState.value -> "Turn off Start to add stopped in BiglyBT."
             biglyPlan == null -> "Check the absolute folder and document. Use simple names without padding or extra fields."
             else -> null
         }
         pausedAria && source is ClientAddSource.Magnet -> Aria2Rpc.magnetRefusal(source)
             ?: capabilities.refusal(true, startState.value, clientLabel)
         pausedAria && source is ClientAddSource.TorrentFile -> Aria2Rpc.addRefusal(source)
-            ?: if (startState.value) "Turn off Start to register paused in aria2." else null
         else -> source?.let {
             capabilities.refusal(isMagnet = it is ClientAddSource.Magnet,
                 startNow = startState.value, clientLabel = clientLabel)
@@ -700,7 +699,7 @@ internal fun ProtocolAddScreen(
             if (pausedBigly) {
                 Text("BiglyBT accepts plain public v1 documents up to 1 MiB and ${BiglyBtRpc.MAX_FILES} files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on its own screen. " +
-                    "Check for existing files there first. Start separately from Details.",
+                    "Check for existing files there first. Start is sent once the job is confirmed stopped.",
                     style = MaterialTheme.typography.bodySmall)
                 if (biglyPlan != null) Text("Expected location · ${biglyPlan.parent}/${biglyPlan.name}")
             }
@@ -724,8 +723,8 @@ internal fun ProtocolAddScreen(
                     "Fetch metadata separately after registration or in aria2. Review Files in Details before starting a new payload. " +
                     "A linked payload has separate controls. Other jobs may become read-only until the metadata record is cleared in aria2.",
                 style = MaterialTheme.typography.bodySmall)
-            else if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and ${Aria2Rpc.MAX_FILES} files here. Register paused, then start " +
-                "from Details. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
+            else if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and ${Aria2Rpc.MAX_FILES} files here. Start is sent once the job " +
+                "is confirmed paused. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
                 "in aria2 first. Chunks can verify the reported path only. It asks aria2 to skip saving uploaded metadata. " +
                 "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)
             if (session != null && sourceRefusal != null) Text(sourceRefusal,
@@ -757,6 +756,7 @@ internal fun ProtocolAddScreen(
                 val request = frozen?.let { ClientAddRequest(it, folder, startState.value, skips, reviewedLevels, limitsAtClick) }
                 val orderAtClick = orderOffered && finishInOrder && skips.isEmpty() && reviewedLevels.isEmpty()
                 val arrangedAtClick = AddFinishOrder.shown(arrangedOrder, layout)
+                val ownOrderAtClick = AddFinishOrder.decode(arrangedOrder, layout)
                 val orderSetup: suspend (String) -> Unit = { added ->
                     attempt.orderNote = enableClientFinishInOrderAfterAdd(context.applicationContext, operations,
                         profileId, added, arrangedAtClick)
@@ -914,7 +914,7 @@ internal fun ProtocolAddScreen(
                                 else lease.use {
                                     try {
                                         enableReportedFinishInOrderAfterAdd(appContext, requireNotNull(qbit), profileId,
-                                            registration, setupCurrent)
+                                            registration, setupCurrent, ownOrderAtClick)
                                     } catch (stopped: kotlinx.coroutines.CancellationException) {
                                         // The owner fence ends only this step; the original file is still handled below.
                                         kotlinx.coroutines.currentCoroutineContext().ensureActive()

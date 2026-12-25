@@ -45,8 +45,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * O219/O220 on a remote client: add or remove one tracker or web seed of one public transfer, or move a
- * tracker tier one place earlier. The list is read again
+ * O219/O220 on a remote client: add or remove one tracker or web seed of one public transfer, turn a tracker off
+ * or on, or move a tracker tier one place earlier. The list is read again
  * just before the change and must be the one the person saw. A change counts only when another fresh read shows
  * exactly that change and nothing else. A lost reply is never retried.
  */
@@ -103,6 +103,25 @@ internal object RemoteSources {
         fun ranked(list: ClientSources) = tiers(list.entries.groupBy { it.tier ?: -1 }.toSortedMap().values.toList())
         return send(client, environment, hash, ClientSourceKind.TRACKER, TransferActionKind.TRACKERS, fresh, tiers(order), ::ranked, waitMs) {
             client.orderTrackers(hash, order)
+        }
+    }
+
+    /** Stop using one tracker without losing its address, or use it again. */
+    suspend fun switch(client: TorrentClient, environment: String?, hash: String, shown: ClientSources, listed: ClientSource,
+                       on: Boolean, waitMs: Long = 500): Result {
+        privacyRefusal(client, hash)?.let { return it }
+        val fresh = read(client, hash, ClientSourceKind.TRACKER) ?: return UNREAD
+        if (!fresh.same(shown)) return CHANGED
+        if (!fresh.switches) return Result.Refused("This remote client does not turn trackers off for Chunks.")
+        val named = ClientSourceText.canonical(listed.address)
+        val match = fresh.entries.filter { ClientSourceText.canonical(it.address) == named }.let { rows ->
+            rows.singleOrNull() ?: return Result.Refused("That address is listed more than once, so it cannot be changed exactly.")
+        }
+        if (match.enabled != !on) return Result.Refused("That tracker is already ${if (on) "on" else "off"}. Nothing was changed.")
+        fun states(list: ClientSources) = list.entries.map { ClientSourceText.canonical(it.address) to it.enabled }.sortedBy { it.first }
+        val wanted = states(fresh).map { if (it.first == named) named to on else it }
+        return send(client, environment, hash, ClientSourceKind.TRACKER, TransferActionKind.TRACKERS, fresh, wanted, ::states, waitMs) {
+            client.switchSource(hash, match, on)
         }
     }
 
@@ -221,6 +240,16 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
             request++
         }
     }
+    fun switch(source: ClientSource, on: Boolean) {
+        val shown = list ?: return
+        busy = true
+        removing = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { RemoteSources.switch(client, environment, hash, shown, source, on) }
+            message = RemotePeerBans.describe(result, clientLabel, "$clientLabel now lists ${RemoteSources.name(source)} as ${if (on) "on" else "off"}.")
+            request++
+        }
+    }
     val button = Modifier.heightIn(min = 48.dp)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = { message = null; removing = null; request++ }, enabled = current && !busy,
@@ -230,9 +259,13 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
             if (shown.entries.isEmpty()) Text("$clientLabel lists no ${noun}s for this transfer.", style = MaterialTheme.typography.bodyMedium)
             shown.entries.take(MAX_SOURCES_SHOWN).forEach { source ->
                 val name = RemoteSources.name(source)
-                Text(name + (source.tier?.let { " · tier $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                Text(name + (source.tier?.let { " · tier $it" } ?: "") + (if (source.enabled == false) " · off" else ""), style = MaterialTheme.typography.bodySmall)
                 if (shown.removes && removing !== source) OutlinedButton(onClick = { removing = source; message = null },
                     enabled = current && !busy, modifier = button.testTag("$tag.remove")) { Text("Remove $name…") }
+                if (shown.switches && source.enabled != null) OutlinedButton(onClick = { switch(source, !source.enabled) },
+                    enabled = current && !busy, modifier = button.testTag("$tag.switch")) {
+                    Text("Turn $name ${if (source.enabled) "off" else "on"}")
+                }
                 if (removing === source) {
                     Text("Remove this $noun from the transfer on $clientLabel? Downloaded files stay. To use it again you need its " +
                         "full address.", style = MaterialTheme.typography.bodyMedium)
@@ -247,6 +280,8 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
                 style = MaterialTheme.typography.bodySmall)
             if (!shown.removes) Text("Chunks cannot ${if (shown.adds) "remove" else "change"} ${noun}s on this $clientLabel.",
                 style = MaterialTheme.typography.bodySmall)
+            if (shown.switches) Text("$clientLabel does not contact a tracker that is off. The address stays listed. " +
+                "One that is turned on can be contacted at once.", style = MaterialTheme.typography.bodySmall)
             if (shown.orders) SourceTierOrder(shown, clientLabel, tag, current && !busy, ::promote)
             if (shown.adds) SourceAdd(kind, noun, tag, clientLabel, current && !busy) { address ->
                 change(address, null, "$clientLabel now lists ${RemoteSources.name(ClientSource(address))} for this transfer.")

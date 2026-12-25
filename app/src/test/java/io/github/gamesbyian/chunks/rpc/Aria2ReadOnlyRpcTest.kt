@@ -363,9 +363,9 @@ class Aria2ReadOnlyRpcTest {
             val client = Aria2Rpc(endpoint, secret, fixture.wire).AddClient("aria") { true }
             val ops = ClientOperations(client)
             assertEquals(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED,
-                ClientCapability.ADD_TO_DIRECTORY, ClientCapability.ADD_WITH_FILE_CHOICES), ops.session().capabilities)
+                ClientCapability.ADD_TO_DIRECTORY, ClientCapability.ADD_WITH_FILE_CHOICES, ClientCapability.START_STOP), ops.session().capabilities)
             assertEquals("/fixture", ops.session().defaultDownloadDirectory)
-            for (invalid in listOf(request.copy(startNow = true), request.copy(directory = "/"),
+            for (invalid in listOf(request.copy(directory = "/"),
                     request.copy(directory = "/other/"), request.copy(directory = "/other//dir"),
                     request.copy(directory = "/bad\uD800"), request.copy(directory = "/other "), request.copy(directory = "/other\\dir"),
                     request.copy(source = ClientAddSource.Magnet("magnet:?xt=urn:btih:$hash")))) {
@@ -457,7 +457,7 @@ class Aria2ReadOnlyRpcTest {
             val add = ClientAddRequest(source, custom, scenario == "immediate", skips, levels)
             if (scenario == "restarted") fixture.session = "b".repeat(40)
             val outcome = ops.add(add, "/fixture")
-            val rejected = scenario in setOf("wrong-path", "out-of-range", "all-skipped", "high", "immediate", "restarted")
+            val rejected = scenario in setOf("wrong-path", "out-of-range", "all-skipped", "high", "restarted")
             if (rejected) assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
             else if (scenario == "verified" || scenario == "custom") {
                 assertTrue(scenario, outcome is ClientOperationOutcome.Verified)
@@ -1227,6 +1227,28 @@ class Aria2ReadOnlyRpcTest {
             assertEquals(before, read.limits())
         }
         println("CHUNKS_ARIA2_TORRENT_DEFAULTS: changed=${fields.size} restored=true")
+    }
+
+    /** O042: a connection preset on a real aria2 is confirmed step by step and goes back to the exact earlier values. */
+    @Test fun liveConnectionPresetIsAppliedAndReversed() = runBlocking {
+        val url = System.getenv("CHUNKS_INTEROP_ARIA2_URL").orEmpty()
+        org.junit.Assume.assumeTrue("Only with an explicitly configured real client", url.isNotBlank())
+        val read = Aria2Rpc(url, System.getenv("CHUNKS_INTEROP_ARIA2_SECRET").orEmpty()).inspectForLifecycle()
+        val edit = read.limitEditor { true }
+        val before = read.limits()
+        val earlier = io.github.gamesbyian.chunks.Aria2ConnectionPreset.earlier(before)
+        for (preset in io.github.gamesbyian.chunks.Aria2ConnectionPreset.entries) {
+            val changes = preset.changes(read.limits())
+            assertTrue("$preset changes something", changes.isNotEmpty())
+            val run = io.github.gamesbyian.chunks.Aria2ConnectionPreset.run(read.limits(), changes) { now, field, value -> edit.apply(now, field, value) }
+            assertEquals(run.message, changes.size, run.confirmed)
+            assertTrue(preset.changes(read.limits()).isEmpty())
+        }
+        val now = read.limits()
+        io.github.gamesbyian.chunks.Aria2ConnectionPreset.run(now, io.github.gamesbyian.chunks.Aria2ConnectionPreset.reversal(earlier, now)) {
+            state, field, value -> edit.apply(state, field, value) }
+        assertEquals(before, read.limits())
+        println("CHUNKS_ARIA2_PRESET: applied=2 restored=true")
     }
 
     @Test fun sharedOpenFileLimitRequiresIdleAndNeverChangesNewJobDefaults() = runBlocking {

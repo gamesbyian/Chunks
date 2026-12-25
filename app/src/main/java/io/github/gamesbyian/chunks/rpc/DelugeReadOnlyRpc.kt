@@ -322,7 +322,7 @@ internal class DelugeReadOnlyRpc(
      * caller is cancelled the socket is disconnected and a cancelled flag stops a request that has not been
      * written yet (it is re-checked after an explicit connect and right before the body is written), and
      * then [exchange] WAITS, shielded from the cancellation, until the worker thread has really ended,
-     * bounded by the 8 s connect / 15 s read timeouts and, as a last resort, a 25 s ceiling after which the
+     * bounded by the 8 s connect and read timeouts and, as a last resort, a ceiling just above both after which the
      * lock is released anyway (a wedged blocked write, which has no timeout of its own, must not hold an
      * endpoint forever; in that case the D1 guarantee is lost and the post-call checks are the safety net). A routing-owner bracket therefore never releases the
      * endpoint lock while this call's I/O is still alive: a cancelled request cannot connect and send after
@@ -339,8 +339,8 @@ internal class DelugeReadOnlyRpc(
             Thread(runnable, "chunks-deluge-wire").apply { isDaemon = true }
         }
         private val inFlightCount = java.util.concurrent.atomic.AtomicInteger()
-        /** 8 s connect + 15 s read + margin. A blocked body write has no socket timeout of its own. */
-        private const val WORKER_END_BOUND_MS = 25_000L
+        /** 8 s connect + the read timeout + margin. A blocked body write has no socket timeout of its own. */
+        private fun workerEndBoundMs(request: Request) = 10_000L + clientReplyTimeoutMs(request.body.size)
 
         /** Worker threads whose I/O has not ended yet (observability for tests). */
         val inFlight: Int get() = inFlightCount.get()
@@ -373,7 +373,7 @@ internal class DelugeReadOnlyRpc(
                 call.connection.disconnect()
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     // Bounded: a worker wedged beyond the timeouts must not hold an endpoint lock forever.
-                    kotlinx.coroutines.withTimeoutOrNull(WORKER_END_BOUND_MS) { call.ended.await() }
+                    kotlinx.coroutines.withTimeoutOrNull(workerEndBoundMs(request)) { call.ended.await() }
                 }
                 throw cancel
             }
@@ -383,7 +383,7 @@ internal class DelugeReadOnlyRpc(
             val connection = call.connection
             val request = call.request
             connection.connectTimeout = 8_000
-            connection.readTimeout = 15_000
+            connection.readTimeout = clientReplyTimeoutMs(request.body.size)
             connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.setRequestProperty("Content-Type", "application/json")

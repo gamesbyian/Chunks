@@ -270,7 +270,10 @@ class LocalClientInteropTest {
         suspend fun plan() = ClientPeerCopy.plan(remote, hash, kind.name, "127.0.0.1") {
             listOf(java.net.InetAddress.getByName(it)) }
 
-        verified("$kind add", ops.add(ClientAddRequest(ClientAddSource.TorrentFile(fx.torrent), source.absolutePath, false)))
+        val added = ops.add(ClientAddRequest(ClientAddSource.TorrentFile(fx.torrent), source.absolutePath, false))
+        println("CHUNKS_DIAGNOSTIC: copy_source $kind ${added::class.simpleName} " +
+            "${(added as? ClientOperationOutcome.Refused)?.reason ?: (added as? ClientOperationOutcome.Uncertain)?.reason ?: (added as? ClientOperationOutcome.Pending)?.reason}")
+        verified("$kind add", added)
         try {
             ops.recheck(hash)
             for (i in 0 until 60) {

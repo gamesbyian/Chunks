@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.engine.deviceCommand
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -95,7 +98,12 @@ internal object LocalConnectionTuning {
     }
 
     fun choose(engine: LocalConnectionLimitsAccess?, store: LocalConnectionPresetJournal, preset: LocalConnectionPreset,
-               observed: List<LocalTransferStatus>?): Result {
+               observed: List<LocalTransferStatus>?): Result = deviceCommand(TransferActionKind.CLIENT_CONNECTION, { result: Result ->
+        if (result is Result.Applied) TransferActionResult.VERIFIED else TransferActionResult.UNCERTAIN
+    }) { chooseNow(engine, store, preset, observed) }
+
+    private fun chooseNow(engine: LocalConnectionLimitsAccess?, store: LocalConnectionPresetJournal, preset: LocalConnectionPreset,
+                          observed: List<LocalTransferStatus>?): Result {
         if (engine == null || observed == null)
             return Result.Refused("The local engine is not running, so nothing was changed.")
         if (observed.any { it.state == LocalTransferState.CHECKING })

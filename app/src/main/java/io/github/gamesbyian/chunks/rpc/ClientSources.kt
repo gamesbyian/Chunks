@@ -10,7 +10,9 @@ enum class ClientSourceKind { TRACKER, WEB_SEED }
  * One address exactly as the client reports it. It can hold a passkey, so it stays in memory: show it only by scheme
  * and host. [nativeId] is the client's own id for this entry, valid only within the read it came from.
  */
-class ClientSource(val address: String, val tier: Int? = null, internal val nativeId: Long? = null) {
+class ClientSource(val address: String, val tier: Int? = null, internal val nativeId: Long? = null,
+                   /** False when the client keeps this address but does not use it; null when it does not say. */
+                   val enabled: Boolean? = null) {
     override fun toString() = "ClientSource(tier=$tier)"
 }
 
@@ -18,7 +20,9 @@ class ClientSource(val address: String, val tier: Int? = null, internal val nati
 class ClientSources(
     val entries: List<ClientSource>, val adds: Boolean, val removes: Boolean,
     /** Whether this client takes a new tier order for the same trackers. */
-    val orders: Boolean = false
+    val orders: Boolean = false,
+    /** Whether this client can stop using a listed address and use it again. */
+    val switches: Boolean = false
 ) {
     /** The same addresses with the tier of [tier] trackers exchanged with the one before it, or null when there is none. */
     fun promoted(tier: Int): List<List<ClientSource>>? {
@@ -30,7 +34,7 @@ class ClientSources(
     }
     /** Equal when both reads list the same addresses in the same tiers. */
     fun same(other: ClientSources) = keys() == other.keys()
-    internal fun keys() = entries.map { ClientSourceText.canonical(it.address) to it.tier }.sortedBy { it.toString() }
+    internal fun keys() = entries.map { Triple(ClientSourceText.canonical(it.address), it.tier, it.enabled) }.sortedBy { it.toString() }
     override fun toString() = "ClientSources(${entries.size})"
 }
 
@@ -60,10 +64,11 @@ internal object ClientSourceText {
         return out.toByteArray().toString(Charsets.UTF_8)
     }
 
-    fun list(rows: List<ClientSource>, adds: Boolean, removes: Boolean, orders: Boolean = false): ClientSources {
+    fun list(rows: List<ClientSource>, adds: Boolean, removes: Boolean, orders: Boolean = false,
+             switches: Boolean = false): ClientSources {
         if (rows.size > MAX) throw IOException("Too many sources")
         if (rows.any { it.address.isBlank() || it.address.length > 8_192 }) throw IOException("Invalid source address")
-        return ClientSources(rows, adds, removes, orders)
+        return ClientSources(rows, adds, removes, orders, switches)
     }
 
     fun <T> rows(array: JSONArray, map: (Any) -> T?): List<T> =

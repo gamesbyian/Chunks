@@ -37,6 +37,14 @@ internal class TransferShortcuts(context: Context) {
         writeLocked(current.copy(recent = emptyList()))
     }
 
+    /** F07.10: a forgotten account leaves no pinned or recent transfer behind. Other accounts are untouched. */
+    fun forgetAccount(environment: EnvironmentId): Boolean = synchronized(lock) {
+        val current = readLocked() ?: return false
+        val next = Snapshot(current.pins.filterNot { it.environment == environment },
+            current.recent.filterNot { it.environment == environment })
+        next == current || writeLocked(next)
+    }
+
     fun removePinned(reviewed: List<UnifiedTransferKey>, observedUnavailable: () -> Boolean): Boolean = synchronized(lock) {
         val current = readLocked() ?: return false
         if (reviewed.isEmpty() || !current.pins.containsAll(reviewed) || !observedUnavailable()) return false

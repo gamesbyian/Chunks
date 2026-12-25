@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.engine.deviceCommand
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -104,7 +107,16 @@ internal object LocalPeerBlocks {
     }
 
     /** Saved first (a block errs on the side of blocking), then applied with readback. */
-    fun block(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, expiresAt: Long, now: Long): Result {
+    fun block(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, expiresAt: Long, now: Long): Result =
+        deviceCommand(TransferActionKind.PEER_BAN, ::recorded) { blockNow(engine, store, address, expiresAt, now) }
+
+    internal fun recorded(result: Result) = when (result) {
+        Result.Applied -> TransferActionResult.VERIFIED
+        Result.SavedNotConfirmed -> TransferActionResult.UNCERTAIN
+        is Result.Refused -> TransferActionResult.REFUSED
+    }
+
+    private fun blockNow(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, expiresAt: Long, now: Long): Result {
         val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Only one exact address can be blocked.")
         val next = store.active(now) + (exact to expiresAt)
         if (next.size > LocalPeerBlockStore.MAX) return Result.Refused("The block list is full.")
@@ -112,7 +124,10 @@ internal object LocalPeerBlocks {
         return if (engine != null && engine.setBlockedPeerAddresses(next.keys)) Result.Applied else Result.SavedNotConfirmed
     }
 
-    fun unblock(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, now: Long): Result {
+    fun unblock(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, now: Long): Result =
+        deviceCommand(TransferActionKind.PEER_BAN, ::recorded) { unblockNow(engine, store, address, now) }
+
+    private fun unblockNow(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, now: Long): Result {
         val next = store.active(now) - address
         if (!store.write(next)) return Result.Refused("The change could not be saved, so the address is still blocked.")
         return if (engine != null && engine.setBlockedPeerAddresses(next.keys)) Result.Applied else Result.SavedNotConfirmed

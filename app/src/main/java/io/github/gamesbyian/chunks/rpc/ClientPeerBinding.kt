@@ -20,7 +20,9 @@ internal data class ClientPeerBinding(
     val connectFrom: String? = null,
     /** qBittorrent: one interface for all peer traffic, and optionally one of its addresses. Empty means every one. */
     val network: String? = null,
-    val address: String? = null
+    val address: String? = null,
+    /** rTorrent: one IPv4 address for all peer traffic, in and out, kept only until it restarts. Empty means every one. */
+    val everyPeerOn: String? = null
 ) {
     /** What the server has now. This changes by itself, so it is not part of a review. */
     var networks: List<Choice> = emptyList()
@@ -36,7 +38,7 @@ internal data class ClientPeerBinding(
     data class Choice(val name: String, val value: String)
 }
 
-internal enum class PeerBindingField { PORT, RANDOM, ENCRYPTION, LISTEN_ON, CONNECT_FROM, NETWORK, ADDRESS }
+internal enum class PeerBindingField { PORT, RANDOM, ENCRYPTION, LISTEN_ON, CONNECT_FROM, NETWORK, ADDRESS, EVERY_PEER }
 
 internal sealed interface PeerBindingTarget {
     data class Port(val port: Long) : PeerBindingTarget
@@ -76,6 +78,7 @@ internal class PeerBindingEditor(private val client: PeerBindingClient, readback
             PeerBindingField.CONNECT_FROM -> reviewed.copy(connectFrom = observed.connectFrom)
             PeerBindingField.NETWORK -> reviewed.copy(network = observed.network)
             PeerBindingField.ADDRESS -> reviewed.copy(address = observed.address)
+            PeerBindingField.EVERY_PEER -> reviewed.copy(everyPeerOn = observed.everyPeerOn)
         }
     }, readbackAttempts, readbackDelayMillis, ClientSettingRecord(TransferActionKind.CLIENT_CONNECTION) { client.actionEnvironment })
 
@@ -85,11 +88,16 @@ internal class PeerBindingEditor(private val client: PeerBindingClient, readback
     companion object {
         val PORTS = 1024L..65_535L
 
+        private fun ipv4(value: String) = value != "0.0.0.0" && value.split('.').let { parts ->
+            parts.size == 4 && parts.all { part -> part.toIntOrNull()?.let { it in 0..255 && it.toString() == part } == true }
+        }
+
         fun place(binding: ClientPeerBinding, field: PeerBindingField): String? = when (field) {
             PeerBindingField.LISTEN_ON -> binding.listenOn
             PeerBindingField.CONNECT_FROM -> binding.connectFrom
             PeerBindingField.NETWORK -> binding.network
             PeerBindingField.ADDRESS -> binding.address
+            PeerBindingField.EVERY_PEER -> binding.everyPeerOn
             else -> null
         }
 
@@ -108,6 +116,7 @@ internal class PeerBindingEditor(private val client: PeerBindingClient, readback
                 field == PeerBindingField.NETWORK && reviewed.networks.none { it.value == value } -> "Choose a network that the client's device has now"
                 field == PeerBindingField.NETWORK && !reviewed.address.isNullOrEmpty() -> "Set the address back to every address first"
                 field == PeerBindingField.ADDRESS && value !in reviewed.addresses -> "Choose an address that the client's device has now"
+                field == PeerBindingField.EVERY_PEER && !ipv4(value) -> "Enter one IPv4 address of the client's device, such as 10.8.0.2"
                 value.length > 64 || value.any { it.isISOControl() || it.isWhitespace() || it == ',' || it == '/' } ->
                     "Enter one interface name or address"
                 // Deluge adds ":port" itself, so an unbracketed IPv6 address would be read as something else.

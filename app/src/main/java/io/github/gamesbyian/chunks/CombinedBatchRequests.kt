@@ -96,10 +96,11 @@ internal object BatchRequests {
                                 result !is ClientOperationOutcome.Refused
                             }
                         }
-                    BatchRequest.CHECK -> if (job.first is QBittorrentRegisteredView) {
-                        left("Chunks cannot start a file check for a v2 or hybrid transfer on ${target.label}."); false
-                    } else when (val result = recordedRule(target.id, job.second, TransferActionKind.RECHECK, TransferActionOrigin.PERSON) {
-                        withContext(RemoteWriteOwnerFence(owned)) { operations.recheck(job.second) }
+                    BatchRequest.CHECK -> when (val result = recordedRule(target.id, row.qbittorrentRegistration?.receiptHash ?: job.second,
+                        TransferActionKind.RECHECK, TransferActionOrigin.PERSON) {
+                        withContext(RemoteWriteOwnerFence(owned)) {
+                            (job.first as? QBittorrentRegisteredView)?.checkFiles() ?: operations.recheck(job.second)
+                        }
                     }) {
                         is ClientOperationOutcome.Verified, is ClientOperationOutcome.Pending -> { sent++; false }
                         else -> {

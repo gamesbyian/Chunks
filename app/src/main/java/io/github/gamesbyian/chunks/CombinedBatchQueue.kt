@@ -74,7 +74,7 @@ internal interface BatchQueue {
     suspend fun move(row: UnifiedTransferObservation, edge: BatchQueueEdge, authority: BatchQueueAuthority): ClientOperationOutcome
 }
 
-private const val NOT_STOPPED = "Every transfer in this client's queue must be stopped before its order can change."
+private const val UNIDENTIFIED = "Every transfer in this client's queue must have its metadata and a known folder before its order can change."
 
 private suspend fun journaledQueueMove(
     authority: BatchQueueAuthority, key: ProtocolOperationReceiptOwner.Key,
@@ -165,7 +165,7 @@ internal class AriaBatchQueue(private val read: Aria2Rpc.RegistrationRead, priva
 internal class BiglyBatchQueue(private val reports: BiglyBtRpc.Reports, private val review: BiglyBtRpc.QueueReview) : BatchQueue {
     private val rows get() = review.roster.rows
     override val size get() = rows.size
-    override val blocked get() = if (review.roster.allStoppedAndKnown) null else NOT_STOPPED
+    override val blocked get() = if (review.roster.movable) null else UNIDENTIFIED
     override val receiptScope get() = reports.queueScope
     override suspend fun holds(hash: String) = rows.any { it.hash.equals(hash, ignoreCase = true) }
     private fun native(row: UnifiedTransferObservation) = rows.singleOrNull { it.hash.equals(row.key.infoHash, ignoreCase = true) }
@@ -177,7 +177,7 @@ internal class BiglyBatchQueue(private val reports: BiglyBtRpc.Reports, private 
     }
     override suspend fun move(row: UnifiedTransferObservation, edge: BatchQueueEdge, authority: BatchQueueAuthority) =
         journaledQueueMove(authority, ProtocolOperationReceiptOwner.Key(reports.queueScope, row.key.infoHash)) {
-            reports.moveInStoppedQueue(review, requireNotNull(native(row)), edge.bigly)
+            reports.moveInQueue(review, requireNotNull(native(row)), edge.bigly)
         }
     private val BatchQueueEdge.bigly get() = if (this == BatchQueueEdge.FRONT) BiglyBtQueueMove.FRONT else BiglyBtQueueMove.BACK
 }

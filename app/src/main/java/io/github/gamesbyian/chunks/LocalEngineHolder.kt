@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.engine.recordedFlag
+import io.github.gamesbyian.chunks.engine.deviceCommand
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
 import io.github.gamesbyian.chunks.engine.LocalPeerTuning
@@ -163,7 +167,10 @@ internal object LocalEngineHolder {
         PeerTuningReview(savedPeerTuning(context), engine, engine?.peerTuning())
 
     @Synchronized
-    fun savePeerTuning(context: Context, before: PeerTuningReview, target: LocalPeerTuning): Boolean {
+    fun savePeerTuning(context: Context, before: PeerTuningReview, target: LocalPeerTuning): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::recordedFlag) { savePeerTuningNow(context, before, target) }
+
+    private fun savePeerTuningNow(context: Context, before: PeerTuningReview, target: LocalPeerTuning): Boolean {
         if (before != peerTuningReview(context) || before.saved == target ||
             before.engine != null && before.running == null) return false
         fun save(value: LocalPeerTuning) = prefs(context).edit()
@@ -222,7 +229,10 @@ internal object LocalEngineHolder {
 
     /** For the next engine start only: changing a running queue stays with its own reviewed control. */
     @Synchronized
-    fun saveQueueSlots(context: Context, reviewed: Map<LocalSlot, Int>, target: Map<LocalSlot, Int>): Boolean {
+    fun saveQueueSlots(context: Context, reviewed: Map<LocalSlot, Int>, target: Map<LocalSlot, Int>): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_QUEUE, ::recordedFlag) { saveQueueSlotsNow(context, reviewed, target) }
+
+    private fun saveQueueSlotsNow(context: Context, reviewed: Map<LocalSlot, Int>, target: Map<LocalSlot, Int>): Boolean {
         if (savedQueueSlots(context) != reviewed || target.any { (slot, count) -> !slot.accepts(count) }) return false
         fun save(counts: Map<LocalSlot, Int>) = prefs(context).edit().also { edit ->
             LocalSlot.entries.forEach { slot -> counts[slot]?.let { edit.putInt(slot.key, it) } ?: edit.remove(slot.key) }
@@ -238,7 +248,10 @@ internal object LocalEngineHolder {
         QueuePolicyReview(savedQueuePolicy(context), countsSlow(context), engine, engine?.queuePolicy())
 
     @Synchronized
-    fun saveQueuePolicy(context: Context, before: QueuePolicyReview, target: LocalQueuePolicy): Boolean {
+    fun saveQueuePolicy(context: Context, before: QueuePolicyReview, target: LocalQueuePolicy): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_QUEUE, ::recordedFlag) { saveQueuePolicyNow(context, before, target) }
+
+    private fun saveQueuePolicyNow(context: Context, before: QueuePolicyReview, target: LocalQueuePolicy): Boolean {
         if (!LocalPayloadAccess.available(context) || before != queuePolicyReview(context) ||
             before.engine != null && before.running == null || before.saved == target) return false
         fun save(policy: LocalQueuePolicy) = prefs(context).edit()
@@ -260,7 +273,10 @@ internal object LocalEngineHolder {
     fun slowQueueReview(context: Context) = SlowQueueReview(countsSlow(context), engine)
 
     @Synchronized
-    fun changeSlowQueue(context: Context, before: SlowQueueReview): Boolean {
+    fun changeSlowQueue(context: Context, before: SlowQueueReview): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_QUEUE, ::recordedFlag) { changeSlowQueueNow(context, before) }
+
+    private fun changeSlowQueueNow(context: Context, before: SlowQueueReview): Boolean {
         if (!LocalPayloadAccess.available(context) || slowQueueReview(context) != before) return false
         fun save(count: Boolean) = prefs(context).edit().putBoolean(COUNT_SLOW, count).commit()
         if (runCatching { save(!before.count) }.getOrDefault(false)) return true
@@ -275,7 +291,10 @@ internal object LocalEngineHolder {
     fun exchangeReview(context: Context) = PeerExchangeReview(blockExchange(context), engine, engine?.blocksPeerExchange)
 
     @Synchronized
-    fun changeExchange(context: Context, before: PeerExchangeReview): Boolean {
+    fun changeExchange(context: Context, before: PeerExchangeReview): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::recordedFlag) { changeExchangeNow(context, before) }
+
+    private fun changeExchangeNow(context: Context, before: PeerExchangeReview): Boolean {
         if (exchangeReview(context) != before) return false
         fun save(block: Boolean) = prefs(context).edit().putBoolean(BLOCK_EXCHANGE, block).commit()
         if (runCatching { save(!before.blocked) }.getOrDefault(false)) return true
@@ -296,7 +315,10 @@ internal object LocalEngineHolder {
     fun transportReview(context: Context) = LocalTransportReview(savedTransports(context), engine, engine?.transportStatus())
 
     @Synchronized
-    fun saveTransports(context: Context, before: LocalTransportReview, target: LocalPeerTransports): Boolean {
+    fun saveTransports(context: Context, before: LocalTransportReview, target: LocalPeerTransports): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::recordedFlag) { saveTransportsNow(context, before, target) }
+
+    private fun saveTransportsNow(context: Context, before: LocalTransportReview, target: LocalPeerTransports): Boolean {
         if (!before.editable || target == before.saved || target.bits !in 4..15 ||
             transportReview(context) != before) return false
         val store = prefs(context)
@@ -319,7 +341,10 @@ internal object LocalEngineHolder {
     }
 
     @Synchronized
-    fun changeWebSeedLimit(context: Context, reviewed: WebSeedLimitReview, limit: Int): Boolean {
+    fun changeWebSeedLimit(context: Context, reviewed: WebSeedLimitReview, limit: Int): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::recordedFlag) { changeWebSeedLimitNow(context, reviewed, limit) }
+
+    private fun changeWebSeedLimitNow(context: Context, reviewed: WebSeedLimitReview, limit: Int): Boolean {
         if (limit !in LocalWebSeedLimit.range || limit == reviewed.saved || !reviewed.editable ||
             webSeedReview(context) != reviewed) return false
         val running = engine
@@ -354,7 +379,10 @@ internal object LocalEngineHolder {
     }
 
     @Synchronized
-    fun changeTrackerPolicy(context: Context, reviewed: LocalTrackerReview, target: LocalAnnouncePolicy): Boolean {
+    fun changeTrackerPolicy(context: Context, reviewed: LocalTrackerReview, target: LocalAnnouncePolicy): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::recordedFlag) { changeTrackerPolicyNow(context, reviewed, target) }
+
+    private fun changeTrackerPolicyNow(context: Context, reviewed: LocalTrackerReview, target: LocalAnnouncePolicy): Boolean {
         if (trackerPolicy(context) != reviewed || !reviewed.editable || target == reviewed.saved) return false
         val running = engine
         val effective = reviewed.effective
@@ -383,7 +411,10 @@ internal object LocalEngineHolder {
      * engine is set back to the saved value, so the two never silently disagree.
      */
     @Synchronized
-    fun setAnonymousModePreferred(context: Context, enabled: Boolean): Boolean {
+    fun setAnonymousModePreferred(context: Context, enabled: Boolean): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::recordedFlag) { setAnonymousModePreferredNow(context, enabled) }
+
+    private fun setAnonymousModePreferredNow(context: Context, enabled: Boolean): Boolean {
         val running = engine
         val previous = anonymousModePreferred(context)
         if (running != null && !running.setAnonymousMode(enabled)) {
@@ -401,7 +432,10 @@ internal object LocalEngineHolder {
      * This never starts an engine merely to toggle a future preference.
      */
     @Synchronized
-    fun setDhtPreferred(context: Context, enabled: Boolean): Boolean {
+    fun setDhtPreferred(context: Context, enabled: Boolean): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::recordedFlag) { setDhtPreferredNow(context, enabled) }
+
+    private fun setDhtPreferredNow(context: Context, enabled: Boolean): Boolean {
         // F13.01: DHT cannot go through the peer proxy, so it cannot be turned on while one is saved.
         if (enabled && peerProxySaved(context)) return false
         val running = engine
@@ -414,6 +448,10 @@ internal object LocalEngineHolder {
 
     @Synchronized
     fun setQueueLimit(context: Context, live: LocalTorrentEngine, reviewed: LocalQueueActivity,
+        field: LocalSlot, count: Int): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_QUEUE, ::recordedFlag) { setQueueLimitNow(context, live, reviewed, field, count) }
+
+    private fun setQueueLimitNow(context: Context, live: LocalTorrentEngine, reviewed: LocalQueueActivity,
         field: LocalSlot, count: Int): Boolean {
         if (reviewed.jobs.any { it.managed } && (engine !== live || !live.capacityStartAllowed() ||
                 !LocalPayloadAccess.available(context) || !verifySpeedForStart(context, live))) return false
@@ -434,7 +472,10 @@ internal object LocalEngineHolder {
      * application must not overwrite the previous saved speed limits.
      */
     @Synchronized
-    fun setRateLimitsPreferred(context: Context, limits: LocalRateLimits): Boolean {
+    fun setRateLimitsPreferred(context: Context, limits: LocalRateLimits): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_SPEED, ::recordedFlag) { setRateLimitsPreferredNow(context, limits) }
+
+    private fun setRateLimitsPreferredNow(context: Context, limits: LocalRateLimits): Boolean {
         val calendar = LocalSpeedCalendarStore(context).read() ?: return false
         val desired = effectiveSpeed(context, calendar, limits, Instant.now()) ?: return false
         val running = engine
@@ -474,7 +515,10 @@ internal object LocalEngineHolder {
     }
 
     @Synchronized
-    fun saveSpeedCalendar(context: Context, expected: LocalSpeedCalendarState?, proposed: LocalSpeedCalendarState): Boolean {
+    fun saveSpeedCalendar(context: Context, expected: LocalSpeedCalendarState?, proposed: LocalSpeedCalendarState): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_SCHEDULE, ::recordedFlag) { saveSpeedCalendarNow(context, expected, proposed) }
+
+    private fun saveSpeedCalendarNow(context: Context, expected: LocalSpeedCalendarState?, proposed: LocalSpeedCalendarState): Boolean {
         val store = LocalSpeedCalendarStore(context)
         if (store.read() != expected || (expected == null && proposed.calendar != null)) return false
         val now = Instant.now()
@@ -501,7 +545,10 @@ internal object LocalEngineHolder {
 
     /** As with the calendar: a running engine confirms the new effective limit before anything is saved. */
     @Synchronized
-    fun saveNetworkSpeed(context: Context, expected: LocalNetworkSpeedLimits?, proposed: LocalNetworkSpeedLimits): Boolean {
+    fun saveNetworkSpeed(context: Context, expected: LocalNetworkSpeedLimits?, proposed: LocalNetworkSpeedLimits): Boolean =
+        deviceCommand(TransferActionKind.CLIENT_SPEED, ::recordedFlag) { saveNetworkSpeedNow(context, expected, proposed) }
+
+    private fun saveNetworkSpeedNow(context: Context, expected: LocalNetworkSpeedLimits?, proposed: LocalNetworkSpeedLimits): Boolean {
         val store = LocalNetworkSpeedLimitStore(context)
         if (store.read() != expected || (expected == null && proposed.caps.isNotEmpty())) return false
         val calendar = LocalSpeedCalendarStore(context).read() ?: return false
@@ -531,7 +578,13 @@ internal object LocalEngineHolder {
 
     /** O074: saved first; a running engine is bound to the VPN observed now, or held. */
     @Synchronized
-    fun requireVpn(context: Context): LocalVpnRequiredSettings.Result {
+    fun requireVpn(context: Context): LocalVpnRequiredSettings.Result =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::vpnRecorded) { requireVpnNow(context) }
+
+    private fun vpnRecorded(result: LocalVpnRequiredSettings.Result) =
+        if (result is LocalVpnRequiredSettings.Result.Applied) TransferActionResult.VERIFIED else TransferActionResult.UNCERTAIN
+
+    private fun requireVpnNow(context: Context): LocalVpnRequiredSettings.Result {
         val result = LocalVpnRequiredSettings.require(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context),
             proxySaved = peerProxySaved(context), observed = LocalVpnRouteSource.read(context.applicationContext))
         if (engine != null) startRouteMonitor(context)
@@ -539,8 +592,9 @@ internal object LocalEngineHolder {
     }
 
     @Synchronized
-    fun stopRequiringVpn(context: Context) =
+    fun stopRequiringVpn(context: Context) = deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::vpnRecorded) {
         LocalVpnRequiredSettings.stop(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context))
+    }
 
     fun peerProxySaved(context: Context) = runCatching { LocalPeerProxyStore(context).read() != null }.getOrDefault(true)
 
@@ -548,11 +602,18 @@ internal object LocalEngineHolder {
     @Synchronized
     fun usePeerProxy(context: Context, proxy: LocalPeerProxy) = if (vpnRequiredSaved(context))
         LocalPeerProxySettings.Result.Refused("Stop requiring a VPN first: VPN required and a peer proxy are not combined.")
-    else LocalPeerProxySettings.use(
-        engine?.peerProxyAccess(), LocalPeerProxyStore(context), proxy, dhtOn = dhtPreferred(context))
+    else deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::proxyRecorded) {
+        LocalPeerProxySettings.use(
+            engine?.peerProxyAccess(), LocalPeerProxyStore(context), proxy, dhtOn = dhtPreferred(context))
+    }
+
+    private fun proxyRecorded(result: LocalPeerProxySettings.Result) =
+        if (result is LocalPeerProxySettings.Result.Applied) TransferActionResult.VERIFIED else TransferActionResult.UNCERTAIN
 
     @Synchronized
-    fun stopPeerProxy(context: Context) = LocalPeerProxySettings.stop(engine?.peerProxyAccess(), LocalPeerProxyStore(context))
+    fun stopPeerProxy(context: Context) = deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::proxyRecorded) {
+        LocalPeerProxySettings.stop(engine?.peerProxyAccess(), LocalPeerProxyStore(context))
+    }
 
     /** Start only if an earlier session left transfers to restore. */
     @Synchronized

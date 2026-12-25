@@ -202,10 +202,11 @@ internal suspend fun enableClientFinishInOrderAfterAdd(
 /** The same option for one v2 or hybrid qBittorrent registration this Add verified. */
 internal suspend fun enableReportedFinishInOrderAfterAdd(
     context: android.content.Context, client: io.github.gamesbyian.chunks.rpc.QBittorrentClient, profileId: String,
-    registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity, ownerCurrent: () -> Boolean
+    registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity, ownerCurrent: () -> Boolean,
+    arranged: AddFinishOrder? = null
 ): String {
     val store = FinishInOrderStore(context, FinishInOrderScopes.protocol(profileId))
-    return enableServerFinishInOrderAfterAdd(store, registration.receiptHash, null,
+    return enableServerFinishInOrderAfterAdd(store, registration.receiptHash, arranged,
         readFiles = {
             requireNotNull(client.reportedOrderFiles(registration))
                 .map(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort::asPlannerFile)

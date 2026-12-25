@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.engine.deviceCommand
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -85,6 +87,10 @@ internal object LocalPeerOverrides {
 
     /** Saved, then applied with readback. Refused for an address the person blocked exactly. */
     fun allow(engine: LocalTorrentEngine?, store: LocalPeerAllowJournal, blocks: LocalPeerBlockJournal,
+              address: String, now: Long): LocalPeerBlocks.Result =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, LocalPeerBlocks::recorded) { allowNow(engine, store, blocks, address, now) }
+
+    private fun allowNow(engine: LocalTorrentEngine?, store: LocalPeerAllowJournal, blocks: LocalPeerBlockJournal,
               address: String, now: Long): LocalPeerBlocks.Result {
         val exact = LocalPeerAddress.canonical(address)
             ?: return LocalPeerBlocks.Result.Refused("Enter one exact IPv4 or IPv6 address, not a range or a name.")
@@ -100,7 +106,10 @@ internal object LocalPeerOverrides {
     }
 
     /** Saved first, so a restart never keeps an override the person removed. */
-    fun remove(engine: LocalTorrentEngine?, store: LocalPeerAllowJournal, address: String): LocalPeerBlocks.Result {
+    fun remove(engine: LocalTorrentEngine?, store: LocalPeerAllowJournal, address: String): LocalPeerBlocks.Result =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, LocalPeerBlocks::recorded) { removeNow(engine, store, address) }
+
+    private fun removeNow(engine: LocalTorrentEngine?, store: LocalPeerAllowJournal, address: String): LocalPeerBlocks.Result {
         val next = store.read() - address
         if (!store.write(next)) return LocalPeerBlocks.Result.Refused("The change could not be saved, so it is still allowed.")
         return if (engine != null && engine.setAllowedPeerAddresses(next)) LocalPeerBlocks.Result.Applied

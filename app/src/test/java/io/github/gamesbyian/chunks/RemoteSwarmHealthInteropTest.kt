@@ -194,6 +194,26 @@ class RemoteSwarmHealthInteropTest {
                 assertTrue(io.github.gamesbyian.chunks.model.remotePeerDirectionLines(read, "the client")
                     .none { it.contains("from the internet for this transfer") })
             }
+            // F08.11: hash-checked bytes, the client's own DHT count and, where it says so, how it found this peer.
+            assertTrue(remote.reportsPeerOrigins)
+            val origins = requireNotNull(remote.peerOrigins(hash))
+            assertEquals("every piece of the seed is checked", 2L * 1024 * 1024, origins.verifiedBytes)
+            when (kind) {
+                RemoteBackendKind.TRANSMISSION -> {
+                    assertEquals(1, origins.found?.get(io.github.gamesbyian.chunks.model.PeerOrigins.Origin.INCOMING))
+                    assertEquals(1, origins.found?.values?.sum())
+                    assertEquals("Transmission has no DHT count", null, origins.dhtNodes)
+                }
+                RemoteBackendKind.QBITTORRENT -> {
+                    assertEquals("not found through DHT", 0, origins.found?.get(io.github.gamesbyian.chunks.model.PeerOrigins.Origin.DHT))
+                    assertTrue(origins.dhtNodes != null)
+                }
+                else -> {
+                    assertEquals("Deluge does not say how it found a peer", null, origins.found)
+                    assertTrue(origins.dhtNodes != null)
+                }
+            }
+            println("CHUNKS_PEER_ORIGINS: ${kind.name} verified=true dht=${origins.dhtNodes} sources=${origins.found?.size}")
             println("CHUNKS_REMOTE_SWARM: ${kind.name} connected=${facts.connectedPeers} seeds=${facts.connectedSeeds} " +
                 "tracker_seeds=${facts.trackerReportedSeeds} tracker_leechers=${facts.trackerReportedLeechers} " +
                 "availability=${facts.availabilityThousandths} incoming=${directions?.incomingNow} " +

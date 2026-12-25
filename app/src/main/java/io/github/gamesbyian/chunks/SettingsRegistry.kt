@@ -2,7 +2,8 @@ package io.github.gamesbyian.chunks
 
 /**
  * Declarative metadata for existing preferences. This catalog does not own values, persistence
- * or remote operations. [DevicePreferences] binds each device setting to the store that owns it.
+ * or remote operations. [DevicePreferences] binds each device setting to the store that owns it,
+ * and [ClientSettings] binds each remote client setting to the definition its editor uses.
  *
  * This is the incremental foundation described in docs/SETTINGS-REGISTRY.md. Do not wire a
  * generic renderer until typed domain bindings can preserve the actual effective value.
@@ -280,7 +281,15 @@ internal object SettingsRegistry {
         SettingsPageDefinition(OptionsCategory.DOWNLOADS, storageAndAdd.map { it.id })
     )
 
-    fun definition(id: String): SettingDescriptor? = byId[id]
+    /** Remote client settings. Their values stay with the exact connected client; see [ClientSetting]. */
+    val clientSettings: List<ClientSetting> get() = ClientSettings.all
+    private val clientById by lazy {
+        ClientSettings.all.associate { it.descriptor.id to it.descriptor }.also {
+            require(it.size == ClientSettings.all.size) { "Duplicate client setting IDs" }
+        }
+    }
+
+    fun definition(id: String): SettingDescriptor? = byId[id] ?: clientById[id]
 
     fun pageSettings(page: SettingsPageDefinition): List<SettingDescriptor> =
         page.settingIds.map { id ->

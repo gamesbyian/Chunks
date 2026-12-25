@@ -353,6 +353,21 @@ class MultiJobTaskTest {
             task.jobs.associate { it.key.environment to it.owner }))
     }
 
+    @Test fun oneStepCanSpanEveryJobAndFileWorkOnlyThisDevicesOwn() {
+        val local = TaskJob(UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, "1".repeat(40)), TaskJob.ownerOf("local"))
+        val remote = TaskJob(UnifiedTransferKey.of(EnvironmentId("server"), "2".repeat(40)), TaskJob.ownerOf("server"))
+        val both = MultiJobTask("Season", "Move them all", listOf(local, remote))
+        val moved = both.resultForAll(TaskEvidence.MOVED, true)
+        assertTrue(moved.jobs.all { it.results[TaskEvidence.MOVED]?.required == true })
+        assertEquals(listOf(0, 1), moved.remainingIndices())
+        val delivered = both.resultForAll(TaskEvidence.DELIVERED, true)
+        assertEquals(listOf(true, false), delivered.jobs.map { it.requirement })
+        assertEquals(both, delivered.resultForAll(TaskEvidence.DELIVERED, false))
+        assertTrue(both.ready)
+        assertEquals(listOf(0, 1), both.listingForAll(true).remainingIndices())
+        assertEquals(both, both.dataForAll(true).dataForAll(false))
+    }
+
     @Test fun confirmedResultsSurviveReopeningAndStayPrivateInTheReview() {
         val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
         val saved = task.copy(jobs = listOf(

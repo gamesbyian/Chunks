@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import io.github.gamesbyian.chunks.rpc.ClientPeerBinding
 import io.github.gamesbyian.chunks.rpc.NativeNetwork.Encryption
 import io.github.gamesbyian.chunks.rpc.PeerBindingClient
@@ -48,6 +49,7 @@ class PeerBindingSettingsTest {
                 is PeerBindingTarget.Place -> when (field) {
                     PeerBindingField.NETWORK -> now.copy(network = target.value)
                     PeerBindingField.ADDRESS -> now.copy(address = target.value)
+                    PeerBindingField.EVERY_PEER -> now.copy(everyPeerOn = target.value)
                     PeerBindingField.LISTEN_ON -> now.copy(listenOn = target.value)
                     else -> now.copy(connectFrom = target.value)
                 }
@@ -92,6 +94,22 @@ class PeerBindingSettingsTest {
         rule.onNodeWithText("Apply peer network change").performClick()
         await("Peer port · 8080")
         assertEquals(1, client.writes.size)
+    }
+
+    @Test fun oneAddressForAllPeersIsReviewedAndItsLifetimeIsShown() {
+        val client = Fake(ClientPeerBinding(6_881L..6_881L, null, false, Encryption.UNKNOWN, emptyList(), everyPeerOn = ""))
+        show(client)
+        await("Address for all peers · Every network")
+        rule.onNodeWithText("Encryption · Not reported by this client").assertExists()
+        rule.onNodeWithText("Changes here last until the client restarts.", substring = true).assertExists()
+        rule.onNodeWithText("Change encryption").assertDoesNotExist()
+        rule.onNodeWithText("Change address for peers").performScrollTo().performClick()
+        rule.onNodeWithText("IPv4 address on the client's device").performTextInput("tun0")
+        rule.onNodeWithText("Apply peer network change").assertIsNotEnabled()
+        rule.onNodeWithText("IPv4 address on the client's device").performTextReplacement("10.8.0.2")
+        rule.onNodeWithText("Apply peer network change").performScrollTo().performClick()
+        await("Address for all peers · 10.8.0.2")
+        assertEquals(listOf(PeerBindingField.EVERY_PEER to PeerBindingTarget.Place("10.8.0.2")), client.writes)
     }
 
     @Test fun choicesTheClientCannotKeepSendNothing() = runBlocking {

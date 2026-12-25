@@ -95,7 +95,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
             val clients = saved.map { it.id to "${it.label} · " +
                     io.github.gamesbyian.chunks.RemoteProtocolLabels.kind(it.backend) }
             val limits = saved.filter(AdditionalClientFeedIntake::serves).associate {
-                it.id to FeedAutoIntake.Limits(stoppedOnly = true, documentsOnly = AdditionalClientFeedIntake.documentsOnly(it)) }
+                it.id to FeedAutoIntake.Limits(magnetsStopped = true, documentsOnly = AdditionalClientFeedIntake.documentsOnly(it)) }
             val showLocal = localVisible(context)
             IntakeView(store.rules(), store.journal().filter { showLocal || it.profileId != "local" }, store.readable(), listOf("local" to "This device · Downloads/Chunks Downloads") + clients.filterNot { it.first == "local" }, limits, store.fullHistories(), showLocal)
         }
@@ -158,8 +158,9 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text(if (rule.localClosed) "Also when minimized or closed during Local transfers" else "Also while minimized during Local transfers")
                 if (rule != null && (!rule.localDownloads || current.showLocal)) {
                     val filter = savedFilters.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == rule.filter }
-                    if (rule.baseline == null && rule.failures > 0)
-                        Text("Waiting for a complete first check. Check access and use a feed with at most 500 items.")
+                    io.github.gamesbyian.chunks.retryLine(rule.failures, rule.issue, rule.nextDueMillis.takeUnless { rule.paused })?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
                     val resume = rule.paused
                     var skipListed by remember(rule) { mutableStateOf(false) }
                     if (resume && rule.baseline != null) {
@@ -306,10 +307,9 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                         Text(name)
                     }
                 }
-                if (limitsOf(client).stoppedOnly) Text("Transfers are always added stopped here. Start them yourself." +
-                    if (limitsOf(client).documentsOnly) " Only .torrent links are added, not magnets, and only while every transfer in " +
-                        "BiglyBT is stopped. Until then new items wait." else "")
-                else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { closed = false; start = it; if (!it) fileStart = false },
+                if (limitsOf(client).documentsOnly) Text("Only .torrent links are added here, not magnets.")
+                else if (limitsOf(client).magnetsStopped) Text("aria2 always adds magnets stopped. Start applies to .torrent links.")
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { closed = false; start = it; if (!it) fileStart = false },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(start, onCheckedChange = null)
                     Text("Start after adding. Also needs Start automatically after auto-add.")
@@ -355,9 +355,9 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                         label = { Text("Folder on the client (optional)") })
                     Text(folderProblem ?: "Leave blank for the client's own folder. The client must be allowed to write there, and an Add " +
                         "that it puts elsewhere stays unconfirmed.", style = MaterialTheme.typography.bodySmall)
-                    if (!limitsOf(client).stoppedOnly) OutlinedTextField(label, { label = it }, singleLine = true, isError = labelProblem != null,
+                    if (!limitsOf(client).magnetsStopped) OutlinedTextField(label, { label = it }, singleLine = true, isError = labelProblem != null,
                         label = { Text("Label on the client (optional)") })
-                    if (!limitsOf(client).stoppedOnly) Text(labelProblem ?: "Set once each new transfer is confirmed. On qBittorrent this is its category. " +
+                    if (!limitsOf(client).magnetsStopped) Text(labelProblem ?: "Set once each new transfer is confirmed. On qBittorrent this is its category. " +
                         "Deluge needs its Label plugin.", style = MaterialTheme.typography.bodySmall)
                 }
                 IntakeNoticeChoice(notify) { notify = it }
@@ -392,7 +392,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
             TextButton(enabled = (links || !limitsOf(client).documentsOnly) && labelProblem == null && folderProblem == null && validCap && days != 0 && validHours && chosenFilter != null && chosenClient != null, onClick = {
                 if (labelProblem != null || folderProblem != null || !validCap || days == 0 || !validHours || chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
-                    chosenClient, start && !limitsOf(chosenClient).stoppedOnly, revision = java.util.UUID.randomUUID().toString(), label = AddClientLabel.chosen(label).takeIf { chosenClient != "local" },
+                    chosenClient, start, revision = java.util.UUID.randomUUID().toString(), label = AddClientLabel.chosen(label).takeIf { chosenClient != "local" },
                     notify = notify, folder = folder.trim().takeIf { it.isNotEmpty() && chosenClient != "local" }, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
                     localFolders = chosenClient == "local" && links && folders,

@@ -109,7 +109,7 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
             rule.conditions?.let { Text("Only when: ${it.conditionText()}", style = MaterialTheme.typography.bodySmall) }
             if (rule.id in current.full) Text("Handoff paused. This rule’s duplicate protection is full. Clearing receipts will not free space.",
                 color = MaterialTheme.colorScheme.error)
-            else rule.lastIssue?.let { Text("Waiting to retry: $it", color = MaterialTheme.colorScheme.error,
+            else rule.lastIssue?.let { Text(retryLine(rule.failures.coerceAtLeast(1), it, rule.nextDueMillis).orEmpty(), color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall) }
             if (current.readable && current.clients.any { it.id == rule.profileId }) OutlinedButton(onClick = { changing = rule },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Change this handoff…") }

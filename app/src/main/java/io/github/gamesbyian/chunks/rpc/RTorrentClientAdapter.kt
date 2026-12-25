@@ -18,7 +18,7 @@ import kotlinx.coroutines.CancellationException
  */
 internal class RTorrentClientAdapter(
     private val remote: RTorrentRemote
-) : TorrentClient, AdvancedSettingsClient {
+) : TorrentClient, AdvancedSettingsClient, PeerBindingClient {
     override val kind = TorrentClientKind.RTORRENT
     override val advancedSettings get() = AdvancedSetting.rTorrent
     override suspend fun advancedValues() = remote.advancedValues()
@@ -31,6 +31,13 @@ internal class RTorrentClientAdapter(
     override val provesNoSharedPayloadBeforeDelete = true // RTorrentRemote refuses SHARED_FILES before ruTorrent erasedata
     override suspend fun nativeBandwidth() = remote.nativeBandwidth()
     override suspend fun nativeNetwork() = remote.nativeNetwork()
+    override suspend fun peerBinding() = remote.peerBinding()
+    override suspend fun setPeerBinding(field: PeerBindingField, target: PeerBindingTarget) = when {
+        field == PeerBindingField.PORT && target is PeerBindingTarget.Port -> remote.setPeerBinding(target.port, null)
+        field == PeerBindingField.EVERY_PEER && target is PeerBindingTarget.Place ->
+            remote.setPeerBinding(null, target.value.ifEmpty { "0.0.0.0" })
+        else -> throw ClientRefusedException("rTorrent has no such setting")
+    }
     override val reportsPeerDirections: Boolean get() = true
     override suspend fun peerDirections(hash: String) = remote.readPeerDirections(hash)
     override val supportsPeerAdd: Boolean get() = true
@@ -57,9 +64,11 @@ internal class RTorrentClientAdapter(
         catch (fault: RpcFault) { throw ClientRefusedException("rTorrent refused the label") }
     }
     override val sourceKinds: Set<ClientSourceKind> get() = setOf(ClientSourceKind.TRACKER)
-    /** rTorrent can add a tracker to a transfer but has no command that removes one. */
+    /** rTorrent can add a tracker and turn one off or on, but has no command that removes one. */
     override suspend fun sources(hash: String, kind: ClientSourceKind) = if (kind != ClientSourceKind.TRACKER) null
-        else remote.readTrackerAddresses(hash)?.let { ClientSourceText.list(it, adds = true, removes = false) }
+        else remote.readTrackerAddresses(hash)?.let { ClientSourceText.list(it, adds = true, removes = false, switches = true) }
+    override suspend fun switchSource(hash: String, fresh: ClientSource, on: Boolean) = try { remote.switchTracker(hash, fresh, on) }
+        catch (fault: RpcFault) { throw ClientRefusedException("rTorrent refused the tracker change") }
     override suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?) {
         if (kind != ClientSourceKind.TRACKER || remove != null || add == null)
             throw ClientRefusedException("rTorrent can only add a tracker")
@@ -67,6 +76,8 @@ internal class RTorrentClientAdapter(
         catch (fault: RpcFault) { throw ClientRefusedException("rTorrent refused the tracker") }
     }
     override val reportsSwarmHealth: Boolean get() = true
+    override val reportsPeerOrigins: Boolean get() = true
+    override suspend fun peerOrigins(hash: String) = remote.readPeerOrigins(hash)
     override suspend fun swarmHealth(hash: String) = remote.readSwarmHealth(hash)
     override suspend fun checkingData(hash: String) = remote.readChecking(hash)
 

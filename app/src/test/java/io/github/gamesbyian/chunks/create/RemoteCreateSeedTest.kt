@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientCapability
@@ -43,6 +47,7 @@ class RemoteCreateSeedTest {
     /** Its folder is [disk]; a check hashes whatever is there. */
     private inner class DiskClient(val seen: String, val disk: File) : TorrentClient {
         override val kind = TorrentClientKind.TRANSMISSION
+        override val actionEnvironment = "profile"
         override val verifiesPayloadDeletionOnReturn = false
         override val provesNoSharedPayloadBeforeDelete = false
         override val observesRecheckCompletionOnReturn = false
@@ -94,6 +99,16 @@ class RemoteCreateSeedTest {
             val client = DiskClient("/downloads", disk)
             suspend fun run(name: String, progress: (RemoteCreateSeed.Step, Long) -> Unit) = RemoteCreateSeed.run(request(), made,
                 "/downloads", name, server.upload(disk, name), ops(client), { true }, pollMillis = 5, progress = progress)
+            val asked = mutableListOf<Pair<TransferActionKind, TransferActionResult>>()
+            val before = TransferActionLog.sink
+            TransferActionLog.sink = object : TransferActionLog.Sink {
+                override fun requested(environment: String, identity: String, kind: TransferActionKind, origin: TransferActionOrigin): Long {
+                    assertEquals(listOf("profile", TransferActionOrigin.PERSON), listOf(environment, origin))
+                    asked += kind to TransferActionResult.REQUESTED
+                    return asked.lastIndex.toLong()
+                }
+                override fun settled(id: Long, result: TransferActionResult) { asked[id.toInt()] = asked[id.toInt()].first to result }
+            }
             val drops = ArrayDeque(listOf(200_000L, 600_000L, 710_000L))
             var latest = 0L
             assertEquals(RemoteCreateSeed.Outcome.Started("/downloads/dropped", true), run("dropped") { step, sent ->
@@ -103,7 +118,10 @@ class RemoteCreateSeedTest {
                     live!!.disconnect()
                 }
             })
+            TransferActionLog.sink = before
             assertTrue("every drop happened, last progress $latest", drops.isEmpty())
+            assertEquals(listOf(TransferActionKind.ADD, TransferActionKind.RECHECK, TransferActionKind.START), asked.map { it.first })
+            assertEquals(listOf(TransferActionResult.VERIFIED, TransferActionResult.ACCEPTED, TransferActionResult.VERIFIED), asked.map { it.second })
             assertArrayEquals(first, File(disk, "dropped/My show/a.mkv").readBytes())
             assertArrayEquals(second, File(disk, "dropped/My show/Extras/b.srt").readBytes())
 

@@ -88,6 +88,17 @@ class RemoteSourcesInteropTest {
                 assertEquals(RemotePeerBans.Result.Verified, RemoteSources.promote(client, null, hash, again, again.entries.maxOf { requireNotNull(it.tier) }))
                 assertEquals(tracker, first())
             }
+            val listed = list(ClientSourceKind.TRACKER)
+            assertEquals(kind == RemoteBackendKind.RTORRENT, listed.switches)
+            if (listed.switches) for (on in listOf(false, true)) {
+                val shown = list(ClientSourceKind.TRACKER)
+                val row = shown.entries.single { it.address == second }
+                assertEquals(!on, row.enabled)
+                assertEquals(RemotePeerBans.Result.Verified, RemoteSources.switch(client, null, hash, shown, row, on))
+                val after = list(ClientSourceKind.TRACKER).entries
+                assertEquals(mapOf(tracker to true, second to on), after.associate { it.address to it.enabled })
+                assertTrue("an old list", RemoteSources.switch(client, null, hash, shown, row, on) is RemotePeerBans.Result.Refused)
+            }
             val third = "https://third.invalid/a%2Fb/announce?passkey=x%26y"
             assertEquals(RemotePeerBans.Result.Verified, change(ClientSourceKind.TRACKER, third, null))
             assertEquals(before + third, trackers())

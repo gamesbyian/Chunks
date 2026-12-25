@@ -75,6 +75,26 @@ internal fun ClientToLocalCopyControl(
         complete = details.observation?.progressPpm == 1_000_000, createClient, isOwnerCurrent) { open(it, scope) }
 }
 
+/** The same copy for a finished BiglyBT job. The inventory holds public jobs only, and every read checks that again. */
+@Composable
+internal fun BiglyToLocalCopyControl(
+    hash: String, profile: CombinedReadOnlyProtocolProfile, details: UnifiedTransferDetail,
+    createClient: () -> TorrentClient, isOwnerCurrent: () -> Boolean
+) {
+    val open = LocalCopyToDevice.current ?: return
+    val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return
+    val host = profile.host ?: return
+    if (details.observation?.progressPpm != 1_000_000) return
+    PeerCopyPanel(listOf(profile.identityWitness, hash), details.readState != TransferDetailReadState.CURRENT,
+        { if (isOwnerCurrent()) open(it, scope) }) { entered ->
+        withContext(Dispatchers.IO) {
+            val client = createClient()
+            ClientPeerCopy.plan(client, hash, profile.label, host, entered, privacy = { client.privateTorrent(hash) }) {
+                InetAddress.getAllByName(it).toList() }
+        }
+    }
+}
+
 /** The same copy for a finished job of Transmission, qBittorrent or Deluge, read again when asked. */
 @Composable
 internal fun ClientToLocalCopyControl(

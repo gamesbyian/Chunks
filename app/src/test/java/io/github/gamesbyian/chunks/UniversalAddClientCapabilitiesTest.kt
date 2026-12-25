@@ -20,7 +20,8 @@ class UniversalAddClientCapabilitiesTest {
             val actual = UniversalAddClientCapabilities.protocol(
                 session(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED), emptySet()).copy(kind = kind))
             assertTrue(actual.originalSourcePolicy)
-            assertTrue(actual.refusal(false, true, "Client") != null)
+            assertNull(actual.refusal(false, true, "Client"))
+            assertTrue(actual.copy(stoppedOnly = true).refusal(false, true, "Client") != null)
             assertTrue(actual.refusal(true, false, "Client") != null)
             assertNull(actual.refusal(false, false, "Client"))
         }
@@ -31,7 +32,7 @@ class UniversalAddClientCapabilitiesTest {
             ClientCapability.ADD_WITH_FILE_CHOICES), setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
         val aria = native.copy(kind = TorrentClientKind.ARIA2)
         val review = UniversalAddClientCapabilities.protocol(aria)
-        assertTrue(review.fileChoices && review.stoppedOnly && review.priorityLevels.isEmpty())
+        assertTrue(review.fileChoices && !review.stoppedOnly && review.priorityLevels.isEmpty())
         assertFalse(review.magnet || review.customFolder)
         assertFalse(UniversalAddClientCapabilities.protocol(native).fileChoices)
         for (capability in aria.capabilities) {

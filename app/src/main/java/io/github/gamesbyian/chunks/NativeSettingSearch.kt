@@ -94,10 +94,14 @@ internal object NativeSettingSearch {
         listOf(Client.TRANSMISSION_ADVANCED, Client.QBITTORRENT_ADVANCED, Client.DELUGE_ADVANCED, Client.RTORRENT_ADVANCED)
             .associateWith { section -> PortableNativeSettings.labels(section).mapValues { it.key } }
 
-    private fun plain(text: String) = text.lowercase().map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("")
+    fun plain(text: String) = text.lowercase().map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("")
         .split(' ').filter { it.isNotEmpty() }.joinToString(" ")
 
-    private fun labels(section: Client): Map<String, String> = PortableNativeSettings.labels(section) +
+    /** The names the client itself uses for one setting. */
+    fun nativeNames(section: Client, key: String): Set<String> =
+        native[section]?.get(key).orEmpty().split(' ').filter { it.isNotEmpty() }.toSet()
+
+    fun labels(section: Client): Map<String, String> = PortableNativeSettings.labels(section) +
         native[section].orEmpty().keys.mapNotNull { key ->
             NetworkField.entries.singleOrNull { it.name.lowercase() == key }?.takeIf { section in network }
                 ?.let { key to networkFieldName(it) }

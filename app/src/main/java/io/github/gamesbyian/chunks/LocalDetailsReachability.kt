@@ -367,7 +367,7 @@ internal fun SensitiveDefinitionShare(
                 if (bytes == null || !valid()) {
                     report("The definition or access changed. Review it again. Nothing was shared.")
                 } else if (action == AddressExport.FILE) {
-                    val filename = exact.filename
+                    val filename = requireNotNull(exact.filename)
                     if (shareCopy == null) io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.shareReviewed(
                         context, filename, bytes, "application/x-bittorrent", ".torrent file", ::valid)
                     else shareCopy(context, filename, bytes)
@@ -397,10 +397,11 @@ internal fun SensitiveDefinitionShare(
     } else {
         Text("Includes ${exact.disclosure}. " +
             (if (exact.isPrivate) "Private tracker addresses usually contain your personal passkey. " else "") +
-            "Anyone with a passkey or signed URL can use your access. The full file can include comments and other private fields. " +
+            "Anyone with a passkey or signed URL can use your access. " +
+            (if (exact.filename != null) "The full file can include comments and other private fields. " else "") +
             "Magnet links flatten tracker tiers. Other apps and synced devices may read your clipboard.",
             color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        OutlinedButton({ send(AddressExport.FILE) }, button.testTag("$tag.full_confirm"), enabled = !busy()) {
+        if (exact.filename != null) OutlinedButton({ send(AddressExport.FILE) }, button.testTag("$tag.full_confirm"), enabled = !busy()) {
             Text("Share full .torrent with addresses")
         }
         OutlinedButton({ send(AddressExport.SHARE) }, button.testTag("$tag.address_magnet"), enabled = !busy()) {

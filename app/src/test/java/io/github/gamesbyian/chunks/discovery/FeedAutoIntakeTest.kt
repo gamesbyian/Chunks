@@ -389,10 +389,12 @@ class FeedAutoIntakeTest {
         val waiting = store.rules().getValue(feed.id)
         assertNull(waiting.baseline)
         assertTrue(waiting.nextDueMillis > now)
+        assertEquals(1 to FeedAutoIntake.TOO_LONG, waiting.failures to waiting.issue)
         now = waiting.nextDueMillis
         truncated = false
         entries = listOf(entry(2), entry(1))
         assertEquals(0, tick(client))
+        assertEquals(0 to null, store.rules().getValue(feed.id).let { it.failures to it.issue })
         later()
         assertEquals(0, tick(client))
         assertTrue(client.adds.isEmpty())
@@ -936,6 +938,7 @@ class FeedAutoIntakeTest {
         later()
         assertEquals(0, runBlocking { noFilter.tick("client-1", { true }) { ClientOperations(client, 2, 1) } })
         assertEquals(before, fetches)
+        assertEquals(FeedAutoIntake.RULE_CHANGED, store.rules().getValue(feed.id).issue)
         assertTrue(client.adds.isEmpty())
     }
 

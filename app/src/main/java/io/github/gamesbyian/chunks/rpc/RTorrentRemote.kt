@@ -239,6 +239,51 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             listOf("", kib))
     }
 
+    /**
+     * O041: the peer port and the one address rTorrent uses for peers. It has no getter for its encryption rule. Null
+     * when this rTorrent does not have one of these commands.
+     */
+    internal suspend fun peerBinding(): ClientPeerBinding? = try {
+        val (ports, address) = bindingValues()
+        ports.split('-').mapNotNull { it.toLongOrNull()?.takeIf { port -> port in 0L..65_535L } }.takeIf { it.size == 2 }?.let {
+            ClientPeerBinding(it[0]..it[1], random = null, randomIsNow = false, NativeNetwork.Encryption.UNKNOWN, emptyList(),
+                everyPeerOn = address.takeUnless { value -> value == "0.0.0.0" }.orEmpty())
+                .now(openPort = number(call("network.listen.port")).takeIf { port -> port in 0L..65_535L })
+        }
+    } catch (fault: RpcFault) {
+        if (!fault.isUnsupportedOptionalGetter()) throw fault
+        null
+    }
+
+    private suspend fun bindingValues(): Pair<String, String> {
+        val ports = call("network.port_range") as? String ?: error("Malformed rTorrent port range")
+        return ports to (call("network.bind_address") as? String ?: error("Malformed rTorrent bind address"))
+    }
+
+    /**
+     * A new port or address takes effect only when rTorrent opens its peer port again, which setting the address does. A
+     * port it cannot open leaves it with none, so a refusal puts the earlier port and address back before it is reported.
+     */
+    internal suspend fun setPeerBinding(port: Long?, address: String?) {
+        val (ports, bound) = bindingValues()
+        val earlier = bound.ifEmpty { "0.0.0.0" }
+        try {
+            if (port != null) call("network.port_range.set", listOf("", "$port-$port"))
+            call("network.bind_address.set", listOf("", address ?: earlier))
+            if (port == null || number(call("network.listen.port")) == port) return
+        } catch (fault: RpcFault) {
+            if (fault.isUnsupportedOptionalGetter()) throw ClientRefusedException("This rTorrent cannot change its peer port or address")
+        }
+        try {
+            if (port != null) call("network.port_range.set", listOf("", ports))
+            call("network.bind_address.set", listOf("", earlier))
+        } catch (_: RpcFault) {
+            throw ClientRefusedException("rTorrent could not open that port and address, or its earlier ones, so it accepts no peers now. " +
+                "Choose another port or address")
+        }
+        throw ClientRefusedException("rTorrent could not open that port and address. Its earlier ones are in use again")
+    }
+
     /** Read network defaults together. A fault for the optional slot getter leaves peer edits available. */
     internal suspend fun nativeNetwork(): NativeNetwork? {
         val reply = call("system.multicall", listOf(NETWORK_GETTERS)) as? List<*> ?: return null
@@ -2851,7 +2896,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     internal suspend fun readTrackerAddresses(hash: String): List<ClientSource>? {
         guardPeerTransfer(hash)
         val rows = try {
-            extractRows(call("t.multicall", listOf(hash, "", "t.type=", "t.group=", "t.url=")))
+            extractRows(call("t.multicall", listOf(hash, "", "t.type=", "t.group=", "t.url=", "t.is_enabled=")))
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (fault: RpcFault) {
@@ -2859,19 +2904,36 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             return null
         }
         guardPeerTransfer(hash)
-        return rows.mapNotNull { raw ->
+        return rows.mapIndexedNotNull { index, raw ->
             val row = raw as? List<*> ?: error("Malformed rTorrent tracker row")
-            require(row.size == 3) { "Unsupported rTorrent tracker field layout" }
+            require(row.size == 4) { "Unsupported rTorrent tracker field layout" }
+            val enabled = number(row[3])
+            require(enabled in 0L..1L) { "Invalid rTorrent tracker enabled flag" }
             if (number(row[0]) == 3L) null
-            else ClientSource(row[2] as? String ?: error("Malformed rTorrent tracker row"), number(row[1]).toInt())
+            else ClientSource(row[2] as? String ?: error("Malformed rTorrent tracker row"), number(row[1]).toInt(),
+                nativeId = index.toLong(), enabled = enabled == 1L)
         }
     }
 
-    /** ONE write that adds one tracker to this transfer as [group]; never replayed. */
     /**
      * Free bytes on the disk of this transfer's folder. rTorrent keeps a transfer active when that disk is full. For a
      * closed transfer it answers 0 whatever the disk holds, so only an open transfer has an answer.
      */
+    /** rTorrent does not say how it found a peer. It counts DHT nodes only while its DHT runs, and only checked pieces. */
+    internal suspend fun readPeerOrigins(hash: String): io.github.gamesbyian.chunks.model.PeerOrigins {
+        guardPeerTransfer(hash)
+        val dht = try { call("dht.statistics") as? Map<*, *> } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            null
+        }
+        val pieces = call("d.completed_chunks", listOf(hash)) as? Long
+        val size = call("d.chunk_size", listOf(hash)) as? Long
+        val total = call("d.size_bytes", listOf(hash)) as? Long
+        guardPeerTransfer(hash)
+        return io.github.gamesbyian.chunks.model.PeerOrigins(verifiedBytes = io.github.gamesbyian.chunks.model.PeerOrigins.pieces(pieces, size, total),
+            dhtNodes = if (dht?.get("active") == 0L) 0L else (dht?.get("nodes") as? Long)?.takeIf { it >= 0 })
+    }
+
     internal suspend fun freeSpace(hash: String): Long? {
         guardPeerTransfer(hash)
         val bytes = call("d.free_diskspace", listOf(hash)) as? Long
@@ -2896,6 +2958,15 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         call("d.custom1.set", listOf(hash, ClientLabelText.toRuTorrent(label)))
     }
 
+    /** ONE write to the tracker at the place it was listed, sent only while that place still holds the same address. */
+    internal suspend fun switchTracker(hash: String, listed: ClientSource, on: Boolean) {
+        guardPeerTransfer(hash)
+        val tracker = "$hash:t${requireNotNull(listed.nativeId)}"
+        if (call("t.url", listOf(tracker)) != listed.address) throw ClientRefusedException("The trackers changed")
+        call("t.is_enabled.set", listOf(tracker, if (on) 1L else 0L))
+    }
+
+    /** ONE write that adds one tracker to this transfer as [group]; never replayed. */
     internal suspend fun addTracker(hash: String, group: Int, address: String) {
         require(address.length in 1..2_048 && address.none { it <= ' ' }) { "Invalid tracker address" }
         guardPeerTransfer(hash)

@@ -574,20 +574,23 @@ object TorrentMetainfoReader {
      */
     internal class ShareAddresses(val trackers: List<String>, val seeds: List<String>)
 
+    /** The same review for addresses that a client reports itself. Null when any of them cannot be reviewed. */
+    internal fun shareAddresses(trackers: List<String>, seeds: List<String>): ShareAddresses? = try {
+        val all = ShareAddresses(trackers.distinct(), seeds.distinct())
+        require(all.trackers.size + all.seeds.size <= 16)
+        (all.trackers + all.seeds).forEach { url -> require(plausibleTrackerUrl(url) && url.all { it.code in 33..126 }) }
+        all.seeds.forEach { require(java.net.URI(it).scheme.lowercase(java.util.Locale.ROOT) in setOf("https", "http")) }
+        all
+    } catch (_: Exception) { null }
+
     /** Only explicit BEP 19 web seeds and ordinary tracker URLs. Reject partial or ambiguous lists. */
     internal fun shareAddresses(bytes: ByteArray): ShareAddresses? = try {
         require(bytes.size in 1..MAX_BYTES)
         val root = Reader(bytes).readRoot()
-        val trackers = linkedSetOf<String>()
-        val seeds = linkedSetOf<String>()
+        val trackers = mutableListOf<String>()
+        val seeds = mutableListOf<String>()
         fun add(value: Any?, seed: Boolean) {
-            val url = (value as ByteArray).decodeToString(throwOnInvalidSequence = true)
-            require(plausibleTrackerUrl(url) && url.all { it.code in 33..126 })
-            if (seed) {
-                require(java.net.URI(url).scheme.lowercase(java.util.Locale.ROOT) in setOf("https", "http"))
-                seeds.add(url)
-            } else trackers.add(url)
-            require(seeds.size + trackers.size <= 16)
+            (if (seed) seeds else trackers).add((value as ByteArray).decodeToString(throwOnInvalidSequence = true))
         }
         root["announce"]?.let { add(it, false) }
         root["announce-list"]?.let { tiers ->
@@ -597,7 +600,7 @@ object TorrentMetainfoReader {
         root["url-list"]?.let { urls ->
             if (urls is List<*>) urls.forEach { add(it, true) } else add(urls, true)
         }
-        ShareAddresses(trackers.toList(), seeds.toList())
+        requireNotNull(shareAddresses(trackers, seeds))
     } catch (_: Exception) { null }
 
     private fun plausibleTrackerUrl(value: String): Boolean {

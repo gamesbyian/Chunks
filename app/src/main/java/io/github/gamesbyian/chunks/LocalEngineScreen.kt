@@ -3138,12 +3138,12 @@ internal fun LocalEngineScreen(
                 Text("No matching option. Clear search to see all settings and tools.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-            LocalOptionsShortcutResults(results) { shortcut ->
+            LocalOptionsShortcutResults(results, localOptionsSearch) { shortcut ->
                 val external = shortcut in setOf(LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS,
                     LocalOptionsShortcut.SEEDING_RULES, LocalOptionsShortcut.MEDIA,
                     LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW,
                     LocalOptionsShortcut.DISCOVER,
-                    LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.SERVER_PLACES,
+                    LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.FINISH_IN_ORDER, LocalOptionsShortcut.SERVER_PLACES,
                     LocalOptionsShortcut.SERVER_ORGANIZE, LocalOptionsShortcut.SERVER_NAMES,
                     LocalOptionsShortcut.SERVER_BACKUP)
                 if (!external || shortcut in setOf(LocalOptionsShortcut.SEEDING_RULES,
@@ -3158,7 +3158,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
                     LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
-                    LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME -> Unit // Opens Appearance, where both live.
+                    LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME, LocalOptionsShortcut.CLIENT_COLOURS -> Unit // Opens Appearance, where they live.
                     LocalOptionsShortcut.SERVER_BACKUP -> onRemoteSnapshot?.invoke()
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent?.invoke()
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview?.invoke()
@@ -3166,6 +3166,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.WATCHED_FOLDER -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.watchedFolderRequester.bringIntoView()
+                    }
+                    LocalOptionsShortcut.STORAGE_AND_DATA -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.storageLimitsRequester.bringIntoView()
                     }
                     LocalOptionsShortcut.TRANSFER_CONDITIONS -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }
@@ -3198,7 +3202,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.ANONYMOUS_MODE, LocalOptionsShortcut.DOWNLOAD_SIGNINS -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.blocklistRequester.bringIntoView()
                     }
-                    LocalOptionsShortcut.DOWNLOAD_LOCATION -> {
+                    LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.FINISH_IN_ORDER -> {
                         // These controls still live with the existing Add workflow.
                         // Navigating cannot authorize or submit a transfer.
                         if (onOpenAdd != null) onOpenAdd.invoke()
@@ -3837,7 +3841,9 @@ internal fun LocalEngineScreen(
             }
             if (storageOpen) LocalStoragePanel()
         }
-        LocalSpaceGuardOptions(reviewVisible = { localOptionsSearch.isBlank() })
+        Box(Modifier.bringIntoViewRequester(scrollTargets.storageLimitsRequester)) {
+            LocalSpaceGuardOptions(reviewVisible = { localOptionsSearch.isBlank() })
+        }
         LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
@@ -4149,6 +4155,7 @@ private class LocalScrollTargets {
     val downloadReceiptsRequester = BringIntoViewRequester()
     val watchedFolderRequester = BringIntoViewRequester()
     val transferConditionsRequester = BringIntoViewRequester()
+    val storageLimitsRequester = BringIntoViewRequester()
 }
 
 private class LocalToolReturnTargets {

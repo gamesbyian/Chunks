@@ -46,11 +46,13 @@ internal object ClientCannot {
                 "Set it in rTorrent's own configuration file."),
             Answer("Lift a ban", "rTorrent keeps no list of the peers it dropped. It forgets them when it restarts."),
             Answer("Web seeds", "rTorrent does not support them."),
+            Answer("Remove a tracker", "rTorrent can only turn one off. Details can do that."),
             portTest)
         RemoteBackendKind.ARIA2 -> listOf(
             Answer("Incoming port, DHT and disk cache", "aria2 reads these only when it starts. It accepts a change while running, but does not apply it."),
             Answer("Ban peers or use a blocklist", "aria2 has neither."),
             Answer("Ask trackers again or check files again", "aria2 has no such request for a running download."),
+            Answer("Copy a job to another client, or its files to this device", "aria2 never says whether a torrent is private, so Chunks does not hand it on. aria2 can receive a copied job."),
             Answer("Change the trackers of a download", "aria2 accepts new ones for a running download but never contacts them."),
             alternative("aria2"),
             portTest)
@@ -60,6 +62,7 @@ internal object ClientCannot {
             Answer("Speed, ratio and idle limits for one transfer", "BiglyBT's web interface accepts them but does not apply them exactly."),
             Answer("Ban one peer", "BiglyBT's web interface takes only a whole blocklist."),
             Answer("Remove a tracker or change web seeds", "BiglyBT's web interface can only add trackers."),
+            Answer("Add a job with some files skipped", "BiglyBT's web interface takes no file choices with a new job. Skip files in its Details before it starts."),
             Answer("Rename one file", "BiglyBT's web interface renames the whole folder instead, so Chunks does not ask it to."),
             alternative("BiglyBT's web interface"),
             portTest)

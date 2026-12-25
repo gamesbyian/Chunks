@@ -5,7 +5,8 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 
 /** One exact definition whose tracker and web seed addresses the person may choose to share. */
 internal interface AddressedShare {
-    val filename: String
+    /** Null when the client gives no definition, so only a magnet can be made. */
+    val filename: String?
     val isPrivate: Boolean
     val hasTrackers: Boolean
     /** Addresses by host only; null when there are none to share or the list cannot be reviewed. */

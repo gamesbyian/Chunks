@@ -78,7 +78,7 @@ class BiglyBtQueueRpcTest {
         val row = reviewed.roster.rows.last()
         var boundaries = 0
         val moved = withContext(ClientOperationWriteBoundary { boundaries++ }) {
-            client.moveInStoppedQueue(reviewed, row, BiglyBtQueueMove.EARLIER)
+            client.moveInQueue(reviewed, row, BiglyBtQueueMove.EARLIER)
         }
         assertTrue(moved is ClientOperationOutcome.Verified)
         assertEquals(1, boundaries)
@@ -118,12 +118,12 @@ class BiglyBtQueueRpcTest {
         val review = client.reviewQueue()
         val row = review.roster.rows.last()
         val target = BiglyBtQueueMove.FRONT
-        assertTrue(client.moveInStoppedQueue(review, row, target) is ClientOperationOutcome.Refused)
+        assertTrue(client.moveInQueue(review, row, target) is ClientOperationOutcome.Refused)
         val sameAccount = fixture.client()
         withContext(ClientOperationWriteBoundary { error("Wrong review cannot dispatch") }) {
-            assertTrue(sameAccount.moveInStoppedQueue(review, row, target) is ClientOperationOutcome.Refused)
+            assertTrue(sameAccount.moveInQueue(review, row, target) is ClientOperationOutcome.Refused)
             fixture.changedDuringSelectedRead = true
-            assertTrue(client.moveInStoppedQueue(review, row, target) is ClientOperationOutcome.Refused)
+            assertTrue(client.moveInQueue(review, row, target) is ClientOperationOutcome.Refused)
         }
         assertTrue(fixture.writes.isEmpty())
     }
@@ -134,14 +134,14 @@ class BiglyBtQueueRpcTest {
         val review = client.reviewQueue()
         fixture.challenge = "replacement"
         val outcome = withContext(ClientOperationWriteBoundary { error("Stale review") }) {
-            client.moveInStoppedQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
+            client.moveInQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
         }
         assertTrue(outcome is ClientOperationOutcome.Refused)
         assertTrue(fixture.writes.isEmpty())
         val fresh = client.reviewQueue()
         assertEquals(review.roster, fresh.roster)
         assertTrue(withContext(ClientOperationWriteBoundary {}) {
-            client.moveInStoppedQueue(fresh, fresh.roster.rows.last(), BiglyBtQueueMove.FRONT)
+            client.moveInQueue(fresh, fresh.roster.rows.last(), BiglyBtQueueMove.FRONT)
         } is ClientOperationOutcome.Verified)
         assertEquals(listOf("queue-move-top" to 67L), fixture.writes)
     }
@@ -157,6 +157,7 @@ class BiglyBtQueueRpcTest {
         assertTrue(!blocked.stoppedAndKnown)
         assertEquals(listOf("Clean stop unconfirmed", "Metadata incomplete", "Missing location information",
             "Missing registration time or counters"), blocked.blockers())
+        assertTrue("a move does not need stopped jobs", "Clean stop unconfirmed" !in blocked.blockers(moving = true))
     }
 
     @Test fun normalizedStoppedCannotAuthorizeMovesOrLimitsWithoutNativeProof() = runBlocking {
@@ -173,7 +174,7 @@ class BiglyBtQueueRpcTest {
             assertTrue(!client.reviewQueue().roster.allStoppedAndKnown)
             assertTrue(client.limits().available(BiglyLimit.TOTAL).isEmpty())
             val result = withContext(ClientOperationWriteBoundary { error("Unsafe sibling") }) {
-                client.moveInStoppedQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
+                client.moveInQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
             }
             assertTrue(result is ClientOperationOutcome.Refused)
             assertTrue(client.limitEditor { true }.apply(limits, BiglyLimit.TOTAL, 5) is
@@ -189,11 +190,28 @@ class BiglyBtQueueRpcTest {
             val review = client.reviewQueue()
             val row = review.roster.rows.last()
             val moved = withContext(ClientOperationWriteBoundary { }) {
-                client.moveInStoppedQueue(review, row, BiglyBtQueueMove.FRONT)
+                client.moveInQueue(review, row, BiglyBtQueueMove.FRONT)
             }
             if (loseReply) assertTrue(moved is ClientOperationOutcome.Uncertain)
             else assertTrue(moved is ClientOperationOutcome.Pending)
             assertEquals(listOf("queue-move-top" to row.id), fixture.writes)
+        }
+    }
+
+    @Test fun aRunningJobsCountersMayGrowDuringAMoveButItsRegistrationMayNot() = runBlocking {
+        for (replaced in listOf(false, true)) {
+            val fixture = Fixture()
+            val client = fixture.client()
+            var sent = 0
+            fixture.alterSibling = { it.put("status", 4).put("status.biglybt", 50).put("downloadedEver", 1_000 + sent++) }
+            val review = client.reviewQueue()
+            assertTrue(!review.roster.allStoppedAndKnown && review.roster.movable)
+            if (replaced) fixture.alterSibling = { it.put("status", 4).put("status.biglybt", 50).put("addedDate", 99) }
+            val moved = withContext(ClientOperationWriteBoundary {}) {
+                client.moveInQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
+            }
+            if (replaced) assertTrue("$moved", moved is ClientOperationOutcome.Refused && fixture.writes.isEmpty())
+            else assertTrue("$moved", moved is ClientOperationOutcome.Verified)
         }
     }
 
@@ -203,7 +221,7 @@ class BiglyBtQueueRpcTest {
         val review = client.reviewQueue()
         assertTrue(!review.roster.allStoppedAndKnown)
         val outcome = withContext(ClientOperationWriteBoundary { error("Active client cannot dispatch") }) {
-            client.moveInStoppedQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
+            client.moveInQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
         }
         assertTrue(outcome is ClientOperationOutcome.Refused)
         assertTrue(fixture.writes.isEmpty())
@@ -439,9 +457,9 @@ class BiglyBtQueueRpcTest {
         assertEquals(listOf(65L, 67L, 66L), queue.rows.map { it.id })
         assertEquals("Seed 1", queue.positionLabel(3))
         withContext(ClientOperationWriteBoundary {}) {
-            assertTrue(rpc.moveInStoppedQueue(review, queue.rows.last(), BiglyBtQueueMove.FRONT)
+            assertTrue(rpc.moveInQueue(review, queue.rows.last(), BiglyBtQueueMove.FRONT)
                 is ClientOperationOutcome.Refused)
-            assertTrue(rpc.moveInStoppedQueue(review, queue.rows[1], BiglyBtQueueMove.FRONT)
+            assertTrue(rpc.moveInQueue(review, queue.rows[1], BiglyBtQueueMove.FRONT)
                 is ClientOperationOutcome.Verified)
             assertEquals(listOf(67L, 65L, 66L), rpc.reviewQueue().roster.rows.map { it.id })
             assertEquals(listOf("queue-move-top" to 67L), fixture.writes)
@@ -482,9 +500,9 @@ class BiglyBtQueueRpcTest {
                     assertTrue(snapshot.jobs.all { it.queuePosition == null })
                     val job = snapshot.jobs.first()
                     val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
-                    val expected = if (start && seed == 'B')
-                        setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES)
-                    else setOf(ClientCapability.START_STOP)
+                    val expected = setOf(ClientCapability.START_STOP, ClientCapability.EXPORT_JOB) +
+                        (if (start) setOf(ClientCapability.REMOVE) else emptySet()) +
+                        (if (start && seed == 'B') setOf(ClientCapability.FILE_PRIORITIES) else emptySet())
                     // Files are checked only while the job is not running.
                     assertEquals(if (start) expected + ClientCapability.RECHECK else expected, client.session().capabilities)
                     assertTrue(ClientOperations(client, readbackDelayMillis = 0).setStarted(hash, start)
@@ -496,12 +514,12 @@ class BiglyBtQueueRpcTest {
                 val client = BiglyBtLifecycleClient(rpc.Reports(before), before.jobs.first())
                 fixture.alterSibling = { it.put("queuePosition", 2) }
                 val invalid = rpc.transfers()
-                assertFalse(invalid.permitsRunControl(invalid.jobs.first()))
+                assertFalse(invalid.settled(invalid.jobs.first()))
                 assertTrue(ClientOperations(client).setStarted(hash, true) is ClientOperationOutcome.Refused)
                 fixture.alterSibling = {}
                 fixture.wanted[1] = false
                 val partial = rpc.transfers()
-                assertFalse(partial.permitsRunControl(partial.jobs.first()))
+                assertFalse(partial.settled(partial.jobs.first()))
                 assertEquals(2, fixture.writes.size)
             }
         }
@@ -551,14 +569,13 @@ class BiglyBtQueueRpcTest {
             val snapshot = rpc.transfers()
             val job = snapshot.jobs.first()
             val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
-            assertFalse(snapshot.permitsRemoval(job))
-            assertFalse(snapshot.permitsSelection(job))
-            assertEquals(case == "download" || case == "changed", snapshot.permitsPriorities(job))
+            assertEquals(case != "active" && case != "partial", snapshot.permitsRemoval(job))
+            assertEquals(case in setOf("download", "changed", "partial"), snapshot.permitsPriorities(job))
             if (case == "changed") fixture.splitSeed = 'A'
             var writes = 0
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
                 val result = client.changeSequential(hash, true)
-                if (case == "download") {
+                if (case == "download" || case == "partial") {
                     assertTrue(result is ClientOperationOutcome.Verified)
                     val updated = rpc.transfers()
                     val fresh = BiglyBtLifecycleClient(rpc.Reports(updated), updated.jobs.first())
@@ -566,12 +583,12 @@ class BiglyBtQueueRpcTest {
                     assertEquals(false, fixture.sequential)
                 } else assertTrue(case, result is ClientOperationOutcome.Refused)
             }
-            assertEquals(if (case == "download") 2 else 0, writes)
+            assertEquals(if (case == "download" || case == "partial") 2 else 0, writes)
             assertEquals(writes, fixture.writes.size)
         }
     }
 
-    @Test fun wholeSeedsNeedExactSeedStateWithoutGrantingRemovalOrSequential() = runBlocking {
+    @Test fun wholeSeedsNeedExactSeedStateAndNeverSequential() = runBlocking {
         val hash = "a".repeat(40)
         withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
             for (status in listOf(6, 4, 5)) {
@@ -581,15 +598,15 @@ class BiglyBtQueueRpcTest {
                 val job = snapshot.jobs.first()
                 val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
                 assertTrue(snapshot.permitsRunControl(job))
-                assertFalse(snapshot.permitsRemoval(job))
-                assertFalse(ClientCapability.REMOVE in client.session().capabilities)
+                // A stopped finished job can be removed with its files kept.
+                assertTrue(snapshot.permitsRemoval(job) && ClientCapability.REMOVE in client.session().capabilities)
                 assertTrue(client.sequential(hash) == null)
-                for (invalid in listOf(job.copy(forced = true), job.copy(selectedBytes = 50, selectedCompletedBytes = 50),
-                        job.copy(queuePosition = null), job.copy(reportedStatus = 6, nativeState = 40))) {
+                for (invalid in listOf(job.copy(forced = true), job.copy(registeredAt = null),
+                        job.copy(selectedBytes = null), job.copy(reportedStatus = 6, nativeState = 40))) {
                     assertFalse(snapshot.copy(jobs = listOf(invalid)).permitsRunControl(invalid))
                 }
                 val mixed = snapshot.copy(jobs = listOf(job, snapshot.jobs.last().copy(selectedCompletedBytes = 0)))
-                assertFalse(mixed.permitsRunControl(job))
+                assertTrue("other jobs do not stand in the way", mixed.permitsRunControl(job))
                 val result = ClientOperations(client, readbackAttempts = 1).setStarted(hash, true)
                 if (status == 6) assertTrue(result is ClientOperationOutcome.Verified)
                 else assertTrue(result is ClientOperationOutcome.Pending)
@@ -660,8 +677,8 @@ class BiglyBtQueueRpcTest {
                 val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), target)
                 val session = client.session()
                 assertEquals(if (start) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES,
-                    ClientCapability.REMOVE, ClientCapability.RECHECK)
-                    else setOf(ClientCapability.START_STOP), session.capabilities)
+                    ClientCapability.REMOVE, ClientCapability.RECHECK, ClientCapability.EXPORT_JOB)
+                    else setOf(ClientCapability.START_STOP, ClientCapability.EXPORT_JOB), session.capabilities)
                 assertTrue(ClientFilePriority.SKIP in session.filePriorities)
                 if (!start) assertTrue(!snapshot.permitsLifecycle(snapshot.jobs.last()))
                 val result = ClientOperations(client, readbackDelayMillis = 0).setStarted(hash, start)
@@ -826,14 +843,10 @@ class BiglyBtQueueRpcTest {
         val file = document()
         val request = ClientAddRequest(file, "/fixture/payload", false)
         assertTrue(ops.add(request.copy(directory = null)) is ClientOperationOutcome.Refused)
-        assertTrue(ops.add(request.copy(startNow = true)) is ClientOperationOutcome.Refused)
         assertEquals(null, BiglyBtAddPlan.review(document("4:vuzede"), request.directory))
         assertEquals(null, BiglyBtAddPlan.review(document(privateFlag = "7:privatei1e"), request.directory))
         for (path in listOf("/", "/a/../b", "/folder//a", "/a/.", "/a/", "/one?two"))
             assertEquals(null, BiglyBtAddPlan.review(file, path))
-        fixture.started = true
-        assertTrue(ops.add(request) is ClientOperationOutcome.Refused)
-        fixture.started = false
         enabled = false
         assertTrue(ops.add(request) is ClientOperationOutcome.Refused)
         enabled = true
@@ -910,15 +923,14 @@ class BiglyBtQueueRpcTest {
         val lost = Fixture(lostAcknowledgement = true).apply { defaultFolder = "/fixture/payload" }
         assertTrue(restore(lost).first.last().startsWith("Not confirmed. The restore stopped here"))
         assertEquals(listOf("torrent-add" to 1L), lost.writes)
-        // Nothing is read as ready while a transfer runs.
-        val running = Fixture().apply { accepts = true; started = true }
-        assertTrue(runCatching { ClientBackupPlan.read(archive,
-            ClientOperations(BiglyBackupClient(running.client()) { true }, 2, 1)) }.isFailure)
-        assertTrue(running.writes.isEmpty())
+        // Jobs that run keep running beside a restore.
+        val running = Fixture().apply { accepts = true; started = true; defaultFolder = "/fixture/payload" }
+        assertEquals(listOf("Added stopped", "Added stopped"), restore(running).first.drop(1))
+        assertEquals(listOf("torrent-add", "torrent-add"), running.writes.map { it.first })
     }
 
-    /** O027: BiglyBT takes only files, and only while its list is stopped. Until then an item waits; it is sent once. */
-    @Test fun aFeedItemWaitsForAStoppedListAndIsSentOnceToTheReportedFolder() {
+    /** O027: BiglyBT takes only files, also while other jobs run. An item is sent once. */
+    @Test fun aFeedItemIsSentOnceToTheReportedFolderBesideRunningJobs() {
         val fixture = Fixture(lostAcknowledgement = true)
         fixture.defaultFolder = "/fixture/payload"
         val credentials = RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "ephemeral")
@@ -929,9 +941,6 @@ class BiglyBtQueueRpcTest {
             val file = document()
             rig.entries = listOf(rig.magnet("d".repeat(40)), rig.document(file.bytes))
             fixture.started = true
-            rig.check(bigly = fixture::client)
-            assertTrue("nothing was sent or recorded", fixture.writes.isEmpty() && rig.states().isEmpty())
-            fixture.started = false
             rig.check(bigly = fixture::client)
             assertEquals(listOf("torrent-add" to 1L), fixture.writes)
             assertEquals(setOf(file.infoHash), rig.states().keys)
@@ -979,8 +988,8 @@ class BiglyBtQueueRpcTest {
         assertEquals("The earlier limit is back.", store.results().single().text)
     }
 
-    /** O035/O044: only the consented Stop, once, after a whole window without progress, and never beside another running job. */
-    @Test fun aStalledDownloadIsStoppedOnceOnlyWhileNothingElseRuns() = runBlocking {
+    /** O035/O044: only the consented Stop, once, after a whole window without progress, also beside another running job. */
+    @Test fun aStalledDownloadIsStoppedOnceAlsoBesideAnotherRunningJob() = runBlocking {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = io.github.gamesbyian.chunks.RemoteStallStore(context)
         val hash = "a".repeat(40)
@@ -1003,9 +1012,8 @@ class BiglyBtQueueRpcTest {
             now += 60_000
             assertFalse(tick(owner = false))
             tick()
-            assertEquals(if (other) emptyList<Pair<String, Long>>() else listOf("torrent-stop" to 65L), fixture.writes)
-            assertEquals(if (other) io.github.gamesbyian.chunks.RemoteStallWatch.State.REFUSED
-                else io.github.gamesbyian.chunks.RemoteStallWatch.State.DONE, store.find(profile, hash)?.state)
+            assertEquals(listOf("torrent-stop" to 65L), fixture.writes)
+            assertEquals(io.github.gamesbyian.chunks.RemoteStallWatch.State.DONE, store.find(profile, hash)?.state)
             now += 24 * 60 * 60_000L
             assertFalse("a used consent never acts again", tick())
         }

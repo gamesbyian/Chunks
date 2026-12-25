@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.MagnetDraftCheck
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.io.File
 import android.os.Build
 import android.system.Os
@@ -2145,7 +2147,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * and block rules. Null when the transfer changed; false when it is private, whose peers come only from its tracker.
      */
     @Synchronized
-    internal fun addReviewedPeer(owner: LocalFolderOwner, address: String, port: Int): Boolean? {
+    internal fun addReviewedPeer(owner: LocalFolderOwner, address: String, port: Int): Boolean? =
+        // The engine only takes the address; whether that peer ever connects is not known here.
+        recorded(owner.identity.legacyLocator(), TransferActionKind.PEERS, { sent: Boolean? ->
+            if (sent == true) TransferActionResult.ACCEPTED else TransferActionResult.REFUSED
+        }) { addReviewedPeerNow(owner, address, port) }
+
+    private fun addReviewedPeerNow(owner: LocalFolderOwner, address: String, port: Int): Boolean? {
         require(port in 1..65535 && LocalPeerAddress.canonical(address) == address)
         if (reviewedPeers(owner) == null) return null
         val key = owner.identity.legacyLocator()
@@ -2222,6 +2230,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalAddResult = addStoppedChecked(torrentBytes, saveDirectory, peers, reviewedIdentity)
 
     private fun addStoppedChecked(
+        torrentBytes: ByteArray,
+        saveDirectory: File,
+        peers: List<InetSocketAddress>,
+        reviewedIdentity: TorrentIdentity?
+    ): LocalAddResult = recordedAdd({ reviewedIdentity ?: definitionIdentity(torrentBytes) }) {
+        addStoppedCheckedNow(torrentBytes, saveDirectory, peers, reviewedIdentity)
+    }
+
+    private fun definitionIdentity(torrentBytes: ByteArray): TorrentIdentity? =
+        TorrentInfo.bdecode(torrentBytes).takeIf { it.isValid }?.let { TorrentIdentity(identity(it), null) }
+
+    /** F13.14: an Add under the shared Add lifecycle already has its record; every other registration gets one here. */
+    private fun recordedAdd(identity: () -> TorrentIdentity?, command: () -> LocalAddResult): LocalAddResult =
+        TransferActionLog.blocking(EnvironmentSnapshots.LOCAL.value, TransferActionKind.ADD, {
+            identity()?.let { UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, it).storedIdentity() }
+        }, LocalAddResult::recorded, command)
+
+    private fun addStoppedCheckedNow(
         torrentBytes: ByteArray,
         saveDirectory: File,
         peers: List<InetSocketAddress>,
@@ -2319,7 +2345,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * explicitly chosen directory. A duplicate identity is refused, never merged.
      */
     @Synchronized
-    fun addStopped(torrentBytes: ByteArray, saveDirectory: File, peers: List<InetSocketAddress> = emptyList()): LocalAddResult {
+    fun addStopped(torrentBytes: ByteArray, saveDirectory: File, peers: List<InetSocketAddress> = emptyList()): LocalAddResult =
+        recordedAdd({ definitionIdentity(torrentBytes) }) { addStoppedNow(torrentBytes, saveDirectory, peers) }
+
+    private fun addStoppedNow(torrentBytes: ByteArray, saveDirectory: File, peers: List<InetSocketAddress>): LocalAddResult {
         check(started) { "Engine not started" }
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
             return LocalAddResult.Refused("Choose an existing folder for this download")
@@ -2461,8 +2490,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         peers: List<InetSocketAddress> = emptyList(),
         autoStartAfterMetadata: Boolean = false,
         orderId: String? = null
-    ): LocalAddResult = admitMagnet(magnet, saveDirectory, peers, autoStartAfterMetadata,
-        restoring = false, orderId = orderId)
+    ): LocalAddResult = recordedAdd({ (MagnetDraftCheck.inspect(magnet) as? MagnetDraftCheck.Valid)?.let { TorrentIdentity(it.infoHash, null) } }) {
+        admitMagnet(magnet, saveDirectory, peers, autoStartAfterMetadata, restoring = false, orderId = orderId)
+    }
 
     /** Only a promoted, checkpointed registration can consume a deferred order. */
     @Synchronized
@@ -6143,6 +6173,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         review: LocalStoppedFilePriorityReview,
         desiredByIndex: Map<Int, Int>,
         readbackTimeoutMs: Long = 5_000L
+    ): LocalFileBatchOutcome = recorded(review.infoHash, TransferActionKind.FILE_PRIORITY, LocalFileBatchOutcome::recorded) {
+        applyStoppedFilePrioritiesNow(review, desiredByIndex, readbackTimeoutMs)
+    }
+
+    private fun applyStoppedFilePrioritiesNow(
+        review: LocalStoppedFilePriorityReview, desiredByIndex: Map<Int, Int>, readbackTimeoutMs: Long
     ): LocalFileBatchOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(review.infoHash)
@@ -7100,6 +7136,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun setDiscovery(
         infoHash: String, dht: Boolean, pex: Boolean, readbackTimeoutMs: Long = 5_000L,
         lsd: Boolean? = null, expected: LocalTransferDiscovery? = null
+    ): LocalDiscoveryOutcome = recorded(infoHash, TransferActionKind.OPTION, LocalDiscoveryOutcome::recorded) {
+        setDiscoveryNow(infoHash, dht, pex, readbackTimeoutMs, lsd, expected)
+    }
+
+    private fun setDiscoveryNow(
+        infoHash: String, dht: Boolean, pex: Boolean, readbackTimeoutMs: Long,
+        lsd: Boolean?, expected: LocalTransferDiscovery?
     ): LocalDiscoveryOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -8536,6 +8579,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         /** Reads one donor piece. It is verified here before every native write, never trusted. */
         donor: (Int) -> ByteArray, authorize: (Int) -> Boolean,
         beforePiece: (Int) -> Boolean = { true }, recordIntent: () -> Unit
+    ): LocalCommandOutcome = recorded(reviewed.infoHash, TransferActionKind.PIECES, LocalCommandOutcome::recorded) {
+        importActivePiecesNow(reviewed, plan, missing, donor, authorize, beforePiece, recordIntent)
+    }
+
+    private fun importActivePiecesNow(
+        reviewed: LocalTransferStatus, plan: StoppedPieceComparison, missing: List<Int>,
+        donor: (Int) -> ByteArray, authorize: (Int) -> Boolean, beforePiece: (Int) -> Boolean, recordIntent: () -> Unit
     ): LocalCommandOutcome {
         val refused = LocalCommandOutcome.REFUSED
         val uncertain = LocalCommandOutcome.UNCERTAIN

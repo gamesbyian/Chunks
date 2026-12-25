@@ -366,10 +366,18 @@ The editor also offers the following settings when XMWebUI reports them.
 - Details can check the files of a job that is stopped or stopped by an error (`torrent-verify`). Checking a running job would leave it stopped, so that is not offered.
 - A download that an error stopped (native state 100) can be started again while every other job is stopped. The stall watch offers the same after consent.
 - Details lists real tracker addresses and web seeds. XMWebUI reports DHT, local discovery and web seeds as trackers too; those are left out. A tracker can be added while the transfer has no limit of its own, because XMWebUI clears both limits in the same edit. XMWebUI cannot remove one.
+- Details can check the tracker results, and the slow-download diagnosis reads them with the connected peers, checking state and free space. XMWebUI always says a tracker was announced to and has no failure field. A tracker therefore counts as failing only when BiglyBT asked it for a running job and it neither works nor gave a peer count.
 - The client settings show the IP filter: `blocklist-enabled`, `blocklist-url` and `blocklist-size`. BiglyBT downloads a new address at once; `blocklist-update` answered without loading it again.
 - `torrent-rename-path` on one file renamed the job's whole folder, so no rename is offered.
 
 These requests bind to the exact registration, not to the whole queue, so other jobs may run meanwhile. Only Start after an error needs the others stopped.
+
+**Beside running jobs** (O013, O027, O130, O186, O204; December 25). Start, Stop, file choices, sequential download and removal of a stopped job no longer need every other job stopped. While other jobs run, Chunks binds each request to the exact registration (session, native ID, identity, registered time, name, folder and size) and lets BiglyBT decide about the others. A Start at a full limit can make another job wait, and a Stop can let a waiting one start; Details says so. With everything else stopped, the whole queue is still compared as before.
+
+- Add works beside running jobs too. The other registrations must stay the same. Chunks always adds stopped and confirms the job and its files first. If Start was chosen, one further request starts that exact registration. Feed rules and copied jobs use the same path.
+- A finished stopped job can be removed with its files kept.
+- **Copy files to this device** works for a finished public job that BiglyBT is running, when it reports a fixed port. BiglyBT can keep a finished job waiting in its queue; Chunks then says so. `BiglyBtPeerCopyInteropTest` proves the copy, and adds, starts, stops and removes a second job while the first keeps seeding.
+- aria2 also starts an added `.torrent` after confirming it paused. A magnet there stays stopped, because its files are chosen after its metadata arrives. If other aria2 jobs are waiting, the new one stays stopped and Chunks says so.
 
 XMWebUI accepted global and per-job peer counts, PEX, DHT, an incomplete folder, and per-job
 ratio, idle, speed and priority requests without applying them, so none are offered.
@@ -535,6 +543,7 @@ Each client's settings end with **What … cannot do**. `ClientCannot` is the on
 | rTorrent | Blocklist, lift a ban | `ipv4_filter.load` reads a file on its own device and 0.9.8 removes ranges wrongly; `p.banned` needs a connected peer |
 | aria2 1.37.0 | Port, DHT, disk cache | `changeGlobalOption` answers OK and `getGlobalOption` or behaviour stays the same: startup only |
 | aria2 1.37.0 | Bans, blocklist, announce, recheck, alternative limits | No such option or method |
+| aria2 1.37.0 | Copy a job or its files elsewhere | `tellStatus` has no private flag, and private torrents may not be handed on |
 | BiglyBT 4.2.0.0 | See the XMWebUI section above | Accepted without effect, or no field in XMWebUI |
 
 rTorrent, qBittorrent, aria2 and BiglyBT have no port test of their own. Chunks connects to their reported port from this device, which is an outside test whenever the device is on another network.
@@ -584,6 +593,12 @@ rTorrent has no download queue, so there is no order to move a transfer in. Its 
 - With transfers selected in the combined list, **Download limit for each** and **Upload limit for each** set or remove one limit on qBittorrent, Transmission and Deluge transfers. This includes registered v2 and hybrid transfers on qBittorrent 5. qBittorrent 4.6.3 accepts it only for a stopped, unfinished transfer. The other clients' transfers are passed over and named. Transmission stores whole kB/s, so its value is rounded down. The first unconfirmed result ends the batch.
 - rTorrent has no speed limit for one transfer, only named throttle groups; its transfer priority above shares bandwidth instead.
 
+## Turning a tracker off, and checking v2 and hybrid files (O219)
+
+- rTorrent cannot remove a tracker, but Details can turn one off and on again (`t.is_enabled.set`). The write goes to the exact place in the list only while the same address is still there, and a fresh list must show only that change.
+- A registered v2 or hybrid qBittorrent transfer can have its files checked, from Details or in a batch. The exact registration is read before the one request and after it.
+- The slow-download diagnosis reads tracker results and free space for these transfers too.
+
 ## Phone rules for a client's limits (O040/F05.07)
 
 Remote clients never follow the phone's state by themselves. A person can add a rule for one saved client: while this phone is on Wi-Fi, on a metered connection or charging, keep the download or upload limit at a chosen rate.
@@ -594,6 +609,8 @@ Remote clients never follow the phone's state by themselves. A person can add a 
 - The earlier limit is saved before the request leaves, so a lost reply is put right too.
 - If the person changes the limit meanwhile, the rule leaves the client alone until the phone's state ends. A limit set for a chosen time is also left alone.
 - If Android does not say what the phone's state is, nothing changes.
+- aria2 and BiglyBT have the same rules on their own settings screens, through `OverallRateClient` (2026-12-25).
+- Rules follow the kind of network, never its name. Android gives a Wi-Fi name only to an app that may read the device's precise location, and Chunks does not ask for that. This settles the "named networks" part of F05.07, which allows per-network choices only with network state that Android already grants.
 - The client's speed page shows whether each rule is holding, waiting or not active. The command history names these changes "phone rule".
 
 ## Finish, add and peer facts in the transfer list (O096)

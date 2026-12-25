@@ -94,4 +94,17 @@ class OptionsSettingIndexTest {
         assertEquals(emptyList<OptionsShortcut>(), OptionsShortcut.search("paywall"))
         assertEquals(emptyList<OptionsShortcut>(), OptionsShortcut.search("delete payload"))
     }
+
+    /** O150: whatever a registered setting is called on its page, Options search leads somewhere for it. */
+    @Test fun everyRegisteredSettingIsFoundByItsOwnName() {
+        val lost = SettingsRegistry.descriptors.filter { it.shortcut !in LocalOptionsShortcut.search(it.label) }.map { it.id + " · " + it.label }
+        assertEquals(emptyList<String>(), lost)
+        // Placement shows under Appearance, Add and the other pages that the registry names as home.
+        for (setting in SettingsRegistry.descriptors) assertEquals(setting.id, setting.canonicalHome, setting.shortcut.category)
+        for (setting in SettingsRegistry.clientSettings) {
+            val name = setting.descriptor.label
+            assertTrue(setting.descriptor.id, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search(name))
+            assertTrue(setting.descriptor.id, setting in ClientSettings.find(name))
+        }
+    }
 }

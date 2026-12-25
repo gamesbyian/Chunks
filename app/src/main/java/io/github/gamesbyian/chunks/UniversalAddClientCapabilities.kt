@@ -33,6 +33,7 @@ internal data class UniversalAddClientCapabilities(
     val originalSourcePolicy: Boolean,
     /** A saved Smart Seeding rule can be chosen for this transfer in the Add form. */
     val seedingRuleAtAdd: Boolean = false,
+    /** This source is registered stopped, whatever Start says. */
     val stoppedOnly: Boolean = false
 ) {
     /** Engine-neutral explanation when this client cannot take the reviewed source, or null. */
@@ -67,7 +68,6 @@ internal data class UniversalAddClientCapabilities(
          */
         fun protocol(session: ClientSessionInfo?): UniversalAddClientCapabilities {
             val caps = session?.capabilities.orEmpty()
-            val stoppedOnly = session?.kind in setOf(TorrentClientKind.ARIA2, TorrentClientKind.BIGLYBT)
             val stopped = ClientCapability.ADD_STOPPED in caps
             return UniversalAddClientCapabilities(
                 magnet = ClientCapability.ADD_MAGNET in caps,
@@ -85,8 +85,7 @@ internal data class UniversalAddClientCapabilities(
                 artworkChoice = true,
                 originalSourcePolicy = true,
                 seedingRuleAtAdd = session?.kind in setOf(TorrentClientKind.TRANSMISSION,
-                    TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE, TorrentClientKind.ARIA2),
-                stoppedOnly = stoppedOnly)
+                    TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE, TorrentClientKind.ARIA2))
         }
     }
 }

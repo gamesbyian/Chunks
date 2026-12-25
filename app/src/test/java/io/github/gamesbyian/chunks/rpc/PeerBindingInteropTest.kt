@@ -95,4 +95,42 @@ class PeerBindingInteropTest {
             "listen_and_connect"
         }
     }
+
+    /** The port rTorrent really has open is proven by connecting to it, before and after each change. */
+    @Test fun rtorrent(): Unit = runBlocking {
+        val kind = RemoteBackendKind.RTORRENT
+        assumeTrue(env(kind, "URL").isNotBlank())
+        val client = RTorrentClientAdapter(RTorrentRemote(login(kind)))
+        val editor = PeerBindingEditor(client)
+        val first = requireNotNull(editor.read())
+        fun accepts(port: Long, host: String = "127.0.0.1") = try {
+            java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port.toInt()), 2_000) }; true
+        } catch (_: java.io.IOException) { false }
+        val port = ServerSocket(0).use { it.localPort.toLong() }
+        try {
+            var now = change(editor, first, PeerBindingField.PORT, PeerBindingTarget.Port(port))
+            assertEquals(port, now.openPort)
+            assertTrue("the new port is open", accepts(port))
+            assertFalse("the old port is closed", accepts(first.ports.first))
+            // One loopback address accepts and another no longer does, so the bound address is the one asked for.
+            assertTrue(accepts(port, "127.0.0.2"))
+            now = change(editor, now, PeerBindingField.EVERY_PEER, PeerBindingTarget.Place("127.0.0.1"))
+            assertTrue(accepts(port))
+            assertFalse("only the chosen address", accepts(port, "127.0.0.2"))
+            ServerSocket(0).use { taken ->
+                val refused = editor.apply(now, PeerBindingField.PORT, PeerBindingTarget.Port(taken.localPort.toLong()))
+                assertTrue("$refused", refused is SettingEditOutcome.Refused)
+            }
+            assertTrue(editor.apply(now, PeerBindingField.EVERY_PEER, PeerBindingTarget.Place("192.0.2.1")) is SettingEditOutcome.Refused)
+            assertEquals("a refusal keeps the earlier port and address", now, editor.read())
+            assertTrue(accepts(port))
+            change(editor, now, PeerBindingField.EVERY_PEER, PeerBindingTarget.Place(""))
+            assertTrue(accepts(port, "127.0.0.2"))
+        } finally {
+            client.setPeerBinding(PeerBindingField.EVERY_PEER, PeerBindingTarget.Place(first.everyPeerOn.orEmpty()))
+            client.setPeerBinding(PeerBindingField.PORT, PeerBindingTarget.Port(first.ports.first))
+        }
+        assertEquals(first, editor.read())
+        println("CHUNKS_PEER_BINDING: RTORRENT port=changed address=changed refusal=restored restored=true")
+    }
 }

@@ -204,14 +204,19 @@ internal object LocalSaveFolderFreeSpace {
             ({ read(folder) })
         }
 
+    /** A v1 job, or a v2 or hybrid qBittorrent job whose exact registration is known. */
+    private fun askable(detail: UnifiedTransferDetail) = detail.observation?.qbittorrentRegistration != null ||
+        detail.key.identity.v1 != null && detail.key.identity.v2 == null
+
     /** Null for this device, whose transfer list already carries these. */
     fun reportedReaderFor(detail: UnifiedTransferDetail, remote: ProtocolMoveTarget?):
         (suspend () -> SlowDownloadDiagnosis.Reported)? {
-        val hash = detail.key.infoHash.takeIf { detail.key.identity.v1 != null && detail.key.identity.v2 == null }
-        if (remote == null || hash == null || remote.id != detail.key.environment.value) return null
+        val row = detail.observation
+        if (remote == null || row == null || !askable(detail) || remote.id != detail.key.environment.value) return null
         return {
             if (!remote.ownerCurrent()) SlowDownloadDiagnosis.Reported() else withTimeoutOrNull(15_000) {
-                val client = remote.createOperations().client
+                val (client, hash) = BatchLabels.jobOn(remote.createOperations().client, row)
+                    ?: return@withTimeoutOrNull SlowDownloadDiagnosis.Reported()
                 suspend fun <T> optional(read: suspend () -> T?): T? = try { read() }
                     catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
                 val facts = SlowDownloadDiagnosis.Reported(
@@ -224,10 +229,12 @@ internal object LocalSaveFolderFreeSpace {
 
     /** One read from the exact connected client of this transfer. */
     private suspend fun remoteSpace(detail: UnifiedTransferDetail, remote: ProtocolMoveTarget?): SlowDownloadDiagnosis.FreeSpace {
-        val hash = detail.key.infoHash.takeIf { detail.key.identity.v1 != null && detail.key.identity.v2 == null }
-        if (remote == null || hash == null || remote.id != detail.key.environment.value || !remote.ownerCurrent())
+        val row = detail.observation
+        if (remote == null || row == null || !askable(detail) || remote.id != detail.key.environment.value || !remote.ownerCurrent())
             return SlowDownloadDiagnosis.FreeSpace.NotReported
-        val bytes = withTimeoutOrNull(15_000) { remote.createOperations().client.freeSpaceFor(hash) }
+        val bytes = withTimeoutOrNull(15_000) {
+            BatchLabels.jobOn(remote.createOperations().client, row)?.let { (client, hash) -> client.freeSpaceFor(hash) }
+        }
         return if (bytes == null || !remote.ownerCurrent()) SlowDownloadDiagnosis.FreeSpace.NotReported
             else SlowDownloadDiagnosis.FreeSpace.Bytes(bytes)
     }

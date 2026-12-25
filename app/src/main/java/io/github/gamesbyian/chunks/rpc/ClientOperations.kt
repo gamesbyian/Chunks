@@ -77,9 +77,23 @@ internal class ClientOperations(
                 "This client does not take seeding limits with an Add; nothing was added")
             beforeStart != null && request.hasFileChoices -> ClientOperationOutcome.Refused(request.source.infoHash,
                 "File choices and a pre-Start setup cannot be combined; nothing was added")
+            request.startNow && client.startsAfterStoppedAdd(request.source) ->
+                addThenStart(request, reviewedDefaultDirectory, expectedDirectory, beforeStart, beforeAdd)
             beforeStart != null -> addThenPrepare(request, expectedDirectory, beforeAdd, beforeStart)
             request.hasFileChoices -> addWithFileChoices(request, expectedDirectory, beforeAdd)
             else -> addOnce(request, expectedDirectory, beforeAdd)
+        }
+    }
+
+    /** For a client whose own Add cannot start: the whole stopped Add, verified, and only then the requested Start. */
+    private suspend fun addThenStart(request: ClientAddRequest, reviewedDefault: String?, expectedDirectory: String?,
+                                     beforeStart: (suspend (hash: String) -> Unit)?, beforeAdd: suspend () -> String?): ClientOperationOutcome {
+        val added = add(request.copy(startNow = false), reviewedDefault, beforeStart, beforeAdd)
+        if (added !is ClientOperationOutcome.Verified) return added
+        return when (val started = setStarted(added.hash, true, expectedDirectory)) {
+            is ClientOperationOutcome.Refused ->
+                ClientOperationOutcome.Pending(added.hash, added.observed, "Added stopped; Start was refused")
+            else -> started
         }
     }
 
@@ -271,6 +285,7 @@ internal class ClientOperations(
                 observed == null -> "Transfer disappeared"
                 expectedDirectory != null && !ClientHashes.sameDirectory(observed.downloadDirectory, expectedDirectory) ->
                     "Registered in a different directory"
+                started && observed.runState == ClientRunState.QUEUED -> "Waiting in the client's queue"
                 started && observed.runState.started != true -> "Start not yet observed"
                 !started && observed.runState != ClientRunState.STOPPED -> "Still running"
                 else -> null

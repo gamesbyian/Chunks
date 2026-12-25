@@ -65,4 +65,22 @@ class SettingsRegistryTest {
         // The descriptor has no state/store accessor: existing media controller retains ownership.
         assertEquals("Show artwork", descriptor.label)
     }
+
+    /** O150: a remote client's settings are registered from the definitions their editors use. */
+    @Test fun everyClientSettingHasOneTypedDefinitionAndNoValueOfItsOwn() {
+        val all = SettingsRegistry.clientSettings
+        assertEquals(all.size, all.map { it.descriptor.id }.distinct().size)
+        assertTrue(all.none { it.section == PortableNativeSettings.Client.LOCAL_QUEUE })
+        for (section in PortableNativeSettings.Client.entries - PortableNativeSettings.Client.LOCAL_QUEUE)
+            assertTrue(section.wire, all.filter { it.section == section }.map { it.key }.containsAll(PortableNativeSettings.labels(section).keys))
+        all.forEach { assertEquals(it.descriptor, SettingsRegistry.definition(it.descriptor.id)) }
+        val limit = all.single { it.descriptor.id == "client.qbittorrentQueue.downloads" }
+        assertEquals(setOf("max_active_downloads"), limit.descriptor.searchAliases)
+        val mine = mapOf(limit.section to mapOf("downloads" to 3L))
+        assertEquals(3L, limit.value(mine))
+        assertEquals("3 slots", limit.describe(3))
+        assertEquals("another client's reading never answers for this one", null,
+            limit.value(mapOf(PortableNativeSettings.Client.DELUGE_QUEUE to mapOf("downloads" to 3L))))
+        assertEquals(null, limit.value(mapOf(limit.section to mapOf("downloads" to -40L))))
+    }
 }
