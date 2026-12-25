@@ -112,6 +112,10 @@ internal fun TransferRowField.reported(row: UnifiedTransferObservation): String?
     TransferRowField.INFO_HASH -> if (row.localIdentityUnresolved) null
         else row.key.identity.v1 ?: row.key.identity.v2 ?: row.key.infoHash
     TransferRowField.FINISHED_DATE -> row.finishedAtEpochMillis?.let { DateFormat.getDateInstance().format(Date(it)) }
+    TransferRowField.UPLOADED_BYTES -> row.uploadedBytes?.let { "$it bytes" }
+    TransferRowField.LAST_ACTIVE -> row.lastActiveAtEpochMillis?.let {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) }
+    TransferRowField.QUEUE_PLACE -> row.clientQueuePlace?.toString()
     TransferRowField.CLIENT_LABELS -> row.clientLabels?.let { it.joinToString(", ").ifEmpty { "None" } }
 }
 
@@ -129,6 +133,9 @@ internal fun TransferRowField.label() = when (this) {
     TransferRowField.INFO_HASH -> "Info hash"
     TransferRowField.CLIENT_LABELS -> "Client labels"
     TransferRowField.FINISHED_DATE -> "Finished date"
+    TransferRowField.UPLOADED_BYTES -> "Uploaded bytes"
+    TransferRowField.LAST_ACTIVE -> "Last activity"
+    TransferRowField.QUEUE_PLACE -> "Place in the client's queue"
 }
 
 internal fun UnifiedTransferFilter.label() = when (this) {

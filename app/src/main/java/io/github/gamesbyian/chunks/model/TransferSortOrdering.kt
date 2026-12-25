@@ -40,13 +40,17 @@ internal object TransferSortOrdering {
             Kind.REMAINING -> if (ascending) "Least left first" else "Most left first"
             Kind.SEEDS -> if (ascending) "Fewest seeds first" else "Most seeds first"
             Kind.AVAILABILITY -> if (ascending) "Scarcest first" else "Most available first"
+            Kind.TIME_LEFT -> if (ascending) "Soonest first" else "Longest first"
+            Kind.UPLOADED -> if (ascending) "Least sent first" else "Most sent first"
+            Kind.ACTIVE -> if (ascending) "Longest ago first" else "Most recent first"
+            Kind.QUEUE -> if (ascending) "Front of the queue first" else "Back of the queue first"
             Kind.ADDED -> if (ascending) "Oldest first" else "Newest first"
         }
     }
 
-    enum class Kind { NAME, SIZE, PROGRESS, SPEED, PEERS, ADDED, RATIO, REMAINING, SEEDS, AVAILABILITY }
+    enum class Kind { NAME, SIZE, PROGRESS, SPEED, PEERS, ADDED, RATIO, REMAINING, SEEDS, AVAILABILITY, TIME_LEFT, UPLOADED, ACTIVE, QUEUE }
 
-    /** Text keys start A–Z; measured keys start with the largest value. */
+    /** Text keys start A–Z, and waits start with the shortest. Other measured keys start with the largest value. */
     fun naturalDirection(kind: Kind): UnifiedSortDirection =
-        if (kind == Kind.NAME) UnifiedSortDirection.ASCENDING else UnifiedSortDirection.DESCENDING
+        if (kind == Kind.NAME || kind == Kind.TIME_LEFT || kind == Kind.QUEUE) UnifiedSortDirection.ASCENDING else UnifiedSortDirection.DESCENDING
 }

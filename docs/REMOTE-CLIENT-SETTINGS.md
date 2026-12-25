@@ -136,6 +136,8 @@ Left out on purpose: Transmission's `tcp-enabled`, which a real 4.0.5 accepts bu
 - **qBittorrent**: on or off, the filter file on its own server, and whether it covers trackers. qBittorrent does not report whether it could read the file or how many rules it has, and the screen says so.
 - A list address is shown only as its host, because it can contain a sign-in. rTorrent, aria2 and BiglyBT have no editor for this.
 
+rTorrent's own address filter is not offered for bans. On 0.9.8, `ipv4_filter.add_address` for one address inside a loaded range removes that whole range, no call removes an entry, and the only way back marks the address as preferred. Disconnecting a peer from one transfer still works.
+
 `PeerFilterInteropTest` runs these journeys on real clients and puts the settings back. It has not been run on installed Android.
 
 **Deluge and rTorrent schedules (O037; 2026-12-23).** Both use the client's own scheduler, on the server's clock, with Chunks closed.
@@ -568,5 +570,7 @@ Remote clients never follow the phone's state by themselves. A person can add a 
 ## Finish, add and peer facts in the transfer list (O096)
 
 The combined list can sort by **Date finished** and show a **Finished date** field. Local, Transmission, qBittorrent, Deluge and rTorrent record that time; aria2 and BiglyBT show "Not reported". A client keeps an old finish time after more files are chosen, so Chunks shows it only while the transfer is complete. Transmission records none for a transfer whose data was already there when it was added.
+
+The list can also sort by and show the amount uploaded, the last activity and the place in the client's queue, and sort by time left (2026-12-25). Time left uses the speed at that moment, so a transfer that receives nothing has none. rTorrent and aria2 record no last activity, rTorrent has no queue, and BiglyBT rows show none of these three yet. A missing value shows "Not reported" and sorts last.
 
 rTorrent rows also carry connected peers and seeds, so the Peers and Seeds sorts and fields work for it. rTorrent itself keeps no add time that survives a restart. ruTorrent and Flood record one in the custom value `addtime`; Chunks reads it and records it on its own rTorrent adds. Transfers added in another way show no added date.

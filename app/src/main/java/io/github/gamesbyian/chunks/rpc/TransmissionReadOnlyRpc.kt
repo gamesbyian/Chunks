@@ -69,7 +69,10 @@ internal class TransmissionReadOnlyRpc(
         val addedAtEpochMillis: Long? = null,
         val finishedAtEpochMillis: Long? = null,
         /** The client's own labels. Private text, never logged. */
-        val labels: List<String>? = null
+        val labels: List<String>? = null,
+        val uploadedBytes: Long? = null, val lastActiveAtEpochMillis: Long? = null,
+        /** One-based. */
+        val queuePlace: Int? = null
     )
 
     internal data class Snapshot(
@@ -96,11 +99,11 @@ internal class TransmissionReadOnlyRpc(
             val fields = if (requested == Dialect.JSON_RPC_2) listOf(
                 "id", "hash_string", "name", "total_size", "left_until_done",
                 "download_dir", "status", "rate_download", "rate_upload", "peers_connected",
-                "upload_ratio", "added_date", "done_date", "labels"
+                "upload_ratio", "added_date", "done_date", "labels", "uploaded_ever", "activity_date", "queue_position"
             ) else listOf(
                 "id", "hashString", "name", "totalSize", "leftUntilDone",
                 "downloadDir", "status", "rateDownload", "rateUpload", "peersConnected",
-                "uploadRatio", "addedDate", "doneDate", "labels"
+                "uploadRatio", "addedDate", "doneDate", "labels", "uploadedEver", "activityDate", "queuePosition"
             )
             val params = JSONObject().put("fields", JSONArray(fields))
             return read("torrent-get", "torrent_get", params, requested, 2)
@@ -150,6 +153,11 @@ internal class TransmissionReadOnlyRpc(
                     item.opt(if (dialect == Dialect.JSON_RPC_2) "upload_ratio" else "uploadRatio")),
                 addedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(
                     item.opt(if (dialect == Dialect.JSON_RPC_2) "added_date" else "addedDate")),
+                uploadedBytes = io.github.gamesbyian.chunks.model.ReportedTransferFacts.counter(item.opt(if (dialect == Dialect.JSON_RPC_2) "uploaded_ever" else "uploadedEver")),
+                lastActiveAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(
+                    item.opt(if (dialect == Dialect.JSON_RPC_2) "activity_date" else "activityDate")),
+                queuePlace = io.github.gamesbyian.chunks.model.ReportedTransferFacts.queuePlace(
+                    item.opt(if (dialect == Dialect.JSON_RPC_2) "queue_position" else "queuePosition"), first = 0),
                 // 0 when it only checked data that was already there.
                 finishedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(
                     item.opt(if (dialect == Dialect.JSON_RPC_2) "done_date" else "doneDate")),

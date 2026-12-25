@@ -421,7 +421,9 @@ internal val CombinedSortChoices = listOf(
     UnifiedSortKey.DOWNLOAD_SPEED to "Download speed", UnifiedSortKey.UPLOAD_SPEED to "Upload speed",
     UnifiedSortKey.PEERS to "Peers", UnifiedSortKey.RATIO to "Ratio",
     UnifiedSortKey.REMAINING to "Remaining", UnifiedSortKey.SEEDS to "Seeds",
-    UnifiedSortKey.AVAILABILITY to "Availability")
+    UnifiedSortKey.AVAILABILITY to "Availability", UnifiedSortKey.TIME_LEFT to "Time left",
+    UnifiedSortKey.UPLOADED to "Uploaded", UnifiedSortKey.LAST_ACTIVE to "Last active",
+    UnifiedSortKey.QUEUE_PLACE to "Queue place")
 
 internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (this) {
     UnifiedSortKey.NAME -> TransferSortOrdering.Kind.NAME
@@ -434,6 +436,10 @@ internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (th
     UnifiedSortKey.REMAINING -> TransferSortOrdering.Kind.REMAINING
     UnifiedSortKey.SEEDS -> TransferSortOrdering.Kind.SEEDS
     UnifiedSortKey.AVAILABILITY -> TransferSortOrdering.Kind.AVAILABILITY
+    UnifiedSortKey.TIME_LEFT -> TransferSortOrdering.Kind.TIME_LEFT
+    UnifiedSortKey.UPLOADED -> TransferSortOrdering.Kind.UPLOADED
+    UnifiedSortKey.LAST_ACTIVE -> TransferSortOrdering.Kind.ACTIVE
+    UnifiedSortKey.QUEUE_PLACE -> TransferSortOrdering.Kind.QUEUE
 }
 
 internal fun availabilityText(source: EnvironmentTransferSnapshot): String = when (source.availability) {

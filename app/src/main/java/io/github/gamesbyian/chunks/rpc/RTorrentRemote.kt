@@ -48,7 +48,8 @@ data class RemoteTransfer(
     val addedAtEpochMillis: Long? = null,
     val finishedAtEpochMillis: Long? = null,
     /** Bytes still to fetch for the files that are not skipped; null when rTorrent did not say. */
-    val remainingWantedBytes: Long? = null
+    val remainingWantedBytes: Long? = null,
+    val uploadedBytes: Long? = null
 ) {
     /** Started, but halted by rTorrent itself. A stopped transfer is not an error. */
     val halted: Boolean get() = started && checkFailed
@@ -658,7 +659,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             checkFailed = failed == 1L, connectedPeers = count(row[extra]), connectedSeeds = count(row[extra + 1]),
             finishedAtEpochMillis = facts.addedAtMillis(row[extra + 2]),
             remainingWantedBytes = wantedBytesLeft(row[extra + 3], row[extra + 4], row[extra + 5]),
-            addedAtEpochMillis = facts.addedAtMillis((row[extra + 6] as? String)?.trim()?.toLongOrNull()))
+            addedAtEpochMillis = facts.addedAtMillis((row[extra + 6] as? String)?.trim()?.toLongOrNull()),
+            uploadedBytes = facts.counter(row[extra + 7]))
     }
 
     /**
@@ -3312,10 +3314,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val EXTENDED_FIELDS = MINIMUM_FIELDS + listOf("d.down.rate=", "d.up.rate=", "d.ratio=")
         private const val ADD_TIME = "d.custom=addtime"
         /** The metadata and failed-check flags, connected peers and seeds, finish time, bytes left, add time,
-         * then ruTorrent's label. */
+         * bytes sent, then ruTorrent's label. */
         val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.hashing_failed=", "d.peers_connected=",
             "d.peers_complete=", "d.timestamp.finished=", "d.left_bytes=", "d.wanted_chunks=", "d.chunk_size=",
-            ADD_TIME, "d.custom1=")
+            ADD_TIME, "d.up.total=", "d.custom1=")
         val identityPattern = Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")
     }
 }
