@@ -32,7 +32,8 @@ internal class BiglyBtRpc(
     data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>,
         internal val instance: String? = null,
         // Volatile observations are not registration or command witnesses.
-        val swarms: Map<Long, SwarmHealthFacts> = emptyMap()
+        val swarms: Map<Long, SwarmHealthFacts> = emptyMap(),
+        val uploadedBytes: Map<Long, Long> = emptyMap()
     ) {
         override fun toString() = "BiglyBT snapshot (redacted)"
     }
@@ -162,7 +163,7 @@ internal class BiglyBtRpc(
 
     private suspend fun inventory(session: Session, tag: Long, catalog: Boolean, errors: Boolean = catalog): Snapshot {
         val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate", "isForced", "sequential",
-            "speedLimitDownload", "speedLimitUpload", "peersConnected", "seeders", "leechers")
+            "speedLimitDownload", "speedLimitUpload", "peersConnected", "seeders", "leechers", "uploadedEver")
             else if (errors) INVENTORY_FIELDS + "error" else INVENTORY_FIELDS
         val inventory = arguments(exchange(accessor("torrent-get", fields, tag = tag),
             session.authorization, session.csrf), tag)
@@ -230,12 +231,17 @@ internal class BiglyBtRpc(
                 }
             }
         }
+        val uploaded = buildMap {
+            if (catalog) jobs.forEachIndexed { index, job ->
+                rows.getJSONObject(index).nonnegative("uploadedEver")?.let { put(job.nativeId, it) }
+            }
+        }
         val completeQueue = jobs.mapNotNull(Job::queuePosition).sorted() == (1..jobs.size).toList()
-        if (completeQueue) return Snapshot(ENGINE_VERSION, WEBUI_VERSION, jobs, swarms = swarms)
+        if (completeQueue) return Snapshot(ENGINE_VERSION, WEBUI_VERSION, jobs, swarms = swarms, uploadedBytes = uploaded)
         val split = catalog && hasSeparateBiglyQueues(jobs)
         return Snapshot(ENGINE_VERSION, WEBUI_VERSION, jobs.map {
             it.copy(queuePosition = null, splitPosition = if (split) it.queuePosition else null)
-        }, swarms = swarms)
+        }, swarms = swarms, uploadedBytes = uploaded)
     }
 
     // XMWebUI 1.3.3 exposes connected counts here. Without a peer manager

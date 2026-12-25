@@ -50,6 +50,25 @@ class BiglyBtQueueRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
+    @Test fun bytesSentMayGrowDuringAReadAndTheQueuePlaceNeedsOneWholeQueue() = runBlocking {
+        val fixture = Fixture()
+        val rpc = fixture.client()
+        val env = io.github.gamesbyian.chunks.model.EnvironmentId("bigly-test")
+        suspend fun rows() = io.github.gamesbyian.chunks.model.RemoteProtocolObservations.bigly(env, rpc.transfers())
+        var sent = 4_096L
+        fixture.alterSibling = { row -> row.put("uploadedEver", sent++) }
+        val changed = rows()
+        assertTrue(changed.single { it.originalName == "Synthetic B" }.uploadedBytes!! > 4_096L)
+        assertEquals(listOf(1, 2, 3), changed.map { it.clientQueuePlace }.sortedBy { it })
+        for (bad in listOf(-1, "7", 0.5, JSONObject.NULL)) {
+            fixture.alterSibling = { row -> row.put("uploadedEver", bad) }
+            assertEquals(null, rows().single { it.originalName == "Synthetic B" }.uploadedBytes)
+        }
+        fixture.alterSibling = { row -> row.put("queuePosition", 1) }
+        assertTrue("two jobs share a place", rows().all { it.clientQueuePlace == null })
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     @Test fun exactRosterAndExactSelectedRegistrationGateOneWriteAndFullReadback() = runBlocking {
         val fixture = Fixture()
         val client = fixture.client()

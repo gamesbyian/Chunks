@@ -111,8 +111,18 @@ data class UnifiedTransferObservation(
     /** The client's own labels, categories or tags. Empty when it has none; null when it does not say. */
     val clientLabels: List<String>? = null,
     /** When a complete transfer finished, as its client recorded it. Null when it is not complete or not recorded. */
-    val finishedAtEpochMillis: Long? = null
+    val finishedAtEpochMillis: Long? = null,
+    /** All bytes that the client says it has sent for this transfer. */
+    val uploadedBytes: Long? = null,
+    /** When the client last moved data for this transfer. Null when it never did or does not say. */
+    val lastActiveAtEpochMillis: Long? = null,
+    /** One-based place in the client's own queue. */
+    val clientQueuePlace: Int? = null
 ) {
+    /** Seconds until the wanted files are complete at the speed right now. Null while nothing arrives. */
+    internal val secondsLeft: Long? get() = remainingWantedBytes?.takeIf { it > 0 && started != false }
+        ?.let { left -> downloadBytesPerSecond?.takeIf { it > 0 }?.let { (left + it - 1) / it } }
+
     internal val privateRecordKey: UnifiedTransferKey? get() = key.takeUnless { localIdentityUnresolved }
 
     /** Everything besides the names that a search can match: [more], and the client's own labels. */
@@ -202,13 +212,15 @@ internal fun UnifiedTransferFilter.includes(item: UnifiedTransferObservation): B
     UnifiedTransferFilter.TRACKER_ERROR -> item.trackers?.let { it.failing > 0 } == true
 }
 enum class UnifiedSortKey {
-    NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS, RATIO, REMAINING, SEEDS, AVAILABILITY, FINISHED_AT
+    NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS, RATIO, REMAINING, SEEDS, AVAILABILITY, FINISHED_AT,
+    TIME_LEFT, UPLOADED, LAST_ACTIVE, QUEUE_PLACE
 }
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
 enum class TransferRowField {
     SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE, REMAINING_BYTES, CONNECTED_SEEDS,
-    SWARM_SEEDS, SWARM_LEECHERS, AVAILABILITY, TRACKERS, SAVE_FOLDER, INFO_HASH, CLIENT_LABELS, FINISHED_DATE
+    SWARM_SEEDS, SWARM_LEECHERS, AVAILABILITY, TRACKERS, SAVE_FOLDER, INFO_HASH, CLIENT_LABELS, FINISHED_DATE,
+    UPLOADED_BYTES, LAST_ACTIVE, QUEUE_PLACE
 }
 enum class TransferRowDensity { COMPACT, STANDARD, ROOMY }
 
@@ -287,6 +299,7 @@ object UnifiedTransferObservations {
                 item.metadataKnown && item.state != LocalTransferState.CHECKING && item.doneBytes in 0..item.wantedBytes
             },
             localPayloadTraffic = LocalPayloadTraffic.from(item),
+            uploadedBytes = item.payloadUploadedBytes.takeIf { item.metadataKnown && it >= 0 },
             localRegistration = item.nativeReviewToken.takeIf(String::isNotBlank),
             localIdentityUnresolved = item.identityUnresolved || !item.metadataKnown
         )
@@ -314,6 +327,7 @@ object UnifiedTransferObservations {
             metadataPending = item.metadataPending,
             clientLabels = item.label?.let { listOfNotNull(it.ifEmpty { null }) },
             ratioThousandths = item.ratioThousandths?.takeIf { it >= 0 },
+            uploadedBytes = item.uploadedBytes,
             reportedSaveFolder = item.directory.takeIf { it.isNotBlank() },
             completedPayloadBytes = item.completedBytes.takeIf {
                 item.metadataPending != true && item.sizeBytes > 0 && it in 0..item.sizeBytes
@@ -397,6 +411,10 @@ object UnifiedTransferCatalog {
     internal fun sortValue(item: UnifiedTransferObservation, key: UnifiedSortKey): Long? = when (key) {
         UnifiedSortKey.ADDED_AT -> item.addedAtEpochMillis
         UnifiedSortKey.FINISHED_AT -> item.finishedAtEpochMillis
+        UnifiedSortKey.TIME_LEFT -> item.secondsLeft
+        UnifiedSortKey.UPLOADED -> item.uploadedBytes
+        UnifiedSortKey.LAST_ACTIVE -> item.lastActiveAtEpochMillis
+        UnifiedSortKey.QUEUE_PLACE -> item.clientQueuePlace?.toLong()
         UnifiedSortKey.SIZE -> item.sizeBytes
         UnifiedSortKey.PROGRESS -> item.progressPpm?.toLong()
         UnifiedSortKey.DOWNLOAD_SPEED -> item.downloadBytesPerSecond

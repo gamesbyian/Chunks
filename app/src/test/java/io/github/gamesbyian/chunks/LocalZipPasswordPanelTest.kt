@@ -98,6 +98,41 @@ class LocalZipPasswordPanelTest {
         assertEquals("inspect:", calls.last())
     }
 
+    /** The ZIPs of one folder are offered as one archive, all of them together, and only once each is complete. */
+    @Test fun aFoldersZipsCanBeOpenedAsOneArchive() {
+        fun zip(index: Int, path: String, done: Long = 5000) = LocalTransferFile(index, path, 5000, done, true)
+        val here = listOf(zip(2, "Release/p1.zip"), zip(1, "Release/p2.zip"))
+        var zips = listOf(zip(0, "alone.zip"), here[1], here[0])
+        val pack = object : LocalDetailsPort by port {
+            override fun zipReview(infoHash: String) = review.copy(zips = zips)
+            override fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
+                file: LocalTransferFile, password: CharArray?, authorized: () -> Boolean): Inspection {
+                assertEquals(here, (review.root as LocalArchiveRoot.ZipPack).files)
+                calls += "inspect:${file.path}"
+                return Inspection.Verified(file, "0".repeat(64), listOf(
+                    LocalZipTransferExtraction.Member("p.rar", 4000, "0".repeat(64), source = true,
+                        inner = LocalZipTransferExtraction.Inner(1, null)),
+                    LocalZipTransferExtraction.Member("en.txt", 310, "2".repeat(64), listOf("p.rar"))))
+            }
+        }
+        rule.setContent { Column(Modifier.verticalScroll(rememberScrollState())) { LocalZipTransferPanel(hash, { pack }, null) } }
+        fun openSecond() {
+            rule.onNodeWithText("Review ZIP archives…").performScrollTo().performClick()
+            settle("ZIP 1 of 3")
+            assertTrue("one ZIP alone in its folder", rule.onAllNodesWithTag("chunks.local.zip.pack").fetchSemanticsNodes().isEmpty())
+            rule.onNodeWithText("Next ZIP").performScrollTo().performClick()
+            rule.onNodeWithTag("chunks.local.zip.pack").performScrollTo().performClick()
+        }
+        openSecond()
+        rule.onNodeWithText("Review files at every level").performScrollTo().performClick()
+        settle("en.txt · ")
+        assertEquals(listOf("inspect:Release/p1.zip"), calls)
+        rule.onNodeWithText("Hide ZIP archive review").performScrollTo().performClick()
+        zips = listOf(zips[0], here[1], zip(2, "Release/p1.zip", done = 10))
+        openSecond()
+        settle("must be complete and verified first")
+    }
+
     /** A RAR that holds another one is reviewed as its own root: the panel names it once and offers what is inside. */
     @Test fun aRarThatHoldsArchivesOffersToOpenThem() {
         val volume = LocalTransferFile(3, "Release/subs.rar", 5000, 5000, true)

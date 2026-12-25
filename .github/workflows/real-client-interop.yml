@@ -310,7 +310,7 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.rpc.RunningTransferLimitsInteropTest.xml", 3, "CHUNKS_RUNNING_LIMITS:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.PeerFilterInteropTest.xml", 3, "CHUNKS_PEER_FILTER:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeWeekScheduleInteropTest.xml", 1, "CHUNKS_DELUGE_SCHEDULE:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.AdvancedSettingsInteropTest.xml", 3, "CHUNKS_ADVANCED_SETTINGS:"),
+                  ("TEST-io.github.gamesbyian.chunks.rpc.AdvancedSettingsInteropTest.xml", 4, "CHUNKS_ADVANCED_SETTINGS:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.PeerBindingInteropTest.xml", 3, "CHUNKS_PEER_BINDING:"),
                   ("TEST-io.github.gamesbyian.chunks.RTorrentFeedIntakeTest.xml", 3, "CHUNKS_RTORRENT_FEED_INTAKE:"),
                   # O153: a saved permission copies one resolved magnet to real rTorrent once, stopped.

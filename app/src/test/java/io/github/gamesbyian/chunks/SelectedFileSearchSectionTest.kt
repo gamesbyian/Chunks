@@ -45,6 +45,21 @@ import org.robolectric.annotation.GraphicsMode
 class SelectedFileSearchSectionTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun everythingShownIsSelectedAtOnceAndNoMoreThanOneSearchCanTake() {
+        fun row(i: Int) = io.github.gamesbyian.chunks.model.UnifiedTransferObservation(
+            UnifiedTransferKey.of(EnvironmentId("test-local"), "%040x".format(i + 1)), "Job $i", "Job $i", null, null, null, null, null, null)
+        val shown = mutableStateOf(List(3, ::row))
+        val selected = mutableStateOf<Set<UnifiedTransferKey>>(emptySet())
+        rule.setContent { Column { SelectAllForFileSearch(selected.value, shown.value) { selected.value = it } } }
+        rule.onNodeWithText("Select all 3 shown").performClick()
+        rule.waitForIdle()
+        assertEquals(shown.value.map { it.key }.toSet(), selected.value)
+        rule.onNodeWithTag("transfers-find-files-all").assertDoesNotExist()
+        shown.value = List(SelectedFileSearch.MAX_TRANSFERS + 1, ::row)
+        rule.waitForIdle()
+        rule.onNodeWithTag("transfers-find-files-all").assertDoesNotExist()
+    }
+
     @Test fun extensionOnlySearchRequiresSubmissionAndClearingDropsPrivateResults() {
         val exact = UnifiedTransferKey.of(EnvironmentId("test-local"), "a".repeat(64))
         var reads = 0

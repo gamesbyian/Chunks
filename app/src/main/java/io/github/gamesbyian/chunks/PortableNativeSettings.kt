@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import io.github.gamesbyian.chunks.rpc.AdvancedSetting
 import io.github.gamesbyian.chunks.rpc.QueueField
 import io.github.gamesbyian.chunks.rpc.RTorrentTransferField
 import androidx.compose.foundation.layout.Column
@@ -62,7 +63,11 @@ internal object PortableNativeSettings {
         BIGLYBT_TRANSFER("biglybt-transfer", "BiglyBT transfer"),
         QBITTORRENT_TRANSFER("qbittorrent-transfer", "qBittorrent transfer limits"),
         QBITTORRENT_BANDWIDTH("qbittorrent-bandwidth", "qBittorrent bandwidth"),
-        DELUGE_BANDWIDTH("deluge-bandwidth", "Deluge bandwidth")
+        DELUGE_BANDWIDTH("deluge-bandwidth", "Deluge bandwidth"),
+        TRANSMISSION_ADVANCED("transmission-advanced", "Transmission advanced settings"),
+        QBITTORRENT_ADVANCED("qbittorrent-advanced", "qBittorrent advanced settings"),
+        DELUGE_ADVANCED("deluge-advanced", "Deluge advanced settings"),
+        RTORRENT_ADVANCED("rtorrent-advanced", "rTorrent advanced settings")
     }
     private const val HEADER = "CHUNKS-NATIVE-SETTINGS-V1"
     const val MAX_CHARS = 4096
@@ -176,6 +181,26 @@ internal object PortableNativeSettings {
             ) else emptyMap()
         Client.RTORRENT_BANDWIDTH, Client.TRANSMISSION_BANDWIDTH, Client.QBITTORRENT_BANDWIDTH,
         Client.DELUGE_BANDWIDTH -> bandwidthFields
+        Client.TRANSMISSION_ADVANCED, Client.QBITTORRENT_ADVANCED, Client.DELUGE_ADVANCED, Client.RTORRENT_ADVANCED ->
+            advanced(client).associate { setting ->
+                setting.key to Field(setting.label, { setting.value(it) != null }, { setting.show(requireNotNull(setting.value(it))) })
+            }
+    }
+
+    private fun advanced(client: Client) = when (client) {
+        Client.TRANSMISSION_ADVANCED -> AdvancedSetting.transmission
+        Client.QBITTORRENT_ADVANCED -> AdvancedSetting.qBittorrent
+        Client.DELUGE_ADVANCED -> AdvancedSetting.deluge
+        else -> AdvancedSetting.rTorrent
+    }
+
+    /** The section for a client's [AdvancedSetting] table, by the client's shown name. */
+    fun advancedSection(kind: String): Client? = when (kind) {
+        "Transmission" -> Client.TRANSMISSION_ADVANCED
+        "qBittorrent" -> Client.QBITTORRENT_ADVANCED
+        "Deluge" -> Client.DELUGE_ADVANCED
+        "rTorrent" -> Client.RTORRENT_ADVANCED
+        else -> null
     }
 
     private val bandwidthFields = mapOf(

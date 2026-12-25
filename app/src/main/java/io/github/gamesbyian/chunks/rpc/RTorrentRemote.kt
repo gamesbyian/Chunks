@@ -48,7 +48,8 @@ data class RemoteTransfer(
     val addedAtEpochMillis: Long? = null,
     val finishedAtEpochMillis: Long? = null,
     /** Bytes still to fetch for the files that are not skipped; null when rTorrent did not say. */
-    val remainingWantedBytes: Long? = null
+    val remainingWantedBytes: Long? = null,
+    val uploadedBytes: Long? = null
 ) {
     /** Started, but halted by rTorrent itself. A stopped transfer is not an error. */
     val halted: Boolean get() = started && checkFailed
@@ -297,6 +298,18 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             catch (_: Exception) { null }
         return NativeDiskCache(values, sizeStepKiB = 1, readOnlyReasons = openFileLimitReadOnlyReason(version)
             ?.let { mapOf(DiskCacheField.FILE_POOL to it) }.orEmpty())
+    }
+
+    /** Every known advanced value in one multicall. A getter that this version lacks answers with a fault and is left out. */
+    internal suspend fun advancedValues(): ClientAdvancedSettings? {
+        val settings = AdvancedSetting.rTorrent
+        val reply = call("system.multicall", listOf(ADVANCED_GETTERS)) as? List<*> ?: return null
+        if (reply.size != settings.size) return null
+        return ClientAdvancedSettings(settings.mapIndexedNotNull { index, setting ->
+            val value = (reply[index] as? List<*>)?.singleOrNull()
+            setting.parse(if (setting.shape is AdvancedSetting.Switch) when (value) { 0L -> false; 1L -> true; else -> null } else value)
+                ?.let { setting.key to it }
+        }.toMap())
     }
 
     /**
@@ -646,7 +659,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             checkFailed = failed == 1L, connectedPeers = count(row[extra]), connectedSeeds = count(row[extra + 1]),
             finishedAtEpochMillis = facts.addedAtMillis(row[extra + 2]),
             remainingWantedBytes = wantedBytesLeft(row[extra + 3], row[extra + 4], row[extra + 5]),
-            addedAtEpochMillis = facts.addedAtMillis((row[extra + 6] as? String)?.trim()?.toLongOrNull()))
+            addedAtEpochMillis = facts.addedAtMillis((row[extra + 6] as? String)?.trim()?.toLongOrNull()),
+            uploadedBytes = facts.counter(row[extra + 7]))
     }
 
     /**
@@ -3223,6 +3237,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         private val DOWNLOAD_GETTERS = listOf("directory.default", "system.file.allocate")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
+        private val ADVANCED_GETTERS = AdvancedSetting.rTorrent.map { mapOf("methodName" to it.key, "params" to emptyList<Any>()) }
         private val DISK_GETTERS = listOf("pieces.memory.max", "network.max_open_files")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         // No method is retryable just because its name *looks* like a getter.
@@ -3286,7 +3301,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             if (method == "system.multicall") {
                 val nested = params.singleOrNull() as? List<*> ?: return false
                 if (nested == TRAFFIC_GETTERS || nested == BANDWIDTH_GETTERS || nested == NETWORK_GETTERS || nested == DISK_GETTERS ||
-                    nested == DOWNLOAD_GETTERS) return true
+                    nested == DOWNLOAD_GETTERS || nested == ADVANCED_GETTERS) return true
                 // Production paging emits one exact-hash getter per entry.
                 // Refuse nested multicall recursion and unrecognized methods.
                 return nested.isNotEmpty() && nested.size <= PAGE_SIZE * METADATA_FIELDS.size &&
@@ -3310,10 +3325,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val EXTENDED_FIELDS = MINIMUM_FIELDS + listOf("d.down.rate=", "d.up.rate=", "d.ratio=")
         private const val ADD_TIME = "d.custom=addtime"
         /** The metadata and failed-check flags, connected peers and seeds, finish time, bytes left, add time,
-         * then ruTorrent's label. */
+         * bytes sent, then ruTorrent's label. */
         val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.hashing_failed=", "d.peers_connected=",
             "d.peers_complete=", "d.timestamp.finished=", "d.left_bytes=", "d.wanted_chunks=", "d.chunk_size=",
-            ADD_TIME, "d.custom1=")
+            ADD_TIME, "d.up.total=", "d.custom1=")
         val identityPattern = Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")
     }
 }

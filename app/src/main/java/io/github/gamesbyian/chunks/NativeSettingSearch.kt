@@ -90,7 +90,9 @@ internal object NativeSettingSearch {
         Client.RTORRENT_DISK to mapOf("piece_memory_bytes" to "pieces.memory.max", "file_pool" to "network.max_open_files"),
         // Their own names are already the keys.
         Client.ARIA2 to PortableNativeSettings.labels(Client.ARIA2).mapValues { it.key },
-        Client.BIGLYBT to PortableNativeSettings.labels(Client.BIGLYBT).mapValues { it.key })
+        Client.BIGLYBT to PortableNativeSettings.labels(Client.BIGLYBT).mapValues { it.key }) +
+        listOf(Client.TRANSMISSION_ADVANCED, Client.QBITTORRENT_ADVANCED, Client.DELUGE_ADVANCED, Client.RTORRENT_ADVANCED)
+            .associateWith { section -> PortableNativeSettings.labels(section).mapValues { it.key } }
 
     private fun plain(text: String) = text.lowercase().map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("")
         .split(' ').filter { it.isNotEmpty() }.joinToString(" ")

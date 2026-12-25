@@ -15,7 +15,12 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 internal sealed interface LocalArchiveRoot {
     /** The volumes in decoding order, under the transfer's own paths. */
     val files: List<LocalTransferFile>
-    val set: LocalZipInnerSets.Set
+    /** Null when only the archive's ZIPs are known: its volumes are found when those are opened. */
+    val set: LocalZipInnerSets.Set?
+    /** False when saving everything inside still does not show that nothing else is in [files]. */
+    val provesWhole: Boolean get() = true
+    /** The most private space that copies of the volumes themselves take. */
+    val copiedBytes: Long get() = 0L
     val review: LocalZipTransferExtraction.Review
 
     fun ready(): Boolean
@@ -56,6 +61,22 @@ internal sealed interface LocalArchiveRoot {
         override fun operationId(context: Context, hashes: List<String>, contents: List<LocalArchiveOutputManifest.Member>,
                                  member: LocalArchiveOutputManifest.Member) =
             LocalSevenZipDownloadsPublication.operationId(context, inventory, group, member, hashes)
+    }
+
+    /** One RAR or 7z archive spread over the ZIPs of one folder. The ZIPs can hold more, such as notes, so they are never cleaned up as a whole. */
+    data class ZipPack(val hash: String, val token: String, val place: String, val full: TorrentIdentity?,
+                       override val files: List<LocalTransferFile>) : LocalArchiveRoot {
+        override val set: LocalZipInnerSets.Set? get() = null
+        override val provesWhole get() = false
+        override val copiedBytes get() = files.sumOf { it.sizeBytes }
+        override val review get() = review(hash, token, place, full, this)
+        override fun ready() = files.size in 2..LocalZipPack.MAX_ZIPS && files.all(LocalZipTransferExtraction::complete) &&
+            files.sumOf { it.sizeBytes } <= LocalZipTransferExtraction.MAX_ZIP_BYTES
+        override fun current(engine: LocalTorrentEngine) = LocalZipPack.current(engine, this)
+        override fun groupId(context: Context, hashes: List<String>) = LocalZipPack.groupId(context, hash, place, full, files, hashes)
+        override fun operationId(context: Context, hashes: List<String>, contents: List<LocalArchiveOutputManifest.Member>,
+                                 member: LocalArchiveOutputManifest.Member) =
+            LocalZipTransferExtraction.digest("local-zip-pack-member-v1", groupId(context, hashes), member.path, member.size.toString(), member.sha256)
     }
 
     companion object {

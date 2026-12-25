@@ -18,8 +18,15 @@ import kotlinx.coroutines.CancellationException
  */
 internal class RTorrentClientAdapter(
     private val remote: RTorrentRemote
-) : TorrentClient {
+) : TorrentClient, AdvancedSettingsClient {
     override val kind = TorrentClientKind.RTORRENT
+    override val advancedSettings get() = AdvancedSetting.rTorrent
+    override suspend fun advancedValues() = remote.advancedValues()
+    override suspend fun setAdvanced(setting: AdvancedSetting, value: Any) {
+        if (setting !in advancedSettings || !setting.accepts(value)) throw ClientRefusedException("rTorrent has no such setting")
+        try { remote.call(setting.key + ".set", listOf("", if (value is Boolean) (if (value) 1L else 0L) else value)) }
+        catch (fault: RpcFault) { throw ClientRefusedException("rTorrent refused the change") }
+    }
     override val actionEnvironment get() = remote.actionEnvironment
     override val provesNoSharedPayloadBeforeDelete = true // RTorrentRemote refuses SHARED_FILES before ruTorrent erasedata
     override suspend fun nativeBandwidth() = remote.nativeBandwidth()

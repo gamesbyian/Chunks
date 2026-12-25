@@ -91,8 +91,11 @@ class UnifiedTransferCatalogTest {
     }
 
     @Test fun allNumericKeysReverseAndKeepUnknownLastInBothDirections() {
-        val first = item(local, 'a', "Alpha", 10L)
-        val second = item(local, 'b', "Beta", 20L)
+        // Remaining bytes grow faster than the speed, so the time left has the same order as every other value.
+        fun known(row: UnifiedTransferObservation, value: Long) = row.copy(remainingWantedBytes = value * value, uploadedBytes = value,
+            lastActiveAtEpochMillis = value, clientQueuePlace = value.toInt())
+        val first = known(item(local, 'a', "Alpha", 10L), 10L)
+        val second = known(item(local, 'b', "Beta", 20L), 20L)
         val unknown = item(local, 'c', "Unknown")
         val source = snapshot(local, second, unknown, first)
         for (key in UnifiedSortKey.entries.filter { it != UnifiedSortKey.NAME }) {

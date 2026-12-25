@@ -34,7 +34,9 @@ internal object RemoteProtocolObservations {
                 addedAtEpochMillis = requireNotNull(row.registeredAt) * 1000L,
                 hasError = requireNotNull(row.hasError), metadataPending = false,
                 reportedSaveFolder = row.reportedDirectory, completedPayloadBytes = validCompletedBytes(row.totalBytes, done),
-                remainingWantedBytes = row.selectedCompletedBytes?.let { got -> row.selectedBytes?.minus(got)?.takeIf { it >= 0 } }
+                remainingWantedBytes = row.selectedCompletedBytes?.let { got -> row.selectedBytes?.minus(got)?.takeIf { it >= 0 } },
+                // The rank is present only when BiglyBT has one queue with every job in it.
+                uploadedBytes = snapshot.uploadedBytes[row.nativeId], clientQueuePlace = row.queuePosition
             )
         })
 
@@ -57,6 +59,7 @@ internal object RemoteProtocolObservations {
             downloadBytesPerSecond = row.downloadBytesPerSecond,
             uploadBytesPerSecond = row.uploadBytesPerSecond,
             peers = null,
+            uploadedBytes = row.uploadedBytes.takeIf { it >= 0 }, clientQueuePlace = row.waitingPosition,
             hasError = row.state == Aria2Rpc.State.ERROR,
             metadataPending = true.takeIf { row.metadataPending },
             reportedSaveFolder = row.reportedDirectory.takeIf { it.isNotBlank() },
@@ -89,6 +92,8 @@ internal object RemoteProtocolObservations {
             swarm = transfer.swarm,
             ratioThousandths = transfer.ratioThousandths,
             clientLabels = transfer.labels,
+            uploadedBytes = transfer.uploadedBytes, lastActiveAtEpochMillis = transfer.lastActiveAtEpochMillis,
+            clientQueuePlace = transfer.queuePlace,
             addedAtEpochMillis = transfer.addedAtEpochMillis,
             finishedAtEpochMillis = ReportedTransferFacts.finishedAt(transfer.finishedAtEpochMillis,
                 progress(transfer.totalBytes, transfer.completedBytes)),
@@ -134,6 +139,8 @@ internal object RemoteProtocolObservations {
             swarm = transfer.swarm,
             ratioThousandths = transfer.ratioThousandths,
             clientLabels = transfer.labels,
+            uploadedBytes = transfer.uploadedBytes, lastActiveAtEpochMillis = transfer.lastActiveAtEpochMillis,
+            clientQueuePlace = transfer.queuePlace,
             addedAtEpochMillis = transfer.addedAtEpochMillis,
             finishedAtEpochMillis = ReportedTransferFacts.finishedAt(transfer.finishedAtEpochMillis,
                 progress(transfer.selectedSizeBytes, transfer.completedBytes)),
@@ -174,6 +181,8 @@ internal object RemoteProtocolObservations {
             swarm = transfer.swarm,
             ratioThousandths = transfer.ratioThousandths,
             clientLabels = transfer.labels,
+            uploadedBytes = transfer.uploadedBytes, lastActiveAtEpochMillis = transfer.lastActiveAtEpochMillis,
+            clientQueuePlace = transfer.queuePlace,
             addedAtEpochMillis = transfer.addedAtEpochMillis,
             finishedAtEpochMillis = ReportedTransferFacts.finishedAt(transfer.finishedAtEpochMillis,
                 progress(transfer.totalSizeBytes, transfer.completedBytes)),

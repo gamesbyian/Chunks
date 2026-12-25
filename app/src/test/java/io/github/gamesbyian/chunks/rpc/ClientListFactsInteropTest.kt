@@ -83,7 +83,20 @@ class ClientListFactsInteropTest {
             assertNotNull("$kind ${row()?.progressPpm}", finished)
             assertTrue("$kind the time is this minute", abs(System.currentTimeMillis() - finished!!) < 120_000)
             assertEquals("$kind nothing is left", 0L, row()?.remainingWantedBytes)
-            println("CHUNKS_LIST_FACTS: $kind stopped=no_peers added=dated finished=dated_after_download")
+            val done = requireNotNull(row())
+            // rTorrent has no such time and no queue. Deluge gives a place only while its queue manages the transfer.
+            if (kind != RemoteBackendKind.RTORRENT) assertTrue("$kind moved data just now",
+                abs(System.currentTimeMillis() - requireNotNull(done.lastActiveAtEpochMillis)) < 180_000)
+            if (kind == RemoteBackendKind.TRANSMISSION) assertTrue("${done.clientQueuePlace}", requireNotNull(done.clientQueuePlace) >= 1)
+            assertNotNull("$kind says how much it sent", done.uploadedBytes)
+            var sent: Long? = null
+            for (i in 0 until 60) {
+                sent = source.list().single { it.displayName == name }.uploadedBytes
+                if ((sent ?: 0) >= bytes.size) break
+                delay(250)
+            }
+            assertTrue("$seeder sent the whole file: $sent", requireNotNull(sent) >= bytes.size)
+            println("CHUNKS_LIST_FACTS: $kind stopped=no_peers added=dated finished=dated_after_download sent=counted active=${if (done.lastActiveAtEpochMillis == null) "not_reported" else "dated"}")
         } finally {
             runCatching { target.client.remove(made.infoHashV1, deleteData = true) }
             runCatching { source.client.remove(made.infoHashV1, deleteData = false) }

@@ -34,6 +34,11 @@ internal object LocalArchiveAutomaticRunner {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Attempt, Long>?) = size > 128
     }
 
+    /** Folders whose ZIPs were opened as one archive. */
+    private val packs = java.util.Collections.newSetFromMap(object : LinkedHashMap<Attempt, Boolean>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Attempt, Boolean>?) = size > 128
+    })
+
     fun observe(
         context: Context, engine: LocalTorrentEngine, inventory: List<LocalTransferStatus>,
         observationCurrent: () -> Boolean
@@ -114,8 +119,36 @@ internal object LocalArchiveAutomaticRunner {
                     // ZIPs of the same approved transfer, under the same timing decision.
                     val zips = LocalZipTransferExtraction.review(engine, observed.infoHash) ?: continue
                     if (zips.token != review.nativeToken || zips.place != review.savePath || zips.full != review.full) continue
+                    val packed = mutableSetOf<LocalTransferFile>()
+                    if (approval.values.nestedSets) for (first in zips.zips.distinctBy { it.path.substringBeforeLast('/', "") }) {
+                        if (!authorized()) break
+                        // One archive spread over a folder's ZIPs is saved as its contents, never as loose volumes.
+                        val pack = LocalZipPack.review(zips, first)?.takeIf { checkNotNull(it.root).ready() } ?: continue
+                        val files = checkNotNull(pack.root).files
+                        val attempt = Attempt(review.nativeToken, files, approval.values)
+                        val due = attempted[attempt] ?: 0L
+                        if (due == Long.MAX_VALUE) {
+                            if (attempt in packs) packed += files
+                            continue
+                        }
+                        if (due > SystemClock.elapsedRealtime()) { packed += files; continue }
+                        if (LocalZipTransferExtraction.holdsOnlyAPart(app, engine, zips, files.first(), ::authorized) != true) {
+                            if (authorized()) attempted[attempt] = Long.MAX_VALUE
+                            continue
+                        }
+                        val outcome = open(attempt, pack, files.first())
+                        // These ZIPs are not one archive, or it stayed closed too often: each is an ordinary ZIP again.
+                        if (outcome is LocalZipTransferExtraction.Outcome.Refused && authorized() &&
+                            (outcome.reason == LocalZipPack.NOT_ONE || (refused[attempt] ?: 0) > WAITS)) {
+                            attempted[attempt] = Long.MAX_VALUE
+                            continue
+                        }
+                        packs += attempt
+                        return@pass
+                    }
                     for (file in zips.zips) {
                         if (!authorized()) break
+                        if (file in packed) continue
                         if (!LocalZipTransferExtraction.complete(file)) continue
                         val attempt = Attempt(review.nativeToken, file, approval.values)
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue

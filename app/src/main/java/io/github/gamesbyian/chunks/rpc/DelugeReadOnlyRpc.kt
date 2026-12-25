@@ -66,7 +66,10 @@ internal class DelugeReadOnlyRpc(
         /** Deluge's own count for wanted files. */
         val remainingWantedBytes: Long? = null,
         /** The Label plugin's label. Null while that plugin is off. */
-        val labels: List<String>? = null
+        val labels: List<String>? = null,
+        val uploadedBytes: Long? = null, val lastActiveAtEpochMillis: Long? = null,
+        /** One-based. */
+        val queuePlace: Int? = null
     )
 
     internal data class Snapshot(
@@ -142,6 +145,7 @@ internal class DelugeReadOnlyRpc(
             // distributed_copies is not read either: real Deluge 2 reports 0 for a job it seeds,
             // where libtorrent itself reports "not computed".
             "num_seeds", "num_peers", "ratio", "time_added", "completed_time", "total_remaining",
+            "total_uploaded", "time_since_transfer", "queue",
             // Absent, without an error, while the Label plugin is off.
             "label"
         ))
@@ -172,6 +176,9 @@ internal class DelugeReadOnlyRpc(
                 ratioThousandths = io.github.gamesbyian.chunks.model.ReportedTransferFacts.ratioThousandths(entry.opt("ratio")),
                 addedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(entry.opt("time_added")),
                 finishedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(entry.opt("completed_time")),
+                uploadedBytes = io.github.gamesbyian.chunks.model.ReportedTransferFacts.counter(entry.opt("total_uploaded")),
+                lastActiveAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.momentsAgo(entry.opt("time_since_transfer"), System.currentTimeMillis()),
+                queuePlace = io.github.gamesbyian.chunks.model.ReportedTransferFacts.queuePlace(entry.opt("queue"), first = 0),
                 remainingWantedBytes = (entry.opt("total_remaining") as? Number)?.toString()?.toLongOrNull()?.takeIf { it >= 0 },
                 labels = io.github.gamesbyian.chunks.model.ReportedTransferFacts.labels(entry.opt("label"))
             )

@@ -82,6 +82,9 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
                     "Automatic extraction saves the supported files at the top level of each complete ZIP, under their exact " +
                         "names, when Auto-extract archives is on. Opening archives inside a ZIP has its own switches there. Other files stay available here.")
             }
+            LocalZipPack.review(current, file)?.let { pack ->
+                androidx.compose.runtime.key(pack.root) { LocalZipPackChoice(checkNotNull(pack.root), !working, engine, onWorking, authorized) }
+            }
             if (current.zips.size > 1) {
                 Text("ZIP ${index + 1} of ${current.zips.size}", style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -93,6 +96,18 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
             }
         }
     }
+}
+
+/** O052: offers to open all the ZIPs of one folder as the one archive whose volumes they may hold. */
+@Composable
+private fun LocalZipPackChoice(pack: LocalArchiveRoot, enabled: Boolean, engine: () -> LocalDetailsPort?, onWorking: (Boolean) -> Unit,
+                               authorized: () -> Boolean) {
+    var open by remember { mutableStateOf(false) }
+    Text("Some releases spread one RAR or 7z archive over several ZIP files. This folder has ${pack.files.size} ZIP files.",
+        style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.zip.pack"),
+        onClick = { open = !open }) { Text(if (open) "Close these ZIPs" else "Open them as one archive…") }
+    if (open) LocalZipArchiveCard(pack.review, pack.files.first(), engine, onWorking) { open && authorized() }
 }
 
 /** Offers to open the archives found inside a reviewed RAR or 7z archive, with the same review and saving as for a ZIP. */
@@ -130,7 +145,10 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
         Text(file.path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
         Text(Units.bytes(file.sizeBytes) + if (review.ready(file)) " · verified complete"
             else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall)
-    } else Text("The whole archive is decoded again, privately, along with up to two levels of archives inside it. " +
+    } else if (root is LocalArchiveRoot.ZipPack) Text(if (root.ready()) "The volumes are copied out of the ZIPs privately and " +
+        "opened together, along with up to two levels of archives inside. Other files in the ZIPs are not listed here."
+        else "Every ZIP in this folder must be complete and verified first.", style = MaterialTheme.typography.bodySmall)
+    else Text("The whole archive is decoded again, privately, along with up to two levels of archives inside it. " +
         "One password is tried for all of them.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = !running && review.ready(file), modifier = Modifier.heightIn(min = 48.dp), onClick = {
         working(true)
@@ -212,7 +230,7 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
         val forecast by androidx.compose.runtime.produceState<String?>(null, verified, outcome) {
             val room = kotlinx.coroutines.withContext(Dispatchers.IO) { LocalZipTransferExtraction.downloadsSpace() }
             value = LocalZipTransferExtraction.forecast(root?.files?.sumOf { it.sizeBytes } ?: verified.file.sizeBytes, supported.sumOf { it.size }, room,
-                LocalZipTransferExtraction.innerStaging(verified.members, supported))
+                LocalZipTransferExtraction.innerStaging(verified.members, supported) + (root?.copiedBytes ?: 0L))
         }
         Text(forecast ?: "Checking Downloads space…", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.zip.save-all"),

@@ -96,7 +96,7 @@ class ChunksMainActivityAtlasTest {
             "stopped" -> listOf(rows[1])
             else -> rows
         }
-        return array(shown.map { row(if (withMetadata) it + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + str("") + str("") else it) })
+        return array(shown.map { row(if (withMetadata) it + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + str("") + num(0) + str("") else it) })
     }
 
     private fun files(): String = array((0 until 85).map { i ->

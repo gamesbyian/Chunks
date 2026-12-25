@@ -125,7 +125,7 @@ When reported as a Boolean, qBittorrent’s `add_to_top_of_queue` and Deluge’s
 
 `PeerBindingInteropTest` runs this on real clients and puts everything back. It has not been run on installed Android.
 
-**Advanced native settings (O062, O064, O069, O070; 2026-12-25).** `AdvancedSetting` is one table of less common settings: 34 for qBittorrent, 10 for Deluge and 2 for Transmission. They cover uTP and TCP, what speed limits count, upload slot and seeding choices, send buffers, disk access, trackers and new transfers. `ClientAdvancedPanel` shows one group at a time and changes one key after a review. The table gives each value's type and limits, so a new setting is one line. A client version that does not report a key does not show it, and a value the table does not know is shown as it is.
+**Advanced native settings (O062, O064, O069, O070; 2026-12-25).** `AdvancedSetting` is one table of less common settings: 34 for qBittorrent, 12 for rTorrent, 10 for Deluge and 2 for Transmission. rTorrent forgets a change when it restarts, unless its configuration file sets the same value, and the review says so. They cover uTP and TCP, what speed limits count, upload slot and seeding choices, send buffers, disk access, trackers and new transfers. `ClientAdvancedPanel` shows one group at a time and changes one key after a review. The table gives each value's type and limits, so a new setting is one line. The same table feeds the search in Client settings and the saved settings comparison, where a saved value opens the same review. A client version that does not report a key does not show it, and a value the table does not know is shown as it is.
 
 Left out on purpose: Transmission's `tcp-enabled`, which a real 4.0.5 accepts but ignores, and settings that run programs, change the web interface or its sign-in, weaken certificate checks or move existing files. `AdvancedSettingsInteropTest` changes and restores every setting in the table on real clients. It has not been run on installed Android.
 
@@ -135,6 +135,8 @@ Left out on purpose: Transmission's `tcp-enabled`, which a real 4.0.5 accepts bu
 - **Deluge**: the bundled Blocklist plugin, its list address, loading at start, and a download now. Deluge gives the same answer when a download fails, so only a newer `last_update` counts as done. A Deluge without the plugin shows nothing.
 - **qBittorrent**: on or off, the filter file on its own server, and whether it covers trackers. qBittorrent does not report whether it could read the file or how many rules it has, and the screen says so.
 - A list address is shown only as its host, because it can contain a sign-in. rTorrent, aria2 and BiglyBT have no editor for this.
+
+rTorrent's own address filter is not offered for bans. On 0.9.8, `ipv4_filter.add_address` for one address inside a loaded range removes that whole range, no call removes an entry, and the only way back marks the address as preferred. Disconnecting a peer from one transfer still works.
 
 `PeerFilterInteropTest` runs these journeys on real clients and puts the settings back. It has not been run on installed Android.
 
@@ -568,5 +570,7 @@ Remote clients never follow the phone's state by themselves. A person can add a 
 ## Finish, add and peer facts in the transfer list (O096)
 
 The combined list can sort by **Date finished** and show a **Finished date** field. Local, Transmission, qBittorrent, Deluge and rTorrent record that time; aria2 and BiglyBT show "Not reported". A client keeps an old finish time after more files are chosen, so Chunks shows it only while the transfer is complete. Transmission records none for a transfer whose data was already there when it was added.
+
+The list can also sort by and show the amount uploaded, the last activity and the place in the client's queue, and sort by time left (2026-12-25). Time left uses the speed at that moment, so a transfer that receives nothing has none. rTorrent and aria2 record no last activity, rTorrent has no queue, and BiglyBT rows show none of these three yet. A missing value shows "Not reported" and sorts last.
 
 rTorrent rows also carry connected peers and seeds, so the Peers and Seeds sorts and fields work for it. rTorrent itself keeps no add time that survives a restart. ruTorrent and Flood record one in the custom value `addtime`; Chunks reads it and records it on its own rTorrent adds. Transfers added in another way show no added date.

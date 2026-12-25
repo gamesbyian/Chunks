@@ -78,7 +78,7 @@ class InstalledMediaArtworkInstrumentedTest {
             str("/home/dev/TV"), num(2048), num(512), num(1000)),
         listOf(str("cd".repeat(20)), str("Big Buck Bunny public demo"), num(280000000), num(280000000),
             num(0), str("/home/dev/Public"), num(0), num(0), num(1300))
-    ).map { array(if (withMetadata) it + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + str("") + str("") else it) })
+    ).map { array(if (withMetadata) it + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + str("") + num(0) + str("") else it) })
 
     private fun response(request: String): ByteArray {
         val method = Regex("<methodName>([^<]+)</methodName>").find(request)?.groupValues?.get(1).orEmpty()

@@ -73,7 +73,10 @@ internal class QBittorrentReadOnlyRpc(
         val addedAtEpochMillis: Long? = null,
         val finishedAtEpochMillis: Long? = null,
         /** The client's own labels. Private text, never logged. */
-        val labels: List<String>? = null
+        val labels: List<String>? = null,
+        val uploadedBytes: Long? = null, val lastActiveAtEpochMillis: Long? = null,
+        /** One-based. */
+        val queuePlace: Int? = null
     )
 
     internal data class Snapshot(
@@ -123,6 +126,9 @@ internal class QBittorrentReadOnlyRpc(
                 ratioThousandths = io.github.gamesbyian.chunks.model.ReportedTransferFacts.ratioThousandths(row.opt("ratio")),
                 addedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(row.opt("added_on")),
                 finishedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(row.opt("completion_on")),
+                uploadedBytes = io.github.gamesbyian.chunks.model.ReportedTransferFacts.counter(row.opt("uploaded")),
+                lastActiveAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(row.opt("last_activity")),
+                queuePlace = io.github.gamesbyian.chunks.model.ReportedTransferFacts.queuePlace(row.opt("priority"), first = 1),
                 // One category and any number of tags, in one comma-separated text that no tag can contain.
                 labels = io.github.gamesbyian.chunks.model.ReportedTransferFacts.run {
                     val category = labels(row.opt("category"))

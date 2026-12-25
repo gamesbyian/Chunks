@@ -21,6 +21,17 @@ internal object ReportedTransferFacts {
         return seconds.takeIf { it.isFinite() && it >= 1.0 && it <= MAX_EPOCH_SECONDS }?.let { it.toLong() * 1_000 }
     }
 
+    /** A whole byte count or other counter that cannot be negative. */
+    fun counter(raw: Any?): Long? = (raw as? Number)?.toString()?.toLongOrNull()?.takeIf { it >= 0 }
+
+    /** One-based place in the client's queue, from its own number and the number that it gives the first place. */
+    fun queuePlace(raw: Any?, first: Int): Int? = counter(raw)?.let { it - first + 1 }?.takeIf { it in 1..10_000_000 }?.toInt()
+
+    /** The moment that was [raw] seconds ago. Some clients report time since the last transfer, and a negative value when there was none.
+     * It is kept to the minute, so the same moment read again a second later does not look like news. */
+    fun momentsAgo(raw: Any?, nowMillis: Long): Long? =
+        counter(raw)?.takeIf { it <= MAX_EPOCH_SECONDS }?.let { (nowMillis - it * 1_000) / 60_000 * 60_000 }?.takeIf { it > 0 }
+
     /**
      * When the transfer finished. Clients keep an earlier time after more files are chosen or data is lost, so it
      * counts only while the transfer is complete.
