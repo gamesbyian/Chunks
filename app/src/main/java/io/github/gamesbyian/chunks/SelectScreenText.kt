@@ -43,7 +43,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
  * editable and password fields are left out. The review is modal, so no row,
  * selection, drag or button underneath can act while text is being selected.
  */
-internal data class ScreenTextItem(val nodeId: Int, val text: String)
+internal data class ScreenTextItem(val nodeId: Int, val text: String, val copied: String = text)
 
 /** Marks the part of the window that one Select text action covers. */
 internal val SelectTextRegion = SemanticsPropertyKey<Boolean>("ChunksSelectTextRegion")
@@ -65,9 +65,10 @@ internal fun screenTextItems(root: SemanticsNode): List<ScreenTextItem> {
         val own = config.getOrNull(SemanticsProperties.Text).orEmpty()
             .map { ScreenTextItem(node.id, it.text) }
             .filter { it.text.isNotBlank() }
-        val all = own + node.children.flatMap(::texts)
+        val shown = own + node.children.flatMap(::texts)
         // A lone label names an action. A button holding several texts is a row of information.
-        return if (config.getOrNull(SemanticsProperties.Role) == Role.Button && all.size <= 1) emptyList() else all
+        if (config.getOrNull(SemanticsProperties.Role) == Role.Button && shown.size <= 1) return emptyList()
+        return shown + config.getOrNull(ExactValues).orEmpty().map { ScreenTextItem(node.id, "Exact · $it", it.value) }
     }
 
     items += texts(root)
@@ -115,7 +116,7 @@ private fun ScreenTextReview(
     val clipboard = rememberInformationClipboard(items, sensitive = true) { true }
 
     fun copy(wanted: List<ScreenTextItem>) {
-        if (stillShown(wanted)) clipboard.copy(wanted.joinToString("\n") { it.text }) else stale = true
+        if (stillShown(wanted)) clipboard.copy(wanted.singleOrNull()?.copied ?: wanted.joinToString("\n") { it.text }) else stale = true
     }
 
     AlertDialog(

@@ -219,7 +219,7 @@ internal fun LocalAddReview(
                 modifier = Modifier.semantics { heading() })
             Text(preview.name, fontWeight = FontWeight.Bold)
             Text(preview.fileCount.toString() + (if (preview.fileCount == 1) " file, " else " files, ") +
-                Units.bytes(preview.sizeBytes))
+                Units.bytes(preview.sizeBytes), modifier = Modifier.exactValues { bytes("Size", preview.sizeBytes) })
             Text(if (placeTitle == null)
                 "Saves into: Chunks' folder on this device storage (" + destination.absolutePath + "). Files here are removed if Chunks is uninstalled."
             else "Saves into: " + placeTitle + " (" + destination.absolutePath + ").")
@@ -270,7 +270,8 @@ internal fun LocalAddReview(
                         style = MaterialTheme.typography.bodySmall)
                 else {
                     Text("Currently available on this download volume: " + Units.bytes(free),
-                        style = MaterialTheme.typography.bodySmall)
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.exactValues { bytes("Available", free) })
                     if (space.additionalBytesExceedFree == true)
                         Text("The torrent's full declared size exceeds currently available " +
                             "space if all bytes must be written anew. " +
@@ -423,7 +424,11 @@ internal fun LocalTransferCard(
                     (Units.timeLeft(transfer.wantedBytes - transfer.doneBytes,
                         transfer.downloadPayloadRateBytesPerSecond.toLong())
                         ?.takeIf { transfer.metadataKnown && !stale }?.let { " · $it" } ?: ""),
-                    style = MaterialTheme.typography.bodySmall)
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.exactValues {
+                        rate("Download", transfer.downloadPayloadRateBytesPerSecond.toLong())
+                        rate("Upload", transfer.uploadPayloadRateBytesPerSecond.toLong())
+                    })
             }
             if (diagnosticsOpen) {
                 definitionReview?.invoke()
@@ -446,6 +451,11 @@ internal fun LocalTransferCard(
             val verifiedText = "Verified on disk " + Units.bytes(transfer.doneBytes) + " of " +
                 Units.bytes(transfer.wantedBytes) + " · Shared " +
                 Units.bytes(transfer.payloadUploadedBytes)
+            val exactBytes = Modifier.exactValues {
+                bytes("Verified on disk", transfer.doneBytes)
+                bytes("Wanted", transfer.wantedBytes)
+                bytes("Shared", transfer.payloadUploadedBytes)
+            }
             val diagnosticsModifier = Modifier.heightIn(min = 48.dp).semantics {
                 contentDescription = if (diagnosticsOpen)
                     "Hide diagnostics for ${transfer.name} on this device"
@@ -458,13 +468,13 @@ internal fun LocalTransferCard(
             if (LocalDensity.current.fontScale < 1.5f) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(verifiedText, style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f))
+                        modifier = exactBytes.weight(1f))
                     androidx.compose.material3.TextButton(
                         onClick = { diagnosticsOpen = !diagnosticsOpen },
                         modifier = diagnosticsModifier) { Text(diagnosticsLabel) }
                 }
             } else {
-                Text(verifiedText, style = MaterialTheme.typography.bodySmall)
+                Text(verifiedText, style = MaterialTheme.typography.bodySmall, modifier = exactBytes)
                 OutlinedButton(
                     onClick = { diagnosticsOpen = !diagnosticsOpen },
                     modifier = diagnosticsModifier.fillMaxWidth()
@@ -483,7 +493,8 @@ internal fun LocalTransferCard(
             similar?.invoke()
             if (transfer.payloadDownloadedBytes > 0L) {
                 Text("Network payload counter " + Units.bytes(transfer.payloadDownloadedBytes),
-                    style = MaterialTheme.typography.bodySmall)
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.exactValues { bytes("Network payload counter", transfer.payloadDownloadedBytes) })
             }
             // Derived only from two or more successful native status reads,
             // never from the Started flag, an RPC acknowledgement or a stale UI.
@@ -492,7 +503,12 @@ internal fun LocalTransferCard(
                     Units.bytes(sample.verifiedBytes) + " hash-verified on disk · +" +
                     Units.bytes(sample.peerPayloadBytes) + " peer-network payload · +" +
                     Units.bytes(sample.uploadedBytes) + " uploaded",
-                    style = MaterialTheme.typography.bodySmall)
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.exactValues {
+                        bytes("Hash-verified on disk", sample.verifiedBytes)
+                        bytes("Peer-network payload", sample.peerPayloadBytes)
+                        bytes("Uploaded", sample.uploadedBytes)
+                    })
                 if (!transfer.stopped && sample.verifiedBytes == 0L &&
                     sample.peerPayloadBytes == 0L && transfer.progressPpm < 1_000_000) {
                     val reason = transfer.payloadWait() ?: when {
@@ -853,7 +869,8 @@ internal fun LocalFileSelection(
                         style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     Text(Units.bytes(file.sizeBytes) + " · " + percent + "%" +
                         if (file.wanted) "" else " · skipped",
-                        style = MaterialTheme.typography.bodySmall)
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.exactValues { bytes("Size", file.sizeBytes); bytes("Done", file.doneBytes) })
                     FileProgressLine(if (file.sizeBytes <= 0L) 1f else file.doneBytes.toFloat() / file.sizeBytes,
                         file.wanted, Modifier.fillMaxWidth())
                     sharedPieces?.get(file.index)?.let { note ->

@@ -173,7 +173,9 @@ private fun ScopedTransferOutcome(
                         TransferOutcome.Aggregate.COMPLETE_WITH_YOUR_CONFIRMATION ->
                             "Outcome: complete, including your own confirmation"
                     }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    dataMilestoneLines(current, observation).forEach { Text(it) }
+                    dataMilestoneLines(current, observation).forEachIndexed { index, line ->
+                        Text(line, modifier = Modifier.exactValues { if (index == 0) time("Observed", current.dataVerified?.observedAtMillis) })
+                    }
                     if (!saving && !writeUnverified && observation.current && copyOwner != null) {
                         current.dataVerified?.let { receipt ->
                             TransferOutcomeReceiptCopy(scope, infoHash, store, receipt, copyOwner)
@@ -212,7 +214,8 @@ private fun ScopedTransferOutcome(
                             val marked = current.ownGoalMarkedAtMillis
                             Text("Your goal: $goal")
                             Text(if (marked == null) "Not marked done. Chunks cannot check this goal."
-                                else "Marked done by you, ${outcomeTime(marked)}. Chunks did not verify it.")
+                                else "Marked done by you, ${outcomeTime(marked)}. Chunks did not verify it.",
+                                modifier = Modifier.exactValues { time("Marked done", marked) })
                             OutlinedButton(onClick = {
                                 requestSave(current, current.markGoalDone(marked == null, clock()),
                                     if (marked == null) "Marked done by you." else "Your mark removed.")
@@ -272,7 +275,8 @@ private fun TransferTaskCheckpoint(
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Continue task") }
         else -> {
             Text("Your next step: ${checkpoint.nextStep}")
-            Text("Saved on this device ${outcomeTime(checkpoint.savedAtMillis)}.")
+            Text("Saved on this device ${outcomeTime(checkpoint.savedAtMillis)}.",
+                modifier = Modifier.exactValues { time("Saved", checkpoint.savedAtMillis) })
             val before = checkpoint.progressPpm
             val now = observation.settledProgressPpm
             Text(when {

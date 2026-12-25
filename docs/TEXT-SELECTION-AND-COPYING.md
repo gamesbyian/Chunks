@@ -18,6 +18,8 @@ Inventory current text and clipboard paths, including existing Copy magnet, hash
 
 ## First implementation coverage
 
+- A long press selects any shown text in place, in the app and in review dialogs, with **Copy selected text**. With touch exploration on, **Select text** covers the same text.
+- Text that shows a rounded size, rate, ratio, percentage or time carries its exact value (`Modifier.exactValues`). **Select text** lists each one, labelled, with its own copy.
 - Canonical Details uses native selection for names and the technical infohash. Its **Copy transfer information** menu copies the full displayed identities, reported save folder, exact rates and both displayed and exact sizes when present. The action requires a current observation and the active exact client and transfer.
 - Canonical Local and rTorrent Files and search across selected transfers have a temporary **Select text** mode, an exact-path Copy action, and a Done or Back exit. Row activation and file selection or priority controls within the panel disappear until exit. Page changes, stale evidence and owner changes discard the corresponding selection. Local copying is bound to the same native transfer generation that produced the file read.
 - Transmission, qBittorrent and Deluge file lists offer selectable pages and full-path copying from the current file read. The priority controls and their draft apply action are suspended during text selection.

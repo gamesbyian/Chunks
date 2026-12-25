@@ -201,7 +201,8 @@ private fun CleanupChoices(listing: DownloadsCleanupBatch.Listing, chosen: Set<S
             choose(if (it) chosen + copy.operationId else chosen - copy.operationId)
         }.testTag("$TAG.copy.${copy.operationId}")) {
             Checkbox(checked = on, onCheckedChange = null, enabled = enabled)
-            Text("${copy.name} · ${io.github.gamesbyian.chunks.model.Units.bytes(copy.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
+            Text("${copy.name} · ${io.github.gamesbyian.chunks.model.Units.bytes(copy.sizeBytes)}", style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.exactValues { bytes("Size", copy.sizeBytes) })
         }
     }
     if (listing.limited) Text("Only the ${DownloadsCleanupBatch.MAX_LISTED} most recent copies are listed. Older ones follow once these are removed.",
@@ -222,7 +223,8 @@ private fun CleanupConfirm(found: DownloadsCleanupBatch.Checked, enabled: Boolea
     if (ready.isEmpty()) Text("No chosen copy can be removed.", style = MaterialTheme.typography.bodyMedium)
     else {
         Text("Remove these from Downloads?", style = MaterialTheme.typography.bodyMedium)
-        ready.forEach { Text("${it.name} · ${io.github.gamesbyian.chunks.model.Units.bytes(it.sizeBytes)}", style = MaterialTheme.typography.bodySmall) }
+        ready.forEach { copy -> Text("${copy.name} · ${io.github.gamesbyian.chunks.model.Units.bytes(copy.sizeBytes)}", style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.exactValues { bytes("Size", copy.sizeBytes) }) }
         Text("They are separate copies Chunks made. No transfer on this device saves into that folder, so sharing isn't " +
             "affected and your transfers' own files stay. " + (found.allocated?.let {
                 "Together they use about ${io.github.gamesbyian.chunks.model.Units.bytes(it)}; the space freed can differ. " } ?: "") +

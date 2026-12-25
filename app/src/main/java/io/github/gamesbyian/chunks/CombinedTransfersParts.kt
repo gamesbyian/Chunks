@@ -339,6 +339,18 @@ internal fun combinedCompactRowFacts(row: UnifiedTransferObservation, fresh: Boo
     } ?: "Ratio not reported"
 ).joinToString(" · ")
 
+private fun Modifier.exactRowFacts(row: UnifiedTransferObservation): Modifier = exactValues {
+    percent("Progress", row.progressPpm)
+    rate("Download", row.downloadBytesPerSecond)
+    rate("Upload", row.uploadBytesPerSecond)
+    ratio("Ratio", row.ratioThousandths?.toLong())
+}
+
+internal fun Modifier.exactTotals(totals: io.github.gamesbyian.chunks.model.UnifiedTransferTotals): Modifier = exactValues {
+    if (!totals.downloadTotalBeyondRange) rate("Live download", totals.downloadBytesPerSecond)
+    if (!totals.uploadTotalBeyondRange) rate("Live upload", totals.uploadBytesPerSecond)
+}
+
 @Composable
 internal fun CombinedTransferRow(
     row: UnifiedTransferObservation,
@@ -451,7 +463,7 @@ internal fun CombinedTransferRow(
             }
             // A time estimate needs a live, complete source; last-known facts never get one.
             Text(combinedCompactRowFacts(row, fresh = source?.canClaimCompleteLiveInventory == true),
-                style = MaterialTheme.typography.bodySmall)
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactRowFacts(row))
             CombinedExpertRowFields(row, presentation.fields)
             row.progressPpm?.let { ppm ->
                 ChunkedProgressBar(

@@ -1220,7 +1220,10 @@ internal fun TransfersScreen(
         if ((optionsOpen || advancedToolsOpen) && toolsOpen) item {
             val down = remember(list) { RemoteRateEvidence.download(list) }
             val up = remember(list) { RemoteRateEvidence.upload(list) }
-            RemoteRateStatTiles(down, up, list.count { it.started })
+            Column(Modifier.exactValues {
+                if (!down.beyondRange) rate("Download", down.knownBytesPerSecond)
+                if (!up.beyondRange) rate("Upload", up.knownBytesPerSecond)
+            }) { RemoteRateStatTiles(down, up, list.count { it.started }) }
             down.caveat("Download")?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
@@ -1653,7 +1656,12 @@ internal fun TransferCard(
                 Text(if (transfer.metadataPending == true) "Payload size and progress pending metadata" else
                     (transfer.fractionComplete * 100).toInt().toString() + "% · " +
                     Units.bytes(transfer.completedBytes) + " of " + Units.bytes(transfer.sizeBytes),
-                    style = MaterialTheme.typography.bodySmall)
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues {
+                        if (transfer.metadataPending != true) {
+                            bytes("Completed", transfer.completedBytes)
+                            bytes("Size", transfer.sizeBytes)
+                        }
+                    })
                 // Same words as the local device, from observed facts only: the started
                 // flag alone never reads as "Downloading".
                 val status = RemoteStatusLabel.of(transfer, stale)
@@ -1680,16 +1688,21 @@ internal fun TransferCard(
             val disclosureLabel = if (detailsOpen) "Hide details" else "More details"
             val disclosureModifier = Modifier.heightIn(min = 48.dp)
                 .semantics { stateDescription = if (detailsOpen) "Expanded" else "Collapsed" }
+            val exactRates = Modifier.exactValues {
+                rate("Download", transfer.downBytesPerSecond)
+                rate("Upload", transfer.upBytesPerSecond)
+                ratio("Ratio", transfer.ratioThousandths?.toLong())
+            }
             if (inlineDisclosure) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (!detailsOpen) conciseRates else "", style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f))
+                        modifier = exactRates.weight(1f))
                     androidx.compose.material3.TextButton(onClick = { detailsOpen = !detailsOpen },
                         modifier = disclosureModifier) { Text(disclosureLabel) }
                 }
             } else {
                 if (!detailsOpen && conciseRates.isNotBlank()) {
-                    Text(conciseRates, style = MaterialTheme.typography.bodySmall)
+                    Text(conciseRates, style = MaterialTheme.typography.bodySmall, modifier = exactRates)
                 }
                 OutlinedButton(
                     onClick = { detailsOpen = !detailsOpen },

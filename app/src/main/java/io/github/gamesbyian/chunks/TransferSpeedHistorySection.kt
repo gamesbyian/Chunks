@@ -196,7 +196,12 @@ internal fun TransferSpeedHistorySection(
                 }
                 Text("Solid line: download. Dashed line: upload. Shaded: gap.", style = MaterialTheme.typography.bodySmall)
             }
-            lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            Column(Modifier.exactValues {
+                rate("Download average", summary.downloadAverage)
+                rate("Download peak", summary.downloadPeak)
+                rate("Upload average", summary.uploadAverage)
+                rate("Upload peak", summary.uploadPeak)
+            }, verticalArrangement = Arrangement.spacedBy(6.dp)) { lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) } }
             if (active && !writing && authorized() && detail.readState == TransferDetailReadState.CURRENT &&
                 samples.isNotEmpty()) {
                 key(detail.key, generation, interval, saved?.generation) {

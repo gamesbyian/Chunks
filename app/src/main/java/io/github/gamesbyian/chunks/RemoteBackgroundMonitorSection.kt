@@ -270,18 +270,21 @@ private fun MonitorPhoneConditions(entry: RemoteBackgroundMonitor.Entry, enabled
 @Composable
 private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: Long, overhead: Boolean) {
     val context = LocalContext.current
-    var lines by remember(profileId, binding) { mutableStateOf<List<String>?>(null) }
+    var lines by remember(profileId, binding) { mutableStateOf<List<Pair<String, RemoteTrafficHistory.Report>>?>(null) }
     LaunchedEffect(profileId, binding, checkedAt) {
         lines = withContext(Dispatchers.IO) {
             val samples = RemoteTrafficHistory.Store(context).samples(profileId, binding)
             val now = System.currentTimeMillis()
             val day = 24L * 60 * 60_000
-            listOf(RemoteTrafficHistory.describe("Last 24 hours", RemoteTrafficHistory.report(samples, now, day)),
-                RemoteTrafficHistory.describe("Last 7 days", RemoteTrafficHistory.report(samples, now, 7 * day)))
+            listOf("Last 24 hours" to day, "Last 7 days" to 7 * day).map { (label, period) ->
+                RemoteTrafficHistory.report(samples, now, period).let { RemoteTrafficHistory.describe(label, it) to it }
+            }
         }
     }
     Text("Saved on this device from this client's own " + (if (overhead) "total traffic counters, which include protocol " +
         "overhead," else "payload counters") + " at each background check, for up to 35 days. " +
         "Other clients are never added in. Turning this off deletes it.", style = MaterialTheme.typography.bodySmall)
-    lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+    lines?.forEach { (line, report) -> Text(line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues {
+        bytes("Counted downloaded", report.downloaded); bytes("Counted uploaded", report.uploaded)
+    }) }
 }

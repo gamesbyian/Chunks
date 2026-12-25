@@ -2409,7 +2409,8 @@ internal fun CombinedTransfersScreen(
                 totals = io.github.gamesbyian.chunks.model.UnifiedTransferTotals.of(result),
                 incompleteOrStale = result.hasIncompleteOrStaleSource,
                 includedClients = includedClientCount(result)
-            ), style = MaterialTheme.typography.bodySmall)
+            ), style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactTotals(
+                io.github.gamesbyian.chunks.model.UnifiedTransferTotals.of(result)))
         }
         // A local-only cold launch can have no running native engine, even
         // when saved jobs await explicit restoration. Never call that state
@@ -2565,7 +2566,8 @@ internal fun CombinedTransfersScreen(
                                 java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
                                     java.text.DateFormat.SHORT).format(java.util.Date(at))
                             }
-                            Text("Last refreshed $time", style = MaterialTheme.typography.bodySmall)
+                            Text("Last refreshed $time", style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.exactValues { time("Last refreshed", at) })
                         }
                     }
                     if (protocolProfile != null && source.environment in protocolAllowed) {
