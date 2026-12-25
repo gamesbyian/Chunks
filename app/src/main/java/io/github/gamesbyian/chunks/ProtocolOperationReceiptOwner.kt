@@ -19,7 +19,7 @@ internal enum class ProtocolOperationKind(val label: String) {
     ARIA_METADATA_STOP("Pause metadata"), ARIA_METADATA("Fetch metadata"), ARIA_SELECTION("Magnet file selection"),
     QBITTORRENT_CAP("Upload limit"), QBITTORRENT_DOWNLOAD_CAP("Download limit"),
     QBITTORRENT_RECOVERY("Check existing data"), QBITTORRENT_METADATA_STOP("Stop metadata lookup"),
-    QBITTORRENT_RENAME("Rename files"), QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"),
+    QBITTORRENT_RENAME("Rename files"), QBITTORRENT_MOVE("Move files"), QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"),
     QBITTORRENT_QUEUE_ORDER("Change queue order"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), RENAME_FILES("Rename files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
@@ -45,7 +45,7 @@ internal val ProtocolOperationKind.action: TransferActionKind
         ProtocolOperationKind.ARIA_SELECTION, ProtocolOperationKind.QBITTORRENT_PRIORITY,
         ProtocolOperationKind.FILE_PRIORITIES, ProtocolOperationKind.FIRST_LAST_PRIORITY -> TransferActionKind.FILE_PRIORITY
         ProtocolOperationKind.SET_LOCATION -> TransferActionKind.LOCATION
-        ProtocolOperationKind.MOVE_FILES -> TransferActionKind.MOVE_FILES
+        ProtocolOperationKind.MOVE_FILES, ProtocolOperationKind.QBITTORRENT_MOVE -> TransferActionKind.MOVE_FILES
         ProtocolOperationKind.RENAME_FILES, ProtocolOperationKind.QBITTORRENT_RENAME -> TransferActionKind.RENAME_FILE
         ProtocolOperationKind.REMOVE, ProtocolOperationKind.FULL_REMOVE_JOB -> TransferActionKind.REMOVE
         ProtocolOperationKind.REMOVE_DATA, ProtocolOperationKind.FULL_REMOVE_DATA -> TransferActionKind.REMOVE_DATA
@@ -68,6 +68,7 @@ internal val ProtocolOperationKind.reportedQBittorrent: Boolean
         this == ProtocolOperationKind.QBITTORRENT_METADATA_STOP || this == ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP ||
         this == ProtocolOperationKind.QBITTORRENT_CAP || this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
         this == ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER || this == ProtocolOperationKind.QBITTORRENT_RENAME ||
+        this == ProtocolOperationKind.QBITTORRENT_MOVE ||
         this == ProtocolOperationKind.QBITTORRENT_START || this == ProtocolOperationKind.QBITTORRENT_STOP
 
 /** One client has one queue, so one unconfirmed move holds back every other one there. */

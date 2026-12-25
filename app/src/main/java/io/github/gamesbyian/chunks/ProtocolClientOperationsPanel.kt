@@ -1296,10 +1296,12 @@ private fun JobCopyChoice(client: TorrentClient, sourceClientId: String, clientL
 
 /** Change folder: the client's own set-location. The caller sends it and verifies the exact readback. */
 @Composable
-private fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: String, editable: Boolean, enabled: Boolean,
+internal fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: String, editable: Boolean, enabled: Boolean,
                              confirm: (String, Boolean) -> Unit) {
     var relocateTo by remember(client, hash) { mutableStateOf("") }
-    var moveFiles by remember(client, hash) { mutableStateOf(false) }
+    // qBittorrent has no way to point a job at another folder without moving its files.
+    val alwaysMoves = client.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT
+    var moveFiles by remember(client, hash) { mutableStateOf(alwaysMoves) }
     var currentFolder by remember(client, hash) { mutableStateOf<String?>(null) }
     // The exact job's own reported folder, read when the form opens.
     LaunchedEffect(client, hash) {
@@ -1316,7 +1318,7 @@ private fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: S
         label = { Text("New absolute folder on $clientLabel") }, enabled = editable,
         isError = target.isNotEmpty() && !valid,
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_FOLDER))
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+    if (!alwaysMoves) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
         value = moveFiles, enabled = editable, role = Role.Checkbox, onValueChange = { moveFiles = it })
         .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_MOVE_FILES),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

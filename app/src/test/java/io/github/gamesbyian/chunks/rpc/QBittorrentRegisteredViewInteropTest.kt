@@ -126,8 +126,22 @@ class QBittorrentRegisteredViewInteropTest {
                 assertTrue(other.checkFiles() is ClientOperationOutcome.Refused)
                 assertTrue(runCatching { other.addPeer(locator, "127.0.0.1", 9) }.exceptionOrNull() is ClientRefusedException)
                 assertTrue(runCatching { view.remove(locator, true) }.exceptionOrNull() is ClientRefusedException)
+                val webSeeds = requireNotNull(view.sources(locator, ClientSourceKind.WEB_SEED)).adds
+                // qBittorrent moves the files. The job keeps its identity and added time, so only the folder is new.
+                val elsewhere = File(place, "moved").apply { mkdirs() }
+                assertTrue(other.moveFiles(elsewhere.canonicalPath) is ClientOperationOutcome.Refused)
+                val kept = place.listFiles().orEmpty().single { it.isFile }.name
+                val moved = view.moveFiles(elsewhere.canonicalPath)
+                note("moved=$moved")
+                assertTrue("$moved", moved is ClientOperationOutcome.Pending && moved.hash == registration.receiptHash &&
+                    moved.reason.startsWith("Client reports the new folder"))
+                for (i in 0 until 40) { if (File(elsewhere, kept).length() == data.size.toLong()) break; delay(250) }
+                assertArrayEquals(data, File(elsewhere, kept).readBytes())
+                assertFalse(File(place, kept).exists())
+                assertEquals(registration.copy(place = elsewhere.canonicalPath), job()?.reportedBep52)
+                assertTrue("the old registration moves nothing again", view.moveFiles(place.canonicalPath) is ClientOperationOutcome.Refused)
                 println("CHUNKS_REGISTERED_VIEW: identity=${if (v2Only) "v2" else "hybrid"} trackers=true " +
-                    "web_seeds=${requireNotNull(view.sources(locator, ClientSourceKind.WEB_SEED)).adds} renamed=${problem == null}")
+                    "web_seeds=$webSeeds renamed=${problem == null} moved=true")
             } finally {
                 runCatching { post("torrents/delete", form, fields("hashes" to locator, "deleteFiles" to "true")) }
                 place.deleteRecursively()

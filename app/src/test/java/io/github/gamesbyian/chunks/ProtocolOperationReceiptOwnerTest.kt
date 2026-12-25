@@ -10,7 +10,7 @@ class ProtocolOperationReceiptOwnerTest {
         val v2 = "ef".repeat(32)
         for (kind in listOf(ProtocolOperationKind.QBITTORRENT_RECOVERY, ProtocolOperationKind.QBITTORRENT_METADATA_STOP, ProtocolOperationKind.QBITTORRENT_START, ProtocolOperationKind.QBITTORRENT_STOP,
             ProtocolOperationKind.QBITTORRENT_PRIORITY, ProtocolOperationKind.QBITTORRENT_CAP,
-            ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP, ProtocolOperationKind.QBITTORRENT_RENAME))
+            ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP, ProtocolOperationKind.QBITTORRENT_RENAME, ProtocolOperationKind.QBITTORRENT_MOVE))
         for (hash in listOf(v2, "1:${key.hash}:$v2")) {
             val exact = key.copy(profileId = profile, hash = hash)
             val journal = MemoryJournal()

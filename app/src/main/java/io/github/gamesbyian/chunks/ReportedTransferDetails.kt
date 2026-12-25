@@ -48,6 +48,14 @@ internal fun ReportedTransferDetails(
     RemoteDetailsSources(hash, profile.label, profile.id, current, view)
     if (current && writable) OutlinedButton(onClick = { submit(ProtocolOperationKind.QBITTORRENT_RECOVERY) { view.checkFiles() } },
         modifier = Modifier.heightIn(min = 48.dp)) { Text("Check downloaded files") }
+    var relocating by remember(view) { mutableStateOf(false) }
+    if (current && writable) OutlinedButton(onClick = { relocating = !relocating }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (relocating) "Cancel folder change" else "Move files to another folder…")
+    }
+    if (current && relocating) ChangeFolderForm(view, hash, profile.label, writable, writable) { directory, _ ->
+        relocating = false
+        submit(ProtocolOperationKind.QBITTORRENT_MOVE) { view.moveFiles(directory) }
+    }
     ReportedFileNames(view, profile.label, profile.id, current && writable) { files, changes ->
         submit(ProtocolOperationKind.QBITTORRENT_RENAME) {
             view.renameFiles(files, changes).also {
