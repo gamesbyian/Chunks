@@ -1206,11 +1206,14 @@ class BiglyBtQueueRpcTest {
                                 .put("leechers", 0).put("peersConnected", if (peerCase == "count") 2 else 1)
                         }
                         if ("trackerStats" in args.getJSONArray("fields").toString() && trackerCase != "missing") {
-                            fun tracker(announced: Any, succeeded: Boolean) = JSONObject().put("announceState", 1)
+                            fun tracker(announced: Any, succeeded: Boolean, address: String = "https://tracker.invalid/announce") = JSONObject().put("announceState", 1)
                                 .put("hasAnnounced", announced).put("lastAnnounceSucceeded", succeeded)
-                                .put("announce", "https://tracker.invalid/announce")
+                                .put("announce", address)
                             rows.single().put("trackerStats", JSONArray().put(tracker(true, true)).put(tracker(true, false))
-                                .put(tracker(if (trackerCase == "malformed") "no" else false, false)))
+                                .put(tracker(if (trackerCase == "malformed") "no" else false, false))
+                                // The real client lists these beside the trackers.
+                                .put(tracker(true, true, "DHT")).put(tracker(true, false, "https://seed.invalid/file")))
+                                .put("webseeds", JSONArray().put("https://seed.invalid/file"))
                         }
                         val document = accepted[rows.singleOrNull()?.getLong("id")?.toInt()?.toChar()]
                         if (ids != null && document != null && args.getJSONArray("fields").toString().contains("fileStats")) {

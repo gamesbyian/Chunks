@@ -588,13 +588,21 @@ internal class BiglyBtRpc(
         }
 
         /**
-         * The outcome of each tracker's latest announce, as counts. Addresses in the reply are never read and no
-         * announce is sent. A field BiglyBT leaves out or malforms makes the whole read fail instead of counting zero.
+         * The outcome of each tracker's latest announce, as counts. BiglyBT lists DHT, local discovery and web seeds
+         * as trackers too, so an address is read only to leave those out; none is kept, and no announce is sent. A field BiglyBT leaves out or malforms makes the whole read fail instead of counting zero.
          */
         suspend fun trackers(row: Job): io.github.gamesbyian.chunks.model.TrackerFacts = withContext(Dispatchers.IO) {
             val session = authenticate()
             require(confirm(session, exact(row)) != null)
-            val facts = transmissionTrackerStatus(selectedRow(session, row, 40L, SELECTED_FIELDS + "trackerStats"))
+            val reply = selectedRow(session, row, 40L, SELECTED_FIELDS + listOf("trackerStats", "webseeds"))
+            val seeds = requireNotNull(reply.optJSONArray("webseeds")).let { list -> List(list.length(), list::getString) }.toSet()
+            val stats = requireNotNull(reply.optJSONArray("trackerStats"))
+            val real = org.json.JSONArray()
+            for (i in 0 until stats.length()) stats.getJSONObject(i).let { stat ->
+                val address = stat.getString("announce")
+                if (TRACKER_ADDRESS.containsMatchIn(address) && address !in seeds) real.put(stat)
+            }
+            val facts = transmissionTrackerStatus(JSONObject().put("trackerStats", real))
             require(confirm(session, row) != null)
             facts
         }

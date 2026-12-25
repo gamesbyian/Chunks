@@ -374,7 +374,7 @@ These requests bind to the exact registration, not to the whole queue, so other 
 XMWebUI accepted global and per-job peer counts, PEX, DHT, an incomplete folder, and per-job
 ratio, idle, speed and priority requests without applying them, so none are offered.
 
-**Check tracker results** in a public job's Details asks XMWebUI for that job's `trackerStats` once and shows how many trackers answered, failed or were not contacted yet. Addresses in the reply are never read or shown, and no announce is sent. If a field is missing or malformed the whole check says so instead of counting zero (O031). This was tested against the simulator only, not on a live BiglyBT.
+**Check tracker results** in a public job's Details asks XMWebUI for that job's `trackerStats` once and shows how many trackers answered, failed or were not contacted yet. BiglyBT lists DHT, local discovery and web seeds beside the trackers, so Chunks reads the addresses only to leave those out; none is shown, and no announce is sent. If a field is missing or malformed the whole check says so instead of counting zero (O031). This was tested against the simulator only, not on a live BiglyBT.
 
 **Measure client traffic** reads BiglyBT's own all-time `cumulative-stats`, and the background
 monitor can record the same totals. A missing or partial counter is reported as unavailable.
