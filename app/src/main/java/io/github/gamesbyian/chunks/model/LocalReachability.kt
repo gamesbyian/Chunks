@@ -25,8 +25,18 @@ data class LocalReachability(
     val incomingAllowed: Boolean = true,
     val traffic: List<Traffic> = emptyList(),
     /** Where peers and trackers last said they see this device, at most one IPv4 and one IPv6 address. */
-    val externalAddresses: List<String> = emptyList()
+    val externalAddresses: List<String> = emptyList(),
+    /** What the engine last said about opening its listen sockets, by transport and address family. */
+    val listeners: List<Listener> = emptyList(),
+    /** What the router last answered to automatic port mapping in this engine run. */
+    val mappings: List<Mapping> = emptyList()
 ) {
+    /** [error] is null when the socket opened. */
+    data class Listener(val transport: String, val family: String, val error: String? = null)
+
+    /** Either [externalPort] the router granted, or its [error]. */
+    data class Mapping(val method: String, val protocol: String?, val externalPort: Int?, val error: String? = null)
+
     init {
         require(listenPort == null || listenPort in 1..65535)
         listOf(connectedPeers, incomingFromPublic, incomingFromPrivate, incomingUnclassified).forEach { require(it >= 0) }
@@ -95,8 +105,20 @@ fun localReachabilityLines(facts: LocalReachability): List<String> = buildList {
         !facts.incomingAllowed -> "Port $port is bound. Incoming TCP and uTP peers are disabled."
         else -> "This device is listening for peers on port $port."
     })
-    add(if (facts.portMappingEnabled) "Automatic port mapping (UPnP/NAT-PMP) is on; whether the router accepted it is not shown here."
-        else "Automatic port mapping (UPnP/NAT-PMP) is off.")
+    val opened = facts.listeners.filter { it.error == null }.map { "${it.transport} ${it.family}" }.sorted()
+    if (opened.isNotEmpty()) add("Listening sockets the engine opened: ${opened.joinToString(", ")}.")
+    facts.listeners.filter { it.error != null }.sortedBy { it.transport + it.family }.forEach {
+        add("The engine could not open a ${it.transport} ${it.family} socket: ${it.error}")
+    }
+    if (!facts.portMappingEnabled) add("Automatic port mapping (UPnP/NAT-PMP) is off.")
+    else if (facts.mappings.isEmpty()) add("Automatic port mapping (UPnP/NAT-PMP) is on. No router answer has been reported.")
+    else {
+        facts.mappings.sortedBy { it.method + it.protocol }.forEach {
+            add(if (it.error != null) "${it.method} port mapping failed: ${it.error}"
+                else "The router reported ${it.method} mapping of ${it.protocol ?: "a"} port ${it.externalPort}.")
+        }
+        if (facts.mappings.any { it.error == null }) add("A router mapping does not prove that the internet can reach this device.")
+    }
     add("Connected now: ${facts.connectedPeers} peers, of which ${facts.incomingNow} connected in to this device.")
     if (facts.traffic.isNotEmpty()) {
         add("Current peer rates include protocol messages. Web seeds and pending connections are excluded.")
