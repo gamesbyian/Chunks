@@ -132,7 +132,7 @@ internal object LocalArchiveAutomaticRunner {
                             continue
                         }
                         if (due > SystemClock.elapsedRealtime()) { packed += files; continue }
-                        if (LocalZipTransferExtraction.holdsOnlyAPart(app, engine, zips, files.first(), ::authorized) != true) {
+                        if (!LocalZipPack.worthOpening(files) { LocalZipTransferExtraction.holdsOnlyAPart(app, engine, zips, it, ::authorized) == true }) {
                             if (authorized()) attempted[attempt] = Long.MAX_VALUE
                             continue
                         }
