@@ -317,6 +317,27 @@ internal class BiglyBtRpc(
                 setOne(reviewed, "download-dir", target, current)
         })
 
+    /** Null when this version does not report all three values. */
+    suspend fun peerFilter(): ClientPeerFilter? = withContext(Dispatchers.IO) {
+        val session = authenticate()
+        val values = arguments(exchange(accessor("session-get", listOf("blocklist-enabled", "blocklist-url", "blocklist-size"), 45L),
+            session.authorization, session.csrf), 45L)
+        val on = values.opt("blocklist-enabled") as? Boolean ?: return@withContext null
+        val source = values.opt("blocklist-url") as? String ?: return@withContext null
+        ClientPeerFilter(on, source, sourceIsFile = false, loadsAtOnce = true)
+            .loaded(values.exactFileInteger("blocklist-size")?.takeIf { it >= 0 })
+    }
+
+    suspend fun setPeerFilter(key: String, value: Any, current: () -> Boolean) = withContext(Dispatchers.IO) {
+        val session = authenticate()
+        if (!current()) throw ClientRefusedException("Reconnect to BiglyBT")
+        val request = JSONObject().put("method", "session-set").put("tag", 44L)
+            .put("arguments", JSONObject().put(key, value)).toString().toByteArray(Charsets.UTF_8)
+        currentCoroutineContext()[RemoteWriteOwnerFence]?.ensureCurrent()
+        arguments(exchange(request, session.authorization, session.csrf), 44L)
+        Unit
+    }
+
     private suspend fun setOne(reviewed: BiglyBtLimits, key: String, value: Any, current: () -> Boolean) =
         withContext(Dispatchers.IO) {
             val session = authenticate()
@@ -590,6 +611,7 @@ internal class BiglyBtRpc(
                 val now = rows[before.nativeId] ?: throw IOException("Changed BiglyBT roster")
                 val expected = if (before === reviewed) before.copy(
                     reportedStatus = now.reportedStatus, nativeState = now.nativeState,
+                    hasError = if (snapshot.permitsRestart(before)) now.hasError else before.hasError,
                     selectedCompletedBytes = now.selectedCompletedBytes,
                     selectedBytes = if (selectionMayChange) now.selectedBytes else before.selectedBytes) else before
                 if (now != expected.copy(downloadBytesPerSecond = now.downloadBytesPerSecond,
@@ -611,6 +633,59 @@ internal class BiglyBtRpc(
         }
 
         suspend fun refresh(row: Job) = requireNotNull(refreshOrAbsent(row))
+
+        /**
+         * The same registration, whatever it and the other jobs are doing now, or null when it is gone. Enough for requests
+         * that change no queue place. Its place, state, sizes left and tracker hosts can differ from the snapshot.
+         */
+        private suspend fun sameRegistration(session: Session, row: Job): Job? {
+            exact(row)
+            val fresh = transfers(session)
+            if (fresh.instance == null || fresh.instance != snapshot.instance) throw IOException("Changed BiglyBT session")
+            val now = fresh.jobs.singleOrNull { it.nativeId == row.nativeId } ?: return null
+            if (now.catalogIdentity != row.catalogIdentity || now.registeredAt != row.registeredAt || now.name != row.name ||
+                now.reportedDirectory != row.reportedDirectory || now.totalBytes != row.totalBytes)
+                throw IOException("Changed BiglyBT registration")
+            return now
+        }
+
+        suspend fun observe(row: Job): Job? = withContext(Dispatchers.IO) { sameRegistration(authenticate(), row) }
+
+        /** One request for this registration alone, after a fresh read that [ready] accepts. */
+        private suspend fun ask(row: Job, method: String, tag: Long, more: JSONObject = JSONObject(), ready: (Job) -> Boolean) =
+            withContext(Dispatchers.IO) {
+                val session = try {
+                    authenticate().also { if (sameRegistration(it, row)?.let(ready) != true) throw IOException("Changed BiglyBT job") }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { throw ClientRefusedException("Refresh the BiglyBT transfer") }
+                val request = JSONObject().put("method", method).put("tag", tag)
+                    .put("arguments", more.put("ids", JSONArray().put(row.nativeId))).toString().toByteArray(Charsets.UTF_8)
+                currentCoroutineContext().ensureActive()
+                currentCoroutineContext()[RemoteWriteOwnerFence]?.ensureCurrent()
+                arguments(exchange(request, session.authorization, session.csrf), tag)
+                Unit
+            }
+
+        /** BiglyBT keeps its own shortest time between two announces, so it can wait before it asks. */
+        suspend fun reannounce(row: Job) = ask(row, "torrent-reannounce", 40L) { it.lifecycleState.started == true }
+
+        /** Checking a running job would stop it and leave it stopped, so only a job that is not running is checked. */
+        suspend fun recheck(row: Job) = ask(row, "torrent-verify", 41L) { it.notRunning }
+
+        suspend fun addTracker(row: Job, address: String) =
+            ask(row, "torrent-set", 42L, JSONObject().put("trackerAdd", JSONArray().put(address))) { it.bothRateLimitsOff }
+
+        /** Reports DHT, local discovery and web seeds as trackers too. Only real tracker addresses are kept. */
+        suspend fun sources(row: Job, kind: ClientSourceKind): List<ClientSource> = withContext(Dispatchers.IO) {
+            val session = authenticate()
+            requireNotNull(sameRegistration(session, row))
+            val reply = selectedRow(session, row, 43L, SELECTED_FIELDS + listOf("trackers", "webseeds"))
+            val seeds = ClientSourceText.rows(requireNotNull(reply.optJSONArray("webseeds"))) { (it as String).takeIf(String::isNotBlank) }
+            if (kind == ClientSourceKind.WEB_SEED) return@withContext seeds.map { ClientSource(it) }
+            ClientSourceText.rows(requireNotNull(reply.optJSONArray("trackers"))) { entry ->
+                (entry as JSONObject).getString("announce").takeIf { TRACKER_ADDRESS.containsMatchIn(it) && it !in seeds }
+            }.distinct().map { ClientSource(it) }
+        }
 
         suspend fun refreshOrAbsent(row: Job) = withContext(Dispatchers.IO) {
             confirm(authenticate(), row, allowRemoval = true)
@@ -684,14 +759,17 @@ internal class BiglyBtRpc(
             fun refuse(): Nothing = throw ClientRefusedException("Refresh the BiglyBT transfer and queue")
             if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
                 currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
-            if (!snapshot.permitsRunControl(row)) refuse()
-            if (row.readySeed) {
+            val restart = snapshot.permitsRestart(row)
+            if (!restart && !snapshot.permitsRunControl(row)) refuse()
+            if (restart) {
+                if (!start) refuse()
+            } else if (row.readySeed) {
                 if (start) refuse()
             } else if (row.lifecycleState.started != !start) refuse()
             val session = try {
                 val fresh = authenticate()
                 if (start && !limits(fresh, snapshot.takeIf { row.splitPosition != null })
-                        .permitsStart(snapshot)) refuse()
+                        .let { if (restart) it.admitsOne else it.permitsStart(snapshot) }) refuse()
                 val now = requireNotNull(confirm(fresh, row))
                 if (now.lifecycleState != row.lifecycleState ||
                     (now.selectedCompletedBytes == now.selectedBytes) != row.wholeSeed) refuse()
@@ -915,6 +993,7 @@ internal class BiglyBtRpc(
 
     internal companion object {
         /** The folders BiglyBT's own Add accepts here, so a default is always usable. */
+        private val TRACKER_ADDRESS = Regex("^(https?|udp|wss?)://", RegexOption.IGNORE_CASE)
         fun validFolder(folder: String) = ClientDefaultFolderEditor.validDefaultFolder(folder) &&
             BiglyBtAddPlan.usableFolder(folder)
 

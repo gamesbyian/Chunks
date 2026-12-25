@@ -49,6 +49,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import io.github.gamesbyian.chunks.rpc.asClientTorrent
 import io.github.gamesbyian.chunks.rpc.lifecycleState
+import io.github.gamesbyian.chunks.rpc.stoppedByError
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.recordedRule
 import java.util.concurrent.ConcurrentHashMap
@@ -71,15 +72,20 @@ internal enum class RemoteStallAction(val label: String, val runs: Int, val expl
         "download that you stopped, or one whose files qBittorrent reports missing.", "Started again");
 
     /** What this client needs besides, before the person agrees. */
-    fun conditionOn(client: TorrentClient) = if (this == STOP && client.kind == TorrentClientKind.BIGLYBT)
-        " BiglyBT confirms a stop only while no other transfer runs there. Otherwise nothing is stopped." else ""
+    fun conditionOn(client: TorrentClient) = when {
+        client.kind != TorrentClientKind.BIGLYBT -> ""
+        this == STOP -> " BiglyBT confirms a stop only while no other transfer runs there. Otherwise nothing is stopped."
+        this == RESTART -> " Chunks starts it again only while no other transfer runs in BiglyBT, so it takes no other transfer's place."
+        else -> ""
+    }
 
     fun offeredBy(client: TorrentClient) = when (this) {
         ANNOUNCE -> client.supportsAnnounce
         STOP -> client !is QBittorrentReportedClient
         // aria2 does not stop a job in a way that a plain Start retries. rTorrent does after a file check that could not finish.
         RESTART -> client !is QBittorrentReportedClient && client.kind in
-            setOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE, TorrentClientKind.RTORRENT)
+            setOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE, TorrentClientKind.RTORRENT,
+                TorrentClientKind.BIGLYBT)
     }
 }
 
@@ -419,8 +425,8 @@ internal class AriaStallClient(private val inspect: suspend () -> Aria2Rpc.Regis
 }
 
 /**
- * The BiglyBT rows a stall watch judges. Its WebUI has no announce command, and it can confirm a Stop only while no other
- * transfer runs, so only that is offered. Each exact read binds the job's own registration again.
+ * The BiglyBT rows a stall watch judges. It can confirm a Stop or a new Start only while no other transfer runs; asking
+ * trackers needs no such quiet. Each exact read binds the job's own registration again.
  */
 internal class BiglyStallClient(private val rpc: BiglyBtRpc) : TorrentClient by
     io.github.gamesbyian.chunks.media.InventoryReadClient(TorrentClientKind.BIGLYBT, read = { emptyList() }) {
@@ -431,7 +437,7 @@ internal class BiglyStallClient(private val rpc: BiglyBtRpc) : TorrentClient by
         val hash = job.catalogIdentity?.v1 ?: throw java.io.IOException("BiglyBT did not identify every job")
         ClientTorrent(hash, job.name, job.lifecycleState, job.totalBytes,
             job.selectedCompletedBytes.takeIf { job.selectedBytes == job.totalBytes },
-            job.downloadBytesPerSecond, job.uploadBytesPerSecond, job.reportedDirectory)
+            job.downloadBytesPerSecond, job.uploadBytesPerSecond, job.reportedDirectory, stoppedByError = job.stoppedByError)
     }
 
     override suspend fun torrent(hash: String): ClientTorrent? {
@@ -446,8 +452,9 @@ internal class BiglyStallClient(private val rpc: BiglyBtRpc) : TorrentClient by
     private fun owned(hash: String) = bound?.takeIf { it.first == hash }?.second
         ?: throw ClientRefusedException("Read this BiglyBT registration first")
     override suspend fun session() = requireNotNull(bound) { "No BiglyBT registration was read" }.second.session()
-    override suspend fun setStarted(hash: String, started: Boolean) =
-        if (started) throw ClientRefusedException("Only Stop is available here") else owned(hash).setStarted(hash, false)
+    override suspend fun setStarted(hash: String, started: Boolean) = owned(hash).setStarted(hash, started)
+    override val supportsAnnounce get() = true
+    override suspend fun reannounce(hash: String) = owned(hash).reannounce(hash)
 }
 
 /** Remote Details: consent to one bounded response if this exact download stalls. Only for a saved client. */

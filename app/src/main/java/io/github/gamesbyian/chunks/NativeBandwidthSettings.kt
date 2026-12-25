@@ -114,6 +114,7 @@ internal fun RTorrentBandwidthSettingsEntry(
                 }
                 ClientAdvancedPanel(label, "rTorrent", remember(adapter) { io.github.gamesbyian.chunks.rpc.AdvancedSettingsEditor(adapter) },
                     RTORRENT_LIVE_ONLY_NOTE) { latestIdentity.value == boundIdentity }
+                ClientCannotSection(RemoteBackendKind.RTORRENT)
             }
         }
     }
@@ -245,6 +246,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                         latestWitness.value == boundWitness
                     }
                 }
+                ClientCannotSection(profile.backend)
                 io.github.gamesbyian.chunks.snapshots.ClientBackupRestore(profile, client) { latestWitness.value == boundWitness }
             }
         }

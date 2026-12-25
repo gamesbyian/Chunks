@@ -266,6 +266,12 @@ The aria2 client limits screen reads and edits daemon defaults for new jobs. Exi
 | `min-split-size` | 1 to 1,024 MiB in bytes. A range must be at least twice this size to split. |
 | `seed-ratio` | 0 to 1,000 with up to two decimals. Chunks writes canonical text such as `1.5`. 0 seeds regardless of ratio. Other reported text stays unavailable. |
 | `seed-time` | 0 to 525,600 whole minutes, only when aria2 already reports it. 0 stops new torrents at completion. aria2 cannot unset the key, so Chunks never adds it. |
+| `bt-require-crypto` | Off or on. On refuses peers without an encrypted handshake. |
+| `bt-min-crypto-level` | `plain` (handshake only) or `arc4` (all peer traffic). `bt-force-encryption` is not offered: it changes this key too. |
+| `enable-peer-exchange`, `bt-enable-lpd` | Off or on, for torrents that are not private |
+| `bt-prioritize-piece` | None, beginning, end, or both ends of each file, at aria2's own 1 MiB. aria2 does not report the key until it was set once; Chunks shows that as None. A custom size stays unavailable. |
+| `bt-tracker-interval` | 0 to 86,400 seconds. 0 follows the tracker. |
+| `file-allocation` | `none`, `prealloc`, `trunc` or `falloc` |
 
 The shared `bt-max-open-files` limit covers multi-file BitTorrent and Metalink jobs across the daemon. Chunks offers 1 to 1,024 files only while all jobs are paused.
 

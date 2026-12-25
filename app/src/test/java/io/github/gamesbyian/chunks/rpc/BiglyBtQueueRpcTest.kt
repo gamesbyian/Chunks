@@ -485,7 +485,8 @@ class BiglyBtQueueRpcTest {
                     val expected = if (start && seed == 'B')
                         setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES)
                     else setOf(ClientCapability.START_STOP)
-                    assertEquals(expected, client.session().capabilities)
+                    // Files are checked only while the job is not running.
+                    assertEquals(if (start) expected + ClientCapability.RECHECK else expected, client.session().capabilities)
                     assertTrue(ClientOperations(client, readbackDelayMillis = 0).setStarted(hash, start)
                         is ClientOperationOutcome.Verified)
                 }
@@ -658,7 +659,8 @@ class BiglyBtQueueRpcTest {
                 val target = snapshot.jobs.first()
                 val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), target)
                 val session = client.session()
-                assertEquals(if (start) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES, ClientCapability.REMOVE)
+                assertEquals(if (start) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES,
+                    ClientCapability.REMOVE, ClientCapability.RECHECK)
                     else setOf(ClientCapability.START_STOP), session.capabilities)
                 assertTrue(ClientFilePriority.SKIP in session.filePriorities)
                 if (!start) assertTrue(!snapshot.permitsLifecycle(snapshot.jobs.last()))

@@ -1,0 +1,90 @@
+package io.github.gamesbyian.chunks.rpc
+
+import io.github.gamesbyian.chunks.BiglyStallClient
+import io.github.gamesbyian.chunks.RemoteAnnounce
+import io.github.gamesbyian.chunks.RemotePeerBans
+import io.github.gamesbyian.chunks.RemoteSources
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * A real BiglyBT 4.2.0.0 with XMWebUI from CHUNKS_INTEROP_BIGLYBT_URL/USER/PASS. DOWNLOAD holds the hash of a stopped,
+ * incomplete public job, ERRORED of one that an error stopped and whose cause is gone. All other jobs are stopped.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
+class BiglyBtInteropTest {
+    private fun env(name: String) = System.getenv("CHUNKS_INTEROP_${RemoteBackendKind.BIGLYBT.name}_$name").orEmpty()
+    private val rpc by lazy {
+        assumeTrue("Only with an explicitly configured real client", env("URL").isNotBlank())
+        BiglyBtRpc(RemoteCredentials(env("URL"), env("USER"), env("PASS")))
+    }
+    private suspend fun client(hash: String) = rpc.transfers().let { now ->
+        BiglyBtLifecycleClient(rpc.Reports(now), now.jobs.single { it.catalogIdentity?.v1 == hash })
+    }
+    private suspend fun <T> asOwner(block: suspend () -> T) = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) { block() }
+
+    @Test fun aStoppedJobIsCheckedAndAnErrorIsStartedAgain(): Unit = runBlocking {
+        rpc
+        val checked = asOwner { ClientOperations(client(env("DOWNLOAD"))).recheck(env("DOWNLOAD")) }
+        assertTrue("$checked", checked is ClientOperationOutcome.Pending && checked.observed != null)
+        val hash = env("ERRORED")
+        val stall = BiglyStallClient(rpc)
+        assertTrue(stall.torrents().single { it.hash == hash }.stoppedByError)
+        assertEquals(true, stall.torrent(hash)?.stoppedByError)
+        assertTrue(stall.supportsAnnounce)
+        val again = asOwner { ClientOperations(stall).setStarted(hash, true) }
+        assertTrue("$again", again is ClientOperationOutcome.Verified)
+        val announced = asOwner { RemoteAnnounce.ask(BiglyStallClient(rpc), "bigly", hash, { true }) }
+        assertEquals(RemoteAnnounce.Result.Accepted, announced)
+        // Another job runs now, so this one offers no Start, but its file check and trackers still work.
+        val beside = client(env("DOWNLOAD"))
+        assertEquals(setOf(ClientCapability.RECHECK), beside.session().capabilities)
+        assertNotNull(beside.torrent(env("DOWNLOAD")))
+        val running = client(hash)
+        assertFalse(ClientCapability.RECHECK in running.session().capabilities)
+        val stopped = asOwner { ClientOperations(running).setStarted(hash, false) }
+        assertTrue("$stopped", stopped is ClientOperationOutcome.Verified)
+        println("CHUNKS_BIGLYBT_RECOVERY: checked=true restarted=true announced=true beside_running=true")
+    }
+
+    @Test fun trackersAndWebSeedsAreListedAndOneTrackerIsAdded(): Unit = runBlocking {
+        val hash = env("DOWNLOAD").also { rpc }
+        val client = client(hash)
+        val seeds = client.sources(hash, ClientSourceKind.WEB_SEED)
+        assertTrue(seeds.entries.isNotEmpty() && !seeds.adds && !seeds.removes)
+        val before = client.sources(hash, ClientSourceKind.TRACKER)
+        assertTrue(before.entries.isNotEmpty() && before.entries.all { "://" in it.address })
+        assertTrue(before.entries.none { row -> seeds.entries.any { it.address == row.address } })
+        val address = "http://127.0.0.1:18299/added-${System.nanoTime()}/announce"
+        val result = asOwner { RemoteSources.change(client, "bigly", hash, ClientSourceKind.TRACKER, before, address, null) }
+        assertEquals(RemotePeerBans.Result.Verified, result)
+        assertEquals(before.entries.size + 1, client(hash).sources(hash, ClientSourceKind.TRACKER).entries.size)
+        println("CHUNKS_BIGLYBT_SOURCES: trackers=${before.entries.size} webseeds=${seeds.entries.size} added=true")
+    }
+
+    @Test fun theBlocklistIsSwitchedAndItsAddressChanged(): Unit = runBlocking {
+        rpc
+        val editor = PeerFilterEditor(BiglyBtPeerFilter(rpc) { true })
+        val first = requireNotNull(editor.read())
+        for (on in listOf(!first.on, first.on)) {
+            val outcome = editor.apply(requireNotNull(editor.read()), PeerFilterField.ON, PeerFilterTarget.Switch(on))
+            assertTrue("$outcome", outcome is SettingEditOutcome.Verified)
+        }
+        val outcome = editor.apply(requireNotNull(editor.read()), PeerFilterField.SOURCE, PeerFilterTarget.Source(env("BLOCKLIST")))
+        assertTrue("$outcome", outcome is SettingEditOutcome.Verified)
+        var rules: Long? = null
+        for (i in 1..10) { rules = editor.read()?.rules; if (rules == 2L) break; delay(500) }
+        assertEquals(2L, rules)
+        println("CHUNKS_BIGLYBT_BLOCKLIST: switched=true rules=$rules")
+    }
+}

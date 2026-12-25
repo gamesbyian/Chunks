@@ -1330,6 +1330,19 @@ internal fun CombinedTransfersScreen(
                             onRefreshList = { protocolSources.reload(biglyRead.environment) },
                             listRefreshing = listing.loading, listRefreshFailed = listing.failed)
                     }
+                } else if (job?.catalogIdentity?.v1 != null && job.reportedDirectory != null && reports.snapshot.instance != null) {
+                    // Restart, file checks, trackers and stall watches do not depend on the rest of the queue.
+                    Text("BiglyBT · Start, Stop and file changes require a confirmed queue with other jobs stopped.")
+                    val factory = remember(reports, job) {
+                        { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
+                    }
+                    ProtocolClientOperationsPanel(hash = focusedKey.infoHash, clientLabel = biglyRead.label,
+                        sourceClientId = biglyRead.id, sourceGeneration = biglyRead.identityWitness,
+                        observedStarted = details.observation?.started, current = fresh,
+                        createOperations = factory, onChanged = { protocolSources.reload(biglyRead.environment) },
+                        isOwnerCurrent = { protocolOwnerCurrent(biglyRead) },
+                        onRefreshList = { protocolSources.reload(biglyRead.environment) },
+                        listRefreshing = listing.loading, listRefreshFailed = listing.failed)
                 } else Text("BiglyBT · Read-only transfer. Start and Stop require a confirmed queue with other jobs stopped. Separate download and seed queues require all files selected and confirmed positions in each group.")
             }
         }) else ariaDetailsControls(focusedKey,
