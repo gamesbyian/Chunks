@@ -254,7 +254,7 @@ internal class DelugeReadOnlyRpc(
         val body = JSONObject().put("method", name).put("params", args)
             .put("id", id).toString().toByteArray(Charsets.UTF_8)
         val response = wire.exchange(Request(endpoint, body, cookie))
-        if (response.body.length > MAX_BODY) throw IOException("Deluge reply too large")
+        if (response.body.length > CLIENT_REPLY_MAX) throw IOException("Deluge reply too large")
         return response
     }
 
@@ -413,7 +413,7 @@ internal class DelugeReadOnlyRpc(
                             val count = reader.read(buffer)
                             if (count < 0) break
                             builder.append(buffer, 0, count)
-                            if (builder.length > MAX_BODY) throw IOException("Deluge reply too large")
+                            if (builder.length > CLIENT_REPLY_MAX) throw IOException("Deluge reply too large")
                         }
                         builder.toString()
                     }

@@ -68,7 +68,7 @@ internal object SharedTorrentDocument {
         // A provider's content URI may end in an opaque row ID. The Android
         // chooser cannot inspect DISPLAY_NAME, and synchronous provider queries
         // here could block Activity startup. Generic-binary MIME therefore
-        // only provisionally admits a source. The review's strict 2 MiB parser
+        // only provisionally admits a source. The review's strict 10 MiB parser
         // still rejects arbitrary files before any authorized Add/Start.
         // Android can resolve VIEW against the sending provider's MIME type
         // without filling in Intent.type. Admit that handoff provisionally,
@@ -153,7 +153,7 @@ internal object SharedTorrentDocument {
                 }
                 emptyReads = 0
                 if (output.size() + count > TorrentMetainfoReader.MAX_BYTES) {
-                    throw IOException("Torrent metadata exceeds the 2 MiB limit")
+                    throw IOException("Torrent metadata exceeds the 10 MiB limit")
                 }
                 output.write(buffer, 0, count)
             }

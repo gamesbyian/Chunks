@@ -31,10 +31,10 @@ import java.io.File
 /**
  * The torrent engine intentionally bounds file enumeration. A published copy
  * must never infer "all wanted files are complete" from a truncated prefix.
- * Ask for one extra row to distinguish exactly 10,000 files from 10,001+.
+ * Ask for one extra row to distinguish exactly 20,000 files from 20,001+.
  */
 internal object LocalLibraryCopySelection {
-    const val MAX_FILES = 10_000
+    const val MAX_FILES = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_FILES
     const val PROBE_LIMIT = MAX_FILES + 1
 
     fun completeWanted(files: List<io.github.gamesbyian.chunks.engine.LocalTransferFile>):

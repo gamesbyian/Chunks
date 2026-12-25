@@ -1717,7 +1717,7 @@ internal class Aria2Rpc(
         private const val MAX_JOBS = 512
         /** The file list of this many files with long paths stays inside [MAX_BODY]. */
         const val MAX_FILES = 2_000
-        private const val MAX_PIECES = 65_536L
+        private const val MAX_PIECES = ReportedPieceMap.MAX_PIECES.toLong()
         private val HEX = Regex("[0-9A-Fa-f]+")
         private const val MAX_BODY = 4 * 1_048_576
         private val GID = Regex("[0-9a-f]{16}")

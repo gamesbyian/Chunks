@@ -5888,7 +5888,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Files with progress and selection, or null if unknown or metadata is not yet known. */
     @Synchronized
-    fun files(infoHash: String, limit: Int = 10_000): List<LocalTransferFile>? {
+    fun files(infoHash: String, limit: Int = TorrentMetainfoReader.MAX_FILES): List<LocalTransferFile>? {
         val handle = handles[normal(infoHash)] ?: return null
         if (!handle.isValid) return null
         val info = handle.torrentFile() ?: return null
@@ -5919,7 +5919,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * priorities or progress. Padding is bounded too; never return a prefix. */
     @Synchronized
     internal fun readSearchFiles(infoHash: String, maxFiles: Int): List<LocalTransferFile>? {
-        require(maxFiles in 1..10_000)
+        require(maxFiles in 1..TorrentMetainfoReader.MAX_FILES)
         val key = normal(infoHash)
         return synchronized(handles) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return@synchronized null
@@ -5953,8 +5953,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * stability, archive integrity or authorization to extract.
      */
     @Synchronized
-    internal fun readVerifiedFileInventory(infoHash: String, maxFiles: Int = 10_000): LocalVerifiedFileInventory? {
-        require(maxFiles in 1..10_000)
+    internal fun readVerifiedFileInventory(infoHash: String, maxFiles: Int = TorrentMetainfoReader.MAX_FILES): LocalVerifiedFileInventory? {
+        require(maxFiles in 1..TorrentMetainfoReader.MAX_FILES)
         val key = normal(infoHash)
         return try {
             synchronized(handles) {
@@ -6215,7 +6215,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             added.nativeReviewToken, added.savePath)
         fun current(): List<LocalTransferFile>? = synchronized(this) {
             if (!registrationStillStopped(added)) return null
-            readFilePriorities(key, 10_000)?.takeIf { files ->
+            readFilePriorities(key, TorrentMetainfoReader.MAX_FILES)?.takeIf { files ->
                 files.all { it.registration == owner } &&
                     files.associate { it.index to it.priority }.entries.containsAll(changes.entries)
             }
@@ -6550,7 +6550,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             handle = handles[key]?.takeIf { it.isValid } ?: return LocalFileBatchOutcome.NOT_FOUND
             if (added != null && (!registrationStillStopped(added) ||
                 owner.token != added.nativeReviewToken || owner.place != added.savePath)) return stale
-            val current = readNativeFilePriorities(key, handle, 10_000) ?: return stale
+            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES) ?: return stale
             if (current.files != reviewed.map { it.copy(doneBytes = 0L) } ||
                 !current.files.map { it.index }.toSet().containsAll(changes.keys) ||
                 checkedPayloadReservations.isRebinding(key)) return stale
@@ -6709,7 +6709,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!registrationCurrent(row) || row.selectionHeld || magnetSelectOnly.containsKey(key) ||
                 deferredStartNotices[key]?.selection == true) return false
             handle = handles[key] ?: return false
-            val current = readNativeFilePriorities(key, handle, 10_000) ?: return false
+            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES) ?: return false
             if (current.files != observed.map { it.copy(doneBytes = 0L) }) return false
             priorities = current.values
         }

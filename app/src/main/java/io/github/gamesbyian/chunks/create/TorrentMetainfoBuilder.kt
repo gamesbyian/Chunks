@@ -19,7 +19,7 @@ import java.util.Locale
  * applies on import. Nothing here seeds, announces or publishes anything.
  */
 object TorrentMetainfoBuilder {
-    const val MAX_FILES = 20_000
+    const val MAX_FILES = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_FILES
     private const val MIN_PIECE = 16 * 1024
     private const val MAX_PIECE = 16 * 1024 * 1024
 

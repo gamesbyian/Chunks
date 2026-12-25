@@ -64,6 +64,9 @@ internal fun exactProgressFraction(value: Any?): Double? =
  * escaped spellings of the same key. The wire already bounds response bytes.
  */
 internal object ExactRpcJson {
+    /** 12,000 transfers with about 65 fields each. */
+    private const val MAX_MEMBERS = 800_000
+
     fun objectBody(body: String, preserveDecimals: Boolean = false): JSONObject =
         value(body, preserveDecimals) as? JSONObject
         ?: throw IOException("Expected an exact client object")
@@ -73,7 +76,7 @@ internal object ExactRpcJson {
 
     private fun value(body: String, preserveDecimals: Boolean = false): Any {
         val parsed = try {
-            Json.parseUnique(body, maxChars = 4_194_304, maxMembers = 220_000)
+            Json.parseUnique(body, maxChars = CLIENT_REPLY_MAX, maxMembers = MAX_MEMBERS)
         } catch (_: MediaJsonException) {
             throw IOException("Malformed or ambiguous exact client JSON")
         }

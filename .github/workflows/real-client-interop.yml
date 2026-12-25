@@ -183,6 +183,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.SeedingDryRunRealClientTest \
             --tests io.github.gamesbyian.chunks.rpc.ApplyToExistingInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest \
+            --tests io.github.gamesbyian.chunks.rpc.LargeDefinitionInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSourcesInteropTest \
@@ -353,6 +354,7 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.TimedPeerBansTest.xml", 5, "CHUNKS_TIMED_BAN:"),
                   # O103: files and folders are renamed, undone, and never put onto an unrelated file.
                   ("TEST-io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest.xml", 3, "CHUNKS_RENAME_INTEROP:"),
+                  ("TEST-io.github.gamesbyian.chunks.rpc.LargeDefinitionInteropTest.xml", 3, "CHUNKS_LARGE_DEFINITION:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).

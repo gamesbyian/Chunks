@@ -2626,7 +2626,8 @@ internal class QBittorrentClient(
         val v1TransferSettingsVersions = fullIdentityVersions + LEGACY_TRANSFER_VERSION
         val pieceMapVersions = fullIdentityVersions
         val reportVersions = pieceMapVersions + LEGACY_TRANSFER_VERSION
-        const val MAX_PIECE_RESPONSE = 150_000
+        /** One digit and one comma for each piece, with room for spacing. */
+        const val MAX_PIECE_RESPONSE = 3 * ReportedPieceMap.MAX_PIECES
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
         /** Full-queue Start can stop jobs here to make room, but never remove one. */
         val stopOnlyAdmissionVersions = setOf("v5.1.0", "v5.1.2", "v5.1.4")

@@ -93,6 +93,8 @@ sealed class Json {
     private class Parser(val s: String, val maxMembers: Int, val rejectDuplicates: Boolean) {
         var i = 0
         var members = 0
+        // A long list repeats the same few names in every row.
+        private val names = HashMap<String, String>()
 
         fun ws() { while (i < s.length && (s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t')) i++ }
 
@@ -192,7 +194,7 @@ sealed class Json {
                 count()
                 ws()
                 if (i >= s.length || s[i] != '"') fail("Expected key")
-                val key = stringValue()
+                val key = stringValue().let { name -> names[name] ?: name.also { if (names.size < 1_024) names[name] = name } }
                 if (rejectDuplicates && key in map) fail("Duplicate object member")
                 ws()
                 if (i >= s.length || s[i++] != ':') fail("Expected :")

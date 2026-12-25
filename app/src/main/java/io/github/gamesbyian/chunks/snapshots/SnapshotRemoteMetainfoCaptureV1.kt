@@ -58,7 +58,7 @@ internal object SnapshotRemoteMetainfoCaptureV1 {
                 null
             }
             check(stillCurrent()) { "The remote inventory or account changed during export" }
-            // Parser and archive both cap an original at 2 MiB. Previously
+            // Parser and archive both cap an original at 10 MiB. Previously
             // the parser rejected larger responses as simply "unavailable",
             // concealing the actionable size limit. Classify size first and
             // keep the other independently recoverable definitions intact.

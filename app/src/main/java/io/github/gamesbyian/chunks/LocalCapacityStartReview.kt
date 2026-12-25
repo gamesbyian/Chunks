@@ -106,7 +106,7 @@ internal class LocalCapacityStartReview(
     suspend fun start(review: suspend (Request) -> Approval?): LocalCommandOutcome {
         val context = currentCoroutineContext()
         var approvedFiles: List<LocalTransferFile>? = null
-        fun files() = engine.readFilePriorities(hash, 10_000)
+        fun files() = engine.readFilePriorities(hash, io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_FILES)
         fun allowed() = context.isActive && current() && engine.capacityStartAllowed() &&
             (approvedFiles == null || files() == approvedFiles)
         fun refuse(message: String): LocalCommandOutcome {

@@ -151,7 +151,7 @@ internal class HybridV1Piece(private val hash: ByteArray, private val padding: I
 }
 
 internal object TorrentV2Layout {
-    private const val MAX_FILES = 20_000
+    private const val MAX_FILES = TorrentMetainfoReader.MAX_FILES
 
     fun read(
         identity: TorrentIdentity,

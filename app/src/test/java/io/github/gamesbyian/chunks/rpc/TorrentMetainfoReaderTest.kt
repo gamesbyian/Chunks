@@ -23,6 +23,23 @@ class TorrentMetainfoReaderTest {
         assertEquals(16384L, result.pieceLength)
     }
 
+    /** 20,000 files in folders, and a 4 TB payload in 8 MiB pieces, are both ordinary large packs. */
+    @Test fun readsLargePacks() {
+        val files = 20_000
+        val rows = (1..files).joinToString("") { "d6:lengthi1e4:pathl2:d${it % 10}6:f${"%05d".format(it)}ee" }
+        val many = "d5:filesl" + rows + "e4:name4:root12:piece lengthi16384e6:pieces40:" + "x".repeat(40) + "e"
+        val pack = TorrentMetainfoReader.preview(torrent(many))
+        assertEquals(files, pack.fileCount)
+        assertEquals(files, pack.files.distinctBy { it.path }.size)
+        val pieces = 480_000
+        val hashes = "y".repeat(pieces * 20)
+        val large = "d6:lengthi${pieces * 8_388_608L}e4:name8:test.bin12:piece lengthi8388608e6:pieces${hashes.length}:" + hashes + "e"
+        val document = torrent(large)
+        assertTrue(document.size > 9_000_000)
+        assertEquals(pieces * 8_388_608L, TorrentMetainfoReader.preview(document).sizeBytes)
+        assertEquals(hashes.length, TorrentMetainfoReader.v1PieceHashes(document).size)
+    }
+
     @Test fun readsMultiFileWithFileCountsAndSizes() {
         val info = "d5:filesld6:lengthi3e4:pathl5:a.txt" + "ee" +
             "d6:lengthi4e4:pathl5:b.ogg" + "eee" +

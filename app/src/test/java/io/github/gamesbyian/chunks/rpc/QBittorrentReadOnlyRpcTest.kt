@@ -511,7 +511,7 @@ class QBittorrentReadOnlyRpcTest {
         val cases = listOf(
             listOf(pieceIdentity(v1 = "b".repeat(40))),
             listOf(pieceIdentity(v2 = "b".repeat(64))),
-            listOf(pieceIdentity(), ok("""{"pieces_num":65537,"total_size":49152}""")),
+            listOf(pieceIdentity(), ok("""{"pieces_num":${ReportedPieceMap.MAX_PIECES + 1},"total_size":49152}""")),
             listOf(pieceIdentity(), ok("""{"pieces_num":3,"total_size":49151}""")),
             listOf(pieceIdentity(), properties, ok("[2,9,2]")),
             listOf(pieceIdentity(), properties, ok("[2,1.0,2]")),

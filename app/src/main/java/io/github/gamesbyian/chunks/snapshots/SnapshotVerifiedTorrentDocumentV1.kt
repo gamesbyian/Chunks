@@ -9,7 +9,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
  */
 internal object SnapshotVerifiedTorrentDocumentV1 {
     private val hashPattern = Regex("[0-9a-f]{40}")
-    private const val MAX_TORRENT_BYTES = 2 * 1024 * 1024
+    private const val MAX_TORRENT_BYTES = SnapshotArchiveV1.MAX_TORRENT_BYTES
 
     data class Prepared(
         val infoHashV1: String,
