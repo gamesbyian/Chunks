@@ -35,7 +35,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.SOURCE_AUTHORITY_CHANGED
-import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
+import io.github.gamesbyian.chunks.HomeServiceAccess
+import io.github.gamesbyian.chunks.HomeServices
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
@@ -154,11 +155,12 @@ fun interface ServiceHttp {
 /** Refused before any connection was opened: nothing was sent. */
 class ServiceRequestNotSent(message: String) : IOException(message)
 
-/** The production [ServiceHttp]: public HTTPS only, DNS pinned and checked per request, the pinned transport. */
+/** The production [ServiceHttp]: HTTPS only, public or allowed in [HomeServices], DNS pinned and checked per request, the pinned transport. */
 internal class PinnedServiceHttp(
     private val resolve: (String) -> List<InetAddress> = WebTraffic.PROWLARR.lease().resolver { InetAddress.getAllByName(it).toList() },
     private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.PROWLARR),
-    private val timeoutMs: Int = 15_000
+    private val timeoutMs: Int = 15_000,
+    private val use: HomeServices.Use = HomeServices.Use.SOURCES
 ) : ServiceHttp {
     override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> = exchange(uri, headers, null)
 
@@ -183,7 +185,7 @@ internal class PinnedServiceHttp(
         val addresses = try { resolve(host) } catch (_: UnknownHostException) { notSent(ProwlarrClient.NO_HOST) }
         if (!current()) notSent(SOURCE_AUTHORITY_CHANGED)
         if (addresses.isEmpty()) notSent(ProwlarrClient.NO_HOST)
-        if (!addresses.all(TorrentLinkAddressPolicy::allowed)) notSent(ProwlarrClient.LOCAL_NETWORK)
+        if (!HomeServices.admits(check.uri, addresses, use)) notSent(ProwlarrClient.LOCAL_NETWORK)
         try {
             (if (body == null) transport.getSigned(check.uri, addresses, timeoutMs, headers, current)
                 else transport.postJsonSigned(check.uri, addresses, timeoutMs, headers, body)).use { hop ->
@@ -275,7 +277,7 @@ class ProwlarrClient internal constructor(
         const val MAX_INDEXERS = 200
         const val NOT_HTTPS = "Enter the https:// address of your Prowlarr, as you open it in a browser."
         const val NO_HOST = "That Prowlarr address could not be found."
-        const val LOCAL_NETWORK = "That Prowlarr is on this device or a private network. Chunks connects only to public HTTPS addresses for now."
+        const val LOCAL_NETWORK = "That Prowlarr is on a private network or this device. Allow a private address where you connect Prowlarr, or use a public HTTPS address."
         const val TOO_LARGE = "Prowlarr's answer was larger than Chunks reads."
         const val OFFLINE = "Prowlarr could not be reached. Check the address and your connection."
         const val KEY_REFUSED = "Prowlarr refused this API key. Copy it again from Prowlarr → Settings → General."
@@ -480,6 +482,7 @@ internal fun ProwlarrConnectSection(
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } })
         OutlinedTextField(base, { base = it.take(300); discardReview() }, label = { Text("Prowlarr address (https://…)") }, singleLine = true,
             enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.base"))
+        HomeServiceAccess(base, HomeServices.Use.SOURCES, enabled = !busy)
         SecurePasswordInput(key, { key = it.take(200); discardReview() }, label = "Prowlarr API key", enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.key"))
         Button(onClick = {
             val submittedBase = base

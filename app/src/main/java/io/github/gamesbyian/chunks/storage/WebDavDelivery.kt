@@ -4,7 +4,7 @@ import android.util.Base64
 import android.util.Xml
 import io.github.gamesbyian.chunks.MAX_DAV_STREAM_BYTES
 import io.github.gamesbyian.chunks.MAX_DAV_UPLOAD_BYTES
-import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
+import io.github.gamesbyian.chunks.HomeServices
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
@@ -650,7 +650,7 @@ internal class WebDavDelivery(
     private fun addresses(uri: URI, current: () -> Boolean): List<InetAddress> {
         if (!current()) throw IOException("Delivery review expired")
         val pinned = resolve(uri.host)
-        if (!current() || pinned.isEmpty() || !pinned.all(TorrentLinkAddressPolicy::allowed))
+        if (!current() || pinned.isEmpty() || !HomeServices.admits(uri, pinned, HomeServices.Use.WEBDAV))
             throw IOException("The WebDAV destination is unavailable")
         return pinned
     }

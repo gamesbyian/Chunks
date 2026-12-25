@@ -213,6 +213,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file. Media review of a delivered file stops at 8 MiB. Every wanted file must be finished, up to ${LocalWebDavDelivery.MAX_ROSTER} files. In a v1 torrent, a file that shares a piece with a skipped file can't be checked here. To send a whole download, use Deliver when finished.")
                 OutlinedTextField(address, { password = ""; address = it.take(2048); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
+                HomeServiceAccess(address, HomeServices.Use.WEBDAV, enabled = !busy)
                 OutlinedTextField(username, { password = ""; username = it.take(128); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("WebDAV username") }, modifier = Modifier.fillMaxWidth())
                 SecurePasswordInput(password, { password = it.take(512); status = null }, enabled = !busy,

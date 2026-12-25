@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
 import io.github.gamesbyian.chunks.DownloadSignIn
+import io.github.gamesbyian.chunks.HomeServices
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkHop
@@ -101,7 +102,8 @@ class DiscoveryFeedFetcher internal constructor(
                 return FeedFetch.Refused(NO_HOST)
             } catch (_: SecurityException) { return FeedFetch.Refused(OFFLINE) }
             if (addresses.isEmpty()) return FeedFetch.Refused(NO_HOST)
-            if (!addresses.all(TorrentLinkAddressPolicy::allowed)) return FeedFetch.Refused(LOCAL_NETWORK)
+            if (!(if (origin(uri) == origin) HomeServices.admits(uri, addresses, HomeServices.Use.SOURCES)
+                else addresses.all(TorrentLinkAddressPolicy::allowed))) return FeedFetch.Refused(LOCAL_NETWORK)
             if (!current()) return FeedFetch.Stopped
             if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
             try {
@@ -196,7 +198,7 @@ class DiscoveryFeedFetcher internal constructor(
         const val UNSUPPORTED = "This feed address cannot be used. Check that it is a complete https:// address."
         const val CROSS_SITE = "This source redirected to a different site. Chunks stopped to keep its address and sign-in private."
         const val DOWNGRADE = "The feed redirected to an insecure http:// address, so Chunks stopped."
-        const val LOCAL_NETWORK = "This feed points to this device or a private network. Chunks only reads public HTTPS feeds."
+        const val LOCAL_NETWORK = "This source is on a private network or this device. Allow a private address where you add sources, or use a public HTTPS address."
         const val PROXY = "Chunks cannot verify the destination behind this network proxy, so the feed was not read."
         const val NO_HOST = "The feed's site could not be found. Check the address or your connection."
         const val TIMEOUT = "The feed's site did not answer in time. You can try again."

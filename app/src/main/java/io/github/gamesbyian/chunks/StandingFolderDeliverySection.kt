@@ -205,6 +205,7 @@ private fun StandingDeliveryForm(close: () -> Unit) {
         DeliveryField("Existing folder on the server", "standing_root", root) { root = it }
     }
     if (!picking) {
+        if (webDav) HomeServiceAccess(root, HomeServices.Use.WEBDAV, enabled = true)
         DeliveryField(if (webDav) "WebDAV account" else "SFTP account", "standing_user", user) { user = it.take(128) }
         DeliveryPassword(password, webDav) { password = it.take(512) }
         Text("The password is encrypted on this device and kept until you stop these deliveries or turn off remembered sign-ins.",

@@ -430,7 +430,8 @@ internal object LocalFolderDeliveryRunner {
      * has begun. Waiting for a phone condition or a password does not keep it running.
      */
     fun pending(context: Context, inventory: List<LocalTransferStatus>): Int {
-        val copies = RemoteFolderCopies.active + LocalDownloadsCopyRuns.active
+        val copies = RemoteFolderCopies.active + LocalDownloadsCopyRuns.active +
+            io.github.gamesbyian.chunks.create.RemoteCreateSeedRuns.active
         val rules = LocalFolderDeliveries.rules.values.filter {
             it.unfinished && it.phase != LocalFolderDeliveries.Phase.SIGN_IN && !LocalFolderDeliveries.isHeld(it.owner)
         }

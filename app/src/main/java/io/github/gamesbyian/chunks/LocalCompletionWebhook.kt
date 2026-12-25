@@ -33,8 +33,8 @@ internal class CompletionWebhook(
         val uri = (TorrentLinkCheck.inspect(url) as? TorrentLinkCheck.Fetchable)?.uri ?: return null
         if (!uri.scheme.equals("https", true) || uri.rawQuery != null || uri.rawFragment != null ||
             uri.rawPath.orEmpty().length > 1_024 || uri.normalize() != uri) return null
-        val host = uri.host ?: return null
-        val pins = addresses(host) ?: return null
+        if (uri.host == null) return null
+        val pins = addresses(uri) ?: return null
         return Review(name, uri, pins, omitTime)
     }
 
@@ -45,7 +45,7 @@ internal class CompletionWebhook(
     fun post(review: Review, eventId: String, body: ByteArray, secret: String, current: () -> Boolean): Outcome {
         if (secret.length > 128 || secret.any { it.code !in 33..126 } || !current()) return Outcome.WEBHOOK_BLOCKED
         // Fresh DNS may reorder answers. Any actual new answer requires fresh review, even when it looks public.
-        if (addresses(review.uri.host) != review.pins || !current()) return Outcome.WEBHOOK_BLOCKED
+        if (addresses(review.uri) != review.pins || !current()) return Outcome.WEBHOOK_BLOCKED
         val headers = buildMap {
             put("Accept", "application/json")
             put("Idempotency-Key", eventId)
@@ -71,7 +71,7 @@ internal class CompletionWebhook(
         val answer = resolve(review.uri.host)
         when {
             answer.isEmpty() -> null
-            answer.size > 16 || !answer.all(TorrentLinkAddressPolicy::allowed) -> false
+            answer.size > 16 || !HomeServices.admits(review.uri, answer, HomeServices.Use.WEBHOOK) -> false
             else -> answer.toSet() == review.pins
         }
     } catch (_: UnknownHostException) {
@@ -80,8 +80,8 @@ internal class CompletionWebhook(
         null
     }
 
-    private fun addresses(host: String): Set<InetAddress>? = try {
-        resolve(host).takeIf { it.size in 1..16 && it.all(TorrentLinkAddressPolicy::allowed) }?.toSet()
+    private fun addresses(uri: URI): Set<InetAddress>? = try {
+        resolve(uri.host).takeIf { it.size in 1..16 && HomeServices.admits(uri, it, HomeServices.Use.WEBHOOK) }?.toSet()
     } catch (_: UnknownHostException) {
         null
     } catch (_: SecurityException) {
