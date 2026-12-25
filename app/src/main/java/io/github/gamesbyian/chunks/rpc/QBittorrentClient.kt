@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, FullIdentityJobPort, FullIdentitySeedPort {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, FullIdentityJobPort, FullIdentitySeedPort {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, credentials) }
@@ -530,6 +530,48 @@ internal class QBittorrentClient(
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString(), reauthenticate = false)
     }
 
+    private fun encryptionOf(preferences: JSONObject) = when (exactWireInteger(preferences.opt("encryption"))) {
+        0L -> NativeNetwork.Encryption.PREFERRED
+        1L -> NativeNetwork.Encryption.REQUIRED
+        2L -> NativeNetwork.Encryption.DISABLED
+        else -> NativeNetwork.Encryption.UNKNOWN
+    }
+
+    override suspend fun peerBinding(): ClientPeerBinding? {
+        val preferences = ExactRpcJson.objectBody(request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        val port = exactWireInteger(preferences.opt("listen_port"))?.takeIf { it in 0..65_535 } ?: return null
+        val network = preferences.opt("current_network_interface") as? String
+        val networks = network?.let { optionalRead { ExactRpcJson.arrayBody(request("GET", "app/networkInterfaceList")) } }
+        val addresses = network?.takeIf { it.isNotEmpty() }?.let { optionalRead {
+            ExactRpcJson.arrayBody(request("GET", "app/networkInterfaceAddressList?iface=" + java.net.URLEncoder.encode(it, "UTF-8"))) } }
+        return ClientPeerBinding(port..port, random = null, randomIsNow = false, encryptionOf(preferences),
+            listOf(NativeNetwork.Encryption.REQUIRED, NativeNetwork.Encryption.PREFERRED, NativeNetwork.Encryption.DISABLED),
+            network = network, address = preferences.opt("current_interface_address") as? String).now(
+            networks = (0 until minOf(networks?.length() ?: 0, 256)).mapNotNull { index -> networks?.optJSONObject(index)?.let { row ->
+                val value = row.opt("value") as? String ?: return@let null
+                ClientPeerBinding.Choice((row.opt("name") as? String).orEmpty().ifBlank { value }, value)
+            } }.filter { it.value.isNotEmpty() },
+            addresses = (0 until minOf(addresses?.length() ?: 0, 256)).mapNotNull { addresses?.opt(it) as? String }.filter { it.isNotEmpty() })
+    }
+
+    /** One `app/setPreferences` write of exactly one key. */
+    override suspend fun setPeerBinding(field: PeerBindingField, target: PeerBindingTarget) {
+        val change = JSONObject()
+        when {
+            field == PeerBindingField.PORT && target is PeerBindingTarget.Port -> change.put("listen_port", target.port)
+            field == PeerBindingField.ENCRYPTION && target is PeerBindingTarget.Rule -> change.put("encryption", when (target.encryption) {
+                NativeNetwork.Encryption.PREFERRED -> 0
+                NativeNetwork.Encryption.REQUIRED -> 1
+                NativeNetwork.Encryption.DISABLED -> 2
+                else -> throw ClientRefusedException("qBittorrent has no such encryption rule")
+            })
+            field == PeerBindingField.NETWORK && target is PeerBindingTarget.Place -> change.put("current_network_interface", target.value)
+            field == PeerBindingField.ADDRESS && target is PeerBindingTarget.Place -> change.put("current_interface_address", target.value)
+            else -> throw ClientRefusedException("qBittorrent has no such setting")
+        }
+        form("app/setPreferences", "json" to change.toString(), reauthenticate = false)
+    }
+
     override suspend fun peerFilter(): ClientPeerFilter? {
         val preferences = ExactRpcJson.objectBody(request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
         return ClientPeerFilter(preferences.opt("ip_filter_enabled") as? Boolean ?: return null,
@@ -558,12 +600,7 @@ internal class QBittorrentClient(
             ?.takeIf { it == -1L || it in 1..Int.MAX_VALUE.toLong() }?.let { NativeNetwork.Limit(it > 0, it) }
         NativeNetwork(
             exactWireInteger(preferences.opt("listen_port"))?.takeIf { it in 0..65_535 },
-            when (exactWireInteger(preferences.opt("encryption"))) {
-                0L -> NativeNetwork.Encryption.PREFERRED
-                1L -> NativeNetwork.Encryption.REQUIRED
-                2L -> NativeNetwork.Encryption.DISABLED
-                else -> NativeNetwork.Encryption.UNKNOWN
-            },
+            encryptionOf(preferences),
             flag("dht") ?: return@optionalRead null, flag("pex") ?: return@optionalRead null,
             flag("lsd") ?: return@optionalRead null, flag("upnp") ?: return@optionalRead null,
             peers("max_connec") ?: return@optionalRead null, peers("max_connec_per_torrent") ?: return@optionalRead null,

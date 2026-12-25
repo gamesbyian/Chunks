@@ -4,8 +4,7 @@ import io.github.gamesbyian.chunks.model.TransferActionKind
 
 /**
  * Client-wide network and peer settings. Each value is null where the client has none. Listen
- * port and encryption are shown only: changing either can make the client unreachable or refuse
- * peers, so they need their own reviewed qualification first.
+ * port and encryption are shown only: [PeerBindingEditor] changes them with their own review.
  */
 internal data class NativeNetwork(
     val listenPort: Long?,

@@ -116,6 +116,15 @@ When reported as a Boolean, qBittorrent’s `add_to_top_of_queue` and Deluge’s
 
 **Schedule effect and the speed mode (O037/O043; 2026-12-10).** Real-daemon interop also proves that the daemon itself applies a reviewed window. With a window covering now, Transmission 4.0.5 and qBittorrent 4.6.3 each reported their alternative limits active at the first poll. With a window that starts an hour from now, Transmission switched back at once and qBittorrent within about 30 seconds (`schedule_effect`). The interop run also found that turning the schedule off does not switch a client back to its normal limits. **Switch to normal limits now** / **Switch to alternative limits now** in Speed & bandwidth (`ClientSpeedModeEditor`, the seventh `ClientSettingEdit` family) changes the mode as one reviewed, exact write and verifies that every limit is unchanged. Transmission writes `alt-speed-enabled`. qBittorrent writes `transfer/setSpeedLimitsMode` (present on 4.6.3, WebAPI 2.9.3); a qBittorrent without it answers 404 and is refused. Its `toggleSpeedLimitsMode` is never used, because a replayed toggle lands on the wrong mode. Both panels explain that the schedule switches again at the window's next edge. Tests `ClientSpeedModeEditorTest`, `SpeedModeWireTest`, `NativeBandwidthEditTest`, interop `speed_mode` and `schedule_effect`; controls `speed-mode-sent-as-toggle` and `speed-mode-limits-unchecked` KILLED.
 
+**Peer port, network and encryption (O041; 2026-12-25).** `ClientPeerBinding`, `PeerBindingEditor` and `PeerBindingSettings` change what a client uses for traffic with peers, one reviewed setting at a time. They never change the address Chunks uses to reach the client.
+
+- **Transmission**: the peer port, a random port at each start, and the encryption rule. Its RPC has no network choice.
+- **qBittorrent**: the peer port, the encryption rule, one network from the server's own list, and one of that network's addresses. The network cannot change while an address of the old one is still set. A chosen network that is no longer on the server is shown as missing.
+- **Deluge**: the peer port (a range becomes one port), a random port, one encryption rule for both directions, where it accepts peers and where it connects from. Deluge reports the port that is really open, so a network that does not exist shows that no port is open.
+- rTorrent, aria2 and BiglyBT are not covered here. BiglyBT's port and encryption are in its own limits editor.
+
+`PeerBindingInteropTest` runs this on real clients and puts everything back. It has not been run on installed Android.
+
 **Peer blocklists (O066; 2026-12-25).** `ClientPeerFilter`, `PeerFilterEditor` and `PeerFilterSettings` show and change the client's own list of refused peer addresses, one reviewed setting at a time.
 
 - **Transmission**: on or off, the list address, and a download of the list now (`blocklist-update`). The result shows the number of rules, and a failed download is reported as refused.
