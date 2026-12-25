@@ -5,15 +5,17 @@ import android.os.ParcelFileDescriptor
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
+import io.github.gamesbyian.chunks.model.SplitZip
 import java.io.File
 import java.io.InputStream
+import java.io.SequenceInputStream
 
 /**
- * RAR and 7z archives held by a transfer's ZIP, each one file or a complete run of volumes in one folder.
+ * RAR, 7z and split ZIP archives held by a transfer's ZIP, each one file or a complete run of volumes in one folder.
  * They are recognised and decoded exactly as the transfer's own RAR and 7z archives are.
  */
 internal object LocalZipInnerSets {
-    enum class Kind(val label: String) { RAR("RAR"), SEVEN_ZIP("7z") }
+    enum class Kind(val label: String) { RAR("RAR"), SEVEN_ZIP("7z"), ZIP("ZIP") }
 
     /** [volumes] are paths in decoding order; the first one stands for the archive. */
     data class Set(val kind: Kind, val volumes: List<String>, val legacyNumbering: Boolean = false) {
@@ -32,18 +34,21 @@ internal object LocalZipInnerSets {
         }
         val seven = SevenZipVolumeReview.groups(listed).orEmpty().filter { it.canExtract }
             .map { group -> Set(Kind.SEVEN_ZIP, group.files.map { it.path }) }
-        return rar + seven
+        val split = SplitZip.sets(files.filter { it.second > 0 }.map { it.first }).map { Set(Kind.ZIP, it) }
+        return rar + seven + split
     }
 
-    /** Whether [path] is named as a RAR or 7z archive, or as one volume of one. */
+    /** Whether [path] is named as a RAR or 7z archive, or as one volume of one or of a split ZIP. */
     fun isVolume(path: String): Boolean {
+        if (SplitZip.isVolume(path)) return true
         val file = listOf(LocalTransferFile(0, path, 1, 1, true))
         return RarVolumeCandidates.identify(file).orEmpty().isNotEmpty() || SevenZipVolumeReview.groups(file).orEmpty().isNotEmpty()
     }
 
     /** Whether any of [files] is an archive that would be opened. */
     fun holds(files: List<Pair<String, Long>>, zips: Boolean = true, sets: Boolean = true) =
-        zips && files.any { (path, size) -> size >= 22 && path.endsWith(".zip", ignoreCase = true) } || sets && find(files).isNotEmpty()
+        zips && files.any { (path, size) -> size >= 22 && path.endsWith(".zip", ignoreCase = true) } ||
+            find(files).any { if (it.kind == Kind.ZIP) zips else sets }
 
     /** Decodes read-only copies of one set. Null whenever the bytes or the worker's retirement are not certain. */
     interface Decoder {
@@ -71,6 +76,8 @@ internal object LocalZipInnerSets {
 
         override fun <T : Any> extract(set: Set, volumes: List<Copy>, password: CharArray?, budget: Long, cancelled: () -> Boolean,
                                        consume: (LocalArchiveOutputManifest.Manifest, InputStream) -> T?): T? {
+            if (set.kind == Kind.ZIP) return extractSplit(volumes, password, budget,
+                LocalZipTransferExtraction.innerStage(context, cancelled), cancelled, consume)
             if (LocalArchiveOutputStage.busy)
                 throw LocalZipTransferExtraction.Refusal("Another archive is being extracted. Try again when it finishes.", temporary = true)
             val room = LocalRarDownloadsExtraction.outputBudget(context.cacheDir)
@@ -83,6 +90,7 @@ internal object LocalZipInnerSets {
                             Kind.RAR -> LocalRarAndroidWorker(context, secret, cancelled).decodeAndRetire(set.legacyNumbering, lent, output, limit)
                             Kind.SEVEN_ZIP -> LocalSevenZipAndroidWorker.decodeAllAndRetire(context, lent, password ?: CharArray(0),
                                 cancelled, output, limit)
+                            Kind.ZIP -> null
                         }
                     }, consume)
                 }
@@ -96,6 +104,32 @@ internal object LocalZipInnerSets {
                     ParcelFileDescriptor.open(volume.file, ParcelFileDescriptor.MODE_READ_ONLY), volume.size, volume.sha256)
                 return use(opened.toList())
             } finally { opened.asReversed().forEach { runCatching { it.descriptor.close() } } }
+        }
+    }
+
+    /**
+     * Joins the volumes of a split ZIP into one private copy, checks every file in it as for any other ZIP, and then
+     * gives them to [consume] in one stream, as the isolated workers do for the other kinds.
+     */
+    fun <T : Any> extractSplit(volumes: List<Copy>, password: CharArray?, budget: Long, stage: LocalZipTransferExtraction.InnerStage,
+                               cancelled: () -> Boolean, consume: (LocalArchiveOutputManifest.Manifest, InputStream) -> T?): T? {
+        val join = try { SplitZip.join(volumes.map { it.file }, LocalZipTransferExtraction.MAX_FILES) }
+            catch (invalid: SplitZip.Invalid) { throw LocalZipTransferExtraction.Refusal(checkNotNull(invalid.message)) }
+        return stage.hold(join.size, join::open).use { whole ->
+            val members = LocalZipTransferExtraction.decodeAll(whole.file, password, cancelled = cancelled)
+                .map { LocalArchiveOutputManifest.Member(it.path, it.size, it.sha256) }
+            val size = members.sumOf { it.size }
+            if (size > budget) throw LocalZipTransferExtraction.Refusal("The archives inside it hold too many files or bytes to review together.")
+            LocalZipTransferExtraction.withFiles(whole.file, password) { files ->
+                if (files.map { it.name } != members.map { it.path }) null
+                else SequenceInputStream(object : java.util.Enumeration<InputStream> {
+                    private val each = files.iterator()
+                    override fun hasMoreElements() = each.hasNext()
+                    override fun nextElement() = each.next().let {
+                        LocalSingleZipMediaStoreExport.checkedStream(it.open(), it.size, it.crc, cancelled)
+                    }
+                }).use { consume(LocalArchiveOutputManifest.Manifest(members, size), it) }
+            }
         }
     }
 

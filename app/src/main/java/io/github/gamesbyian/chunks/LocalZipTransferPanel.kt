@@ -70,27 +70,30 @@ internal fun LocalZipTransferPanel(infoHash: String, engine: () -> LocalDetailsP
 private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, loading: Boolean, index: Int,
                                  select: (Int) -> Unit, working: Boolean, onWorking: (Boolean) -> Unit,
                                  engine: () -> LocalDetailsPort?, authorized: () -> Boolean) {
-    val file = current?.zips?.getOrNull(index)
+    val splits = remember(current) { current?.let(LocalArchiveRoot::splitZips).orEmpty() }
+    val split = current?.let { splits.getOrNull(index - it.zips.size) }
+    val file = current?.zips?.getOrNull(index) ?: split?.files?.first()
+    val count = splits.size + (current?.zips?.size ?: 0)
     when {
         current == null -> Text(if (loading) "Reading the transfer inventory…" else "Could not confirm this transfer's file inventory.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         file == null -> Text("No ZIP archives in this transfer.", style = MaterialTheme.typography.bodySmall)
         else -> {
-            androidx.compose.runtime.key(current, file) { LocalZipArchiveCard(current, file, engine, onWorking, authorized) }
+            androidx.compose.runtime.key(current, file) { LocalZipArchiveCard(split?.review ?: current, file, engine, onWorking, authorized) }
             androidx.compose.runtime.key(current) {
                 LocalArchiveAutomaticApproval(current.hash, current.place, current.token, current.full, engine,
                     "Automatic extraction saves the supported files at the top level of each complete ZIP, under their exact " +
                         "names, when Auto-extract archives is on. Opening archives inside a ZIP has its own switches there. Other files stay available here.")
             }
-            LocalZipPack.review(current, file)?.let { pack ->
+            if (split == null) LocalZipPack.review(current, file)?.let { pack ->
                 androidx.compose.runtime.key(pack.root) { LocalZipPackChoice(checkNotNull(pack.root), !working, engine, onWorking, authorized) }
             }
-            if (current.zips.size > 1) {
-                Text("ZIP ${index + 1} of ${current.zips.size}", style = MaterialTheme.typography.bodySmall)
+            if (count > 1) {
+                Text("ZIP ${index + 1} of $count", style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !working && index > 0, onClick = { select(index - 1) },
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous ZIP") }
-                    OutlinedButton(enabled = !working && index < current.zips.lastIndex, onClick = { select(index + 1) },
+                    OutlinedButton(enabled = !working && index < count - 1, onClick = { select(index + 1) },
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Next ZIP") }
                 }
             }
@@ -103,7 +106,7 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
 private fun LocalZipPackChoice(pack: LocalArchiveRoot, enabled: Boolean, engine: () -> LocalDetailsPort?, onWorking: (Boolean) -> Unit,
                                authorized: () -> Boolean) {
     var open by remember { mutableStateOf(false) }
-    Text("Some releases spread one RAR or 7z archive over several ZIP files. This folder has ${pack.files.size} ZIP files.",
+    Text("Some releases spread one RAR, 7z or split ZIP archive over several ZIP files. This folder has ${pack.files.size} ZIP files.",
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.zip.pack"),
         onClick = { open = !open }) { Text(if (open) "Close these ZIPs" else "Open them as one archive…") }
@@ -146,6 +149,12 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
         Text(Units.bytes(file.sizeBytes) + if (review.ready(file)) " · verified complete"
             else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.exactValues { bytes("Size", file.sizeBytes) })
+    } else if (root is LocalArchiveRoot.SplitZip) {
+        Text(root.files.last().path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
+        val bytes = root.files.sumOf { it.sizeBytes }
+        Text("One ZIP in ${root.files.size} volumes · ${Units.bytes(bytes)}" + if (root.ready()) " · verified complete. Chunks joins them in one " +
+            "private copy to read them. The volumes are not changed." else " · every volume must be wanted and completely verified first, up to 64 GiB in all",
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { bytes("Size", bytes) })
     } else if (root is LocalArchiveRoot.ZipPack) Text(if (root.ready()) "The volumes are copied out of the ZIPs privately and " +
         "opened together, along with up to two levels of archives inside. Other files in the ZIPs are not listed here."
         else "Every ZIP in this folder must be complete and verified first.", style = MaterialTheme.typography.bodySmall)
@@ -206,6 +215,8 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
     }
     if (root == null && review.ready(file))
         LocalArchiveSourceCleanupAction(LocalArchiveSourceCleanup.Origin.Zip(review, file), engine)
+    if (root is LocalArchiveRoot.SplitZip && root.ready())
+        LocalArchiveSourceCleanupAction(LocalArchiveSourceCleanup.Origin.SplitZip(root), engine)
 }
 
 @Composable

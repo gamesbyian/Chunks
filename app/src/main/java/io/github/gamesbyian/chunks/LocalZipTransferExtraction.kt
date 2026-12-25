@@ -6,6 +6,7 @@ import android.os.StatFs
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
+import io.github.gamesbyian.chunks.model.SplitZip
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.ZipArchiveInventory
 import io.github.gamesbyian.chunks.model.ZipCentralDirectoryTypes
@@ -44,7 +45,9 @@ internal object LocalZipTransferExtraction {
     data class Review(val hash: String, val token: String, val place: String, val full: TorrentIdentity?,
                       val zips: List<LocalTransferFile>,
                       /** Set when the reviewed archive is the transfer's own RAR or 7z set; [zips] is then its first volume. */
-                      val root: LocalArchiveRoot? = null) {
+                      val root: LocalArchiveRoot? = null,
+                      /** The volumes of each ZIP that is split over several files, in order; none of them is in [zips]. */
+                      val splits: List<List<LocalTransferFile>> = emptyList()) {
         fun ready(file: LocalTransferFile) = root?.ready() ?: complete(file)
     }
 
@@ -107,8 +110,12 @@ internal object LocalZipTransferExtraction {
     fun review(engine: LocalTorrentEngine, infoHash: String): Review? {
         val inventory = engine.readVerifiedFileInventory(infoHash, RarVolumeCandidates.MAX_FILES) ?: return null
         val status = inventory.status
-        val zips = inventory.files.filter { it.path.endsWith(".zip", ignoreCase = true) && it.sizeBytes > 0 }
-        return Review(status.infoHash, status.nativeReviewToken, status.savePath, status.verifiedV2Identity, zips)
+        val files = inventory.files.filter { it.sizeBytes > 0 }
+        val byPath = files.associateBy { it.path }
+        val splits = SplitZip.sets(files.map { it.path }).map { set -> set.map(byPath::getValue) }
+        val volumes = splits.flatten().toSet()
+        val zips = files.filter { it.path.endsWith(".zip", ignoreCase = true) && it !in volumes }
+        return Review(status.infoHash, status.nativeReviewToken, status.savePath, status.verifiedV2Identity, zips, splits = splits)
     }
 
     fun matches(engine: LocalTorrentEngine, reviewed: Review, file: LocalTransferFile): Boolean {
@@ -175,7 +182,7 @@ internal object LocalZipTransferExtraction {
             if (input.sha256.size != (root?.files?.size ?: 1)) return@use Inspection.Refused("The archive could not be read.")
             // A refusal is returned from inside the lending lambda so its reason survives either stage.
             fun inner(bytes: Long) = if (nested || sets || root != null) Nested(bytes, innerStage(context, ::cancelled),
-                if (sets || root != null) LocalZipInnerSets.AndroidDecoder(context) else null, zips = nested, strict = strict,
+                LocalZipInnerSets.AndroidDecoder(context), zips = nested, strict = strict,
                 inside = sets, rooted = root != null) else null
             val decoded: Any? = if (root != null) withVolumes<Any>(input, root, password, innerStage(context, ::cancelled), ::cancelled, { it }) { set, entries ->
                 try { decodeRoot(set, entries, password, checkNotNull(inner(root.files.sumOf { it.sizeBytes })), ::cancelled) to false }
@@ -210,7 +217,7 @@ internal object LocalZipTransferExtraction {
         fun hold(bytes: Long, source: () -> InputStream): Held
     }
 
-    private fun innerStage(context: Context, cancelled: () -> Boolean) = InnerStage { bytes, source ->
+    internal fun innerStage(context: Context, cancelled: () -> Boolean) = InnerStage { bytes, source ->
         val cache = context.cacheDir
         if (!fits(bytes, cache.usableSpace, cache.totalSpace))
             throw Refusal("There is too little free space to open the archives inside it.", temporary = true)
@@ -277,7 +284,12 @@ internal object LocalZipTransferExtraction {
         private var output = minOf(MAX_ZIP_BYTES, maxOf(1L, outerBytes).coerceAtMost(MAX_ZIP_BYTES / LIMITS.maxRatio) * LIMITS.maxRatio)
         private var started: Long? = null
 
-        val opensSets get() = sets != null && inside
+        /** Whether archives of [kind] found inside others are opened. A split ZIP is a ZIP to the person who chose. */
+        fun opens(kind: LocalZipInnerSets.Kind) = sets != null && if (kind == LocalZipInnerSets.Kind.ZIP) zips else inside
+
+        /** The volumes among [paths] that are opened together, so none of them on its own. */
+        fun splitVolumes(paths: List<String>): Set<String> =
+            if (opens(LocalZipInnerSets.Kind.ZIP)) SplitZip.sets(paths).flatten().toSet() else emptySet()
         private val depth = MAX_INNER_DEPTH + if (rooted) 1 else 0
 
         private fun late() = started?.let { clock() - it > INNER_NANOS } == true
@@ -363,7 +375,7 @@ internal object LocalZipTransferExtraction {
                 } catch (refusal: Refusal) {
                     if (cancelled()) throw Refusal("Review was cancelled.")
                     if (strict && refusal.temporary) throw refusal
-                    return closed(if (late()) "Not opened: the review reached its time limit." else "Not opened: ${refusal.reason}")
+                    return closed(if (late()) "Not opened: the review reached its time limit." else "Not opened: ${refusal.reason}", refusal.password != null)
                 } catch (_: Exception) {
                     if (cancelled()) throw Refusal("Review was cancelled.")
                     return closed("Not opened: it could not be read safely.")
@@ -385,10 +397,11 @@ internal object LocalZipTransferExtraction {
         /** The files among [found] that belong to archives worth copying out, as far as the budget goes. */
         private fun inner(found: List<LocalArchiveOutputManifest.Member>): Set<String> {
             var left = staged
-            val inside = (if (zips) found.filter { it.path.endsWith(".zip", ignoreCase = true) && it.size in 22L..MAX_INNER_ZIP_BYTES }
+            val split = splitVolumes(found.map { it.path })
+            val inside = (if (zips) found.filter { it.path !in split && it.path.endsWith(".zip", ignoreCase = true) && it.size in 22L..MAX_INNER_ZIP_BYTES }
                 .map { listOf(it.path) } else emptyList()) +
                 LocalZipInnerSets.find(found.map { it.path to it.size })
-                    .filter { opensSets && sets?.unavailable(it.kind) == null }.map { it.volumes }
+                    .filter { opens(it.kind) && sets?.unavailable(it.kind) == null }.map { it.volumes }
             val sizes = found.associate { it.path to it.size }
             return inside.take(maxOf(0, archives)).filter { paths ->
                 val bytes = paths.sumOf { sizes.getValue(it) }
@@ -436,6 +449,10 @@ internal object LocalZipTransferExtraction {
     internal fun decodeAll(path: File, password: CharArray? = null, nested: Nested? = null, cancelled: () -> Boolean): List<Member> =
         decodeLevel(path, emptyList(), false, password, nested, cancelled)
 
+    /** The files of one already checked ZIP, open for as long as [use] runs. */
+    internal fun <T> withFiles(path: File, password: CharArray?, use: (List<LocalZipMemberSource.Entry>) -> T): T =
+        LocalZipMemberSource.open(path, encrypted(path), password).use { zip -> use(zip.entries.filterNot { it.directory }) }
+
     private fun decodeLevel(path: File, archives: List<String>, locked: Boolean, password: CharArray?, nested: Nested?,
                             cancelled: () -> Boolean): List<Member> {
         val limits = if (nested == null || archives.isEmpty()) LIMITS else nested.limits()
@@ -450,8 +467,10 @@ internal object LocalZipTransferExtraction {
         val needsPassword = locked || encrypted && archives.isNotEmpty()
         val members = mutableListOf<Member>()
         var files = 0
+        var split = emptySet<String>()
         try {
             LocalZipMemberSource.open(path, encrypted, password).use { zip ->
+                if (nested != null) split = nested.splitVolumes(zip.entries.map { it.name })
                 for (entry in zip.entries) {
                     if (cancelled()) throw Refusal("Review was cancelled.")
                     if (entry.directory) continue
@@ -462,7 +481,8 @@ internal object LocalZipTransferExtraction {
                     files++
                     val sha256 = LocalSingleZipMediaStoreExport.sha256Checked(
                         LocalSingleZipMediaStoreExport.checkedStream(entry.open(), entry.size, entry.crc, cancelled))
-                    addMember(members, Member(entry.name, entry.size, sha256, archives, needsPassword), entry, password, nested, cancelled)
+                    addMember(members, Member(entry.name, entry.size, sha256, archives, needsPassword), entry, password,
+                        nested?.takeIf { entry.name !in split }, cancelled)
                 }
                 if (nested != null) openSets(zip.entries.associateBy { it.name }, members, archives, needsPassword, password, nested, cancelled)
             }
@@ -493,13 +513,14 @@ internal object LocalZipTransferExtraction {
     private fun openSets(entries: Map<String, LocalZipMemberSource.Entry>, members: MutableList<Member>, archives: List<String>, locked: Boolean,
                          password: CharArray?, nested: Nested, cancelled: () -> Boolean, sets: List<LocalZipInnerSets.Set>? = null) {
         val here = members.filter { it.archives == archives }.associateBy { it.path }
-        val found = sets ?: if (nested.opensSets) LocalZipInnerSets.find(here.values.map { it.path to it.size }) else emptyList()
+        val found = sets ?: LocalZipInnerSets.find(here.values.map { it.path to it.size }).filter { nested.opens(it.kind) }
         if (found.isEmpty()) return
         for (set in found) {
             val (inner, contents) = nested.openSet(set, set.volumes.map { entries.getValue(it) to here.getValue(it).sha256 },
                 archives, locked, password, cancelled) { inside, direct, stop ->
                 mutableListOf<Member>().also { all ->
-                    for (member in direct) addMember(all, member, inside.getValue(member.path), password, nested, stop)
+                    val split = nested.splitVolumes(direct.map { it.path })
+                    for (member in direct) addMember(all, member, inside.getValue(member.path), password, nested.takeIf { member.path !in split }, stop)
                     openSets(inside, all, archives + set.lead, direct.firstOrNull()?.locked == true, password, nested, stop)
                 }
             }
@@ -524,6 +545,8 @@ internal object LocalZipTransferExtraction {
         fun lead(member: Member) = member.partOf?.let { name -> inside[member.archives]?.singleOrNull { it.path == name } }
         fun contents(member: Member): List<Member>? {
             if (lead(member)?.let(::opened) != null) return emptyList()
+            // The last volume of a split ZIP that stayed closed is named like a ZIP, but holds only its end.
+            if (lead(member)?.inner?.set?.kind == LocalZipInnerSets.Kind.ZIP) return null
             val children = opened(member) ?: return listOf(member).takeIf { qualifies(member) }
             return children.flatMap { contents(it) ?: return null }
         }
@@ -535,6 +558,7 @@ internal object LocalZipTransferExtraction {
             val first = lead(member)?.takeIf { opened(it) != null }
             if (first != null) return if (asFiles(first)) listOf(member) else emptyList()
             contents(member)?.let { return it }
+            if (member.partOf != null && lead(member)?.inner?.set?.kind == LocalZipInnerSets.Kind.ZIP) return emptyList()
             return if (member.inner?.set == null || asFiles(member)) listOf(member).filter(qualifies)
                 else opened(member).orEmpty().flatMap(::top)
         }

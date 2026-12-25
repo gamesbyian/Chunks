@@ -47,6 +47,7 @@ internal fun LocalArchiveSourceCleanupAction(
 internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.Origin, engine: () -> LocalDetailsPort?) {
     val zip = origin is LocalArchiveSourceCleanup.Origin.Zip
     val sevenZip = origin is LocalArchiveSourceCleanup.Origin.SevenZip
+    val split = origin is LocalArchiveSourceCleanup.Origin.SplitZip
     val unfinished = origin is LocalArchiveSourceCleanup.Origin.Interrupted
     val app = LocalContext.current.applicationContext
     var busy by remember(origin) { mutableStateOf(false) }
@@ -64,7 +65,7 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
             "Checking changes nothing."
             else if (zip) "For a stopped transfer: checks this ZIP against Extract all having saved and verified every " +
             "file inside it in Downloads/Chunks Exports. Checking reads the ZIP and changes nothing."
-            else if (sevenZip) "For a stopped transfer: checks every volume of this 7z set against every file inside it " +
+            else if (sevenZip || split) "For a stopped transfer: checks every volume of this ${if (split) "split ZIP" else "7z set"} against every file inside it " +
             "having been saved and verified in Downloads/Chunks Exports. Checking reads the volumes and changes nothing."
             else "For a stopped transfer: checks every volume of this group against a verified extraction in " +
             "Downloads/Chunks Exports. Checking reads the volumes and changes nothing.",
@@ -86,6 +87,8 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                     engine()?.checkArchiveCleanup(app, origin.review, origin.candidate) { flag.get() || !task.isActive }
                                 is LocalArchiveSourceCleanup.Origin.Zip ->
                                     engine()?.checkZipCleanup(app, origin.review, origin.file) { flag.get() || !task.isActive }
+                                is LocalArchiveSourceCleanup.Origin.SplitZip ->
+                                    engine()?.checkSplitZipCleanup(app, origin.root) { flag.get() || !task.isActive }
                                 is LocalArchiveSourceCleanup.Origin.SevenZip ->
                                     engine()?.checkSevenZipCleanup(app, origin.review, origin.group) { flag.get() || !task.isActive }
                                 is LocalArchiveSourceCleanup.Origin.Interrupted ->

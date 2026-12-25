@@ -155,6 +155,15 @@ internal object LocalArchiveAutomaticRunner {
                         val outcome = open(attempt, zips, file)
                         if (outcome != null) return@pass
                     }
+                    // ZIPs split into volumes, joined first.
+                    for (split in LocalArchiveRoot.splitZips(zips)) {
+                        if (!authorized()) break
+                        if (!split.ready()) continue
+                        val attempt = Attempt(review.nativeToken, split.files, approval.values)
+                        if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
+                        openInside(attempt, split)
+                        return@pass
+                    }
                     // Complete unencrypted 7z sets, likewise.
                     val sevens = LocalSevenZipInventory.review(engine, observed.infoHash) ?: continue
                     if (sevens.token != review.nativeToken || sevens.place != review.savePath || sevens.full != review.full) continue
