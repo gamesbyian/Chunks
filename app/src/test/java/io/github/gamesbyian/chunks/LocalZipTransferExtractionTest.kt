@@ -254,6 +254,54 @@ class LocalZipTransferExtractionTest {
             !LocalZipInnerSets.holds(listOf("a.r07" to 9L, "b.txt" to 9L)) && LocalZipInnerSets.holds(listOf("a.zip" to 99L), sets = false))
     }
 
+    private fun pack(vararg zips: File, password: String? = null): List<LocalZipTransferExtraction.Member> {
+        val stage = LocalZipTransferExtraction.InnerStage { _, source ->
+            folder.newFile().let { copy -> copy.writeBytes(source().use { it.readBytes() }); staged += copy.name
+                LocalZipTransferExtraction.Held(copy, sha(copy.readBytes())) { staged -= copy.name } }
+        }
+        return LocalZipPack.withVolumes(zips.toList(), password?.toCharArray(), stage, io.github.gamesbyian.chunks.model.ZipPreflightLimits(
+            maxEntries = 100, maxDeclaredBytes = 1L shl 30), { false }) { set, volumes ->
+            LocalZipTransferExtraction.decodeRoot(set, volumes, null,
+                LocalZipTransferExtraction.Nested(zips.sumOf { it.length() }, stage, Sets(), { 0L }, rooted = true)) { false }
+        }
+    }
+
+    @Test fun volumesSpreadOverSeveralZipsAreOpenedAsOneArchive() {
+        val note = "file_id.diz" to notes
+        val first = zip(listOf(note, "app.rar" to "setup.txt=one\nin".toByteArray()))
+        val second = zip(listOf(note, "app.r00" to "ner.rar=read.txt=two\n".toByteArray()))
+        val third = zip(listOf(note, "app.r01" to "movie.mkv=film".toByteArray(), "app.nfo" to notes))
+        // The order of the ZIPs says nothing about the order of the volumes.
+        val members = pack(third, first, second)
+        assertEquals(listOf("app.rar", "app.rar › setup.txt", "app.rar › inner.rar", "app.rar › inner.rar › read.txt", "app.rar › movie.mkv",
+            "app.r00", "app.r01"), members.map { it.shownPath })
+        assertEquals("film".toByteArray().let(::sha), members.single { it.path == "movie.mkv" }.sha256)
+        assertTrue(members.filter { it.archives.isEmpty() }.all { it.source && !it.supported })
+        assertTrue("no private copy is left", staged.isEmpty())
+        val seven = sevenZip("Film.mkv" to notes)
+        assertEquals(listOf("f.7z.001", "Film.mkv", "f.7z.002"), pack(zip(listOf("f.7z.001" to seven.copyOf(50))),
+            zip(listOf("f.7z.002" to seven.copyOfRange(50, seven.size)))).map { it.path })
+    }
+
+    @Test fun zipsThatAreNotOneWholeArchiveAreRefusedTogether() {
+        fun refused(vararg zips: File) = try { pack(*zips); null } catch (refusal: LocalZipTransferExtraction.Refusal) { refusal.reason }
+        val first = zip(listOf("app.rar" to "a.txt=1".toByteArray()))
+        val third = zip(listOf("app.r01" to notes))
+        assertEquals("a volume is missing", LocalZipPack.NOT_ONE, refused(first, third))
+        assertEquals("a ZIP holds none of it", LocalZipPack.NOT_ONE, refused(first, zip(listOf("app.r00" to notes)), zip(listOf("b.txt" to notes))))
+        assertEquals("two archives", LocalZipPack.NOT_ONE, refused(first, zip(listOf("other.rar" to notes))))
+        assertEquals("one volume twice", LocalZipPack.NOT_ONE, refused(first, zip(listOf("app.r00" to notes)), zip(listOf("app.r00" to notes))))
+        assertTrue(refused(first, zip(listOf("../app.r00" to notes)))!!.isNotEmpty())
+        assertTrue(staged.isEmpty())
+        fun part(vararg names: String) = LocalZipPack.holdsOnlyAPart(names.map { it to 9L })
+        assertTrue(part("app.r03", "file_id.diz") && part("app.rar") && part("f.7z.002") && part("a.part2.rar"))
+        assertTrue(!part("a.txt") && !part("app.rar", "app.r00") && !part("one.rar", "two.rar"))
+        fun file(path: String) = io.github.gamesbyian.chunks.engine.LocalTransferFile(path.hashCode() and 0xffff, path, 30, 30, true)
+        val zips = listOf("Pack/b.zip", "a.zip", "Pack/a.zip", "Pack/Sub/c.zip").map(::file)
+        assertEquals(listOf("Pack/a.zip", "Pack/b.zip"), LocalZipPack.folder(zips, zips[0])!!.map { it.path })
+        assertEquals("one ZIP alone is no pack", null, LocalZipPack.folder(zips, zips[1]))
+    }
+
     @Test fun aSetThatStaysClosedNeverHidesItsNeighbours() {
         val text = "x".repeat(50).toByteArray()
         val outer = zip(listOf("locked.rar" to text, "open.txt" to text), stored = true)

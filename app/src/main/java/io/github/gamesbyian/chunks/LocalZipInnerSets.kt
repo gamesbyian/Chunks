@@ -35,6 +35,12 @@ internal object LocalZipInnerSets {
         return rar + seven
     }
 
+    /** Whether [path] is named as a RAR or 7z archive, or as one volume of one. */
+    fun isVolume(path: String): Boolean {
+        val file = listOf(LocalTransferFile(0, path, 1, 1, true))
+        return RarVolumeCandidates.identify(file).orEmpty().isNotEmpty() || SevenZipVolumeReview.groups(file).orEmpty().isNotEmpty()
+    }
+
     /** Whether any of [files] is an archive that would be opened. */
     fun holds(files: List<Pair<String, Long>>, zips: Boolean = true, sets: Boolean = true) =
         zips && files.any { (path, size) -> size >= 22 && path.endsWith(".zip", ignoreCase = true) } || sets && find(files).isNotEmpty()

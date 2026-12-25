@@ -132,14 +132,34 @@ internal object LocalZipTransferExtraction {
             use(File("/proc/self/fd/${volume.descriptor.fd}"))
         }
 
-    /** The volumes of a RAR or 7z [root] as entries, each read through its own lent descriptor in the same way. */
-    private fun <T> withVolumes(staged: LocalArchiveInputStage, root: LocalArchiveRoot, use: (Map<String, LocalZipMemberSource.Entry>) -> T): T? =
+    /**
+     * The volumes of a RAR or 7z [root] as entries, each read through its own lent descriptor in the same way. Those of a
+     * pack are private copies out of its ZIPs. A refusal is returned from inside, where the stage would swallow it.
+     */
+    private fun <T> withVolumes(staged: LocalArchiveInputStage, root: LocalArchiveRoot, password: CharArray?, stage: InnerStage,
+                                cancelled: () -> Boolean, refused: (Refusal) -> T,
+                                use: (LocalZipInnerSets.Set, Map<String, LocalZipMemberSource.Entry>) -> T): T? =
         staged.withReadOnlyVolumes { volumes ->
             if (volumes.size != root.files.size) return@withReadOnlyVolumes null
-            use(root.files.zip(volumes).associate { (file, volume) ->
+            val set = root.set ?: return@withReadOnlyVolumes try {
+                LocalZipPack.withVolumes(volumes.map { File("/proc/self/fd/${it.descriptor.fd}") }, password, stage, LIMITS, cancelled, use)
+            } catch (refusal: Refusal) { refused(refusal) }
+            use(set, root.files.zip(volumes).associate { (file, volume) ->
                 file.path to entry(file.path, volume.size, LocalZipInnerSets.Copy(File("/proc/self/fd/${volume.descriptor.fd}"), volume.size, volume.sha256))
             })
         }
+
+    /** O053: whether [file] holds only a part of an archive, so that the ZIPs beside it may hold the rest. Null when it could not be read. */
+    fun holdsOnlyAPart(context: Context, engine: LocalTorrentEngine, reviewed: Review, file: LocalTransferFile, authorized: () -> Boolean): Boolean? {
+        fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
+        return stage(context, engine, reviewed, file, ::cancelled)?.use { input ->
+            withZip(input) { path ->
+                if (ZipArchiveInventory.inspect(path, LIMITS, MAX_ZIP_BYTES, LocalZipMemberSource::describe).status == ZipPreflightStatus.BLOCKED) false
+                else LocalZipPack.holdsOnlyAPart(LocalZipMemberSource.open(path, encrypted(path), null).use { zip ->
+                    zip.entries.filterNot { it.directory }.map { it.name to it.size } })
+            }
+        }
+    }
 
     /** One name for the exact bytes under review. */
     private fun whole(hashes: List<String>) = hashes.singleOrNull() ?: digest("local-archive-volumes-v1", *hashes.toTypedArray())
@@ -157,8 +177,8 @@ internal object LocalZipTransferExtraction {
             fun inner(bytes: Long) = if (nested || sets || root != null) Nested(bytes, innerStage(context, ::cancelled),
                 if (sets || root != null) LocalZipInnerSets.AndroidDecoder(context) else null, zips = nested, strict = strict,
                 inside = sets, rooted = root != null) else null
-            val decoded = if (root != null) withVolumes(input, root) { entries ->
-                try { decodeRoot(root.set, entries, password, checkNotNull(inner(root.files.sumOf { it.sizeBytes })), ::cancelled) to false }
+            val decoded: Any? = if (root != null) withVolumes<Any>(input, root, password, innerStage(context, ::cancelled), ::cancelled, { it }) { set, entries ->
+                try { decodeRoot(set, entries, password, checkNotNull(inner(root.files.sumOf { it.sizeBytes })), ::cancelled) to false }
                 catch (refusal: Refusal) { refusal }
             } else withZip(input) { path ->
                 try { decodeAll(path, password, inner(file.sizeBytes), ::cancelled) to encrypted(path) } catch (refusal: Refusal) { refusal }
@@ -587,7 +607,7 @@ internal object LocalZipTransferExtraction {
             return Outcome.Refused("Enter the archive's password to save its files.")
         val room = downloadsSpace() ?: return Outcome.Refused("Free space in Downloads could not be read.")
         val needed = wanted.filter { !Files.exists(journal(context, operationId(context, reviewed, verified, it)), LinkOption.NOFOLLOW_LINKS) }
-            .sumOf { it.size } + innerStaging(verified.members, wanted)
+            .sumOf { it.size } + innerStaging(verified.members, wanted) + (reviewed.root?.copiedBytes ?: 0L)
         if (!fits(needed, room.first, room.second)) return Outcome.Refused("Downloads does not have enough free space.")
         val staged = stage(context, engine, reviewed, verified.file, ::cancelled)
             ?: return Outcome.Refused("The archive's bytes could not be matched to the torrent's verified pieces.")
@@ -600,7 +620,8 @@ internal object LocalZipTransferExtraction {
                 return@use Outcome.Refused("Too little space after preparing the archive. Choose fewer files or free space.")
             fun save(source: Source) = saveMembers(context, engine, reviewed, verified, wanted, input, source, password, ::cancelled)
             val root = reviewed.root
-            val outcome = (if (root == null) withZip(input) { save(Source.Zip(it)) } else withVolumes(input, root) { save(Source.Set(root.set, it)) })
+            val outcome = (if (root == null) withZip(input) { save(Source.Zip(it)) } else withVolumes(input, root, password, innerStage(context, ::cancelled), ::cancelled,
+                { Outcome.Refused(it.reason) }) { set, volumes -> save(Source.Set(set, volumes)) })
                 ?: return@use Outcome.Refused("The archive could not be read.")
             if (outcome !is Outcome.Saved) return@use outcome
             // Every file of this exact ZIP is verified in Downloads: record it for source cleanup.
@@ -614,7 +635,7 @@ internal object LocalZipTransferExtraction {
             val keys = kept.map { operationId(context, reviewed, verified, it) }
             val group = root?.groupId(context, verified.hashes) ?: groupId(context, reviewed, verified.file, verified.zipSha256)
             // A RAR's only file can hold the receipt cleanup looks for itself.
-            val whole = keys.size in 1..LocalRarGroupOutputs.MAX_RECORDED && inside[emptyList()].orEmpty().all(::covered) &&
+            val whole = root?.provesWhole != false && keys.size in 1..LocalRarGroupOutputs.MAX_RECORDED && inside[emptyList()].orEmpty().all(::covered) &&
                 (keys.singleOrNull() == group || recordWhole(context, group, keys - group))
             outcome.copy(wholeArchive = whole)
         }
@@ -831,7 +852,7 @@ internal object LocalZipTransferExtraction {
         digest("local-zip-group-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
             file.index.toString(), file.path, zipSha256)
 
-    private fun digest(vararg values: String): String {
+    internal fun digest(vararg values: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         for (value in values) {
             val bytes = value.toByteArray(Charsets.UTF_8)
