@@ -34,7 +34,9 @@ internal object RemoteProtocolObservations {
                 addedAtEpochMillis = requireNotNull(row.registeredAt) * 1000L,
                 hasError = requireNotNull(row.hasError), metadataPending = false,
                 reportedSaveFolder = row.reportedDirectory, completedPayloadBytes = validCompletedBytes(row.totalBytes, done),
-                remainingWantedBytes = row.selectedCompletedBytes?.let { got -> row.selectedBytes?.minus(got)?.takeIf { it >= 0 } }
+                remainingWantedBytes = row.selectedCompletedBytes?.let { got -> row.selectedBytes?.minus(got)?.takeIf { it >= 0 } },
+                // The rank is present only when BiglyBT has one queue with every job in it.
+                uploadedBytes = snapshot.uploadedBytes[row.nativeId], clientQueuePlace = row.queuePosition
             )
         })
 
