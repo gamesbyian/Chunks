@@ -53,7 +53,7 @@ class OptionsSettingSearchTest {
         methods.add(method)
         val meta = request.contains("<string>d.is_meta=</string>")
         val row = listOf(str("ab".repeat(20)), str("Fixture transfer"), num(1_000), num(500),
-            num(0), str("/home/dev"), num(0), num(0), num(10)) + if (meta) listOf(num(0), num(0), num(0), num(0), num(0), str(""), str("")) else emptyList()
+            num(0), str("/home/dev"), num(0), num(0), num(10)) + if (meta) List(8) { num(0) } + listOf(str(""), str("")) else emptyList()
         return when (method) {
             "system.client_version" -> str("0.9.8")
             "d.multicall2" -> array(listOf(array(row)))
