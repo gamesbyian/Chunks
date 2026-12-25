@@ -370,6 +370,12 @@ class LocalZipTransferExtractionTest {
         assertTrue(refused(first, zip(listOf("../app.r00" to notes)))!!.isNotEmpty())
         assertTrue(staged.isEmpty())
         fun part(vararg names: String) = LocalZipPack.holdsOnlyAPart(names.map { it to 9L })
+        // a.zip holds the last volume, whose name alone says nothing; b.zip gives the set away.
+        fun opens(vararg held: String) = LocalZipPack.worthOpening(held.indices.map {
+            io.github.gamesbyian.chunks.engine.LocalTransferFile(it, "${'a' + it}.zip", 9, 9, true) }) { part(held[it.index]) }
+        assertTrue(opens("film.zip", "film.z01", "film.z02"))
+        assertTrue(opens("film.z01", "film.zip"))
+        assertFalse(opens("notes.txt", "film.zip", "film.z01"))
         assertTrue(part("app.r03", "file_id.diz") && part("app.rar") && part("f.7z.002") && part("a.part2.rar"))
         assertTrue(!part("a.txt") && !part("app.rar", "app.r00") && !part("one.rar", "two.rar"))
         fun file(path: String) = io.github.gamesbyian.chunks.engine.LocalTransferFile(path.hashCode() and 0xffff, path, 30, 30, true)

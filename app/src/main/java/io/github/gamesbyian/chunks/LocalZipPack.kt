@@ -40,6 +40,12 @@ internal object LocalZipPack {
     }
 
     /**
+     * Whether opening [files] together is worth the work: one of the first two holds [onlyAPart]. The second is asked too,
+     * because the last volume of a split ZIP is named like a whole one, and only one ZIP can hold it.
+     */
+    fun worthOpening(files: List<LocalTransferFile>, onlyAPart: (LocalTransferFile) -> Boolean) = files.take(2).any(onlyAPart)
+
+    /**
      * Private checked copies of the volumes that [zips] hold between them, for [use]. Refused unless they are exactly one
      * complete set and every ZIP holds a part of it. Notes that repeat in the ZIPs are ignored; a repeated volume is not.
      */
