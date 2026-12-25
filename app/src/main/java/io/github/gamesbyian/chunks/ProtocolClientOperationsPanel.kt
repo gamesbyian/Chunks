@@ -875,6 +875,7 @@ internal fun ProtocolClientOperationsPanel(
             }
             if (deleteData && reviewedFolder != null) {
                 Text("Folder on $clientLabel: $reviewedFolder", style = MaterialTheme.typography.bodySmall)
+                RemoteDeleteSpace(hash, clientLabel, operations.client)
             }
             val confirmSensitive = rememberSensitiveActionGate()
             Button(
