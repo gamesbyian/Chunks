@@ -108,7 +108,12 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                             }
                         }
                     }
-                    saved?.let { TimedLimitStatus(it, reads) { bytes -> "${bytes / 1024} KiB/s" } }
+                    saved?.let { client ->
+                        TimedLimitStatus(client, reads) { bytes -> "${bytes / 1024} KiB/s" }
+                        // Without both rates BiglyBT does not say what to put back.
+                        if (OverallRateClient.rates(before) != null)
+                            PhoneSpeedRuleSection(client, reads) { bytes -> "${bytes / 1024} KiB/s" }
+                    }
                     BiglyLimitForm(before, portableDraft, timed = saved != null) { field, count, until ->
                         if (busy || !current() || limits !== before) return@BiglyLimitForm
                         busy = true

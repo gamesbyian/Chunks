@@ -37,9 +37,13 @@ class PeerPortCheckTest {
             ServerSocket(0, 5, here).use { listener ->
                 server.connection().use { ssh ->
                     assertEquals(PeerPortCheck.Result.OPEN, PeerPortCheck.fromServer(ssh, "127.0.0.1", listener.localPort))
-                    listener.soTimeout = 5_000
-                    listener.accept().use { assertEquals("nothing is sent", -1, it.getInputStream().read()) }
                     assertEquals(PeerPortCheck.Result.REFUSED, PeerPortCheck.fromServer(ssh, "127.0.0.1", unused()))
+                }
+                // The server can keep its side of the connection until the whole session ends.
+                listener.soTimeout = 5_000
+                listener.accept().use {
+                    it.soTimeout = 10_000
+                    assertEquals("nothing is sent", -1, it.getInputStream().read())
                 }
             }
         }

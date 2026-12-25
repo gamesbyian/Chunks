@@ -594,6 +594,8 @@ Remote clients never follow the phone's state by themselves. A person can add a 
 - The earlier limit is saved before the request leaves, so a lost reply is put right too.
 - If the person changes the limit meanwhile, the rule leaves the client alone until the phone's state ends. A limit set for a chosen time is also left alone.
 - If Android does not say what the phone's state is, nothing changes.
+- aria2 and BiglyBT have the same rules on their own settings pages, for their overall download and upload limits (`OverallRateClient`). BiglyBT offers them when it reports both limits. If aria2 restarts, its startup limits are back and are left alone.
+- A rule for one named Wi-Fi network is not offered. Android gives an app the network's name only with the precise location permission, which Chunks doesn't ask for.
 - The client's speed page shows whether each rule is holding, waiting or not active. The command history names these changes "phone rule".
 
 ## Finish, add and peer facts in the transfer list (O096)

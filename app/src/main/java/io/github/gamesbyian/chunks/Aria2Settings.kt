@@ -86,7 +86,10 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
                 comparison = comparisonReport,
                 reviewable = { field, value -> PortableNativeSettings.reviewable(before, field, value) },
                 onReview = { portableDraft = it }) { current() && before === limits && !busy }
-            saved?.let { TimedLimitStatus(it, reads) { bytes -> "$bytes bytes/s" } }
+            saved?.let { client ->
+                TimedLimitStatus(client, reads) { bytes -> "$bytes bytes/s" }
+                PhoneSpeedRuleSection(client, reads) { bytes -> "$bytes bytes/s" }
+            }
             Aria2LimitForm(profile.label, before, portableDraft, timed = saved != null) { field, target, until ->
                 if (!busy && before === limits && current()) {
                     busy = true
