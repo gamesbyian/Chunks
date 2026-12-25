@@ -1,10 +1,14 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
 import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.model.TransferActionResult.ACCEPTED
 import io.github.gamesbyian.chunks.model.TransferActionResult.REFUSED
 import io.github.gamesbyian.chunks.model.TransferActionResult.UNCERTAIN
 import io.github.gamesbyian.chunks.model.TransferActionResult.VERIFIED
+import io.github.gamesbyian.chunks.rpc.ClientSettingRecord
 
 /** F13.14: each engine outcome in the action history's words. A refusal here is one that wrote nothing. */
 internal fun LocalCommandOutcome.recorded(): TransferActionResult = when (this) {
@@ -82,3 +86,18 @@ internal fun LocalUploadOnlyOutcome.recorded(): TransferActionResult = when (thi
 
 /** These setters cannot tell a refusal from an unconfirmed write, so false claims neither. */
 internal fun recordedFlag(confirmed: Boolean): TransferActionResult = if (confirmed) VERIFIED else UNCERTAIN
+
+internal fun LocalAddResult.recorded(): TransferActionResult = when (this) {
+    is LocalAddResult.AddedStopped, is LocalAddResult.FetchingMetadata -> VERIFIED
+    is LocalAddResult.Refused -> REFUSED
+}
+
+internal fun LocalDiscoveryOutcome.recorded(): TransferActionResult = when (this) {
+    LocalDiscoveryOutcome.APPLIED, LocalDiscoveryOutcome.APPLIED_NOT_SAVED -> VERIFIED
+    LocalDiscoveryOutcome.ENGINE_BLOCK, LocalDiscoveryOutcome.PRIVATE, LocalDiscoveryOutcome.NOT_FOUND -> REFUSED
+    LocalDiscoveryOutcome.UNCONFIRMED -> UNCERTAIN
+}
+
+/** One change to this device's own engine settings rather than to a transfer. */
+internal fun <T> deviceCommand(kind: TransferActionKind, result: (T) -> TransferActionResult, command: () -> T): T =
+    TransferActionLog.blocking(EnvironmentSnapshots.LOCAL.value, kind, { ClientSettingRecord.WHOLE_CLIENT }, result, command)

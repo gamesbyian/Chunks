@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.engine.deviceCommand
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalPeerBlocklist
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -113,13 +116,25 @@ internal object LocalPeerBlocklists {
     }
 
     /** Saved first (a block errs on the side of blocking), then applied with readback. */
-    fun use(engine: LocalTorrentEngine?, store: LocalBlocklistJournal, review: Review.Ready): Result {
+    fun use(engine: LocalTorrentEngine?, store: LocalBlocklistJournal, review: Review.Ready): Result =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::recorded) { useNow(engine, store, review) }
+
+    private fun recorded(result: Result) = when (result) {
+        Result.Applied -> TransferActionResult.VERIFIED
+        Result.SavedNotConfirmed -> TransferActionResult.UNCERTAIN
+        is Result.Refused -> TransferActionResult.REFUSED
+    }
+
+    private fun useNow(engine: LocalTorrentEngine?, store: LocalBlocklistJournal, review: Review.Ready): Result {
         if (!store.save(review.list, review.provenance)) return Result.Refused("The blocklist could not be saved, so nothing was blocked.")
         return if (engine != null && engine.setPeerBlocklist(review.list)) Result.Applied else Result.SavedNotConfirmed
     }
 
     /** Forgotten first, so it is never reapplied, then removed from the running filter with readback. */
-    fun remove(engine: LocalTorrentEngine?, store: LocalBlocklistJournal): Result {
+    fun remove(engine: LocalTorrentEngine?, store: LocalBlocklistJournal): Result =
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::recorded) { removeNow(engine, store) }
+
+    private fun removeNow(engine: LocalTorrentEngine?, store: LocalBlocklistJournal): Result {
         if (!store.clear()) return Result.Refused("The change could not be saved, so the blocklist is still in use.")
         return if (engine != null && engine.setPeerBlocklist(null)) Result.Applied else Result.SavedNotConfirmed
     }

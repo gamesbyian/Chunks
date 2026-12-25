@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.NativeEngineFixtures
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -65,7 +66,17 @@ class TransferActionLogTest {
         File(src, "a.bin").writeBytes(ByteArray(256 * 1024) { it.toByte() })
         val torrent = TorrentBuilder().path(src).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
         val engine = engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
-        val id = (engine.addStopped(torrent, temp.newFolder("dl")) as LocalAddResult.AddedStopped).status.infoHash
+        val place = temp.newFolder("dl")
+        val id = (engine.addStoppedChecked(torrent, place) as LocalAddResult.AddedStopped).status.infoHash
+        assertTrue(engine.addStoppedChecked(torrent, place) is LocalAddResult.Refused)
+        assertEquals("an accepted choice is read back",
+            LocalDiscoveryOutcome.APPLIED, engine.setDiscovery(id, dht = false, pex = false).let {
+                if (it == LocalDiscoveryOutcome.APPLIED_NOT_SAVED) LocalDiscoveryOutcome.APPLIED else it })
+        assertEquals(listOf(
+            Triple(id, TransferActionKind.ADD, listOf(TransferActionResult.VERIFIED)),
+            Triple(id, TransferActionKind.ADD, listOf(TransferActionResult.REFUSED)),
+            Triple(id, TransferActionKind.OPTION, listOf(TransferActionResult.VERIFIED))),
+            sink.rows.map { Triple(it.identity.lowercase(), it.kind, it.results.toList()) })
         sink.rows.clear()
         assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(id).outcome)
         val running = requireNotNull(engine.status(id))
@@ -84,6 +95,21 @@ class TransferActionLogTest {
             Triple(TransferActionKind.RECHECK, TransferActionOrigin.PERSON, listOf(TransferActionResult.VERIFIED)),
             Triple(TransferActionKind.REMOVE, TransferActionOrigin.PERSON, listOf(TransferActionResult.ACCEPTED))),
             sink.rows.map { Triple(it.kind, it.origin, it.results.toList()) })
+    }
+
+    @Test fun aDeviceSettingIsOneRowOfThisDeviceAndNoTransfer() {
+        val journal = object : LocalPeerBlockJournal {
+            var saved = emptyMap<String, Long>()
+            var writable = true
+            override fun read() = saved
+            override fun write(blocks: Map<String, Long>) = writable.also { if (it) saved = blocks }
+        }
+        LocalPeerBlocks.block(null, journal, "192.0.2.7", 10_000, 1)
+        journal.writable = false
+        LocalPeerBlocks.unblock(null, journal, "192.0.2.7", 2)
+        assertEquals(listOf(TransferActionResult.UNCERTAIN, TransferActionResult.REFUSED), sink.rows.map { it.results.single() })
+        assertTrue(sink.rows.all { it.environment == EnvironmentSnapshots.LOCAL.value && it.kind == TransferActionKind.PEER_BAN &&
+            it.identity == io.github.gamesbyian.chunks.rpc.ClientSettingRecord.WHOLE_CLIENT })
     }
 
     @Test fun aChangeToManyFilesIsOneActionAndUncertainWhenItStopsPartway() = runBlocking {
