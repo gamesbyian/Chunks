@@ -1194,7 +1194,7 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
     // in the same current Details session, never the target, draft or permission.
     val comparison = rememberTransferComparison(client, sourceClientId, sourceGeneration, hash)
     if (!enabled) return
-    StoppedTransferRatesPanel(client, version, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent,
+    ClientTransferLimitsPanel(client, version, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent,
         comparison, run)
     if (client is QBittorrentClient && version in QBittorrentClient.v1TransferSettingsVersions) {
         V1CapControls(client, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, run)

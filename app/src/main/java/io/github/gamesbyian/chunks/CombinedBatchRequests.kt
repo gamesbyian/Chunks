@@ -2,10 +2,13 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,14 +17,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient.CapDirection
 import io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredView
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.hasOwnSpeedLimits
+import io.github.gamesbyian.chunks.rpc.ownSpeedLimit
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.recordedRule
 import kotlinx.coroutines.CancellationException
@@ -30,21 +38,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Two requests a person can send for several remote transfers at once: more peers (O219), or a check of the files (O031). */
-internal enum class BatchRequest(val button: String, val confirm: String, val explained: String) {
+/**
+ * What a person can send for several remote transfers at once: a request for more peers (O219), a check of the files (O031)
+ * or one speed limit for each (O043).
+ */
+internal enum class BatchRequest(val button: String, val confirm: String, val explained: String, val limits: CapDirection? = null) {
     PEERS("Ask trackers for peers…", "Ask trackers now",
         "Asks each client to contact the trackers of its running transfers now. Stopped transfers are passed over."),
     CHECK("Check files…", "Check files now",
         "Each client reads every downloaded byte again. This can take long, and a transfer does not download or upload " +
-            "during its check.")
+            "during its check."),
+    DOWNLOAD_LIMIT("Download limit for each…", "Set these limits",
+        "Each transfer gets this limit of its own, running or stopped. The limit of the whole client does not change.",
+        CapDirection.DOWNLOAD),
+    UPLOAD_LIMIT("Upload limit for each…", "Set these limits",
+        "Each transfer gets this limit of its own, running or stopped. The limit of the whole client does not change. " +
+            "An active Smart Seeding rule may set its own upload limit again.", CapDirection.UPLOAD)
 }
 
 internal object BatchRequests {
     const val MAX_ROWS = 200
+    val KIB = 1L..2_097_151L
 
-    /** One request for each transfer, each on its own client. The first lost reply ends the batch and nothing is retried. */
+    /** One request for each transfer, each on its own client; [limit] is in bytes/s and 0 removes the limit. The first lost reply ends the batch and nothing is retried. */
     suspend fun run(request: BatchRequest, rows: List<UnifiedTransferObservation>, connections: Map<String, ProtocolMoveTarget>,
-                    current: () -> Boolean): List<String> {
+                    limit: Long = 0L, current: () -> Boolean): List<String> {
         val clients = mutableMapOf<String, ClientOperations?>()
         val notes = linkedMapOf<String, MutableList<String>>()
         var sent = 0
@@ -67,6 +85,16 @@ internal object BatchRequests {
                         RemoteAnnounce.Result.Accepted -> { sent++; false }
                         else -> { left(RemoteAnnounce.describe(result, target.label)); result == RemoteAnnounce.Result.Uncertain }
                     }
+                    BatchRequest.DOWNLOAD_LIMIT, BatchRequest.UPLOAD_LIMIT ->
+                        when (val result = setLimit(operations.client, target.id, row, job.second, requireNotNull(request.limits), limit, owned)) {
+                            null, is ClientOperationOutcome.Verified -> { sent++; false }
+                            else -> {
+                                left(if (operations.client.hasOwnSpeedLimits)
+                                    ProtocolOperationText.describe("${request.limits.label.replaceFirstChar(Char::uppercase)} limit", result, target.label)
+                                    else "Chunks cannot set a limit for one transfer on ${target.label}.")
+                                result !is ClientOperationOutcome.Refused
+                            }
+                        }
                     BatchRequest.CHECK -> if (job.first is QBittorrentRegisteredView) {
                         left("Chunks cannot start a file check for a v2 or hybrid transfer on ${target.label}."); false
                     } else when (val result = recordedRule(target.id, job.second, TransferActionKind.RECHECK, TransferActionOrigin.PERSON) {
@@ -86,12 +114,30 @@ internal object BatchRequests {
             }
         }
         val done = if (request == BatchRequest.PEERS) "The clients took $sent of ${rows.size} requests for peers."
+            else if (request.limits != null) "The ${request.limits.label} limit is confirmed on $sent of ${rows.size} transfers."
             else "The clients took $sent of ${rows.size} file checks. Refresh to follow them."
         return listOf(done) + notes.map { (reason, names) ->
             if (names.isEmpty()) reason
             else names.take(MAX_NAMES).joinToString(", ") + (if (names.size > MAX_NAMES) " and ${names.size - MAX_NAMES} more" else "") + ": " + reason
         }
     }
+
+    /** Null when the transfer already has this limit. Reads first, writes once and reads back. */
+    private suspend fun setLimit(client: TorrentClient, environment: String, row: UnifiedTransferObservation, hash: String,
+                                 direction: CapDirection, limit: Long, owned: () -> Boolean): ClientOperationOutcome? =
+        withContext(RemoteWriteOwnerFence(owned)) {
+            fun refused() = ClientOperationOutcome.Refused(hash, "Its current limit could not be read")
+            val own = try {
+                client.ownSpeedLimit(hash, row.qbittorrentRegistration, direction)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            } ?: return@withContext refused()
+            val target = own.storable(limit)
+            if (own.current == target) null
+            else recordedRule(environment, hash, TransferActionKind.LIMIT, TransferActionOrigin.PERSON) { own.apply(target) }
+        }
 
     private suspend fun open(target: ProtocolMoveTarget): ClientOperations? = try {
         withContext(Dispatchers.IO) { target.createOperations() }
@@ -104,7 +150,7 @@ internal object BatchRequests {
     private const val MAX_NAMES = 5
 }
 
-/** Both requests for [selected], rows of connected remote clients only, each behind one confirmation. */
+/** Every request for [selected], rows of connected remote clients only, each behind one confirmation. */
 @Composable
 internal fun CombinedBatchRequests(
     selected: List<UnifiedTransferObservation>, enabled: Boolean, connections: () -> List<ProtocolMoveTarget>, scope: CoroutineScope,
@@ -115,7 +161,7 @@ internal fun CombinedBatchRequests(
     var asked by remember(keys) { mutableStateOf<BatchRequest?>(null) }
     val button = Modifier.heightIn(min = 48.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Peers and files", style = MaterialTheme.typography.titleSmall)
+        Text("Peers, files and speed", style = MaterialTheme.typography.titleSmall)
         val request = asked
         if (selected.size > BatchRequests.MAX_ROWS) Text("Select up to ${BatchRequests.MAX_ROWS} transfers to ask about them together.")
         else if (request == null) ResponsiveActionGroup { cell ->
@@ -126,6 +172,17 @@ internal fun CombinedBatchRequests(
             }
         } else {
             Text("${selected.size} transfers on connected remote clients, one at a time. " + request.explained + " The first lost reply stops the batch.")
+            var typed by remember(request) { mutableStateOf("") }
+            val limit = when {
+                request.limits == null || typed.isBlank() -> 0L
+                else -> typed.toLongOrNull()?.takeIf { it in BatchRequests.KIB }?.times(1024L)
+            }
+            if (request.limits != null) OutlinedTextField(typed, { if (it.length <= 7 && it.all { c -> c in '0'..'9' }) typed = it },
+                label = { Text("KiB/s for each transfer") }, singleLine = true, isError = limit == null,
+                supportingText = { Text(if (limit == null) "Use 1–2,097,151, or leave it empty." else
+                    "Leave empty to remove their limits. Transmission stores whole kB/s and rounds down.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth().testTag("$BATCH_REQUEST_TAG.limit"))
             ResponsiveActionGroup { cell ->
                 Button({
                     asked = null
@@ -133,11 +190,13 @@ internal fun CombinedBatchRequests(
                     onRunning(true)
                     scope.launch {
                         try {
-                            onDone(BatchRequests.run(request, rows, connections().associateBy { it.id }, current),
+                            onDone(BatchRequests.run(request, rows, connections().associateBy { it.id }, limit ?: 0L, current),
                                 rows.mapTo(mutableSetOf()) { it.key.environment.value })
                         } finally { onRunning(false) }
                     }
-                }, enabled = enabled, modifier = cell.then(button).testTag("$BATCH_REQUEST_TAG.confirm")) { Text(request.confirm) }
+                }, enabled = enabled && limit != null, modifier = cell.then(button).testTag("$BATCH_REQUEST_TAG.confirm")) {
+                    Text(if (request.limits != null && limit == 0L) "Remove these limits" else request.confirm)
+                }
                 OutlinedButton({ asked = null }, modifier = cell.then(button)) { Text("Cancel") }
             }
         }

@@ -524,6 +524,13 @@ The versions keep their own limits: renaming needs qBittorrent 5, and web seed e
 
 rTorrent has no download queue, so there is no order to move a transfer in. Its own order between transfers is `d.priority`. Details of one rTorrent transfer can read it and set Low, Normal or High, stopped or running (`RTorrentTransferPriorityEditor`). Each change is one write after a fresh read of the exact registration, with readback. rTorrent's "off" is shown when something else set it, and never offered: rTorrent keeps such a transfer started, so Stop is the clear choice.
 
+## One transfer's own limits (O043)
+
+- **Review transfer settings** in Details works on a running transfer as well as on a stopped one, on the reviewed Transmission and Deluge versions. It covers the download, upload and peer limits, Transmission's session-limit switch and bandwidth priority, and Deluge's upload slots. Each change is one request, bound to the exact registration and read back.
+- Sequential download and first and last piece priority still need a stopped transfer, because changing them can reorder pieces that are being requested. A review made while a transfer is stopped ends when it starts. A review of a running transfer stays valid when the client queues it or it finishes.
+- With transfers selected in the combined list, **Download limit for each** and **Upload limit for each** set or remove one limit on qBittorrent, Transmission and Deluge transfers. This includes registered v2 and hybrid transfers on qBittorrent 5. qBittorrent 4.6.3 accepts it only for a stopped, unfinished transfer. The other clients' transfers are passed over and named. Transmission stores whole kB/s, so its value is rounded down. The first unconfirmed result ends the batch.
+- rTorrent has no speed limit for one transfer, only named throttle groups; its transfer priority above shares bandwidth instead.
+
 ## Phone rules for a client's limits (O040/F05.07)
 
 Remote clients never follow the phone's state by themselves. A person can add a rule for one saved client: while this phone is on Wi-Fi, on a metered connection or charging, keep the download or upload limit at a chosen rate.

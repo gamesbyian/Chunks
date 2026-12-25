@@ -16,8 +16,12 @@ import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -81,6 +85,46 @@ class CombinedBatchRequestsTest {
         assertEquals("nothing goes to a connection that changed", "The clients took 0 of 4 file checks. Refresh to follow them.",
             send(BatchRequest.CHECK).first())
         assertEquals(2, one.sent.size)
+    }
+
+    /** One Transmission with two running transfers; the second one's limit cannot be read. */
+    private fun transmission(rows: Map<String, JSONObject>, writes: MutableList<String>) = TransmissionClient(
+        RemoteCredentials("http://127.0.0.1:19091/transmission/rpc", "user", "fixture"), TransmissionReadOnlyRpc.Wire { request ->
+            if (request.csrfSession == null) return@Wire TransmissionReadOnlyRpc.Response(409,
+                mapOf("X-Transmission-Session-Id" to listOf("fixture-token")), "")
+            val body = JSONObject(request.body.decodeToString())
+            val args = body.getJSONObject("arguments")
+            val result = when (body.getString("method")) {
+                "session-get" -> """{"version":"4.0.5 (a6fe2a64aa)","units":{"speed-bytes":1000}}"""
+                "torrent-get" -> """{"torrents":[${rows[args.getJSONArray("ids").getString(0)]}]}"""
+                else -> {
+                    val row = rows.getValue((args.remove("ids") as org.json.JSONArray).getString(0))
+                    writes += args.toString()
+                    args.keys().forEach { row.put(it, args.get(it)) }
+                    "{}"
+                }
+            }
+            TransmissionReadOnlyRpc.Response(200, emptyMap(), """{"result":"success","arguments":$result}""")
+        })
+
+    @Test fun oneLimitIsSetOnEachRunningTransferInTheUnitOfItsClient() {
+        val writes = mutableListOf<String>()
+        val jobs = (1..2).associate { n -> hash(n) to JSONObject("""{"hashString":"${hash(n)}","magnetLink":"magnet:?xt=urn:btih:${hash(n)}",
+            "totalSize":1,"peer-limit":50,"status":4,"id":$n,"downloadDir":"/data","addedDate":50,"downloadLimit":100,"uploadLimit":100,
+            "downloadLimited":false,"uploadLimited":false,"honorsSessionLimits":true}""") }
+        jobs.getValue(hash(2)).put("uploadLimited", "unknown")
+        val server = transmission(jobs, writes)
+        val targets = mapOf("a$run" to ProtocolMoveTarget("a$run", "Transmission", null, ownerCurrent = { true }) { ClientOperations(server) },
+            "b$run" to connections[1])
+        fun set(limit: Long) = runBlocking { BatchRequests.run(BatchRequest.UPLOAD_LIMIT, rows.take(3), targets, limit) { true } }
+        assertEquals(listOf("The upload limit is confirmed on 1 of 3 transfers.",
+            "Job 2: Upload limit: not changed. Its current limit could not be read.",
+            "Job 3: Chunks cannot set a limit for one transfer on Client b."), set(100 * 1024L))
+        assertEquals(listOf("""{"uploadLimited":true,"uploadLimit":102}"""), writes)
+        assertEquals("already there, so nothing is sent", 1, set(100 * 1024L).first().filter(Char::isDigit).first().digitToInt())
+        assertEquals(1, writes.size)
+        set(0L)
+        assertEquals("""{"uploadLimited":false}""", writes.last())
     }
 
     @Test fun nothingIsSentBeforeTheConfirmation() {

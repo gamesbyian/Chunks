@@ -825,12 +825,13 @@ internal class TransmissionClient(
 
     private fun ids(hash: String) = JSONObject().put("ids", JSONArray().put(ClientHashes.requireHash(hash)))
 
-    suspend fun stoppedRates(hash: String): StoppedTransferRates {
+    /** The own limits of one v1 transfer. [review] is the one being changed: a running one stays readable when its run state moves. */
+    suspend fun transferLimits(hash: String, review: ClientTransferLimits? = null): ClientTransferLimits {
         val exact = ClientHashes.requireHash(hash)
         val session = call("session-get", JSONObject().put("fields", JSONArray(listOf("units", "version"))),
             mutating = false, exactResponse = true)
         val version = session.opt("version") as String
-        require(version in stoppedRateVersions && speedUnit(session) == 1000L)
+        require(version in transferLimitVersions && speedUnit(session) == 1000L)
         val generation = requireNotNull(csrfSession).generation
         val fields = listOf("hashString", "id", "magnetLink", "status", "downloadDir", "addedDate", "totalSize",
             "honorsSessionLimits", "bandwidthPriority", "peer-limit", "pieceCount", "leftUntilDone",
@@ -840,8 +841,10 @@ internal class TransmissionClient(
         require(rows.length() == 1 && csrfSession?.generation === generation)
         val row = rows.getJSONObject(0)
         fun number(key: String) = requireNotNull(row.exactFileInteger(key))
-        require(row.opt("hashString") == exact && number("status") == 0L && number("id") > 0 &&
+        require(row.opt("hashString") == exact && number("status") in 0..6 && number("id") > 0 &&
             ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, row.opt("magnetLink") as String))
+        val running = review?.running ?: (number("status") != 0L)
+        require(running || number("status") == 0L)
         val values = buildMap {
             for (direction in listOf("download", "upload")) {
                 val stored = number(direction + "Limit")
@@ -852,22 +855,22 @@ internal class TransmissionClient(
                 put(direction, if (limited) stored * 1000 else 0L)
             }
         }
-        return StoppedTransferRates(generation, exact, number("addedDate"), row.opt("downloadDir") as String,
+        return ClientTransferLimits(generation, exact, number("addedDate"), row.opt("downloadDir") as String,
             number("totalSize"), values, number("id"), row.opt("honorsSessionLimits") as Boolean,
             bandwidthPriority = row.exactFileInteger("bandwidthPriority")?.takeIf { it in -1L..1L },
             counts = row.exactFileInteger("peer-limit")?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
                 ?.let { mapOf("peers" to it) }.orEmpty(),
-            settingsVersion = version,
+            settingsVersion = version, running = running,
             sequentialFlag = (row.opt("sequential_download") as? Boolean)?.takeIf {
-                version in sequentialVersions &&
+                !running && version in sequentialVersions &&
                 (row.exactFileInteger("pieceCount") ?: 0L) > 1L &&
                     (row.exactFileInteger("leftUntilDone") ?: 0L) in 1..number("totalSize") &&
                     row.exactFileInteger("sequential_download_from_piece") == 0L
             })
     }
 
-    suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
-        before.change(field, target, { stoppedRates(before.hash) }) { dispatch ->
+    suspend fun changeTransferLimit(before: ClientTransferLimits, field: String, target: Long) =
+        before.change(field, target, { transferLimits(before.hash, before) }) { dispatch ->
             val args = ids(before.hash)
             if (field == "sequential") args.put("sequential_download", target == 1L)
             else if (field == "session-limits") args.put("honorsSessionLimits", target == 1L)
@@ -1058,7 +1061,7 @@ internal class TransmissionClient(
         private const val VERSION_411 = "4.1.1 (56442e2929)"
         private val sequentialVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, VERSION_411)
         val pieceMapVersions = setOf(VERSION_405, BETA_VERSION, VERSION_411, NON_REMOVAL_ADMISSION_VERSION)
-        val stoppedRateVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, BETA_VERSION, VERSION_405, VERSION_411)
+        val transferLimitVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, BETA_VERSION, VERSION_405, VERSION_411)
         val admissionVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, VERSION_405, BETA_VERSION, VERSION_411)
         private val FILE_ROSTER_IDENTITY = listOf("hashString", "id", "file-count")
         private val FIELDS = listOf(

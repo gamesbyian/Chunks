@@ -19,13 +19,13 @@ internal fun rememberTransferComparison(client: Any, profile: String, generation
     rememberSettingsComparison(listOf(client, profile, generation, hash), "transfer")
 
 @Composable
-internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, hash: String, label: String,
+internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, hash: String, label: String,
     profileId: String, generation: String, ownerCurrent: () -> Boolean,
     comparison: MutableState<Map<String, Long>?>,
     run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
 ) {
     val format = when {
-        client is TransmissionClient && version in TransmissionClient.stoppedRateVersions ->
+        client is TransmissionClient && version in TransmissionClient.transferLimitVersions ->
             PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         client is DelugeClient && version in delugeTransferSettingsVersions ->
             PortableNativeSettings.Client.DELUGE_TRANSFER
@@ -39,7 +39,7 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
         val latest by rememberUpdatedState(ownerCurrent)
         fun current() = latest() && RemoteCredentialLock.current(credentials) &&
             policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
-        var review by remember { mutableStateOf<StoppedTransferRates?>(null) }
+        var review by remember { mutableStateOf<ClientTransferLimits?>(null) }
         var reading by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
         val shown = review
@@ -52,8 +52,8 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
                     try {
                         val result = withContext(RemoteWriteOwnerFence(::current)) {
                             when (client) {
-                                is TransmissionClient -> client.stoppedRates(hash)
-                                is DelugeClient -> client.stoppedRates(hash)
+                                is TransmissionClient -> client.transferLimits(hash)
+                                is DelugeClient -> client.transferLimits(hash)
                                 else -> error("Unavailable client")
                             }.also { require(it.settingsVersion == version) }
                         }
@@ -64,11 +64,11 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
                         if (current()) failed = true
                     } finally { reading = false }
                 }
-            }) { Text(if (reading) "Checking transfer settings…" else "Review stopped transfer settings") }
-            if (failed) Text("Couldn’t verify both limits. Check that this v1 transfer is stopped on $label." +
+            }) { Text(if (reading) "Checking transfer settings…" else "Review transfer settings") }
+            if (failed) Text("Couldn’t verify both limits. Check this v1 transfer on $label." +
                 if (client is DelugeClient) " Deluge needs a dedicated Web UI and whole KiB/s rates." else "")
         } else {
-            StoppedRateForm(shown, format, label, { current() && review === shown }, {
+            ClientTransferLimitsForm(shown, format, label, { current() && review === shown }, {
                 comparison.value = null
                 review = null
             }, comparison) { field, target ->
@@ -88,8 +88,8 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
                     }
                     run(action, kind) {
                         when (client) {
-                            is TransmissionClient -> client.changeStoppedRate(shown, field, target)
-                            is DelugeClient -> client.changeStoppedRate(shown, field, target)
+                            is TransmissionClient -> client.changeTransferLimit(shown, field, target)
+                            is DelugeClient -> client.changeTransferLimit(shown, field, target)
                             else -> ClientOperationOutcome.Refused(hash, "Client changed")
                         }
                     }
@@ -100,7 +100,7 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
 }
 
 @Composable
-internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNativeSettings.Client, label: String,
+internal fun ClientTransferLimitsForm(shown: ClientTransferLimits, format: PortableNativeSettings.Client, label: String,
     current: () -> Boolean, close: () -> Unit, comparison: MutableState<Map<String, Long>?>? = null,
     submit: (String, Long) -> Unit
 ) {
@@ -108,7 +108,8 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
     val unit = if (shown.step == 1000L) "kB/s" else "KiB/s"
     fun display(value: Long) = "${value / shown.step} $unit"
     var draft by remember(shown) { mutableStateOf<NativeSettingsDraft?>(null) }
-    Text("Settings for this transfer on $label. An active Smart Seeding rule may reapply its upload limit.")
+    Text("Settings for this transfer on $label. An active Smart Seeding rule may reapply its upload limit." +
+        if (shown.running) " Changes apply at once. Stop the transfer to change its piece order." else "")
     shown.honorsSession?.let { Text(if (it) "Session limits also apply." else "This job ignores session limits.") }
     val settings = buildMap {
         putAll(shown.values)
@@ -192,7 +193,7 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
 }
 
 @Composable
-private fun TransferCountControl(shown: StoppedTransferRates, field: String, count: Long, submit: (Long) -> Unit) {
+private fun TransferCountControl(shown: ClientTransferLimits, field: String, count: Long, submit: (Long) -> Unit) {
     val label = if (field == "peers") "peer limit" else "upload slot limit"
     val touch = Modifier.heightIn(min = 48.dp)
     Text("Current $label · " + if (count == -1L) "Unlimited" else count.toString())
@@ -216,7 +217,7 @@ internal fun bandwidthPriorityName(value: Long) = when (value) {
 }
 
 @Composable
-private fun TransmissionBandwidthControls(shown: StoppedTransferRates, current: () -> Boolean,
+private fun TransmissionBandwidthControls(shown: ClientTransferLimits, current: () -> Boolean,
     review: (NativeSettingsDraft) -> Unit, submit: (String, Long) -> Unit
 ) {
     val touch = Modifier.heightIn(min = 48.dp)

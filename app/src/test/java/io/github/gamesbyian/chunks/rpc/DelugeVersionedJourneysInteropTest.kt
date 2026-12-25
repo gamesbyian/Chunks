@@ -55,16 +55,16 @@ class DelugeVersionedJourneysInteropTest {
                 // Limits and piece order of a stopped transfer, each written once, read back and put back.
                 for ((field, target) in listOf("download" to 64L * 1024, "upload" to 32L * 1024, "peers" to 17L,
                     "upload-slots" to 3L, "sequential" to 1L, "first-last" to 1L)) {
-                    val before = client.stoppedRates(first)
+                    val before = client.transferLimits(first)
                     assertEquals(version, before.settingsVersion)
                     val old = when (field) {
                         "sequential" -> if (before.sequential == true) 1L else 0L
                         "first-last" -> if (before.firstLast == true) 1L else 0L
                         else -> before.values[field] ?: before.counts.getValue(field)
                     }
-                    val set = client.changeStoppedRate(before, field, target)
+                    val set = client.changeTransferLimit(before, field, target)
                     assertTrue("$field $set", set is ClientOperationOutcome.Verified)
-                    val back = client.changeStoppedRate(client.stoppedRates(first), field, old)
+                    val back = client.changeTransferLimit(client.transferLimits(first), field, old)
                     assertTrue("$field back $back", back is ClientOperationOutcome.Verified)
                 }
                 // Piece states of a stopped transfer with nothing received.

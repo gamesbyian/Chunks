@@ -32,6 +32,7 @@ class DelugeReviewedQueueTest {
         var activityReads = 0
         var changeDuringReview = false
         var hybrid = false
+        var limitState = "Paused"
         var multipleHosts = false
         var loseReply = false
         var duplicateQueue = false
@@ -147,7 +148,7 @@ class DelugeReviewedQueueTest {
                 }
                 "core.get_torrent_status" -> {
                     assertEquals(second, args.getString(0))
-                    result("""{"hash":"$second","time_added":123,"save_path":"/data","state":"Paused",
+                    result("""{"hash":"$second","time_added":123,"save_path":"/data","state":"$limitState",
                         "num_pieces":2,"total_wanted":32768,"file_priorities":$priorities,"is_finished":false,
                         "sequential_download":$sequential,"prioritize_first_last_pieces":$edgePieces,
                         "total_size":32768,"max_connections":$peers,"max_upload_slots":$slots,"max_download_speed":$download,"max_upload_speed":-1}""")
@@ -192,6 +193,27 @@ class DelugeReviewedQueueTest {
         }
     }
 
+    @Test fun aRunningTransferTakesItsOwnLimitsButNoPieceOrder() = runBlocking {
+        val wire = Wire().apply { limitState = "Downloading" }
+        val client = client(wire)
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            val review = client.transferLimits(second)
+            assertTrue(review.running && review.sequential == null && review.firstLast == null)
+            wire.limitState = "Queued"
+            assertTrue("the daemon may queue it meanwhile", client.changeTransferLimit(review, "download", 24576) is ClientOperationOutcome.Verified)
+            for (field in listOf("sequential", "first-last"))
+                assertTrue(client.changeTransferLimit(client.transferLimits(second), field, 1) is ClientOperationOutcome.Refused)
+            wire.limitState = "Paused"
+            val stopped = client.transferLimits(second)
+            wire.limitState = "Downloading"
+            assertTrue("a review of a stopped transfer ends when it runs",
+                client.changeTransferLimit(stopped, "download", 0) is ClientOperationOutcome.Refused)
+            wire.limitState = "Moving"
+            assertTrue(runCatching { client.transferLimits(second) }.isFailure)
+            assertEquals(listOf("24.0"), wire.writes.map { it.second })
+        }
+    }
+
     @Test fun olderDedicatedHostOffersStoppedSettingsWithoutRegistrationRemoval() = runBlocking {
         val wire = Wire().apply { version = "2.1.2.dev0" }
         val client = client(wire)
@@ -201,16 +223,16 @@ class DelugeReviewedQueueTest {
         withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
             for ((field, value) in listOf("download" to 24576L, "peers" to 17L, "upload-slots" to 17L,
                 "sequential" to 1L, "sequential" to 0L, "first-last" to 1L, "first-last" to 0L)) {
-                val review = client.stoppedRates(second)
+                val review = client.transferLimits(second)
                 assertEquals(wire.version, review.settingsVersion)
-                assertTrue(field, client.changeStoppedRate(review, field, value) is ClientOperationOutcome.Verified)
+                assertTrue(field, client.changeTransferLimit(review, field, value) is ClientOperationOutcome.Verified)
             }
-            val old = client.stoppedRates(second)
+            val old = client.transferLimits(second)
             wire.version = "2.2.0"
-            assertTrue(client.changeStoppedRate(old, "download", 0) is ClientOperationOutcome.Refused)
+            assertTrue(client.changeTransferLimit(old, "download", 0) is ClientOperationOutcome.Refused)
             wire.version = "2.1.2.dev0"
             wire.multipleHosts = true
-            assertTrue(runCatching { client.stoppedRates(second) }.isFailure)
+            assertTrue(runCatching { client.transferLimits(second) }.isFailure)
         }
     }
 
@@ -218,26 +240,26 @@ class DelugeReviewedQueueTest {
         val wire = Wire()
         val client = client(wire)
         withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
-            suspend fun apply(before: StoppedTransferRates, target: Long) =
-                client.changeStoppedRate(before, "download", target)
-            val firstReview = client.stoppedRates(second)
+            suspend fun apply(before: ClientTransferLimits, target: Long) =
+                client.changeTransferLimit(before, "download", target)
+            val firstReview = client.transferLimits(second)
             assertTrue(apply(firstReview, 24576) is ClientOperationOutcome.Verified)
             assertTrue(apply(firstReview, 0) is ClientOperationOutcome.Refused)
-            val stale = client.stoppedRates(second)
+            val stale = client.transferLimits(second)
             wire.download = 25.0
             assertTrue(apply(stale, 0) is ClientOperationOutcome.Refused)
-            val topic = client.stoppedRates(second)
+            val topic = client.transferLimits(second)
             wire.hybrid = true
             assertTrue(apply(topic, 0) is ClientOperationOutcome.Refused)
             wire.hybrid = false
-            val host = client.stoppedRates(second)
+            val host = client.transferLimits(second)
             wire.multipleHosts = true
             assertTrue(apply(host, 0) is ClientOperationOutcome.Refused)
             wire.multipleHosts = false
-            assertTrue(apply(client.stoppedRates(second), 0) is ClientOperationOutcome.Verified)
+            assertTrue(apply(client.transferLimits(second), 0) is ClientOperationOutcome.Verified)
             assertEquals(listOf("24.0", "-1.0"), wire.writes.map { it.second })
             for (field in listOf("peers", "upload-slots")) {
-                suspend fun count(n: Long) = client.changeStoppedRate(client.stoppedRates(second), field, n)
+                suspend fun count(n: Long) = client.changeTransferLimit(client.transferLimits(second), field, n)
                 assertTrue(count(0) is ClientOperationOutcome.Refused)
                 assertTrue(count(65_536) is ClientOperationOutcome.Refused)
                 assertTrue(count(17) is ClientOperationOutcome.Verified)
@@ -245,30 +267,30 @@ class DelugeReviewedQueueTest {
                 assertEquals(if (field == "upload-slots") 17 else -1, wire.slots)
                 assertTrue(count(-1) is ClientOperationOutcome.Verified)
             }
-            val transfer = client.stoppedRates(second)
+            val transfer = client.transferLimits(second)
             wire.edgePieces = true
-            assertTrue(client.changeStoppedRate(transfer, "sequential", 1) is ClientOperationOutcome.Refused)
-            assertTrue(client.stoppedRates(second).sequential == null)
+            assertTrue(client.changeTransferLimit(transfer, "sequential", 1) is ClientOperationOutcome.Refused)
+            assertTrue(client.transferLimits(second).sequential == null)
             wire.edgePieces = false
             for (flag in listOf(1L, 0L)) {
-                assertTrue(client.changeStoppedRate(client.stoppedRates(second), "sequential", flag)
+                assertTrue(client.changeTransferLimit(client.transferLimits(second), "sequential", flag)
                     is ClientOperationOutcome.Verified)
                 assertEquals(flag == 1L, wire.sequential)
             }
-            val original = client.stoppedRates(second)
+            val original = client.transferLimits(second)
             assertEquals(false, original.firstLast)
             wire.sequential = true
-            assertTrue(client.changeStoppedRate(original, "first-last", 1) is ClientOperationOutcome.Refused)
-            assertNull(client.stoppedRates(second).firstLast)
+            assertTrue(client.changeTransferLimit(original, "first-last", 1) is ClientOperationOutcome.Refused)
+            assertNull(client.transferLimits(second).firstLast)
             wire.sequential = false
             for (invalid in listOf("[]", "[0,4]", "[7]", "[\"4\"]")) {
                 wire.priorities = invalid
-                assertTrue(client.changeStoppedRate(client.stoppedRates(second), "first-last", 1)
+                assertTrue(client.changeTransferLimit(client.transferLimits(second), "first-last", 1)
                     is ClientOperationOutcome.Refused)
             }
             wire.priorities = "[4]"
             for (flag in listOf(1L, 0L)) {
-                assertTrue(client.changeStoppedRate(client.stoppedRates(second), "first-last", flag)
+                assertTrue(client.changeTransferLimit(client.transferLimits(second), "first-last", flag)
                     is ClientOperationOutcome.Verified)
                 assertEquals(flag == 1L, wire.edgePieces)
                 assertFalse(wire.sequential)
