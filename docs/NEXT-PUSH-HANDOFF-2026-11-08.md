@@ -28,6 +28,26 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 Development model: Anthropic Claude Sonnet 5.6 (claude-sonnet-5-6)
 Development model (solo restart update): OpenAI GPT-6.2 (exact snapshot unavailable)
 
+### Rows re-checked in source on December 25
+
+These rows end "Restated from the register, not re-checked in source". The named residual was looked for and found to be built. Scores were not changed; whoever reconciles next should judge the whole row. "Built" means a reachable path in source, not an installed run.
+
+| Row | Residual as restated | Where it is |
+|---|---|---|
+| O034, O077 | Inferred entries; commands that record nothing | `TransferSeenHistory.kt` (inferred, between two reads) and `TransferChangeCauses.kt` (likely command, worded as a guess). The writers behind the shared write boundary were each traced to `ProtocolOperationReceiptOwner`, `recordedRule` or `TransferActionLog`; Create and seed was the one found missing and now records |
+| O032 | Cause, count and next time for other retry owners | `RetryStatus.kt`, shown for feed checks, automatic intake, deliveries and standing copies |
+| O075, O065 | Temporary bans with a saved end | `TimedPeerBans.kt`. rTorrent bans are not offered |
+| O083 | Transfer metadata beyond the history text | `snapshots/SnapshotInventoryExportScreen.kt` |
+| O118 | Tasks spanning several jobs | `MultiJobTasksPanel.kt` |
+| O134 | Scoped reset across grouped settings | `DevicePreferencesPanel.kt`: compare with defaults, choose, review, apply, with a result for each setting. Saving is per owner, not all or nothing across owners |
+| O135 | Order and policy before Add on remote clients | `AddFinishOrderChoice`, `AddSeedingRuleChoice` and `UniversalAddClientCapabilities.kt`. BiglyBT ignores per-job seeding limits, so none is offered there |
+| O152 | Precedence between eligible routing rules | `SmartRoutingSettingsScreen.kt`: the displayed order, first match wins |
+| O158 | Partial files that cannot be adopted | `engine/ForeignPartialAddPlan.kt` and `ForeignPartialRecoveryPanel.kt` |
+
+Limits that come from a client, not from missing work: rTorrent and aria2 have no rename command (O103), rTorrent has no speed limit for one transfer (O043), and BiglyBT's free-name check for a rename cannot be measured without a real BiglyBT.
+
+Development model (this section): Anthropic Claude Opus 5.6 (exact snapshot not exposed)
+
 ## Historical restart — December 24, after #3943
 
 **Current functional score: 85.4%** (182.802976190 of 214 equally weighted functional gates; 96 full, 118 partial, 0 zero; 10 separate assurance obligations). [December 24 reconciliation](https://github.com/gamesbyian/Chunks/commit/81f48ede442776f01b6bbea59454e5a170e0c6e6) updates 74 affected rows, 11 numerically, +1.23 percentage points since December 23. All 224 release obligations remain. Dated handoffs below are historical, superseded wherever this section/current source differs.
