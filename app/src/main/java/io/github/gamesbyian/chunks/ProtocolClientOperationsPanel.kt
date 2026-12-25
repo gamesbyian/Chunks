@@ -957,6 +957,8 @@ internal fun ProtocolClientOperationsPanel(
             // Clients that export no definition still share the exact identity as a trackerless magnet.
             TransferMagnetShareSection(hash, transferName, isPrivate = null, enabled = current,
                 tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
+            if (operations.client.sourceKinds.isNotEmpty()) ReportedAddressShareSection(hash, transferName, operations.client,
+                clientLabel, enabled = current, copyOwner = copyOwner, tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
         }
         val operationStatus = if (retained?.phase == ProtocolOperationReceiptOwner.Phase.POLICY_RUNNING)
             retained.description() else notice ?: localQueueNotice ?: retained?.description()
