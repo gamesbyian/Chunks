@@ -235,6 +235,8 @@ internal object PortableNativeSettings {
 
     fun labels(client: Client): Map<String, String> = fields(client).mapValues { it.value.label }
 
+    fun accepts(client: Client, key: String, value: Long): Boolean = fields(client)[key]?.valid?.invoke(value) == true
+
     fun display(client: Client, key: String, value: Long): String = fields(client).getValue(key).display(value)
 
     fun reviewLabel(client: Client, key: String, value: Long): String {
