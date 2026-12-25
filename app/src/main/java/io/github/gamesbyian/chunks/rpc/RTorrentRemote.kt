@@ -46,7 +46,9 @@ data class RemoteTransfer(
     val connectedPeers: Int? = null, val connectedSeeds: Int? = null,
     /** The `addtime` that Chunks, ruTorrent and Flood record. rTorrent itself keeps no add time that survives a restart. */
     val addedAtEpochMillis: Long? = null,
-    val finishedAtEpochMillis: Long? = null
+    val finishedAtEpochMillis: Long? = null,
+    /** Bytes still to fetch for the files that are not skipped; null when rTorrent did not say. */
+    val remainingWantedBytes: Long? = null
 ) {
     /** Started, but halted by rTorrent itself. A stopped transfer is not an error. */
     val halted: Boolean get() = started && checkFailed
@@ -643,7 +645,20 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return transferFromRow(row.take(EXTENDED_FIELDS.size), true).copy(metadataPending = flag == 1L, label = label,
             checkFailed = failed == 1L, connectedPeers = count(row[extra]), connectedSeeds = count(row[extra + 1]),
             finishedAtEpochMillis = facts.addedAtMillis(row[extra + 2]),
-            addedAtEpochMillis = facts.addedAtMillis((row[extra + 3] as? String)?.trim()?.toLongOrNull()))
+            remainingWantedBytes = wantedBytesLeft(row[extra + 3], row[extra + 4], row[extra + 5]),
+            addedAtEpochMillis = facts.addedAtMillis((row[extra + 6] as? String)?.trim()?.toLongOrNull()))
+    }
+
+    /**
+     * `d.left_bytes` still counts skipped files, while `d.wanted_chunks` counts
+     * only the missing pieces rTorrent will fetch (measured on 0.9.8). Pieces
+     * are whole, so the smaller of the two never overstates a whole selection.
+     */
+    private fun wantedBytesLeft(left: Any?, wanted: Any?, chunkSize: Any?): Long {
+        val bytes = nonNegativeNumber(left, "bytes left")
+        val pieces = nonNegativeNumber(wanted, "wanted piece count")
+        val size = nonNegativeNumber(chunkSize, "piece size")
+        return if (size != 0L && pieces > Long.MAX_VALUE / size) bytes else minOf(bytes, pieces * size)
     }
 
     /**
@@ -3204,7 +3219,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // F08.11 Check swarm: connected seeds and known-but-unconnected peers.
             "d.load_date", "d.peers_min", "d.peers_max", "d.uploads_min", "d.uploads_max",
             "d.downloads_min", "d.downloads_max", "d.peers_complete", "d.peers_not_connected",
-            "d.peer_exchange", "d.custom1", "d.free_diskspace", "d.priority"
+            "d.peer_exchange", "d.custom1", "d.free_diskspace", "d.priority",
+            "d.left_bytes", "d.wanted_chunks", "d.chunk_size"
         )
         private val FILE_READ_FIELDS = setOf(
             "f.path=", "f.size_bytes=", "f.priority=", "f.frozen_path=",
@@ -3269,9 +3285,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             "d.state=", "d.directory=")
         val EXTENDED_FIELDS = MINIMUM_FIELDS + listOf("d.down.rate=", "d.up.rate=", "d.ratio=")
         private const val ADD_TIME = "d.custom=addtime"
-        /** The metadata and failed-check flags, connected peers and seeds, finish and add times, then ruTorrent's label. */
+        /** The metadata and failed-check flags, connected peers and seeds, finish time, bytes left, add time,
+         * then ruTorrent's label. */
         val METADATA_FIELDS = EXTENDED_FIELDS + listOf("d.is_meta=", "d.hashing_failed=", "d.peers_connected=",
-            "d.peers_complete=", "d.timestamp.finished=", ADD_TIME, "d.custom1=")
+            "d.peers_complete=", "d.timestamp.finished=", "d.left_bytes=", "d.wanted_chunks=", "d.chunk_size=",
+            ADD_TIME, "d.custom1=")
         val identityPattern = Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")
     }
 }

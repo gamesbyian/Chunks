@@ -317,6 +317,9 @@ object UnifiedTransferObservations {
             reportedSaveFolder = item.directory.takeIf { it.isNotBlank() },
             completedPayloadBytes = item.completedBytes.takeIf {
                 item.metadataPending != true && item.sizeBytes > 0 && it in 0..item.sizeBytes
+            },
+            remainingWantedBytes = item.remainingWantedBytes?.takeIf {
+                item.metadataPending != true && item.sizeBytes > 0 && it in 0..item.sizeBytes
             }
         )
 }

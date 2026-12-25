@@ -61,7 +61,7 @@ open class ChunksServerRenderTest {
             listOf(str("ef".repeat(20)), str("Sci Fi Pack (2024)"), num(31_400_000_000), num(18_200_000_000),
                 num(0), str("/home/dev/Movies"), num(0), num(0), num(750)))
         val shown = when (view) { "started" -> rows.take(1); "stopped" -> rows.drop(1); else -> rows }
-        return array(shown.map { array(if (withMetadata) it + num(0) + num(0) + num(0) + num(0) + num(0) + str("") + str("") else it) })
+        return array(shown.map { array(if (withMetadata) it + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + num(0) + str("") + str("") else it) })
     }
 
     private fun answer(request: String): String {

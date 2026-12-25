@@ -2409,7 +2409,10 @@ internal fun ChunksApp(
                     if (verifiedReadOnlyProfileId == profile.id) verifiedReadOnlyProfileId = null
                     credentialChanges.submit(scope) { revision ->
                         val deleted = withContext(Dispatchers.IO) {
-                            runCatching { protocolProfileRoster.forget(profile.id) }.getOrDefault(false)
+                            runCatching { protocolProfileRoster.forget(profile.id) }.getOrDefault(false).also { forgotten ->
+                                if (forgotten) CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id)
+                                    ?.let { recentPlaceStore.forgetAccount(it) }
+                            }
                         }
                         val remaining = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
                         if (credentialChanges.isLatest(revision)) {
@@ -2442,7 +2445,10 @@ internal fun ChunksApp(
                         credentialChanges.submit(scope) { revision ->
                             val removed = withContext(Dispatchers.IO) {
                                 try {
-                                    RemoteProfileForget.forget(profileRoster, vault, profile)
+                                    RemoteProfileForget.forget(profileRoster, vault, profile).also { forgotten ->
+                                        if (forgotten) recentPlaceStore.forgetAccount(
+                                            RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
+                                    }
                                 } catch (_: Exception) { false }
                             }
                             if (credentialChanges.isLatest(revision)) {

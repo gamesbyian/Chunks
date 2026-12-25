@@ -59,6 +59,13 @@ internal class RecentRemotePlaceStore(
             pinned(scope) == parent
         }
 
+    /** A forgotten saved client leaves no recent, pinned or default folder behind. */
+    fun forgetAccount(scope: String): Boolean = synchronized(lock) {
+        val prefKey = key(scope)
+        failedPinCommits.remove(prefKey + "_pin")
+        prefs.edit().remove(prefKey).remove(prefKey + "_pin").remove(prefKey + "_default").commit()
+    }
+
     /** Clear only this account's recent suggestions. Its saved default has a separate key. */
     fun clearRecent(scope: String, authorized: () -> Boolean = { true }): Boolean = synchronized(lock) {
         val prefKey = key(scope)

@@ -266,10 +266,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "c4d2fe09b233b4c5c7b618de",
+  "fingerprint": "01fd6190cb0caac57d48dc90",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "RemoteProfileForget.forget is a plain fun."
+  "reason": "RemoteProfileForget.forget and forgetAccount are plain funs."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
