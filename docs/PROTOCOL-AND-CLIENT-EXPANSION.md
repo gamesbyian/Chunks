@@ -451,7 +451,7 @@ fresh review. All existing jobs must be stopped, unforced public v1 with a
 corroborated queue. Use a destination without existing data. The plugin can
 create directories and may open the server's own options dialog.
 
-Only plain public v1 definitions up to 1 MiB and 96 files with simple names
+Only plain public v1 definitions up to 1 MiB and 512 files with simple names
 are accepted. No magnets, padding, file choices at Add or alternate client
 instructions. Keep both `files-unwanted` and a partial `files-wanted` list out of
 BiglyBT Add. In an [isolated 4.2.0.0 and XMWebUI 1.3.3 test](https://github.com/gamesbyian/Chunks/issues/2669#issuecomment-7733086073),

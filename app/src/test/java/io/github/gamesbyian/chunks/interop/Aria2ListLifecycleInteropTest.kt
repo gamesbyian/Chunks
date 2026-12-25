@@ -8,6 +8,11 @@ import io.github.gamesbyian.chunks.ProtocolOperationReceipts
 import io.github.gamesbyian.chunks.model.LifecycleReply
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
+import io.github.gamesbyian.chunks.rpc.ClientAddSource
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientSourceKind
 import io.github.gamesbyian.chunks.planBatchQueue
 import io.github.gamesbyian.chunks.runBatchQueues
@@ -71,6 +76,34 @@ class Aria2ListLifecycleInteropTest {
         assertEquals("$lines", listOf("$name: Removed from aria2; files kept."), lines)
         assertEquals(emptyList<String>(), rpc.inspectForLifecycle().snapshot.torrents.map { it.name }.filter { it == name })
         Unit
+    }
+
+    @Test fun aTorrentWithManyFilesIsAddedPausedWithItsReviewedChoices() = runBlocking {
+        val url = env("ARIA2_URL")
+        assumeTrue("A real aria2 is not configured", url.isNotEmpty())
+        val album = "chunks-aria-many-" + System.nanoTime()
+        val files = (1..1500).joinToString("") { i ->
+            val name = "Track %04d ".format(i) + "long name ".repeat(12) + ".flac"
+            "d6:lengthi10e4:pathl8:Folder 1${name.length}:${name}ee"
+        }
+        val source = ClientAddSource.TorrentFile(("d4:infod5:filesl${files}e4:name${album.length}:$album" +
+            "12:piece lengthi16384e6:pieces20:12345678901234567890ee").encodeToByteArray())
+        val rpc = Aria2Rpc(url, env("ARIA2_SECRET"))
+        val client = rpc.AddClient("aria") { true }
+        val skips = source.preview.files.indices.filter { it % 2 == 1 }.associateWith { source.preview.files[it].path }
+        val outcome = ClientOperations(client).add(ClientAddRequest(source, null, false, skips), requireNotNull(client.session().defaultDownloadDirectory))
+        assertEquals("$outcome", ClientOperationOutcome.Verified::class, outcome::class)
+        val listed = client.files(source.infoHash)
+        assertEquals(1500, listed.size)
+        assertEquals((0 until 1500 step 2).toList(), listed.filter { it.priority == ClientFilePriority.NORMAL }.map { it.index })
+        val job = rpc.inspect().torrents.single { it.infoHash == source.infoHash }
+        assertEquals(1500, rpc.inspectFiles(job).size)
+        val body = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", "aria2.remove")
+            .put("params", JSONArray().put("token:" + env("ARIA2_SECRET")).put(job.gid))
+        val connection = URL(url).openConnection() as java.net.HttpURLConnection
+        connection.doOutput = true
+        connection.outputStream.use { it.write(body.toString().encodeToByteArray()) }
+        assertEquals(200, connection.responseCode)
     }
 
     @Test fun theRealAria2ReportsTrackersAndWebSeedsAndTakesNoChange() = runBlocking {
