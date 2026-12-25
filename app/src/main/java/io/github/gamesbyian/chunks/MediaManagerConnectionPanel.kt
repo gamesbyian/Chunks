@@ -151,6 +151,7 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; outcome = null } },
                     label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                HomeServiceAccess(address, HomeServices.Use.MEDIA, enabled = job == null)
                 SecurePasswordInput(key, { if (it.length <= 128) { key = it; outcome = null } },
                     label = "$name API key", enabled = job == null)
                 OutlinedTextField(path, { if (it.length <= 4096) { path = it; outcome = null } },
@@ -258,10 +259,11 @@ private fun MediaManagerCheckDialog(kind: MediaManagerKind, close: () -> Unit) {
         title = { Text("Check $name connection") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Read $name v${kind.major} over public HTTPS using a temporary API key.")
+                Text("Read $name v${kind.major} over HTTPS using a temporary API key.")
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; result = null } },
                     label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                HomeServiceAccess(address, HomeServices.Use.MEDIA, enabled = job == null)
                 SecurePasswordInput(key, { if (it.length <= 128) { key = it; result = null } },
                     label = "$name API key", enabled = job == null)
                 OutlinedButton(onClick = { request(library = true) }, modifier = Modifier.heightIn(min = 48.dp),

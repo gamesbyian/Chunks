@@ -402,6 +402,12 @@ fun MediaIdentifyPanel(
     onUseEmbeddedArt: (() -> Unit)? = null,
     /** Preview of other transfers that could share this choice; empty hides the section. */
     related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate> = emptyList(),
+    /** Artists, authors or film series that can share this transfer's own image, each with its preview. */
+    groupImages: List<Pair<io.github.gamesbyian.chunks.media.MediaImageGroup, io.github.gamesbyian.chunks.media.TransferMediaController.GroupPreview>> = emptyList(),
+    savedGroups: Set<String> = emptySet(),
+    onApplyGroupImage: ((io.github.gamesbyian.chunks.media.MediaImageGroup,
+        io.github.gamesbyian.chunks.media.TransferMediaController.GroupPreview, List<MediaTransferKey>) -> Unit)? = null,
+    onSaveGroupImage: ((io.github.gamesbyian.chunks.media.MediaImageGroup) -> Unit)? = null,
     /** Same-named transfers the user already set themselves, which Apply to related leaves alone. */
     relatedKept: Int = 0,
     onApplyToRelated: ((List<MediaTransferKey>, Boolean) -> Unit)? = null,
@@ -588,6 +594,9 @@ fun MediaIdentifyPanel(
                 OutlinedButton(onClick = onPickImage, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose image from device…") }
                 if (state.userArtwork != null && onRemoveImage != null)
                     TextButton(onClick = onRemoveImage, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove my image") }
+            }
+            if (state.userArtwork != null && onApplyGroupImage != null && onSaveGroupImage != null) groupImages.forEach { (group, preview) ->
+                GroupImageOffer(group, preview, group.ref.id in savedGroups, { onApplyGroupImage(group, preview, it) }) { onSaveGroupImage(group) }
             }
             if (state.embeddedTags?.picture != null && onUseEmbeddedArt != null)
                 OutlinedButton(onClick = onUseEmbeddedArt, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -852,6 +861,68 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
         }
         Button(onClick = { onApply(chosen, withPoster); done = true }, enabled = chosen.isNotEmpty() && !done,
             modifier = Modifier.heightIn(min = 48.dp)) { Text(if (done) "Requested" else "Apply to ${chosen.size}") }
+    }
+}
+
+/** Shares this transfer's own image with one artist, author or film series: transfers shown now, and ones identified later. */
+@Composable
+private fun GroupImageOffer(group: io.github.gamesbyian.chunks.media.MediaImageGroup,
+                            preview: io.github.gamesbyian.chunks.media.TransferMediaController.GroupPreview,
+                            saved: Boolean, onApply: (List<MediaTransferKey>) -> Unit, onSave: () -> Unit) {
+    var open by rememberSaveable(group.ref.id) { mutableStateOf(false) }
+    if (!open) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use this image for other ${group.label}…") }
+        return
+    }
+    val shown = preview.open.take(MAX_RELATED_SHOWN)
+    var excluded by remember(preview) { mutableStateOf(emptySet<MediaTransferKey>()) }
+    Column(Modifier.fillMaxWidth().background(ChunksColors.Surface, RoundedCornerShape(12.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Other ${group.label}", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
+        Text("Matched by the ${group.noun}'s own ID in each transfer's identification. Only the image changes; each keeps its own title and details.",
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        if (shown.isEmpty()) Text("No other transfer here is identified with this ${group.noun} and without an image you chose.",
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text)
+        shown.forEach { r ->
+            val on = r.key !in excluded
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Checkbox) {
+                excluded = if (it) excluded - r.key else excluded + r.key },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null)
+                Text(r.originalName, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+        }
+        if (preview.kept > 0) Text("${preview.kept} more with an image or crop you chose " + (if (preview.kept == 1) "stays as it is." else "stay as they are."),
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        if (preview.open.size > shown.size) Text("${preview.open.size - shown.size} more are not included; apply again after these to review them.",
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        val chosen = shown.map { it.key }.filter { it !in excluded }
+        if (shown.isNotEmpty()) Button(onClick = { onApply(chosen) }, enabled = chosen.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Use this image for ${chosen.size}") }
+        if (saved) Text("${group.label.replaceFirstChar(Char::uppercase)} identified later use your saved image. Remove it in Options, under artwork.",
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        TextButton(onClick = onSave, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (saved) "Replace the saved image with this one" else "Also use it for ones identified later") }
+        TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+    }
+}
+
+/** Options list of images saved for an artist, author or film series. */
+@Composable
+fun SavedGroupImagesList(rules: List<io.github.gamesbyian.chunks.media.MediaGroupImageRule>, modifier: Modifier = Modifier,
+                         onRemove: (io.github.gamesbyian.chunks.media.MediaGroupImageRule) -> Unit) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Saved group images", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
+        Text("Transfers identified later use these. A rule for one title, and any image you choose yourself, comes first. " +
+            "Removing one keeps images already shown.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        rules.asReversed().forEach { rule ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Your image for ${rule.group.label}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
+                TextButton(onClick = { onRemove(rule) }, modifier = Modifier.heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Remove your image for ${rule.group.label}" }) { Text("Remove") }
+            }
+        }
     }
 }
 

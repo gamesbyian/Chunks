@@ -90,6 +90,12 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         policy == io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
     val chosen = state.assignment
     val related = remember(key, chosen, visible, foreground, policy) { controller.relatedForChoice(key) }
+    val assignmentRevision by controller.assignmentRevision.collectAsState()
+    val groups = remember(key, chosen, visible, foreground, policy, assignmentRevision) { controller.imageGroups(key) }
+    var savedGroups by remember(key) { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(groups, assignmentRevision) {
+        if (groups.isNotEmpty()) savedGroups = withContext(Dispatchers.IO) { controller.groupImages().map { it.group.ref.id }.toSet() }
+    }
     MediaIdentifyPanel(state, settings, artworkOnly = artworkOnly,
         onEnableLookup = {
             scope.launch {
@@ -109,6 +115,12 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onImageUrl = { controller.importImageUrl(key, it) },
         localCoverName = localCover?.path?.substringAfterLast('/')?.takeIf { readLocalFile != null },
         related = related,
+        groupImages = groups.map { it to controller.groupPreview(key, it) },
+        savedGroups = savedGroups,
+        onApplyGroupImage = { group, reviewed, targets ->
+            controller.applyImageToGroup(key, group, targets, reviewed, chosen, ::currentReview)
+        },
+        onSaveGroupImage = { group -> controller.saveGroupImage(key, group) },
         relatedKept = remember(key, chosen, visible, foreground, policy) { controller.relatedKeptCount(key) },
         onUseEmbeddedArt = state.embeddedTags?.picture?.let { pic -> { controller.importUserImage(key, pic) } },
         onApplyToRelated = { targets, withPoster ->
@@ -255,12 +267,16 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
         onClearData = { scope.launch { media.clearAllMediaData().join(); generation++ } },
         modifier = modifier, showHeading = showHeading)
     var rules by remember { mutableStateOf<List<io.github.gamesbyian.chunks.media.MediaAssignmentRule>?>(null) }
+    var groupRules by remember { mutableStateOf<List<io.github.gamesbyian.chunks.media.MediaGroupImageRule>>(emptyList()) }
     var rulesRevision by remember { mutableStateOf(0) }
     LaunchedEffect(media, generation, rulesRevision) {
-        rules = withContext(Dispatchers.IO) { media.controller.rules() }
+        withContext(Dispatchers.IO) { rules = media.controller.rules(); groupRules = media.controller.groupImages() }
     }
     SavedMediaRulesList(rules, modifier) { rule ->
         scope.launch { withContext(Dispatchers.IO) { media.controller.removeRuleNow(rule.id) }; rulesRevision++ }
+    }
+    if (groupRules.isNotEmpty()) SavedGroupImagesList(groupRules, modifier) { rule ->
+        scope.launch { withContext(Dispatchers.IO) { media.controller.removeGroupImageNow(rule.group.ref.id) }; rulesRevision++ }
     }
 }
 

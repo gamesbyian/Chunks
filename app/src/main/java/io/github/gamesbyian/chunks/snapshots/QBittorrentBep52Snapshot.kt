@@ -23,7 +23,7 @@ internal suspend fun captureQBittorrentBep52(
     progress: (Int, Int) -> Unit
 ): Pair<ByteArray, List<SnapshotManifestV1.Bep52Inventory>> {
     fun registrations(list: List<ClientTorrent>) = list.also {
-        require(it.size <= SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS)
+        require(it.size <= SnapshotInventoryCaptureV1.MAX_LISTED)
     }.mapNotNull { job -> job.reportedBep52?.let { it to job.name } }.sortedBy { it.first.locator }
     val before = registrations(rows)
     val requested = if (selected == null) before else before.filter { (registration, _) ->

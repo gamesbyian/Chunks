@@ -67,6 +67,9 @@ internal fun SnapshotInventoryExportScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val parts = remember(transfers) { SnapshotInventoryCaptureV1.parts(transfers) { it.hash } }
+    var part by remember(parts.size) { mutableIntStateOf(0) }
+    val inPart = parts[part]
     var includeHistoricalDirectories by remember { mutableStateOf(false) }
     var includeOriginalDefinitions by remember(sourceSessionIdentity) { mutableStateOf(false) }
     var includeSettings by remember(sourceSessionIdentity) { mutableStateOf(false) }
@@ -75,7 +78,7 @@ internal fun SnapshotInventoryExportScreen(
     // Snapshot revision advances on every ordinary remote poll, including
     // speed-only updates. A long Source export must be invalidated by a
     // different job/name/Place or target, not by irrelevant traffic counters.
-    val observedRows = transfers.map {
+    val observedRows = inPart.map {
         Triple(it.hash.lowercase(Locale.ROOT), it.name, it.directory)
     }.sortedBy { it.first }
     val currentRows by rememberUpdatedState(observedRows)
@@ -87,10 +90,10 @@ internal fun SnapshotInventoryExportScreen(
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var resultIsVerified by remember { mutableStateOf(false) }
-    val captureResult = remember(transfers, view, snapshotRevision, includeHistoricalDirectories) {
+    val captureResult = remember(inPart, view, snapshotRevision, includeHistoricalDirectories) {
         runCatching {
             SnapshotInventoryCaptureV1.remote(
-                transfers = transfers,
+                transfers = inPart,
                 createdAt = Instant.now(),
                 includeHistoricalDirectories = includeHistoricalDirectories
             )
@@ -121,6 +124,7 @@ internal fun SnapshotInventoryExportScreen(
                 color = MaterialTheme.colorScheme.error
             )
         }
+        SnapshotPart(part, parts.size, !busy) { part = it; result = null }
         if (captured != null) {
             Text(
                 "Observed: ${captured.sourceCount} transfers in '$view'. " +

@@ -381,6 +381,7 @@ internal fun CopyTarget(server: CopyServer?, chosen: SafRoute?, password: String
         style = MaterialTheme.typography.bodySmall)
     if (server.webDav) DeliveryField("Existing HTTPS folder ending in /", "copy_address", server.address) { onServer(server.copy(address = it.take(2048))) }
     else DeliveryField("Server or server:port", "copy_address", server.address) { onServer(server.copy(address = it)) }
+    if (server.webDav) HomeServiceAccess(server.address, HomeServices.Use.WEBDAV, enabled = true)
     DeliveryField(if (server.webDav) "WebDAV account" else "SFTP account", "copy_user", server.user) { onServer(server.copy(user = it.take(128))) }
     if (!server.webDav) {
         DeliveryField("Host fingerprint (SHA256:…)", "copy_pin", server.pin) { onServer(server.copy(pin = it)) }

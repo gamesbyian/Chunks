@@ -26,6 +26,7 @@ internal object BatchRemoteCopy {
         ALREADY_ON_REMOTE_CLIENT("already on the remote client (not added again)"),
         NO_DEFINITION("skipped: no exact torrent definition on the local device"),
         NEEDS_TRACKER("not added: it has no trackers and rTorrent has DHT turned off"),
+        TOO_LARGE("not added: its .torrent file is larger than rTorrent accepts in one request"),
         UNCONFIRMED("sent, but not confirmed — check the remote list; not retried"),
         NOT_RUN("not attempted (the batch stopped earlier)")
     }
@@ -45,6 +46,7 @@ internal object BatchRemoteCopy {
             append("${count(Result.ADDED)} added, ${count(Result.ALREADY_ON_REMOTE_CLIENT)} already there")
             count(Result.NO_DEFINITION).takeIf { it > 0 }?.let { append(", $it skipped") }
             count(Result.NEEDS_TRACKER).takeIf { it > 0 }?.let { append(", $it not added: no trackers") }
+            count(Result.TOO_LARGE).takeIf { it > 0 }?.let { append(", $it not added: .torrent file too large") }
             count(Result.UNCONFIRMED).takeIf { it > 0 }?.let { append(", $it unconfirmed") }
             count(Result.NOT_RUN).takeIf { it > 0 }?.let { append(", $it not attempted") }
             append(". Local transfers and their files were not changed; the remote jobs start ")
@@ -87,6 +89,8 @@ internal object BatchRemoteCopy {
                 throw cancel
             } catch (_: io.github.gamesbyian.chunks.rpc.RTorrentNeedsTrackerException) {
                 results += item to Result.NEEDS_TRACKER; continue
+            } catch (_: io.github.gamesbyian.chunks.rpc.RTorrentRequestTooLargeException) {
+                results += item to Result.TOO_LARGE; continue
             } catch (_: Exception) { null }
             results += item to when (outcome) {
                 is RemoteAddOutcome.VerifiedStopped -> Result.ADDED

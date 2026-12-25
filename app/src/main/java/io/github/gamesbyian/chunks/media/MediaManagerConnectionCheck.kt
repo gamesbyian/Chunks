@@ -34,12 +34,12 @@ internal sealed interface MediaManagerCheckResult {
     }
 
     enum class Refused(private val format: String) : MediaManagerCheckResult {
-        ADDRESS("Enter %1\$s’s public HTTPS address, including its base path if configured."),
+        ADDRESS("Enter %1\$s’s HTTPS address, including its base path if configured."),
         KEY("Enter the API key from %1\$s’s General settings."),
         ANONYMOUS("%1\$s’s status must require authentication before Chunks can verify this connection."),
         AUTHORIZATION("%1\$s did not accept the API key for this check."),
         REDIRECT("The address returned a redirect. Enter %1\$s’s own HTTPS address and base path."),
-        REACHABILITY("Chunks could not reach %1\$s over public HTTPS."),
+        REACHABILITY("Chunks could not reach %1\$s over HTTPS."),
         RECEIPT("Chunks could not confirm %1\$s v%2\$d and its health response."),
         LIBRARY_RECEIPT("Chunks could not confirm %1\$s v%2\$d and its configured library folders.");
 

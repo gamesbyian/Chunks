@@ -220,6 +220,8 @@ class LocalEngineService : Service() {
             val stop = requests.stop() ?: return START_NOT_STICKY
             activeLease = null
             stopping = true
+            LocalDownloadsCopyRuns.stopAll()
+            io.github.gamesbyian.chunks.create.RemoteCreateSeedRuns.stopUpload()
             requestStopAll(stop)
             return START_NOT_STICKY
         }
@@ -238,6 +240,8 @@ class LocalEngineService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         activeLease = null
         stopping = true
+        LocalDownloadsCopyRuns.stopAll()
+        io.github.gamesbyian.chunks.create.RemoteCreateSeedRuns.stopUpload()
         // Schedule on the main Handler BEFORE queuing native work. The shared
         // readback budget cannot bound JNI, engine locks, or a queued Stop.
         if (timeoutStop.begin()) requestStopAll(null)

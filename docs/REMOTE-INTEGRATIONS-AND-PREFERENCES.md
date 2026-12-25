@@ -76,6 +76,27 @@ Specialist features remain in dedicated, independently permissioned contracts: [
 
 Typed adapters enforce exact permissions and strong authentication; negotiated method existence is not proof of service privilege, byte visibility or action postcondition. Saving a remote host profile does not install an app, start an rTorrent daemon, create a file manager or grant SSH rights. TLS errors cannot be repaired by bypassing validation. Import/export is local, redacted, cancellable, versioned, bounded and subject to privacy lock; an exported secret-bearing backup requires independent cryptographic/security review before activation. Audit log and rules preservation are covered in [FILES-PROTOCOL-AND-DIAGNOSTICS](FILES-PROTOCOL-AND-DIAGNOSTICS.md) and [SMART-SEEDING-RULES](SMART-SEEDING-RULES.md).
 
+## Encrypted recovery file (proposed; not approved, not built)
+
+This is the design that the optional **encrypted recovery backup** in F10.13 (O087, O098) needs an owner decision on. Nothing in the app implements it. Until it is approved, saved sign-ins do not leave the device and a new phone needs a fresh sign-in.
+
+**What it is.** One file, made only when asked for, that lets a new phone sign in to the same clients. There is no schedule, no cloud upload and no background copy.
+
+| Question | Proposal |
+|---|---|
+| What goes in | Client sign-ins the person ticks, each with its type, name, HTTPS address and any certificate the person already trusted for it. WebDAV, SFTP and source keys are separate ticks, off at first. |
+| What never goes in | The transfer lock and its policy, web session cookies, torrent definitions, history, transfer names and approvals to change or delete anything. |
+| Passphrase | Entered twice, 12 characters or more, never stored, with no hint and no recovery. The screen says that a lost passphrase means a lost file. |
+| Key | PBKDF2-HMAC-SHA-256, 600,000 rounds, new random 16-byte salt for each file, 256-bit key. Android has this built in from API 26, so no new library is needed. |
+| Encryption | AES-256-GCM with a new random 12-byte nonce. The header (format, version, rounds, salt, nonce) is authenticated with the contents. One changed byte makes the whole file unreadable. |
+| Limits when reading | Rounds from 600,000 to 5,000,000 and at most 1 MiB, both checked before any key work, so a hostile file cannot hang the phone or ask for a weak key. |
+| Making it | Asks for the transfer lock again first, as other credential exports do. The file goes to a document the person picks. The clipboard and Android sharing are not offered. |
+| Restoring it | Decrypts in memory, then lists each client. Nothing is ticked. An address that is already saved is shown as a conflict and is never replaced silently. Each chosen client connects and must answer as the same kind of client before it is saved in this phone's own Keystore. |
+| Wrong passphrase or damaged file | One message for both, because they cannot be told apart. Nothing changes. |
+| What it cannot do | It cannot protect a weak passphrase, and changing a password on the server is still the only way to end access from a copy that leaked. The screen says both. |
+
+**The decision needed:** whether sign-ins may leave the device in such a file at all, and if so, whether these values are accepted. A no is also a complete answer: O087 and O098 would then rest on the nonsecret file that exists today.
+
 ## Acceptance matrix
 
 | IDs | Required test assertions | Evidence tier |

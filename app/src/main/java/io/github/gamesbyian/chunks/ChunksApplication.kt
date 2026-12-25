@@ -13,6 +13,7 @@ class ChunksApplication : Application() {
         // here would end the process before it decodes. They use no network, history or screen.
         if (android.os.Process.isIsolated()) return
         WebTraffic.initialize(this)
+        HomeServices.initialize(this)
         // Before any client connection, including one from background work.
         io.github.gamesbyian.chunks.rpc.ClientTrusts.source = PrivateCertificateStore.shared(this)
         io.github.gamesbyian.chunks.rpc.ClientTrusts.routes = ClientProxyStore.shared(this)

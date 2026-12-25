@@ -92,7 +92,7 @@ internal suspend fun createdPeerSource(client: TorrentClient, created: TorrentMe
     if (created.infoHashV2 == null) ClientPeerCopy.source(client, (created as TorrentMetainfoBuilder.Result).infoHashV1, label, host)
     else (client as? FullIdentitySeedPort)?.reportedPeerSource(TorrentMetainfoReader.inspectV2(created.torrent).identity, label, host)
 
-/** One upload at a time. It outlives the screen, not the process. */
+/** One upload at a time. It outlives the screen, not the process: the engine service stays while it runs. */
 internal object RemoteCreateSeedRuns {
     class Run(val created: TorrentMetainfoBuilder.Created, val target: RemoteSeedTarget, val account: String) {
         val label get() = target.label
@@ -105,6 +105,11 @@ internal object RemoteCreateSeedRuns {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     var latest by mutableStateOf<Run?>(null)
         private set
+
+    val active: Int get() = if (latest.let { it != null && it.outcome == null }) 1 else 0
+
+    /** Ends an upload. A torrent already handed to the client is left to finish its check. */
+    fun stopUpload() { latest?.takeIf { it.outcome == null && it.step == RemoteCreateSeed.Step.UPLOADING }?.stopped = true }
 
     @Synchronized fun start(context: Context, request: TorrentMetainfoBuilder.Request, created: TorrentMetainfoBuilder.Created,
                             target: RemoteSeedTarget, rule: RemotePathRule): Boolean {
@@ -127,13 +132,15 @@ internal object RemoteCreateSeedRuns {
                 run.count = count
             }
         }
+        // Without the service the upload still runs while Chunks stays open.
+        try { io.github.gamesbyian.chunks.LocalEngineService.start(context.applicationContext) } catch (_: Exception) { }
         return true
     }
 }
 
 internal fun describe(run: RemoteCreateSeedRuns.Run): String = when (val outcome = run.outcome) {
     null -> when (run.step) {
-        RemoteCreateSeed.Step.UPLOADING -> "Uploading ${run.count} of ${run.created.totalBytes} bytes to ${run.account}. Keep Chunks open. " +
+        RemoteCreateSeed.Step.UPLOADING -> "Uploading ${run.count} of ${run.created.totalBytes} bytes to ${run.account}. It continues when you leave this screen. " +
             "A dropped connection is tried again."
         RemoteCreateSeed.Step.ADDING -> "Adding the torrent to ${run.label}, stopped."
         RemoteCreateSeed.Step.CHECKING -> "${run.label} is checking every piece: ${run.count} of ${run.created.totalBytes} bytes."

@@ -164,8 +164,8 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
         const val TOKEN_FORMAT = "Enter the Plex token: letters, digits, '-' and '_' only."
         const val TOKEN_REFUSED = "Plex refused this token."
         const val UNREACHABLE = "Plex could not be reached."
-        const val PRIVATE = "That Plex address is on this device or a private network. Chunks connects only to public HTTPS " +
-            "addresses, such as Plex's plex.direct address with remote access."
+        const val PRIVATE = "That Plex address is on a private network or this device. Allow a private address where you set up Plex, " +
+            "or use a public HTTPS address, such as Plex's plex.direct address with remote access."
         const val NOT_PLEX = "That address did not answer as Plex Media Server."
         const val SECTION_GONE = "The Plex library for this handoff no longer exists. Change this rule to find it again, or remove it."
         const val OUTSIDE = "This folder is not inside the Plex library's folders."

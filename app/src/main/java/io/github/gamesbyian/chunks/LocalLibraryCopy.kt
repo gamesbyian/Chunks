@@ -133,14 +133,31 @@ internal fun LocalLibraryCopyPanel(
     var batchReview by remember { mutableStateOf<LocalMultiLibraryMediaStoreCopy.Review?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var busy by remember {
-        mutableStateOf(false)
+    val copyKey = remember { LocalDownloadsCopyRuns.key(transfer) }
+    val run = LocalDownloadsCopyRuns.running[copyKey]
+    val done = LocalDownloadsCopyRuns.outcomes[copyKey]
+    val outcome = done?.single
+    val batchOutcome = done?.batch
+    // Only the review before a copy needs this screen. The copy itself is held by LocalDownloadsCopyRuns.
+    var reviewing by remember { mutableStateOf(false) }
+    val busy = reviewing || run != null
+    androidx.compose.runtime.LaunchedEffect(done) {
+        done?.single?.let { onResult?.invoke(it) }
+        done?.batch?.let { onBatchResult?.invoke(it) }
     }
-    var outcome by remember {
-        mutableStateOf<LocalSingleLibraryMediaStoreCopy.Result?>(null)
-    }
-    var batchOutcome by remember {
-        mutableStateOf<LocalMultiLibraryMediaStoreCopy.Result?>(null)
+    androidx.compose.runtime.DisposableEffect(copyKey) { onDispose { LocalDownloadsCopyRuns.forget(copyKey) } }
+    fun copySingle(doing: String, copy: (LocalTorrentEngine, () -> Boolean) -> LocalSingleLibraryMediaStoreCopy.Result) {
+        fun result(state: LocalSingleLibraryMediaStoreCopy.State, message: String) =
+            LocalDownloadsCopyRuns.Outcome(single = LocalSingleLibraryMediaStoreCopy.Result(state, message))
+        LocalDownloadsCopyRuns.begin(context, copyKey, doing,
+            stopped = result(LocalSingleLibraryMediaStoreCopy.State.BLOCKED, "Stopped before the copy began. Nothing was copied."),
+            failed = result(LocalSingleLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
+                "Could not confirm the Downloads copy; no automatic deletion or retry occurred.")) { _, cancelled ->
+            val engine = reviewedEngine()
+            if (engine == null) result(LocalSingleLibraryMediaStoreCopy.State.BLOCKED,
+                "The local transfer engine is unavailable; no copy was attempted.")
+            else LocalDownloadsCopyRuns.Outcome(single = copy(engine, cancelled))
+        }
     }
     var plexReview by remember {
         mutableStateOf<LocalSingleLibraryMediaStoreCopy.PlexReview?>(null)
@@ -148,9 +165,7 @@ internal fun LocalLibraryCopyPanel(
     var plexNotice by remember {
         mutableStateOf<String?>(null)
     }
-    var stopping by remember { mutableStateOf(false) }
-    var copying by remember { mutableStateOf<String?>(null) }
-    KeepScreenOnWhile(busy)
+    KeepScreenOnWhile(reviewing)
     androidx.compose.material3.Card {
         androidx.compose.foundation.layout.Column(
             androidx.compose.ui.Modifier.padding(16.dp),
@@ -158,37 +173,13 @@ internal fun LocalLibraryCopyPanel(
         ) {
             Text("Copy finished files", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
             Text("Save finished files as new documents in Downloads/Chunks Exports. Where Downloads would not keep a name or type, you see the plain name first. " +
-                "Files in subfolders go into the same folder. Originals keep seeding. Keep this screen open while files are copied. " +
-                "For a whole large download, Deliver when finished can use a folder on this device and continues in the background.")
+                "Files in subfolders go into the same folder. Originals keep seeding. A copy continues when you leave this screen, with a notification while it runs. " +
+                "For a whole large download, Deliver when finished can use a folder on this device and continues after a restart.")
             androidx.compose.material3.Button(
                 onClick = {
-                    busy = true
-                    stopping = false
-                    copying = "Checking and saving the file"
-                    batchOutcome = null
-                    scope.launch {
-                        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            val engine = reviewedEngine()
-                            if (engine == null) LocalSingleLibraryMediaStoreCopy.Result(
-                                LocalSingleLibraryMediaStoreCopy.State.BLOCKED,
-                                "The local transfer engine is unavailable; no copy was attempted.")
-                            else try {
-                                val copyJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                                LocalSingleLibraryMediaStoreCopy.copyNew(context, engine, transfer.infoHash,
-                                    expectedNativeReviewToken = transfer.nativeReviewToken,
-                                    cancelled = { stopping || copyJob?.isActive == false })
-                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                LocalSingleLibraryMediaStoreCopy.Result(
-                                    LocalSingleLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
-                                    "Could not confirm the Downloads copy; no automatic deletion or retry occurred.")
-                            }
-                        }
-                        outcome = result
-                        onResult?.invoke(result)
-                        copying = null
-                        busy = false
+                    copySingle("Checking and saving the file") { engine, cancelled ->
+                        LocalSingleLibraryMediaStoreCopy.copyNew(context, engine, transfer.infoHash,
+                            expectedNativeReviewToken = transfer.nativeReviewToken, cancelled = cancelled)
                     }
                 },
                 enabled = !busy && batchReview == null && plexReview == null && outcome == null &&
@@ -198,34 +189,25 @@ internal fun LocalLibraryCopyPanel(
             batchReview?.let { review ->
                 LocalDownloadsCopyDialog.Dialog(review.source, review.names, dismiss = { batchReview = null }) { skipped, plex ->
                     if (busy || batchReview !== review) return@Dialog
-                    busy = true
-                    stopping = false
-                    copying = "Checking the selected files"
                     batchReview = null
-                    scope.launch {
-                        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            val engine = reviewedEngine()
-                            if (engine == null) LocalMultiLibraryMediaStoreCopy.Result(
-                                LocalMultiLibraryMediaStoreCopy.State.BLOCKED, "The local transfer engine is unavailable.")
-                            else {
-                                val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                                LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review.copy(plex = plex), skipped, { copying = it }) {
-                                    stopping || job?.isActive == false
-                                }
-                            }
-                        }
-                        batchOutcome = result
-                        onBatchResult?.invoke(result)
-                        copying = null
-                        busy = false
+                    fun result(state: LocalMultiLibraryMediaStoreCopy.State, message: String) =
+                        LocalDownloadsCopyRuns.Outcome(batch = LocalMultiLibraryMediaStoreCopy.Result(state, message))
+                    LocalDownloadsCopyRuns.begin(context, copyKey, "Checking the selected files",
+                        stopped = result(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, "Stopped before the copy began. Nothing was copied."),
+                        failed = result(LocalMultiLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
+                            "Check Downloads and the saved batch record to confirm which copies were created.")) { progress, cancelled ->
+                        val engine = reviewedEngine()
+                        if (engine == null) result(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, "The local transfer engine is unavailable.")
+                        else LocalDownloadsCopyRuns.Outcome(batch = LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine,
+                            review.copy(plex = plex), skipped, progress, cancelled))
                     }
                 }
             }
             androidx.compose.material3.Button(
                 onClick = {
                     if (busy || batchReview != null) return@Button
-                    busy = true
-                    outcome = null
+                    reviewing = true
+                    LocalDownloadsCopyRuns.forget(copyKey)
                     scope.launch {
                         batchReview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             reviewedEngine()?.let {
@@ -234,21 +216,20 @@ internal fun LocalLibraryCopyPanel(
                             }
                         }
                         if (batchReview == null) {
-                            batchOutcome = LocalMultiLibraryMediaStoreCopy.Result(
+                            LocalDownloadsCopyRuns.outcomes[copyKey] = LocalDownloadsCopyRuns.Outcome(batch = LocalMultiLibraryMediaStoreCopy.Result(
                                 LocalMultiLibraryMediaStoreCopy.State.BLOCKED,
-                                "Could not confirm 2 to 1,000 completed files of this transfer. Nothing was copied.")
-                            batchOutcome?.let { onBatchResult?.invoke(it) }
+                                "Could not confirm 2 to 1,000 completed files of this transfer. Nothing was copied."))
                         }
-                        busy = false
+                        reviewing = false
                     }
                 },
                 enabled = !busy && batchReview == null && plexReview == null && batchOutcome == null &&
                     (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED),
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text(if (busy) "Checking completed files…" else "Copy multiple files to Downloads") }
-            copying?.let { now ->
-                Text(if (stopping) "Stopping…" else "$now…")
-                OutlinedButton(onClick = { stopping = true }, enabled = !stopping,
+            run?.let { now ->
+                Text(if (now.stopping) "Stopping…" else "${now.doing}…")
+                OutlinedButton(onClick = { LocalDownloadsCopyRuns.stop(copyKey) }, enabled = !now.stopping,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop copying") }
             }
             Text("Multiple-file copies are independent: if a later file fails, earlier verified copies remain and an uncertain file needs review.")
@@ -265,30 +246,8 @@ internal fun LocalLibraryCopyPanel(
                 OutlinedButton(onClick = {
                     if (busy || plexReview !== reviewed) return@OutlinedButton
                     plexReview = null
-                    busy = true
-                    scope.launch {
-                        try {
-                            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                val engine = reviewedEngine() ?: return@withContext LocalSingleLibraryMediaStoreCopy.Result(
-                                    LocalSingleLibraryMediaStoreCopy.State.BLOCKED,
-                                    "The local transfer engine is unavailable. Try again when it is ready.")
-                                val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                                try {
-                                    LocalSingleLibraryMediaStoreCopy.copyReviewedPlex(context, engine, reviewed) {
-                                        job?.isActive == false
-                                    }
-                                } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                    throw cancel
-                                } catch (_: Exception) {
-                                    LocalSingleLibraryMediaStoreCopy.Result(LocalSingleLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
-                                        "The Downloads copy is unconfirmed. Review the saved operation record.")
-                                }
-                            }
-                            outcome = result
-                            onResult?.invoke(result)
-                        } finally {
-                            busy = false
-                        }
+                    copySingle("Checking and saving the file") { engine, cancelled ->
+                        LocalSingleLibraryMediaStoreCopy.copyReviewedPlex(context, engine, reviewed, cancelled)
                     }
                 }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Create named Downloads copy") }
                 OutlinedButton(onClick = { plexReview = null }, enabled = !busy,
@@ -296,10 +255,9 @@ internal fun LocalLibraryCopyPanel(
             } else {
                 OutlinedButton(onClick = {
                     if (busy) return@OutlinedButton
-                    busy = true
+                    reviewing = true
                     plexNotice = null
-                    outcome = null
-                    batchOutcome = null
+                    LocalDownloadsCopyRuns.forget(copyKey)
                     scope.launch {
                         try {
                             plexReview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -312,7 +270,7 @@ internal fun LocalLibraryCopyPanel(
                         } catch (_: Exception) {
                             plexNotice = "The current media file could not be checked."
                         } finally {
-                            busy = false
+                            reviewing = false
                         }
                     }
                 }, enabled = !busy && batchReview == null && (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED) &&

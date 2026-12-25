@@ -63,6 +63,8 @@ internal class InventoryRoster(
     }
 }
 
+internal class TooManyForOneSnapshot(val count: Int) : IllegalArgumentException("Too many transfers for one snapshot")
+
 /**
  * O209: names and proven v1 hashes from one unchanged reading of the client. [chosen] limits it to exactly those
  * transfers; one that changed or lost its proof fails the whole snapshot rather than narrowing it.
@@ -72,13 +74,14 @@ internal suspend fun captureListedInventory(
     current: () -> Boolean, progress: (Int, Int) -> Unit = { _, _ -> }
 ): SnapshotInventoryCaptureV1.Capture {
     suspend fun read() = roster.read().also {
-        require(it.size <= SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS && current())
+        require(it.size <= SnapshotInventoryCaptureV1.MAX_LISTED && current())
     }
     // The snapshot file is ordered by hash. A client may list the same jobs in any order.
     val before = read().sortedBy { it.hash }
     val rows = if (chosen == null) before else before.filter { chosen[it.hash] == it.name }.also {
         require(chosen.isNotEmpty() && it.size == chosen.size)
     }
+    if (rows.size > SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS) throw TooManyForOneSnapshot(rows.size)
     val proven = roster.proven(rows.map { it.hash }) { done -> progress(done, rows.size) }
     val after = read().associate { it.hash to it.name }
     require(rows.all { after[it.hash] == it.name } && (chosen != null || after.size == rows.size))
@@ -128,9 +131,12 @@ private fun ListedInventory(roster: InventoryRoster, label: String, guard: Guard
                 check(withTimeoutOrNull(300_000) { block() } != null)
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (many: TooManyForOneSnapshot) {
+                ready = null
+                notice = "$label reports ${many.count} transfers. " + SNAPSHOT_PARTS
             } catch (_: Exception) {
                 ready = null
-                notice = "Could not confirm an unchanged list of up to ${SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS} " +
+                notice = "Could not confirm an unchanged list of up to ${SnapshotInventoryCaptureV1.MAX_LISTED} " +
                     "transfers. Check $label and try again."
             } finally { busy = false }
         }
@@ -151,7 +157,7 @@ private fun ListedInventory(roster: InventoryRoster, label: String, guard: Guard
                 notice = if (found.isEmpty()) "No transfers available." else ""
             }
         }) { Text(if (list == null) "Choose transfers for the inventory" else "Return to the whole client") }
-        if (!list.isNullOrEmpty()) SnapshotSelection(list, chosen, !busy) { if (!busy) chosen = it }
+        if (!list.isNullOrEmpty()) SnapshotSelection(list, chosen, !busy, parts = true) { if (!busy) chosen = it }
         OutlinedButton(enabled = !busy && (list == null || chosen.isNotEmpty()), modifier = touch, onClick = {
             val subset = chosen.takeIf { list != null }
             run("Reading $label transfers…") {
