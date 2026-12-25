@@ -2393,6 +2393,7 @@ internal fun CombinedTransfersScreen(
                     protocolProfiles = protocolProfiles,
                     protocolAllowed = protocolAllowed,
                     protocolOwnerCurrent = protocolOwnerCurrent,
+                    protocolListings = protocolSources.listings,
                     viewWitness = listOf(batchIdentity, searchQuery, policyRevision, privacyVisibilityRevision),
                     viewStillCurrent = {
                         batchControls.findingFiles && !disclosures.showingBatchTools && !batchControls.batchRunning && batchControls.quickRunning == null &&
