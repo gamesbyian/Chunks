@@ -170,6 +170,7 @@ private fun TaskReadout(
     Text("Manual milestones · ${task.milestones.count { it.done }} of ${task.milestones.size} marked by you")
     if (!task.ready) Text("Record required receipts and finish required manual steps before marking the goal done.")
     Text("Changing a requirement reopens the goal. A saved receipt counts even if the job later changes.")
+    if (task.jobs.size > 1) SharedRequirements(task, enabled, replace)
     val remaining = remember(task) { task.remainingIndices() }
     var outstanding by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf((task.decisionIndex ?: task.checkpoint?.job ?: 0) / 10) }
@@ -286,14 +287,38 @@ private fun JobResults(task: MultiJobTask, job: TaskJob, index: Int, enabled: Bo
     if (!choosing) return
     Text("Chunks confirms these itself, from commands sent on this device while its command history is on. Requests and " +
         "unconfirmed results never count.")
-    TaskEvidence.entries.filter { it in CLIENT_RESULTS || job.key.environment == EnvironmentSnapshots.LOCAL }.forEach { evidence ->
+    TaskEvidence.entries.filter { it.offeredFor(job.key) }.forEach { evidence ->
         val required = job.results[evidence]?.required == true
         FilterChip(required, { replace(task.resultRequirement(job, evidence, !required)) }, { Text(evidence.label) }, enabled = enabled)
     }
 }
 
-/** Results any client can have; the others are file work this device does for its own transfers. */
-private val CLIENT_RESULTS = setOf(TaskEvidence.LIMIT, TaskEvidence.CHOICES, TaskEvidence.MOVED, TaskEvidence.COPIED)
+/** The same required step for every job, with how many of them already have it. */
+@Composable
+private fun SharedRequirements(task: MultiJobTask, enabled: Boolean, replace: (MultiJobTask?) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    TextButton({ choosing = !choosing }, enabled = enabled) {
+        Text(if (choosing) "Close steps for all jobs" else "Choose steps for all ${task.jobs.size} jobs…")
+    }
+    if (!choosing) return
+    Text("Every job must have the result before the goal can be marked done. Chunks starts nothing by itself.")
+    val total = task.jobs.size
+    val listed = task.jobs.all { it.requireListing }
+    FilterChip(listed, { replace(task.listingForAll(!listed)) }, enabled = enabled,
+        label = { Text("Listed by its client · ${task.jobs.count { it.listedAt != null }} of $total") })
+    val data = task.jobs.all { it.requireData }
+    FilterChip(data, { replace(task.dataForAll(!data)) }, enabled = enabled,
+        label = { Text("Data verified · ${task.jobs.count { it.verifiedAt != null }} of $total") })
+    TaskEvidence.entries.forEach { evidence ->
+        val offered = task.jobs.filter { evidence.offeredFor(it.key) }
+        if (offered.isEmpty()) return@forEach
+        val required = offered.all { it.results[evidence]?.required == true }
+        FilterChip(required, { replace(task.resultForAll(evidence, !required)) }, enabled = enabled, label = {
+            Text(evidence.label + " · ${offered.count { it.results[evidence]?.at != null }} of ${offered.size}" +
+                if (offered.size < total) " on this device" else "")
+        })
+    }
+}
 
 @Composable
 private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled: Boolean,
