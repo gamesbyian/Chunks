@@ -46,7 +46,8 @@ data class FeedEntry(
     val seeders: Int? = null,
     val peers: Int? = null,
     val conflictingIdentity: Boolean = false,
-    val categoryCodes: Set<String> = emptySet()
+    val categoryCodes: Set<String> = emptySet(),
+    val terms: ListingTerms = ListingTerms()
 ) {
     // A hash claim alone cannot identify the bytes behind a provider URL. Compare only
     // complete parsed magnet topics and keep a hybrid distinct from a v1-only listing.
@@ -61,6 +62,41 @@ data class FeedEntry(
 
     val addable: Boolean get() = magnet != null || torrentLink != null
     override fun toString(): String = "FeedEntry(private)"
+}
+
+/** What an indexer (Torznab) says about a listing besides its torrent. The site can change it at any time. */
+data class ListingTerms(
+    val files: Int? = null,
+    val grabs: Int? = null,
+    /** How much of the download and upload the site counts, in percent. A download of 0 is a freeleech. */
+    val downloadPercent: Int? = null,
+    val uploadPercent: Int? = null,
+    val minimumRatio: java.math.BigDecimal? = null,
+    val minimumSeedSeconds: Long? = null
+) {
+    val freeleech: Boolean? get() = downloadPercent?.let { it == 0 }
+
+    /** Plain words for what differs from an ordinary listing, or was counted. */
+    fun describe(): List<String> = listOfNotNull(
+        when (downloadPercent) { null, 100 -> null; 0 -> "Freeleech"; else -> "Download counts $downloadPercent%" },
+        uploadPercent?.takeIf { it != 100 }?.let { "Upload counts $it%" },
+        files?.let { if (it == 1) "1 file" else "$it files" },
+        grabs?.let { if (it == 1) "1 download" else "$it downloads" },
+        minimumRatio?.takeIf { it.signum() > 0 }?.let { "Minimum ratio ${it.stripTrailingZeros().toPlainString()}" },
+        minimumSeedSeconds?.takeIf { it > 0 }?.let { seconds ->
+            "Minimum seeding " + if (seconds >= 172_800 && seconds % 86_400 == 0L) "${seconds / 86_400} days"
+            else if (seconds >= 7_200) "${(seconds + 3_599) / 3_600} hours" else "${(seconds + 59) / 60} min"
+        }
+    )
+
+    companion object {
+        private val DECIMAL = Regex("[0-9]{1,6}(?:\\.[0-9]{1,6})?")
+        fun decimal(raw: String): java.math.BigDecimal? = raw.trim().takeIf(DECIMAL::matches)?.toBigDecimal()
+        /** A factor such as 0, 0.5 or 2, in whole percent. A fraction of a percent is never rounded to a freeleech. */
+        fun percent(raw: String): Int? = decimal(raw)?.movePointRight(2)?.setScale(0, java.math.RoundingMode.CEILING)
+            ?.takeIf { it <= java.math.BigDecimal(10_000) }?.toInt()
+        fun count(raw: String): Int? = raw.trim().toIntOrNull()?.takeIf { it >= 0 }
+    }
 }
 
 sealed class FeedParse {
@@ -119,6 +155,7 @@ object FeedParser {
         val categoryCodes = linkedSetOf<String>()
         var seeders: Int? = null
         var peers: Int? = null
+        var terms = ListingTerms()
     }
 
     private fun read(p: XmlPullParser): FeedParse {
@@ -188,6 +225,9 @@ object FeedParser {
             "contentlength" -> text(p).trim().toLongOrNull()?.takeIf { it > 0 }?.let { d.size = it }
             "size" -> parseSize(text(p))?.let { d.size = it }
             "pubdate", "published", "updated", "date" -> if (d.published == null) d.published = parseDate(text(p))
+            // Some indexers state these as plain elements as well as attributes.
+            "files" -> if (ns.isEmpty()) ListingTerms.count(text(p))?.takeIf { it > 0 }?.let { d.terms = d.terms.copy(files = it) }
+            "grabs" -> if (ns.isEmpty()) ListingTerms.count(text(p))?.let { d.terms = d.terms.copy(grabs = it) }
             "category" -> if (d.category == null) d.category =
                 clean(p.getAttributeValue(null, "term") ?: text(p), 80).takeIf { it.isNotBlank() }
         }
@@ -199,6 +239,12 @@ object FeedParser {
                 "peers" -> d.peers = value.toIntOrNull()?.takeIf { it >= 0 }
                 "infohash" -> normalizeHash(value)?.let(d.reportedHashes::add)
                 "magneturl" -> d.magnetUris += value
+                "files" -> ListingTerms.count(value)?.takeIf { it > 0 }?.let { d.terms = d.terms.copy(files = it) }
+                "grabs" -> ListingTerms.count(value)?.let { d.terms = d.terms.copy(grabs = it) }
+                "downloadvolumefactor" -> d.terms = d.terms.copy(downloadPercent = ListingTerms.percent(value))
+                "uploadvolumefactor" -> d.terms = d.terms.copy(uploadPercent = ListingTerms.percent(value))
+                "minimumratio" -> d.terms = d.terms.copy(minimumRatio = ListingTerms.decimal(value))
+                "minimumseedtime" -> d.terms = d.terms.copy(minimumSeedSeconds = value.toLongOrNull()?.takeIf { it in 0..315_360_000L })
                 "size" -> value.toLongOrNull()?.takeIf { it > 0 }?.let { d.size = it }
                 "category" -> value.toIntOrNull()?.takeIf { it in 1..999_999 && d.categoryCodes.size < 32 }
                     ?.let { d.categoryCodes.add(it.toString()) }
@@ -265,7 +311,8 @@ object FeedParser {
         val magnet = magnets.firstOrNull().takeUnless { conflictingIdentity }
         return FeedEntry(key, title, magnet, link.takeUnless { conflictingIdentity }, hash, d.size, d.published, d.category,
             insecureLinkOnly = magnet == null && link == null && insecure && !conflictingIdentity,
-            seeders = d.seeders, peers = d.peers, conflictingIdentity = conflictingIdentity, categoryCodes = d.categoryCodes)
+            seeders = d.seeders, peers = d.peers, conflictingIdentity = conflictingIdentity, categoryCodes = d.categoryCodes,
+            terms = d.terms)
     }
 
     private fun clean(value: String, max: Int): String =

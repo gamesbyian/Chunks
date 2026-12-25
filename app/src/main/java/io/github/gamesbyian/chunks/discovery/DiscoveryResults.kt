@@ -197,6 +197,9 @@ data class DiscoveryFilter(
         class Provider(val host: String, negated: Boolean) : Term(negated)
         class Size(val bytes: Long, val text: String, val minimum: Boolean, negated: Boolean) : Term(negated)
         class Seeders(val count: Int, negated: Boolean) : Term(negated)
+        class Freeleech(val wanted: Boolean, negated: Boolean) : Term(negated)
+        class Files(val count: Int, val minimum: Boolean, negated: Boolean) : Term(negated)
+        class Grabs(val count: Int, negated: Boolean) : Term(negated)
         class Season(val number: Int, negated: Boolean) : Term(negated)
         class Episode(val number: Int, val season: Int?, negated: Boolean) : Term(negated)
         class TitlePattern(val expression: Pattern, val text: String, negated: Boolean) : Term(negated)
@@ -224,6 +227,9 @@ data class DiscoveryFilter(
             is Provider -> host?.equals(this.host, ignoreCase = true)
             is Size -> entry?.sizeBytes?.let { if (minimum) it >= bytes else it <= bytes }
             is Seeders -> entry?.seeders?.let { it >= count }
+            is Freeleech -> entry?.terms?.freeleech?.let { it == wanted }
+            is Files -> entry?.terms?.files?.let { if (minimum) it >= count else it <= count }
+            is Grabs -> entry?.terms?.grabs?.let { it >= count }
             is Season -> t.episodes.takeIf { it.isNotEmpty() }?.any { it.first == number }
             is Episode -> t.episodes.takeIf { it.isNotEmpty() }?.any {
                 it.second == number && (season == null || season == it.first)
@@ -246,6 +252,9 @@ data class DiscoveryFilter(
             is Provider -> "provider $host"
             is Size -> if (minimum) "size at least $text" else "size at most $text"
             is Seeders -> "at least $count seeders"
+            is Freeleech -> if (wanted) "freeleech" else "a download that counts"
+            is Files -> "at ${if (minimum) "least" else "most"} $count files"
+            is Grabs -> "at least $count downloads"
             is Season -> "season $number"
             is Episode -> season?.let { "season $it episode $number" } ?: "episode $number"
             is TitlePattern -> "title matching $text"
@@ -259,7 +268,8 @@ data class DiscoveryFilter(
                 !negated && holds == true -> null
                 !negated && holds == null && (this is Age || this is Publication) -> "the feed does not state when it was published"
                 !negated && holds == null && this is Provider -> "the provider is unknown"
-                !negated && holds == null && (this is Category || this is Size || this is Seeders) ->
+                !negated && holds == null && (this is Category || this is Size || this is Seeders || this is Freeleech ||
+                    this is Files || this is Grabs) ->
                     "the listing does not state its ${attribute()}"
                 !negated && holds == null -> "the title does not state its ${attribute()}"
                 !negated -> "not ${describe()}"
@@ -280,6 +290,9 @@ data class DiscoveryFilter(
             is Provider -> "provider"
             is Size -> "size"
             is Seeders -> "seeder count"
+            is Freeleech -> "download cost"
+            is Files -> "file count"
+            is Grabs -> "download count"
             is Season -> "season"
             is Episode -> "episode"
             is TitlePattern -> "title"
@@ -320,7 +333,7 @@ data class DiscoveryFilter(
 
     companion object {
         private val KEYS = setOf("min", "max", "res", "codec", "audio", "source", "hdr", "age", "lang", "category",
-            "provider", "minsize", "maxsize", "minseeds", "season", "episode", "regex")
+            "provider", "minsize", "maxsize", "minseeds", "freeleech", "minfiles", "maxfiles", "mingrabs", "season", "episode", "regex")
         private val sizeToken = Regex("[0-9]{1,12}(?:\\.[0-9]{1,3})?[kmgt]?i?b")
         private val exactEpisode = Regex("s(\\d{1,3})e(\\d{1,3})")
         private val countedRepetition = Regex("\\{[0-9]")
@@ -383,6 +396,9 @@ data class DiscoveryFilter(
             "minsize", "maxsize" -> value.takeIf(sizeToken::matches)?.let(FeedParser::parseSize)
                 ?.let { Term.Size(it, value, minimum = key == "minsize", negated = negated) }
             "minseeds" -> value.toIntOrNull()?.takeIf { it >= 0 }?.let { Term.Seeders(it, negated) }
+            "freeleech" -> when (value) { "yes", "on" -> Term.Freeleech(true, negated); "no", "off" -> Term.Freeleech(false, negated); else -> null }
+            "minfiles", "maxfiles" -> value.toIntOrNull()?.takeIf { it > 0 }?.let { Term.Files(it, key == "minfiles", negated) }
+            "mingrabs" -> value.toIntOrNull()?.takeIf { it >= 0 }?.let { Term.Grabs(it, negated) }
             "season" -> value.toIntOrNull()?.takeIf { it in 0..999 }?.let { Term.Season(it, negated) }
             "episode" -> exactEpisode.matchEntire(value)?.let {
                 Term.Episode(it.groupValues[2].toInt(), it.groupValues[1].toInt(), negated)

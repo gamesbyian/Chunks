@@ -785,7 +785,7 @@ internal fun DiscoverScreen(
                 if (showFilterHelp) {
                     Text("Use a title word to include it, or -word to exclude it. All included terms must match.",
                         style = MaterialTheme.typography.bodySmall)
-                    Text("Listing facts: provider:example.org, category:2000, minsize:500MiB, maxsize:2GiB, minseeds:5, age:7d. For a fixed publication date use age:2024-02-29 or age:2024-02-01..2024-02-29 (both days included, UTC). Use an underscore for a space in a category.",
+                    Text("Listing facts: provider:example.org, category:2000, minsize:500MiB, maxsize:2GiB, minseeds:5, freeleech:yes, maxfiles:20, mingrabs:10, age:7d. For a fixed publication date use age:2024-02-29 or age:2024-02-01..2024-02-29 (both days included, UTC). Use an underscore for a space in a category.",
                         style = MaterialTheme.typography.bodySmall)
                     Text("Title attributes: episode:s01e02, season:1, min:720p, max:2160p, res:1080p, codec:x265, audio:ddp, audio:flac, source:web, lang:french, hdr:yes.",
                         style = MaterialTheme.typography.bodySmall)
@@ -1410,6 +1410,7 @@ internal fun resultCopyValues(listing: DiscoverListing): List<Pair<String, Strin
     add("Checked UTC" to java.time.Instant.ofEpochMilli(listing.snapshot.atMillis).toString())
     item.seeders?.let { add("Reported seeders" to it.toString()) }
     item.peers?.let { add("Reported peers" to it.toString()) }
+    item.terms.describe().forEach { add("Indexer says" to it) }
 }
 
 @Composable
@@ -1449,6 +1450,10 @@ private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
             ?: e.peers?.let { "$it peers (reported by indexer) · Seeders unknown" },
         if (seen) "Reviewed before" else "New")
     Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+    e.terms.describe().takeIf { it.isNotEmpty() }?.let {
+        Text("Indexer says: " + it.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("chunks.discover.listing_terms"))
+    }
     ReleaseTags.of(e.title).summary()?.let {
         Text("Title says: $it", style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("chunks.discover.release_tags"))
