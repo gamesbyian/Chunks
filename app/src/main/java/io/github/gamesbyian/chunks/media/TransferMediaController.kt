@@ -698,7 +698,7 @@ class TransferMediaController(
                     lastProviderAttemptRevision[key] = providerConfigurationRevision.get()
                     return
                 }
-                val assignment = TransferMediaAssignment(key, state, match = outcome.match,
+                val found = TransferMediaAssignment(key, state, match = outcome.match,
                     suggestions = outcome.alternates, lastStatus = outcome.status,
                     lastMessage = outcome.message, attempts = outcome.attempts,
                     // Cached negative evidence is not a fresh provider search; retain
@@ -709,6 +709,8 @@ class TransferMediaController(
                         // Keep the original negative-cache expiry anchor.
                         outcome.attempts.all { it.fromCache })
                         previous.updatedAtMs else clock())
+                val assignment = found.displayMatch?.let { MediaGroupImageRule.best(ruleStore.groupImages(), it) }
+                    ?.let { withUserImage(key, found, it.image, "Your image for ${it.group.label}") } ?: found
                 if (!replaceIfUnchanged(key, previous, assignment, permitted)) return
                 lastProviderAttemptRevision[key] = providerConfigurationRevision.get()
                 flow(key)?.update { cur ->
@@ -1079,6 +1081,78 @@ class TransferMediaController(
         }
     }
 
+    /** Artists, authors and film series this transfer's confirmed match belongs to, once the user has set an image for it. */
+    fun imageGroups(key: MediaTransferKey): List<MediaImageGroup> = flow(key)?.value?.assignment
+        ?.takeIf { it.userArtwork != null }?.displayMatch?.let(MediaImageGroup::of).orEmpty()
+
+    /** Shown transfers whose own confirmed match names [group]. Ones with an image choice of their own are only counted. */
+    data class GroupPreview(val open: List<RelatedCandidate>, val kept: Int)
+
+    @Synchronized
+    fun groupPreview(key: MediaTransferKey, group: MediaImageGroup): GroupPreview {
+        val image = states[key]?.value?.assignment?.userArtwork ?: return GroupPreview(emptyList(), 0)
+        val members = states.values.map { it.value }.filter { s -> s.key != key && sameAccount(s.key, key) &&
+            s.recognition.kind != MediaKind.ADULT && s.assignment?.userArtwork != image &&
+            s.assignment?.displayMatch?.let(MediaImageGroup::of)?.any { it.ref.id == group.ref.id } == true }
+        val (kept, open) = members.partition { s ->
+            s.assignment?.let { it.userArtwork != null || it.userPosterUrl != null || it.userBannerUrl != null || it.squareCrop != null } == true
+        }
+        return GroupPreview(open.map { RelatedCandidate(it.key, it.recognition.raw, null, null) }.sortedBy { it.originalName }, kept.size)
+    }
+
+    /** Shows this transfer's own image on the confirmed [targets] of one [group]. Each keeps its own identity and can be undone. */
+    fun applyImageToGroup(source: MediaTransferKey, group: MediaImageGroup, targets: Collection<MediaTransferKey>,
+                          reviewed: GroupPreview = groupPreview(source, group),
+                          choice: TransferMediaAssignment? = flow(source)?.value?.assignment, current: () -> Boolean = { true }) {
+        val image = choice?.userArtwork ?: return
+        val selected = reviewed.open.filter { it.key in targets }.associateBy { it.key }
+        if (selected.isEmpty() || !current()) return
+        scope.launch(lookupDispatcher) {
+            val fresh = groupPreview(source, group).open.associateBy { it.key }
+            val batch = synchronized(assignmentLock) {
+                if (!current() || store.get(source) != choice) return@launch
+                val changed = selected.values.filter { fresh[it.key] == it && sameAccount(it.key, source) }.mapNotNull { row ->
+                    val prev = store.get(row.key)?.takeIf { p -> p.userArtwork == null && p.userPosterUrl == null && p.userBannerUrl == null &&
+                        p.squareCrop == null && p.displayMatch?.let(MediaImageGroup::of)?.any { it.ref.id == group.ref.id } == true }
+                        ?: return@mapNotNull null
+                    prev to withUserImage(row.key, prev, image, "Image from a related transfer")
+                }
+                if (changed.isEmpty()) return@launch
+                store.putAll(changed.map { it.second })
+                for ((prev, next) in changed) { beginUndo(next.key, prev); commitUndo(next.key, next) }
+                changed.map { it.second }.also { synchronized(undoLock) { appliedBatches.remove(source); appliedBatches[source] = it } }
+            }
+            if (image.provider != LOCAL_PROVIDER) artwork.pin(image, ArtworkRole.SQUARE)
+            for (a in batch) flow(a.key)?.update {
+                if (store.get(a.key) != a) it else it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null)
+            }
+            assignmentRevisionFlow.update { it + 1 }
+            for (a in batch) if (current() && sameAccount(a.key, source)) loadArtwork(a.key)
+        }
+    }
+
+    /** Keeps this transfer's own image for transfers identified later as part of [group]. */
+    fun saveGroupImage(source: MediaTransferKey, group: MediaImageGroup) {
+        scope.launch(lookupDispatcher) {
+            val a = store.get(source) ?: return@launch
+            val image = a.userArtwork ?: return@launch
+            if (a.displayMatch?.let(MediaImageGroup::of)?.any { it.ref.id == group.ref.id } != true) return@launch
+            val before = ruleStore.groupImages()
+            ruleStore.putGroupImage(MediaGroupImageRule(group, image, clock()))
+            before.firstOrNull { it.group.ref.id == group.ref.id && it.image != image }?.let { releaseIfUnreferenced(it.image, except = null) }
+            assignmentRevisionFlow.update { it + 1 }
+        }
+    }
+
+    fun groupImages(): List<MediaGroupImageRule> = ruleStore.groupImages()
+    /** Synchronous; call off the main thread. Images already shown on transfers stay. */
+    fun removeGroupImageNow(groupId: String) {
+        val rule = ruleStore.groupImages().firstOrNull { it.group.ref.id == groupId } ?: return
+        ruleStore.removeGroupImage(groupId)
+        releaseIfUnreferenced(rule.image, except = null)
+        assignmentRevisionFlow.update { it + 1 }
+    }
+
     /** Transfers of the latest Apply-to-related from [source] that still show exactly what it applied (memory only). */
     fun appliedUndoCount(source: MediaTransferKey): Int =
         (synchronized(undoLock) { appliedBatches[source] } ?: emptyList()).count { sameAccount(it.key, source) && stillApplied(it) }
@@ -1213,19 +1287,22 @@ class TransferMediaController(
         }
     }
 
+    private fun withUserImage(key: MediaTransferKey, prev: TransferMediaAssignment?, image: ArtworkCandidate, message: String): TransferMediaAssignment {
+        val keptMatch = prev?.state == MediaAssignmentState.AUTOMATIC || prev?.state == MediaAssignmentState.CHOSEN_BY_USER
+        return (prev ?: TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER)).copy(
+            state = MediaAssignmentState.CHOSEN_BY_USER, userArtwork = image, categoryOverride = null,
+            stateBeforeImage = if (prev?.userArtwork != null) prev.stateBeforeImage else prev?.state?.takeIf { keptMatch },
+            // Keep a still-confident match visible as metadata alongside the user's image.
+            match = prev?.match?.takeIf { keptMatch }, lastMessage = message, updatedAtMs = clock())
+    }
+
     private fun applyImported(key: MediaTransferKey, candidate: ArtworkCandidate) {
         val f = flow(key) ?: return
         run {
             val prev = store.get(key)
             beginUndo(key, prev)
             prev?.userArtwork?.takeIf { it != candidate }?.let { releaseIfUnreferenced(it, except = key) }
-            val keptMatch = prev?.state == MediaAssignmentState.AUTOMATIC || prev?.state == MediaAssignmentState.CHOSEN_BY_USER
-            val a = (prev ?: TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER)).copy(
-                state = MediaAssignmentState.CHOSEN_BY_USER, userArtwork = candidate, categoryOverride = null,
-                stateBeforeImage = if (prev?.userArtwork != null) prev.stateBeforeImage else prev?.state?.takeIf { keptMatch },
-                // Keep a still-confident match visible as metadata alongside the user's image.
-                match = prev?.match?.takeIf { prev.state == MediaAssignmentState.AUTOMATIC || prev.state == MediaAssignmentState.CHOSEN_BY_USER },
-                lastMessage = "Your image", updatedAtMs = clock())
+            val a = withUserImage(key, prev, candidate, "Your image")
             store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, busy = false, artwork = null, artworkSource = null, poster = null, banner = null) }
@@ -1304,7 +1381,7 @@ class TransferMediaController(
             val chosen = other.match?.artwork.orEmpty().takeIf { other.state == MediaAssignmentState.CHOSEN_BY_USER &&
                 other.stateBeforeImage != MediaAssignmentState.AUTOMATIC }.orEmpty()
             chosen.map { it.url } + listOfNotNull(other.userArtwork?.url, other.userPosterUrl, other.userBannerUrl)
-        }.toSet()
+        }.toSet() + ruleStore.groupImages().map { it.image.url }
         m.artwork.filterNot { it.url in retained }.forEach {
             artwork.unpin(it, ArtworkRole.SQUARE)
             if (m.kind.preferredArtworkRole != ArtworkRole.SQUARE) artwork.unpin(it, m.kind.preferredArtworkRole)
@@ -1328,8 +1405,8 @@ class TransferMediaController(
     }
 
     /** Never delete an imported image another transfer still uses. */
-    private fun releaseIfUnreferenced(image: ArtworkCandidate, except: MediaTransferKey) {
-        if (store.all().none { it.key != except && it.userArtwork == image }) {
+    private fun releaseIfUnreferenced(image: ArtworkCandidate, except: MediaTransferKey?) {
+        if (store.all().none { it.key != except && it.userArtwork == image } && ruleStore.groupImages().none { it.image == image }) {
             if (image.provider != LOCAL_PROVIDER) artwork.unpin(image, ArtworkRole.SQUARE)
             // An imported image an Undo could restore is kept until that Undo is no longer possible.
             else if (undoReferences(image)) synchronized(undoLock) { deferredImports.add(image) }
@@ -1367,7 +1444,7 @@ class TransferMediaController(
     private fun purgeDeferredImports() {
         val candidates = synchronized(undoLock) { deferredImports.toList() }
         if (candidates.isEmpty()) return
-        val used = store.all().mapNotNullTo(HashSet()) { it.userArtwork }
+        val used = store.all().mapNotNullTo(HashSet()) { it.userArtwork } + ruleStore.groupImages().map { it.image }
         for (image in candidates) if (image !in used && !undoReferences(image)) {
             synchronized(undoLock) { deferredImports.remove(image) }
             artwork.removeLocal(image)
