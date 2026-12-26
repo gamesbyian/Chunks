@@ -5,6 +5,11 @@ import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.create.PublicReleaseListing.Result
 import io.github.gamesbyian.chunks.create.PublicReleasePublisher.Action
 import io.github.gamesbyian.chunks.create.PublicReleasePublisher.Outcome
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
@@ -72,6 +77,27 @@ class PublicReleasePublisherTest {
     private fun created(site: Site, body: JSONObject) = JSONObject().put("id", 7).put("draft", false).put("tag_name", "v1")
         .put("author", JSONObject().put("login", "me")).put("html_url", "$repo/releases/tag/v1")
         .put("name", body.getString("name")).put("body", body.getString("body")).also { site.release = it }
+
+    @Test fun theActionHistoryNamesTheTorrentAndTheResultButNotTheSite() {
+        val rows = mutableListOf<String>()
+        TransferActionLog.sink = object : TransferActionLog.Sink {
+            override fun requested(environment: String, identity: String, kind: TransferActionKind, origin: TransferActionOrigin): Long {
+                rows += "$environment $identity $kind $origin"
+                return rows.size.toLong()
+            }
+            override fun settled(id: Long, result: TransferActionResult) { rows += result.name }
+        }
+        try {
+            lateinit var site: Site
+            site = Site { body -> hop(201, created(site, body).toString()) }
+            PublicReleasePublisher(pins, site).run(Action.PUBLISH, repo, "me", "v1", entry, 1, token) { true }
+            site.reply = { throw IOException("lost") }
+            site.release = null
+            PublicReleasePublisher(pins, site).run(Action.PUBLISH, repo, "me", "v1", entry, 1, token) { true }
+        } finally { TransferActionLog.sink = null }
+        val asked = "local ${entry.recordIdentity()} RELEASE PERSON"
+        assertEquals(listOf(asked, "VERIFIED", asked, "UNCERTAIN"), rows.map { it.replaceFirst(EnvironmentSnapshots.LOCAL.value, "local") })
+    }
 
     @Test fun publishesOnceReadsBackAndNeverReplaysALostReply() {
         val site = Site { hop(201, created(this.siteRef!!, it).toString()) }

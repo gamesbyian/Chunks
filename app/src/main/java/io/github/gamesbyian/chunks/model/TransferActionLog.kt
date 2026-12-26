@@ -20,7 +20,8 @@ enum class TransferActionKind(val label: String) {
     CLIENT_SEEDING("Client seeding limits"), CLIENT_CONNECTION("Client connection settings"),
     CLIENT_FILES("Client folders and file settings"),
     DELIVER("Deliver files"), PUBLISH("Copy files to Downloads"), EXTRACT("Extract archive files"),
-    LABELS("Change labels"), PIECES("Reuse verified pieces")
+    LABELS("Change labels"), PIECES("Reuse verified pieces"),
+    RELEASE("Publish, change or withdraw a release")
 }
 
 /** Verified means a fresh read showed the effect. Accepted means only that the client took the request. */
