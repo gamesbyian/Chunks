@@ -101,3 +101,7 @@ Use the [outcome register](audits/V1-COMPLETION-REGISTER.md) to record actual ch
 <a id="one-consolidated-release-blocker-campaign-owner-review-2026-11-03"></a>
 <a id="cross-environment-delivery-and-shared-acceptance-optimization-owner-direction-2026-11-02"></a>
 [Archived context for older citations](WORK-QUEUE-REFERENCE-2026-12-15.md).
+
+## Pending owner review feedback (2026-12-26)
+
+The [Activity Strip](UX.md#owner-approved-activity-strip-2026-12-26) is an adopted pre-release usability requirement, queued for the owner's consolidated feedback batch after hands-on APK review. Do not dispatch or implement it yet. Preserve the existing visual refinement score and functional scoring denominator; record acceptance of this new owner-directed refinement separately before final release. No new atlas or APK build solely for this documentation change.
