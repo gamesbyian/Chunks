@@ -202,7 +202,7 @@ internal fun LocalZipReviewScreen(onBack: (() -> Unit)? = null) {
         // openable documents, then trust ONLY our actual ZIP validation.
         ActionTile(if (busy) "Checking ZIP…" else "Choose local ZIP", ChunksColors.Yellow,
             onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy,
-            modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_archive, stacked = false)
+            modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_archive, stacked = false)
         Text("Read-only limits: up to 256 MiB ZIP input and 64 MiB expanded output. Larger or unsupported archives are not verified or extracted. The private temporary copy is discarded after each review or extraction.",
             style = MaterialTheme.typography.bodySmall)
         val shown = review

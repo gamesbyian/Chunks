@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.OutlinedButton
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth

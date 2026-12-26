@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/icons/storage/manage.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 00471612fc9a14a7); edit the SVG, then regenerate. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M19 10 H45 A5 5 0 0 1 50 15 V16 A5 5 0 0 1 45 21 H19 A5 5 0 0 1 14 16 V15 A5 5 0 0 1 19 10 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M19 27 H45 A5 5 0 0 1 50 32 V33 A5 5 0 0 1 45 38 H19 A5 5 0 0 1 14 33 V32 A5 5 0 0 1 19 27 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M19 44 H45 A5 5 0 0 1 50 49 V50 A5 5 0 0 1 45 55 H19 A5 5 0 0 1 14 50 V49 A5 5 0 0 1 19 44 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-</vector>

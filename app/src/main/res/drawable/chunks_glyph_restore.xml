@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/new-variants/missing-glyph-icons/restore-snapshot.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 4acc220840b27b46); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/new-variants/missing-glyph-icons/restore-snapshot.svg (solid) by tools/generate_icon_vectors.cjs (sha256 4acc220840b27b46); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M17 13 H47 A6 6 0 0 1 53 19 V47 A6 6 0 0 1 47 53 H17 A6 6 0 0 1 11 47 V19 A6 6 0 0 1 17 13 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
-  <path android:pathData="M22 39 L22 27 L32 17 L43 27 M32 17 V42" android:strokeColor="#FF0B0F17" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M27 46 A5 5 0 1 1 37 46 A5 5 0 1 1 27 46 Z" android:fillColor="#FF0B0F17"/>
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M17 13 L47 13 L47.588 13.029 L48.171 13.115 L48.742 13.258 L49.296 13.457 L49.828 13.708 L50.333 14.011 L50.806 14.362 L51.243 14.757 L51.638 15.194 L51.989 15.667 L52.292 16.172 L52.543 16.704 L52.742 17.258 L52.885 17.829 L52.971 18.412 L53 19 L53 47 L52.971 47.588 L52.885 48.171 L52.742 48.742 L52.543 49.296 L52.292 49.828 L51.989 50.333 L51.638 50.806 L51.243 51.243 L50.806 51.638 L50.333 51.989 L49.828 52.292 L49.296 52.543 L48.742 52.742 L48.171 52.885 L47.588 52.971 L47 53 L17 53 L16.412 52.971 L15.829 52.885 L15.258 52.742 L14.704 52.543 L14.172 52.292 L13.667 51.989 L13.194 51.638 L12.757 51.243 L12.362 50.806 L12.011 50.333 L11.708 49.828 L11.457 49.296 L11.258 48.742 L11.115 48.171 L11.029 47.588 L11 47 L11 19 L11.029 18.412 L11.115 17.829 L11.258 17.258 L11.457 16.704 L11.708 16.172 L12.011 15.667 L12.362 15.194 L12.757 14.757 L13.194 14.362 L13.667 14.011 L14.172 13.708 L14.704 13.457 L15.258 13.258 L15.829 13.115 L16.412 13.029 L17 13 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M22 39 L22 27 L32 17 L43 27" android:strokeColor="#FF0B0F17" android:strokeWidth="5.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M32 17 L32 42" android:strokeColor="#FF0B0F17" android:strokeWidth="5.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M27 46 L27.096 45.025 L27.381 44.087 L27.843 43.222 L28.464 42.464 L29.222 41.843 L30.087 41.381 L31.025 41.096 L32 41 L32.975 41.096 L33.913 41.381 L34.778 41.843 L35.536 42.464 L36.157 43.222 L36.619 44.087 L36.904 45.025 L37 46 L36.904 46.975 L36.619 47.913 L36.157 48.778 L35.536 49.536 L34.778 50.157 L33.913 50.619 L32.975 50.904 L32 51 L31.025 50.904 L30.087 50.619 L29.222 50.157 L28.464 49.536 L27.843 48.778 L27.381 47.913 L27.096 46.975 L27 46 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+</group>
 </vector>

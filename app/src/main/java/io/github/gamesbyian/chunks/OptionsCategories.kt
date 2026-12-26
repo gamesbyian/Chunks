@@ -48,7 +48,7 @@ internal enum class OptionsCategory(
     NOTIFICATIONS("Notifications", "Android notification permissions and channels", Color(0xFF8C2664), Color(0xFFFF8AD8),
         R.drawable.chunks_glyph_broadcast, "alerts completion background channel category permission sound silent error"),
     AUTOMATION("Automation", "Completion rules and recent rule activity", Color(0xFF454B74), Color(0xFFB4BEFF),
-        R.drawable.chunks_glyph_manage, "automation when then completion notify rule history dry run"),
+        R.drawable.chunks_glyph_automation, "automation when then completion notify rule history dry run"),
     APPEARANCE("Appearance & accessibility", "Client colours, artwork size and display", Color(0xFF81500E), Color(0xFFFFB366),
         R.drawable.chunks_glyph_settings, "theme font motion larger touch targets colour color palette density widget display"),
     PRIVACY("Privacy & network", "Access protection, DHT and clipboard preferences", Color(0xFF006F70), Color(0xFF5CE6CF),

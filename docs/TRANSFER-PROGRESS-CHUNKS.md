@@ -1,6 +1,6 @@
 # Segmented transfer progress — reference-style bar
 
-**Owner decision (2026-12-26, binding):** The owner dislikes the currently implemented recency-preserving progress bar and wants its appearance returned toward the original [reference boards](design/reference-images/README.md), with further optical adjustment later. This explicitly supersedes the November 3–4 chronological accumulation, no-pre-drawn-slots, first-observation single-band, 20/8-band and persistence aesthetics. The shared renderer (`ChunkedProgressBar.kt`: seven slots, five or four when narrow) implements it from the [visual refinement handoff](design/V1-VISUAL-REFINEMENT-HANDOFF-2026-12-26.md); owner visual acceptance is still open.
+**Owner decision (2026-12-26, binding):** The owner dislikes the currently implemented recency-preserving progress bar and wants its appearance returned toward the original [reference boards](design/reference-images/README.md), with further optical adjustment later. This explicitly supersedes the November 3–4 chronological accumulation, no-pre-drawn-slots, first-observation single-band, 20/8-band and persistence aesthetics. The shared renderer (`ChunkedProgressBar.kt`: seven slots, fewer when narrow; every height, casing, seam and corner is set in `ChunksProgressStyle` for further tuning) implements it from the [visual refinement handoff](design/V1-VISUAL-REFINEMENT-HANDOFF-2026-12-26.md); owner visual acceptance is still open.
 
 ## Outcome and rendering
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/icons/transfers/sync.svg (solid) by tools/generate_icon_vectors.cjs (sha256 155480232b7c5dbe); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M51 22 L49.877 19.708 L48.484 17.57 L46.842 15.616 L44.975 13.876 L42.911 12.375 L40.68 11.135 L38.315 10.176 L35.851 9.51 L33.324 9.148 L30.773 9.096 L28.234 9.353 L25.744 9.916 L23.342 10.778 L21.062 11.924 L18.937 13.338 L17 15 L11 23" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M11 14 L11 23 L20 23" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M13 42 L14.123 44.292 L15.516 46.43 L17.158 48.384 L19.025 50.124 L21.089 51.625 L23.32 52.865 L25.685 53.824 L28.149 54.49 L30.676 54.852 L33.227 54.904 L35.766 54.647 L38.256 54.084 L40.658 53.222 L42.938 52.076 L45.063 50.662 L47 49 L53 41" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M44 41 L53 41 L53 50" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
+</vector>

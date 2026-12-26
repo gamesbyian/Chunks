@@ -37,6 +37,13 @@ internal fun RemoteFilePageRow(
     onToggle: () -> Unit
 ) {
     val fileFacts = "${index + 1}. ${file.path} · ${Units.bytes(file.sizeBytes)} · $priorityLabel"
+    // The file's own name leads; its folder, size and priority stay beside it.
+    val styledFacts = androidx.compose.ui.text.buildAnnotatedString {
+        append(fileFacts)
+        val end = "${index + 1}. ${file.path}".length
+        addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+            end - file.path.substringAfterLast('/').length, end)
+    }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = maxWidth < 380.dp || fontScale >= 1.5f
@@ -44,7 +51,7 @@ internal fun RemoteFilePageRow(
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FileTypeMark(file.path)
-                    Text(fileFacts, modifier = Modifier.weight(1f)
+                    Text(styledFacts, modifier = Modifier.weight(1f)
                         .exactValues { bytes("Size", file.sizeBytes) }, style = MaterialTheme.typography.bodySmall)
                 }
                 RemoteFilePriorityToggle(index, file, expanded, actionEnabled, onToggle,
@@ -54,7 +61,7 @@ internal fun RemoteFilePageRow(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FileTypeMark(file.path)
-                Text(fileFacts, style = MaterialTheme.typography.bodySmall,
+                Text(styledFacts, style = MaterialTheme.typography.bodySmall,
                     // The condensed row stays compact; expanding the exact file
                     // reveals its complete path without truncation. Speak the
                     // complete identity even when only three lines fit visually.

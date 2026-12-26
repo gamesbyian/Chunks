@@ -97,15 +97,8 @@ internal fun ReturnToTopControl(
                 contentColor = ChunksColors.OnAccent
             )
         ) {
-            if (compact) {
-                Text("↑", style = MaterialTheme.typography.titleMedium)
-            } else {
-                Row {
-                    Text("↑", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Back to top")
-                }
-            }
+            if (compact) ChunksGlyph(R.drawable.chunks_glyph_rate_up, 24.dp)
+            else GlyphLabel(R.drawable.chunks_glyph_rate_up, "Back to top")
         }
     }
 }

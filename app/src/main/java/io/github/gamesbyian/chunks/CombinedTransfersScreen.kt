@@ -1825,6 +1825,15 @@ internal fun CombinedTransfersScreen(
     // the explicit destination choices, never to an inferred environment.
     // Quick Start/Stop for one expanded row uses the SAME canonical command path as batch
     // tools (exact key, per-environment gate, readback, no blind retry) and reports truthfully.
+    fun typedCommandsReady(key: UnifiedTransferKey): Boolean {
+        val source = sourcesByEnvironment[key.environment]
+        return source?.availability == EnvironmentAvailability.LIVE && source.canClaimCompleteLiveInventory &&
+            typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment),
+                protocolSources.registration).singleOrNull()?.let(protocolOwnerCurrent) == true
+    }
+    // Tile colour only: whether this row's own client can currently take a command.
+    fun commandsReady(key: UnifiedTransferKey): Boolean = typedCommandsReady(key) ||
+        lifecycleEligible(key, sourcesByEnvironment[key.environment]?.availability == EnvironmentAvailability.LIVE)
     val quickControlsFor: @Composable (UnifiedTransferObservation) -> Unit = { row ->
         val key = row.key
         val owningSource = sourcesByEnvironment[key.environment]
@@ -1832,8 +1841,7 @@ internal fun CombinedTransfersScreen(
         val live = owningSource?.availability == EnvironmentAvailability.LIVE
         val typed = typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment),
             protocolSources.registration)
-        val typedReady = live && owningSource?.canClaimCompleteLiveInventory == true &&
-            typed.singleOrNull()?.let(protocolOwnerCurrent) == true
+        val typedReady = typedCommandsReady(key)
         val block = when {
             known == null -> "This transfer's running state is not known yet. Refresh before changing it."
             lifecycleEligible(key, live) || typedReady -> null
@@ -1885,7 +1893,7 @@ internal fun CombinedTransfersScreen(
                 }, enabled = block == null && batchControls.quickRunning == null && !batchControls.batchRunning,
                     modifier = Modifier.weight(1f).semantics {
                         contentDescription = "$label ${row.displayName}"
-                    }, icon = if (known == true) R.drawable.chunks_ic_stop else R.drawable.chunks_ic_play, stacked = false)
+                    }, icon = if (known == true) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_play, stacked = false)
             }
             block?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             batchControls.quickResults[key]?.forEach { line -> Text(line, style = MaterialTheme.typography.bodySmall) }
@@ -1915,6 +1923,7 @@ internal fun CombinedTransfersScreen(
                 })
         } else TransferRowSwipe(rowKeyText(row.key), row.displayName, swipedRow,
             enabled = !batchControls.selecting && !batchControls.findingFiles,
+            available = commandsReady(row.key),
             onReview = { openRowReview(row, it) }) {
             CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
                 visibleEnvironmentLabel = rowLabels[row.key.environment],
@@ -1932,7 +1941,7 @@ internal fun CombinedTransfersScreen(
                 }),
                 quickControls = if (batchControls.selecting || batchControls.findingFiles) null else ({
                     quickControlsFor(row)
-                    TransferRowReviewButtons(row.displayName) { openRowReview(row, it) }
+                    TransferRowReviewButtons(row.displayName, commandsReady(row.key)) { openRowReview(row, it) }
                 }),
                 presentation = query.rowPresentation)
         }
@@ -2044,7 +2053,13 @@ internal fun CombinedTransfersScreen(
                             EnvironmentAvailability.LOCKED -> " · locked"
                             else -> ""
                         }, maxLines = 1) },
-                        leadingIcon = { EnvironmentDot(hueFor(id)) },
+                        leadingIcon = {
+                            // A dark (light theme: white) ring keeps every hue distinct on the selected fill.
+                            if (visible) Box(Modifier.size(18.dp).background(ChunksColors.OnAccent,
+                                androidx.compose.foundation.shape.CircleShape),
+                                contentAlignment = Alignment.Center) { EnvironmentDot(hueFor(id)) }
+                            else EnvironmentDot(hueFor(id))
+                        },
                         modifier = Modifier.heightIn(min = 48.dp)
                             .testTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES + "." + id.value)
                             .semantics {
@@ -2100,14 +2115,14 @@ internal fun CombinedTransfersScreen(
                             disclosures.showingBatchTools = false
                         }, enabled = !batchControls.batchRunning && batchControls.quickRunning == null,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-find-files")) {
-                            Text(if (batchControls.findingFiles) "Done finding files" else "Find files…")
+                            GlyphLabel(R.drawable.chunks_glyph_scan, if (batchControls.findingFiles) "Done finding files" else "Find files…")
                         }
                         if (onDiscover != null) {
                             var moreTools by remember { mutableStateOf(false) }
                             Box {
                                 OutlinedButton(onClick = { moreTools = true },
                                     modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-more-tools")) {
-                                    Text("More tools")
+                                    GlyphLabel(R.drawable.chunks_glyph_settings, "More tools")
                                 }
                                 androidx.compose.material3.DropdownMenu(expanded = moreTools,
                                     onDismissRequest = { moreTools = false }) {

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.heightIn
@@ -30,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.Layout
@@ -71,6 +71,10 @@ internal enum class ChunksTone {
         INACTIVE -> ChunksColors.Outline
     }
 }
+
+/** Glyphs beside words grow with the reader's text size, up to 1.6 times. */
+@Composable
+internal fun Dp.withText(): Dp = this * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
 
 /** One single-ink library glyph in the surrounding content colour; decorative, its label or owner is spoken. */
 @Composable
@@ -159,7 +163,7 @@ internal fun WrapRow(modifier: Modifier = Modifier, gap: Dp = 8.dp, lineGap: Dp 
     })
 }
 
-/** Rates, ratio and peers as one wrapping line: cyan down, pink up, neutral extras. */
+/** Rates, ratio and peers as one wrapping line: cyan down, pink up, neutral extras. Moving rates take their colour too. */
 @Composable
 internal fun TransferMetrics(
     down: Long?, up: Long?, modifier: Modifier = Modifier,
@@ -176,9 +180,9 @@ internal fun TransferMetrics(
                 ?: "not reported".takeIf { showUnreported }
         }
         rate(down)?.let { TransferMetric(R.drawable.chunks_glyph_rate_down, "Download", it,
-            if (fresh && down != null) ChunksColors.Cyan else quiet) }
+            if (fresh && down != null) ChunksColors.Cyan else quiet, fresh && down != null && down > 0) }
         rate(up)?.let { TransferMetric(R.drawable.chunks_glyph_rate_up, "Upload", it,
-            if (fresh && up != null) ChunksColors.Pink else quiet) }
+            if (fresh && up != null) ChunksColors.Pink else quiet, fresh && up != null && up > 0) }
         if (ratioThousandths != null || showUnreported) Text("Ratio " + (ratioThousandths?.let {
             String.format(java.util.Locale.US, "%.2f", it / 1_000.0) } ?: "not reported"),
             style = MaterialTheme.typography.bodySmall, color = quiet)
@@ -187,10 +191,12 @@ internal fun TransferMetrics(
 }
 
 @Composable
-private fun TransferMetric(@DrawableRes icon: Int, name: String, value: String, tint: Color) {
+private fun TransferMetric(@DrawableRes icon: Int, name: String, value: String, tint: Color,
+                           emphasised: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        ChunksGlyph(icon, 15.dp, tint)
-        Text(value, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+        ChunksGlyph(icon, 18.dp.withText(), tint)
+        Text(value, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+            color = if (emphasised) tint else ChunksColors.TextSecondary,
             modifier = Modifier.semantics { contentDescription = "$name $value" })
     }
 }
@@ -207,33 +213,30 @@ internal fun ActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    /** Library icon (generated VectorDrawable); decorative, the label carries meaning. */
+    /** Solid library glyph, drawn in the tile's ink; decorative, the label carries meaning. */
     @DrawableRes icon: Int? = null,
     /** Icon above the label (tiles in a row) or beside it (full-width tiles). */
-    stacked: Boolean = true
+    stacked: Boolean = true,
+    /** Can't act yet: a neutral tile that still opens its explanation, never the bright "go" colour. */
+    unavailable: Boolean = false
 ) {
     Button(
         onClick = onClick, enabled = enabled,
         modifier = modifier.heightIn(min = 56.dp),
         shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = ChunksColors.OnAccent),
+        colors = if (unavailable) ButtonDefaults.buttonColors(ChunksColors.Muted, ChunksColors.TextSecondary)
+            else ButtonDefaults.buttonColors(containerColor = color, contentColor = ChunksColors.OnAccent),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
     ) {
         if (stacked) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            TileIcon(icon, 28.dp, enabled)
+            if (icon != null) ChunksGlyph(icon, 28.dp.withText())
             TileLabel(label)
         } else Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TileIcon(icon, 24.dp, enabled)
+            if (icon != null) ChunksGlyph(icon, 24.dp.withText())
             TileLabel(label)
         }
     }
-}
-
-@Composable
-private fun TileIcon(@DrawableRes icon: Int?, size: androidx.compose.ui.unit.Dp, enabled: Boolean) {
-    if (icon != null) Image(painterResource(icon), contentDescription = null,
-        modifier = Modifier.size(size).alpha(if (enabled) 1f else 0.38f))
 }
 
 @Composable
@@ -324,6 +327,18 @@ internal fun AccentOutlineCard(accent: Color, modifier: Modifier = Modifier, con
     ) { content() }
 }
 
+/** A titled card for related secondary tools, so a page isn't one long run of equal buttons. */
+@Composable
+internal fun ToolGroup(title: String, modifier: Modifier = Modifier,
+                       content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    androidx.compose.material3.Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            content()
+        }
+    }
+}
+
 /**
  * Which environment a list, review or confirmation belongs to (UNIFIED-ENVIRONMENTS):
  * "On this device" or the exact server account and address. Text carries the
@@ -367,10 +382,7 @@ internal fun EnvironmentBadge(
             .border(2.dp, accent, RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Library icons are drawn for light fills; tint to the badge accent on this dark chip.
-        Image(painterResource(if (server) R.drawable.chunks_ic_server else R.drawable.chunks_ic_phone),
-            contentDescription = null, modifier = Modifier.size(20.dp),
-            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(accent))
+        ChunksGlyph(if (server) R.drawable.chunks_glyph_connections else R.drawable.chunks_glyph_phone, 20.dp, accent)
         Text(label, style = MaterialTheme.typography.labelLarge, color = ChunksColors.Text)
     }
 }

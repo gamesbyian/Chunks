@@ -226,7 +226,7 @@ private fun ScopedCollectionEditor(
             if (editable) {
                 OutlinedButton(onClick = { expanded = !expanded }, enabled = !saving,
                     modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (expanded) "Close collection editor" else "Edit collections")
+                    GlyphLabel(R.drawable.chunks_glyph_collection, if (expanded) "Close collection editor" else "Edit collections")
                 }
             } else Text("Refresh or reconnect to edit collections.", style = MaterialTheme.typography.bodySmall)
             if (expanded && editable) {

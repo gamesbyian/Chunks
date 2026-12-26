@@ -110,7 +110,7 @@ fun TransferLifecycleControl(
                     contentDescription = (if (transfer.started) "Stop " else "Start ") +
                         transfer.name + " on this rTorrent client"
                 },
-                icon = if (transfer.started) R.drawable.chunks_ic_stop else R.drawable.chunks_ic_play, stacked = false)
+                icon = if (transfer.started) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_play, stacked = false)
             // A torrent can have d.state=1 while d.is_active=0. Give a
             // deliberate, exact-hash Open/Start/Resume review only after a
             // CURRENT read-only activity report proves it is inactive.

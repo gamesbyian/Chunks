@@ -133,19 +133,19 @@ class CombinedTransfersScreenTest {
         assertEquals("A restored source notice must not dispatch Add", 0, addReviews)
     }
 
-    @Test fun cardProgressAndTitleStayToRightOfNaturalRatioArtwork() {
+    @Test fun cardTitleSitsBesideArtworkAndProgressSpansBeneathIt() {
         show()
         revealText("Big Archive")
         val artwork = rule.onAllNodesWithTag("combined-card-artwork", useUnmergedTree = true)
             .fetchSemanticsNodes().minBy { it.boundsInRoot.top }.boundsInRoot
         val progress = rule.onAllNodesWithTag("combined-card-progress", useUnmergedTree = true)
             .fetchSemanticsNodes().minBy { it.boundsInRoot.top }.boundsInRoot
-        assertTrue("Progress must begin beyond artwork, not under it",
-            progress.left >= artwork.right)
+        assertTrue("Progress starts below the artwork and uses the full card width",
+            progress.top >= artwork.bottom && progress.left <= artwork.left)
         assertTrue("Both artwork and progress must have measured width",
             progress.width > 0f && artwork.width > 0f)
-        assertTrue("Artwork should be taller than the old thumbnail (40dp versus an 18dp bar)",
-            artwork.height > progress.height * 4f)
+        assertTrue("Artwork should be taller than the old 40dp thumbnail (against a 20dp bar)",
+            artwork.height > progress.height * 3f)
     }
 
     @Test fun defaultCombinedTransfersDefersSearchAndSortUntilRequested() {

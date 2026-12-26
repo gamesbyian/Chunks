@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.OutlinedIconButton
@@ -48,7 +49,7 @@ internal fun TransfersInlineToolbar(
             onClick = onFilters,
             border = toolbarBorder(filtersActive || filtersExpanded),
             shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier.padding(top = 8.dp).size(56.dp)
                 .testTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
                 .semantics {
                     contentDescription = "Filters and sort"
@@ -61,7 +62,7 @@ internal fun TransfersInlineToolbar(
             onClick = onBatch,
             border = toolbarBorder(batchExpanded),
             shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier.padding(top = 8.dp).size(56.dp)
                 .testTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)
                 .semantics {
                     contentDescription = "Batch tools"
@@ -75,7 +76,7 @@ internal fun TransfersInlineToolbar(
 @Composable
 private fun ToolbarGlyph(@DrawableRes icon: Int, active: Boolean) {
     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-        ChunksGlyph(icon, 24.dp, if (active) ChunksColors.PurpleLight else ChunksColors.Text)
+        ChunksGlyph(icon, 26.dp, if (active) ChunksColors.PurpleLight else ChunksColors.Text)
         if (active) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(ChunksColors.Pink, CircleShape))
     }
 }

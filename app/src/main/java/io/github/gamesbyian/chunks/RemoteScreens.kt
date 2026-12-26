@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -388,15 +389,17 @@ internal fun ConnectionScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = ChunksColors.Background)
                             Text("Manage torrents in a remote client on another computer.", color = ChunksColors.Background)
-                            OutlinedButton(onClick = openNewConnection, enabled = !loading,
-                                modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.CONNECTION_ADD)) {
-                                Text("+ Add connection", color = ChunksColors.Background)
+                            Button(onClick = openNewConnection, enabled = !loading,
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    ChunksColors.Background, ChunksColors.Text),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag(ChunksSemantics.CONNECTION_ADD)) {
+                                Text("+ Add connection")
                             }
                         }
                     }
             } else stickyHeader(key = "add-connection") {
                 Surface(color = ChunksColors.Background) {
-                OutlinedButton(onClick = openNewConnection, enabled = !loading,
+                Button(onClick = openNewConnection, enabled = !loading,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.CONNECTION_ADD)) {
                     Text("+ Add connection")
                 }
@@ -1015,17 +1018,17 @@ internal fun ConnectionScreen(
                     .semantics {
                         stateDescription = if (extraToolsOpen) "Expanded" else "Collapsed"
                     }
-            ) { Text(if (extraToolsOpen) "Hide offline tools" else "More offline tools") }
+            ) { GlyphLabel(R.drawable.chunks_glyph_collection, if (extraToolsOpen) "Hide offline tools" else "More offline tools") }
             if (extraToolsOpen) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionTile("Inspect a local ZIP without connecting", ChunksColors.Yellow,
                     onClick = onLocalZipReview, modifier = Modifier.fillMaxWidth(),
-                    icon = R.drawable.chunks_ic_archive, stacked = false)
+                    icon = R.drawable.chunks_glyph_archive, stacked = false)
                 ActionTile("Inspect .chunksnap backup (offline)", ChunksColors.Pink,
                     onClick = onInspectSnapshot, modifier = Modifier.fillMaxWidth(),
-                    icon = R.drawable.chunks_ic_document, stacked = false)
+                    icon = R.drawable.chunks_glyph_file, stacked = false)
                 ActionTile("Create a torrent from the local device files", ChunksColors.Green,
                     onClick = onCreateTorrent, modifier = Modifier.fillMaxWidth(),
-                    icon = R.drawable.chunks_ic_add_torrent, stacked = false)
+                    icon = R.drawable.chunks_glyph_add_torrent, stacked = false)
                 // Nonsecret setup: saved clients' type, name and HTTPS address only.
                 val portable = remember(savedProfiles, readOnlySavedProfiles) {
                     savedProfiles.mapNotNull { p -> PortableSetup.address(p.credentials.endpoint)
@@ -1621,10 +1624,10 @@ internal fun TransferCard(
                 val artMaxWidth = minOf(maxWidth * 0.32f, 112.dp,
                     (maxWidth - 164.dp).coerceAtLeast(48.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TransferRowArtwork(rememberRemoteTransferKey(progressEnvironmentId, transfer.hash),
                         transfer.name, modifier = Modifier.testTag("remote-card-artwork"),
-                        height = if (detailsOpen) 132.dp else 112.dp, maxWidth = artMaxWidth)
+                        height = if (detailsOpen) 112.dp else 80.dp, maxWidth = artMaxWidth)
                     Column(Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(alias ?: transfer.name, style = TransferTitleStyle,
@@ -1635,16 +1638,6 @@ internal fun TransferCard(
                     },
                     maxLines = if (detailsOpen) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis)
-            if (transfer.metadataPending != true && transfer.sizeBytes > 0) ChunkedProgressBar(
-                progress = transfer.fractionComplete,
-                modifier = Modifier.fillMaxWidth().testTag("remote-card-progress"),
-                fresh = !stale,
-                tone = when {
-                    transfer.fractionComplete >= 1f -> ChunksTone.COMPLETE
-                    !transfer.started -> ChunksTone.PAUSED
-                    else -> ChunksTone.ACTIVE
-                }
-            )
             // Wraps the pill onto its own line when the text is large.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -1662,6 +1655,20 @@ internal fun TransferCard(
                 val status = RemoteStatusLabel.of(transfer, stale)
                 StatusPill(status.label, status.tone)
             }
+                    }
+                }
+            }
+            // Progress and rates use the full card width beneath the artwork.
+            if (transfer.metadataPending != true && transfer.sizeBytes > 0) ChunkedProgressBar(
+                progress = transfer.fractionComplete,
+                modifier = Modifier.fillMaxWidth().testTag("remote-card-progress"),
+                fresh = !stale,
+                tone = when {
+                    transfer.fractionComplete >= 1f -> ChunksTone.COMPLETE
+                    !transfer.started -> ChunksTone.PAUSED
+                    else -> ChunksTone.ACTIVE
+                }
+            )
             val timeLeft = if (transfer.started && !stale && transfer.metadataPending != true)
                 Units.timeLeft(transfer.sizeBytes - transfer.completedBytes, transfer.downBytesPerSecond) else null
             val ratio = transfer.ratioThousandths?.takeIf { it >= 0 }
@@ -1701,9 +1708,6 @@ internal fun TransferCard(
                     onClick = { detailsOpen = !detailsOpen },
                     modifier = disclosureModifier.fillMaxWidth()
                 ) { Text(disclosureLabel) }
-            }
-                    } // Compact title, rates and progress belong to the right-hand column.
-                }
             }
             if (detailsOpen) {
                 if (alias != null) Text("Original torrent: " + transfer.name,
@@ -1749,11 +1753,11 @@ internal fun TransferCard(
             }
             similar?.invoke()
             ActionTile(if (expanded) "Hide files" else "Inspect files", ChunksColors.Cyan,
-                onClick = onInspect, modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_folder, stacked = false)
+                onClick = onInspect, modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_folder, stacked = false)
             if (TorrentIdentityHandoff.prepare(transfer.hash, transfer.name) != null) {
                 ActionTile("Copy Transfer to the local device…", ChunksColors.Blue,
                     onClick = { confirmLocalHandoff = true }, enabled = !stale,
-                    modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_copy, stacked = false)
+                    modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_copy, stacked = false)
                 if (confirmLocalHandoff) {
                     Text("This torrent's v1 hash and name, plus its public tracker " +
                         "addresses, become a magnet Add draft on your device. Private " +
@@ -1844,14 +1848,22 @@ internal fun PlacesScreen(list: List<RemoteTransfer>, onUsePlace: (String) -> Un
         }
         item { LocalStoragePanel() }
         items(places, key = { it.first }) { place ->
-            Card(shape = RoundedCornerShape(18.dp),
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = ChunksColors.Surface)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(place.first, fontWeight = FontWeight.Bold)
-                    Text(place.second.toString() + " transfers",
-                        style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.chunks_art_folder),
+                            null, Modifier.size(40.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(place.first, fontWeight = FontWeight.Bold)
+                            Text(place.second.toString() + if (place.second == 1) " transfer" else " transfers",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     OutlinedButton(onClick = { onUsePlace(place.first) },
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Use in Add preview") }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        GlyphLabel(R.drawable.chunks_glyph_add, "Use in Add preview")
+                    }
                 }
             }
         }

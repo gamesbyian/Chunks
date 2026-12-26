@@ -7,7 +7,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,7 +25,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.LocalEngineService
+import io.github.gamesbyian.chunks.OutlinedButton
+import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.TransferCollectionStore
 
 /**
@@ -129,28 +134,33 @@ internal fun FirstRunLockOffer() {
     val on = remember(TransferPrivacyPolicyStore.revision) { TransferPrivacyPolicyStore(context).mode(scope) != TransferLockMode.NEVER }
     var asking by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    Text(if (on) "Your transfers on this device are locked with Android's screen lock. Change this in Options, Privacy & authentication."
-        else "You can lock your transfers with this device's fingerprint, face or screen lock. Downloads keep running while they are " +
-            "locked. A connected client has its own lock in its Options.",
-        style = MaterialTheme.typography.bodyMedium)
-    if (!on) TextButton(enabled = !asking, modifier = Modifier.heightIn(min = 48.dp).testTag(FIRST_RUN_LOCK_TAG), onClick = {
-        problem = null
-        if (!TransferDeviceAuthenticator.hasSecureLock(activity)) problem = "Set up a screen lock in Android Settings first."
-        else {
-            asking = true
-            SensitiveActionConfirmation.prompt(activity, "Lock Chunks transfers", TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK) { passed ->
-                asking = false
-                val session = TransferPrivacyRuntime.session
-                if (!passed) problem = "Not confirmed. The lock is off."
-                else if (TransferPrivacyPolicyStore(context).setMode(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = false)) {
-                    session.configure(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = false)
-                    session.beginUnlock(scope)?.let { session.finishUnlock(it, true) }
-                    LocalEngineService.redactActiveNotification(context)
-                } else problem = "The lock could not be saved."
-            }
+    androidx.compose.material3.Card(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+        androidx.compose.foundation.layout.Column(Modifier.padding(16.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            Text(if (on) "Your transfers on this device are locked with Android's screen lock. Change this in Options, Privacy & authentication."
+                else "You can lock your transfers with this device's fingerprint, face or screen lock. Downloads keep running while they are " +
+                    "locked. A connected client has its own lock in its Options.",
+                style = MaterialTheme.typography.bodyMedium)
+            if (!on) OutlinedButton(enabled = !asking, modifier = Modifier.heightIn(min = 48.dp).testTag(FIRST_RUN_LOCK_TAG), onClick = {
+                problem = null
+                if (!TransferDeviceAuthenticator.hasSecureLock(activity)) problem = "Set up a screen lock in Android Settings first."
+                else {
+                    asking = true
+                    SensitiveActionConfirmation.prompt(activity, "Lock Chunks transfers", TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK) { passed ->
+                        asking = false
+                        val session = TransferPrivacyRuntime.session
+                        if (!passed) problem = "Not confirmed. The lock is off."
+                        else if (TransferPrivacyPolicyStore(context).setMode(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = false)) {
+                            session.configure(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = false)
+                            session.beginUnlock(scope)?.let { session.finishUnlock(it, true) }
+                            LocalEngineService.redactActiveNotification(context)
+                        } else problem = "The lock could not be saved."
+                    }
+                }
+            }) { GlyphLabel(R.drawable.chunks_glyph_privacy, "Lock transfers") }
+            problem?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         }
-    }) { Text("Lock transfers") }
-    problem?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    }
 }
 
 internal const val FIRST_RUN_LOCK_TAG = "chunks.first_run_lock"

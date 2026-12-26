@@ -144,7 +144,7 @@ internal fun LocalSpaceFinderPanel(
     var failed by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { if (reading) reading = false else { run++; reading = true } },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("space-finder.find")) {
-        Text(if (reading) "Stop" else if (found == null) "Find transfers to free space" else "Check transfers again")
+        GlyphLabel(if (reading) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_search, if (reading) "Stop" else if (found == null) "Find transfers to free space" else "Check transfers again")
     }
     if (reading) LaunchedEffect(run) {
         val rows = withContext(Dispatchers.IO) {

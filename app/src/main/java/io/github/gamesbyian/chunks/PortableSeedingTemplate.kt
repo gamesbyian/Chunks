@@ -92,7 +92,7 @@ internal fun ExportSeedingRuleTemplate(rule: SeedingRule) {
     val credential = RemoteCredentialLock.capture()
     var open by remember(rule, privacy, lifecycle, credential) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (open) "Hide seeding template export" else "Review seeding template export")
+        GlyphLabel(R.drawable.chunks_glyph_save, if (open) "Hide seeding template export" else "Review seeding template export")
     }
     if (!open) return
     Text("Includes the tracker host names and seeding limits. Tracker hosts may be private. No client assignments, URLs, rule name, credentials or enforcement state.")
@@ -116,7 +116,7 @@ internal fun PasteSeedingRuleTemplate(enabled: Boolean, review: (PortableSeeding
         open = !open
         input = ""
         invalid = false
-    }) { Text(if (open) "Cancel seeding template import" else "Import seeding template") }
+    }) { GlyphLabel(R.drawable.chunks_glyph_restore, if (open) "Cancel seeding template import" else "Import seeding template") }
     if (!open) return
     Text("Review the conditions and choose clients yourself. Import never assigns or activates a rule.")
     OutlinedTextField(input, { input = it.take(PortableSeedingTemplate.MAX_CHARS + 1); invalid = false },

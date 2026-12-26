@@ -192,7 +192,7 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                             }) { Text(if (showFull) "Show less note" else "Show full note") }
                     }
                     OutlinedButton(onClick = { draft = current; editing = true; status = null },
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit private note") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_rename, "Edit private note") }
                     PrivateTransferNoteShare(scope, infoHash, current, store, copyOwner) { reload++ }
                 }
             }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/characters/purple-storage/dimensional.svg by tools/generate_icon_vectors.cjs (sha256 6ebf185b460fa5dd); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="200" android:viewportHeight="200">
+  <path android:pathData="M32 174 A68 10 0 1 1 168 174 A68 10 0 1 1 32 174 Z" android:fillColor="#FF0B0F17" android:fillAlpha="0.16"/>
+  <path android:pathData="M143 66 L166 45 V134 Q165 144 155 151 L143 160 Z" android:fillColor="#FF6632D7"/>
+  <path android:pathData="M35 48 L62 25 Q66 22 76 23 L160 33 Q169 35 166 45 L143 66 Q142 53 131 51 L45 39 Q39 39 35 48 Z" android:fillColor="#FFD09BFF"/>
+  <path android:pathData="M35 48 Q35 39 45 39 L131 51 Q143 53 143 66 V154 Q143 167 130 165 L48 153 Q35 151 35 139 Z" android:fillColor="#FFA46AFF"/>
+  <path android:pathData="M39 51 L132 63" android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeAlpha="0.55" android:strokeLineCap="round"/>
+  <path android:pathData="M65 90 Q88 78 112 92" android:strokeColor="#FF0B0F17" android:strokeWidth="9" android:strokeLineCap="round"/>
+  <path android:pathData="M65 108 Q88 119 112 108" android:strokeColor="#FF0B0F17" android:strokeWidth="9" android:strokeLineCap="round"/>
+  <path android:pathData="M65 124 Q88 136 112 125" android:strokeColor="#FF0B0F17" android:strokeWidth="9" android:strokeLineCap="round"/>
+</vector>

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -148,17 +149,17 @@ internal fun AdditionalClientInspection(
 ) {
     var open by remember { mutableStateOf(false) }
     var queueClient by remember { mutableStateOf<InspectableRemoteClient?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Inspect an additional client")
+    ToolGroup("Other clients") {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            GlyphLabel(R.drawable.chunks_glyph_scan, "Inspect an additional client")
         }
         OutlinedButton(onClick = { queueClient = InspectableRemoteClient.ARIA2 },
-            modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Review aria2 queue")
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            GlyphLabel(R.drawable.chunks_glyph_bulk_select, "Review aria2 queue")
         }
         OutlinedButton(onClick = { queueClient = InspectableRemoteClient.BIGLYBT },
-            modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Review BiglyBT queue")
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            GlyphLabel(R.drawable.chunks_glyph_bulk_select, "Review BiglyBT queue")
         }
     }
     if (open) AdditionalClientInspectionDialog(load) { open = false }

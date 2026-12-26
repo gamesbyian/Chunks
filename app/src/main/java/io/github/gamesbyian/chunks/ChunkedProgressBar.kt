@@ -36,7 +36,7 @@ internal fun ChunkedProgressBar(
     tone: ChunksTone = ChunksTone.ACTIVE,
     activeColor: Color = tone.progressFill,
     fresh: Boolean = true,
-    height: Dp = ProgressBarHeight
+    height: Dp = ChunksProgressStyle.Height
 ) {
     val value = safeProgressFraction(progress)
     val fill = if (fresh) activeColor else lerp(activeColor, ChunksColors.ProgressSlot, .4f)
@@ -48,20 +48,21 @@ internal fun ChunkedProgressBar(
             progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
         }
     ) {
-        val line = 1.dp.toPx()
-        val outer = CornerRadius(size.height * .34f)
+        val style = ChunksProgressStyle
+        val line = style.EdgeWidth.toPx()
+        val outer = CornerRadius(size.height * style.OuterCorner)
         drawRoundRect(track, cornerRadius = outer)
         drawRoundRect(edge, Offset(line / 2, line / 2), Size(size.width - line, size.height - line),
             outer, Stroke(line))
-        val inset = 3.dp.toPx()
-        val gap = 2.dp.toPx()
+        val inset = style.Enclosure.toPx() * size.height / style.Height.toPx()
+        val gap = style.Gap.toPx()
         val chunkHeight = size.height - inset * 2
         val count = progressSlotCount(size.width / density)
         val chunkWidth = (size.width - inset * 2 - gap * (count - 1)) / count
         if (chunkWidth <= 0f || chunkHeight <= 0f) return@Canvas
         // End chunks follow the track's curve; inner corners stay soft but tighter.
-        val end = CornerRadius(chunkHeight * .36f)
-        val inner = CornerRadius(chunkHeight * .2f)
+        val end = CornerRadius(chunkHeight * style.EndCorner)
+        val inner = CornerRadius(chunkHeight * style.InnerCorner)
         val shape = Path()
         repeat(count) { index ->
             val left = inset + index * (chunkWidth + gap)
@@ -83,14 +84,34 @@ internal fun ChunkedProgressBar(
     }
 }
 
-internal val ProgressBarHeight: Dp = 18.dp
+/**
+ * Every visual proportion of the segmented bar, in one place for owner-directed tuning. Corners are
+ * fractions of the bar (outer) or chunk (inner) height. Switches, sliders and the piece map have
+ * their own specifications and do not read these values.
+ */
+internal object ChunksProgressStyle {
+    /** Cards. */
+    val Height: Dp = 20.dp
+    /** The single large bar at the top of Details. */
+    val DetailHeight: Dp = 28.dp
+    /** Dark casing around the chunks at [Height]; it thickens in proportion on taller bars. */
+    val Enclosure: Dp = 3.5.dp
+    /** Thin seam between chunks. */
+    val Gap: Dp = 1.5.dp
+    /** Hairline that keeps the casing's full length visible on dark cards. */
+    val EdgeWidth: Dp = .75.dp
+    const val OuterCorner = .36f
+    const val EndCorner = .34f
+    const val InnerCorner = .1f
+    /** Most chunks in one bar, and the narrowest each may be before a bar uses fewer. */
+    const val MaxChunks = 7
+    const val MinChunks = 4
+    const val MinChunkWidthDp = 24f
+}
 
 /** Seven chunks at ordinary card widths; fewer when narrow so each stays substantial. */
-internal fun progressSlotCount(widthDp: Float): Int = when {
-    widthDp >= 150f -> 7
-    widthDp >= 90f -> 5
-    else -> 4
-}
+internal fun progressSlotCount(widthDp: Float): Int = (widthDp / ChunksProgressStyle.MinChunkWidthDp).toInt()
+    .coerceIn(ChunksProgressStyle.MinChunks, ChunksProgressStyle.MaxChunks)
 
 /** Exact share of one chunk covered by [value]; only a whole share counts as a filled chunk. */
 internal fun progressSlotFill(value: Float, index: Int, count: Int): Float {

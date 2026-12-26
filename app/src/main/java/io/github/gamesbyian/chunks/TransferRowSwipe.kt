@@ -120,10 +120,10 @@ private const val REVIEW_WAIT_MS = 6_000L
 
 /** The same two reviews as visible controls in the expanded row, for keyboard and TalkBack. */
 @Composable
-internal fun TransferRowReviewButtons(name: String, onReview: (TransferRowReview) -> Unit) {
+internal fun TransferRowReviewButtons(name: String, available: Boolean = true, onReview: (TransferRowReview) -> Unit) {
     WrapRow(Modifier.fillMaxWidth(), lineGap = 8.dp) {
         TransferRowReview.entries.forEach { review ->
-            TransferRowReviewTile(review, review.label + "…", name, stacked = false, onReview)
+            TransferRowReviewTile(review, review.label + "…", name, stacked = false, available, onReview)
         }
     }
 }
@@ -134,7 +134,7 @@ internal fun TransferRowReviewButtons(name: String, onReview: (TransferRowReview
  */
 @Composable
 internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<String?>, enabled: Boolean = true,
-                              onReview: (TransferRowReview) -> Unit, content: @Composable () -> Unit) {
+                              available: Boolean = true, onReview: (TransferRowReview) -> Unit, content: @Composable () -> Unit) {
     val context = LocalContext.current
     // Physical left in left-to-right layouts; mirrored with the row itself otherwise.
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
@@ -173,7 +173,7 @@ internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<Str
                 dragging = false
             })) {
         // Absent until revealed, so a closed row has no concealed focus or TalkBack target.
-        if (open || dragging || shown > 0f) TransferRowSwipeActions(name, onWidth = { width = it },
+        if (open || dragging || shown > 0f) TransferRowSwipeActions(name, available, onWidth = { width = it },
             modifier = Modifier.matchParentSize()) { review ->
             opened.value = null
             onReview(review)
@@ -182,26 +182,31 @@ internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<Str
     }
 }
 
-/** Cyan Move and orange Remove, the same in the swipe and the expanded row. Both only open a review. */
+/**
+ * Cyan Move and orange Remove, the same in the swipe and the expanded row. Both only open a review.
+ * Without a current list they turn neutral but still open, because the review says what is needed.
+ */
 @Composable
-private fun TransferRowReviewTile(review: TransferRowReview, label: String, name: String, stacked: Boolean,
+private fun TransferRowReviewTile(review: TransferRowReview, label: String, name: String, stacked: Boolean, available: Boolean,
                                   onReview: (TransferRowReview) -> Unit) {
     val move = review == TransferRowReview.MOVE
     ActionTile(label, if (move) ChunksColors.Cyan else ChunksColors.Orange, onClick = { onReview(review) },
-        modifier = Modifier.semantics { contentDescription = "${review.label} $name. Opens a review first" },
-        icon = if (move) R.drawable.chunks_ic_move else R.drawable.chunks_ic_remove, stacked = stacked)
+        modifier = Modifier.semantics { contentDescription = "${review.label} $name. Opens a review first" +
+            if (available) "" else ". Needs a current list from its client" },
+        icon = if (move) R.drawable.chunks_glyph_move else R.drawable.chunks_glyph_remove, stacked = stacked,
+        unavailable = !available)
 }
 
 private const val FLING_PX = 600f
 
 @Composable
-private fun TransferRowSwipeActions(name: String, onWidth: (Int) -> Unit, modifier: Modifier,
+private fun TransferRowSwipeActions(name: String, available: Boolean, onWidth: (Int) -> Unit, modifier: Modifier,
                                     onReview: (TransferRowReview) -> Unit) {
     Box(modifier, contentAlignment = Alignment.CenterEnd) {
         Row(Modifier.fillMaxHeight().onSizeChanged { onWidth(it.width) }.padding(start = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TransferRowReview.entries.forEach { review ->
-                TransferRowReviewTile(review, review.label, name, stacked = true, onReview)
+                TransferRowReviewTile(review, review.label, name, stacked = true, available, onReview)
             }
         }
     }

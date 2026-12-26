@@ -96,7 +96,7 @@ internal fun LocalZipExtractionPanel(
                     },
                     enabled = !running && multiOutcome == null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text(if (running) "Checking ZIP and saving…" else "Extract new files to Downloads") }
+                ) { GlyphLabel(R.drawable.chunks_glyph_archive, if (running) "Checking ZIP and saving…" else "Extract new files to Downloads") }
                 multiOutcome?.let { result ->
                     Text(result.message + " Verified files: " + result.published.size +
                         ". Not confirmed: " + result.remaining + ".",
@@ -131,7 +131,7 @@ internal fun LocalZipExtractionPanel(
                     },
                     enabled = !running && outcome == null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text(if (running) "Extracting and verifying…" else "Extract new file to Downloads") }
+                ) { GlyphLabel(R.drawable.chunks_glyph_archive, if (running) "Extracting and verifying…" else "Extract new file to Downloads") }
                 outcome?.let { result ->
                     Text(result.message + (result.publishedName?.let { " Name: " + it } ?: ""),
                         color = if (result.state == LocalSingleZipMediaStoreExport.State.EXPORTED)
@@ -198,7 +198,7 @@ internal fun LocalZipExtractionConfirm(
             Button(onClick = { onConfirm(enoughSpace == null && acknowledged) },
                 enabled = enoughSpace == true || enoughSpace == null && acknowledged,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Text(if (plan.copy) "Copy to new folder" else "Extract to new folder")
+                GlyphLabel(if (plan.copy) R.drawable.chunks_glyph_copy else R.drawable.chunks_glyph_archive, if (plan.copy) "Copy to new folder" else "Extract to new folder")
             }
             OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 GlyphLabel(R.drawable.chunks_glyph_folder, "Choose a different folder")

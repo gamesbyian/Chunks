@@ -47,7 +47,7 @@ class ChunksLargeTextRenderTest {
                     }
                     LocalTransferCard(status, busy = false, onToggle = {}, onRemove = {})
                     ActionTile("Remove from rTorrent…", ChunksColors.Orange, onClick = {},
-                        modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_remove, stacked = false)
+                        modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_remove, stacked = false)
                     ChunksBanner("Connection unsuccessful", "Login rejected. Check the username/password.", ChunksTone.ERROR)
                 }
             } }

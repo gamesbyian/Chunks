@@ -62,12 +62,18 @@ class VisualRefinementRenderTest {
         rule.waitForIdle()
     }
 
-    private fun transfers(theme: AppTheme = AppTheme.DARK) = screen(theme) {
-        CombinedTransfersScreen(
-            server = CombinedServerSource(scope, rows, stale = false, fullView = true,
+    /** The production root: wordmark above, list, and the app's own footer. */
+    private fun transfers(theme: AppTheme = AppTheme.DARK, stale: Boolean = false) = screen(theme) {
+        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 16.dp)) { CompactChunksHeader() }
+        androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { CombinedTransfersScreen(
+            showNavigationFooter = false, onDiscover = {},
+            server = CombinedServerSource(scope, rows, stale = stale, fullView = true,
                 observedAtEpochMillis = System.currentTimeMillis(), lifecycle = CombinedServerLifecycle(
                     begin = { false }, settled = {}, setStarted = { _, _ -> error("no") })),
-            savedProfiles = emptyList(), onOpenLocal = {}, onOpenServer = {}, onBack = {}, onConnections = {})
+            savedProfiles = emptyList(), onOpenLocal = {}, onOpenServer = {}, onBack = {}, onConnections = {}) }
+        AuthenticatedTransfersFooter(null, {}, {}, {}, onConnections = {})
+        }
     }
 
     private fun save(name: String) {
@@ -87,6 +93,43 @@ class VisualRefinementRenderTest {
         save("transfers-expanded")
         rule.onNodeWithContentDescription("Details for $name").performClick()
         save("details")
+    }
+
+    @Test fun transfersStaleExpanded() {
+        transfers(stale = true)
+        val name = "${rows[0].name} on $label"
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription(name))
+        rule.onNodeWithContentDescription(name).performClick()
+        rule.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp(startY = centerY, endY = centerY - 700f) }
+        save("transfers-stale")
+    }
+
+    private fun local(id: Char, name: String, ppm: Int, stopped: Boolean, down: Int, up: Int) =
+        io.github.gamesbyian.chunks.engine.LocalTransferStatus(infoHash = id.toString().repeat(40), name = name,
+            state = io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING, stopped = stopped,
+            progressPpm = ppm, wantedBytes = 1_400_000_000, doneBytes = 1_400L * ppm, payloadDownloadedBytes = 0,
+            payloadUploadedBytes = 0, peers = 12, savePath = "/data", error = null,
+            downloadPayloadRateBytesPerSecond = down, uploadPayloadRateBytesPerSecond = up)
+
+    @Test fun localCards() {
+        screen(AppTheme.DARK) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LocalTransferCard(local('6', "Public Domain Film Collection 1080p", 430_000, false, 5_200_000, 310_000),
+                    busy = false, onToggle = {}, onRemove = {})
+                LocalTransferCard(local('7', "Field Recordings (FLAC)", 1_000_000, true, 0, 0),
+                    busy = false, onToggle = {}, onRemove = {})
+            }
+        }
+        save("local-cards")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h700dp-xxhdpi", fontScale = 2f)
+    fun welcomeNarrowLargeText() {
+        screen { Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) { NoTransfersWelcome({}, {}) }
+            AuthenticatedTransfersFooter(null, {}, {}, {}, onConnections = {})
+        } }
+        save("welcome-320-200pct")
     }
 
     @Test fun transfersLight() { transfers(AppTheme.LIGHT); save("transfers-light") }

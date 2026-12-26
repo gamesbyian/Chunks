@@ -43,9 +43,9 @@ class OwnerUxBatchGeometryTest {
     private fun verify(scale: Float, image: String) {
         render(scale)
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
-            .assertWidthIsEqualTo(48.dp).assertHeightIsAtLeast(48.dp)
+            .assertWidthIsEqualTo(56.dp).assertHeightIsAtLeast(56.dp)
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)
-            .assertWidthIsEqualTo(48.dp).assertHeightIsAtLeast(48.dp)
+            .assertWidthIsEqualTo(56.dp).assertHeightIsAtLeast(56.dp)
         for (tag in listOf(ChunksSemantics.FOOTER_TRANSFERS, ChunksSemantics.FOOTER_ADD,
             ChunksSemantics.FOOTER_CONNECTIONS, ChunksSemantics.FOOTER_OPTIONS)) {
             val node = rule.onNodeWithTag(tag)

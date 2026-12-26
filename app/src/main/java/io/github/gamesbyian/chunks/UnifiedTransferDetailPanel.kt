@@ -347,7 +347,7 @@ private fun TransferDetailStatus(transfer: UnifiedTransferObservation, fresh: Bo
         }
     }
     transfer.progressPpm?.let {
-        ChunkedProgressBar(it / 1_000_000f, Modifier.fillMaxWidth(), tone = tone, fresh = fresh, height = 24.dp)
+        ChunkedProgressBar(it / 1_000_000f, Modifier.fillMaxWidth(), tone = tone, fresh = fresh, height = ChunksProgressStyle.DetailHeight)
     }
     if (transfer.downloadBytesPerSecond != null || transfer.uploadBytesPerSecond != null)
         TransferMetrics(transfer.downloadBytesPerSecond, transfer.uploadBytesPerSecond,
@@ -367,13 +367,13 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
         val progress = transfer.progressPpm?.let {
             String.format(Locale.ROOT, "%.1f%%", it / 10_000.0)
         } ?: "unknown"
-        Text("Progress: " + progress, style = MaterialTheme.typography.bodyMedium,
+        Text(detailFact("Progress: ", progress), style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.exactValues { percent("Progress", transfer.progressPpm) })
-        Text("Size: " + (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
-            ?: "unknown"), style = MaterialTheme.typography.bodyMedium,
+        Text(detailFact("Size: ", (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
+            ?: "unknown")), style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.exactValues { bytes("Size", transfer.sizeBytes) })
-        Text("Save folder reported by engine: " +
-            (transfer.reportedSaveFolder ?: "not reported"),
+        Text(detailFact("Save folder reported by engine: ",
+            (transfer.reportedSaveFolder ?: "not reported")),
             style = MaterialTheme.typography.bodyMedium)
         Text("A reported folder does not confirm those files exist, are accessible, or may be deleted.",
             style = MaterialTheme.typography.bodySmall)
@@ -383,19 +383,19 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
             transfer.key.environment != EnvironmentSnapshots.LOCAL)
             io.github.gamesbyian.chunks.MediaManagerDetailsHandoff(reportedFolder, transfer.originalName,
                 transfer.key.infoHash.takeIf { it.length == 40 })
-        Text("Download rate: " + (transfer.downloadBytesPerSecond?.let {
+        Text(detailFact("Download rate: ", (transfer.downloadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
-        } ?: "not reported"), style = MaterialTheme.typography.bodyMedium,
+        } ?: "not reported")), style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.exactValues { rate("Download rate", transfer.downloadBytesPerSecond) })
-        Text("Upload rate: " + (transfer.uploadBytesPerSecond?.let {
+        Text(detailFact("Upload rate: ", (transfer.uploadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
-        } ?: "not reported"), style = MaterialTheme.typography.bodyMedium,
+        } ?: "not reported")), style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.exactValues { rate("Upload rate", transfer.uploadBytesPerSecond) })
-        Text("Peers: " + (transfer.peers?.toString() ?: "not reported"),
+        Text(detailFact("Peers: ", (transfer.peers?.toString() ?: "not reported")),
             style = MaterialTheme.typography.bodyMedium)
-        Text("Share ratio: " + (transfer.ratioThousandths?.let {
+        Text(detailFact("Share ratio: ", (transfer.ratioThousandths?.let {
             String.format(Locale.ROOT, "%.2f", it / 1_000.0)
-        } ?: "not reported"), style = MaterialTheme.typography.bodyMedium,
+        } ?: "not reported")), style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.exactValues { ratio("Share ratio", transfer.ratioThousandths?.toLong()) })
         if (transfer.hasError) {
             Text("An error was reported. Inspect the owning engine for its cause.",
@@ -403,6 +403,15 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
                 color = MaterialTheme.colorScheme.error)
         }
     }
+}
+
+/** One fact in the same words as before: quiet label, strong value. */
+@Composable
+private fun detailFact(label: String, value: String) = androidx.compose.ui.text.buildAnnotatedString {
+    append(label)
+    addStyle(androidx.compose.ui.text.SpanStyle(color = ChunksColors.TextSecondary), 0, label.length)
+    append(value)
+    addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), label.length, length)
 }
 
 /**

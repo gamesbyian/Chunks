@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/icons/transfers/browse-file.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 7185c0ab3626a866); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/icons/transfers/browse-file.svg (solid) by tools/generate_icon_vectors.cjs (sha256 7185c0ab3626a866); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M15 7 H37 L49 19 V55 H15 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M37 7 V19 H49" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M22 38 L42 38" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M15 7 L37 7 L49 19 L49 55 L15 55 Z M34.5 7 L34.5 21.5 L49 21.5 L50.25 21.165 L51.165 20.25 L51.5 19 L51.165 17.75 L50.25 16.835 L49 16.5 L39.5 16.5 L39.5 7 L39.165 5.75 L38.25 4.835 L37 4.5 L35.75 4.835 L34.835 5.75 Z M22 40.5 L42 40.5 L43.25 40.165 L44.165 39.25 L44.5 38 L44.165 36.75 L43.25 35.835 L42 35.5 L22 35.5 L20.75 35.835 L19.835 36.75 L19.5 38 L19.835 39.25 L20.75 40.165 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M15 7 L37 7 L49 19 L49 55 L15 55 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
 </vector>

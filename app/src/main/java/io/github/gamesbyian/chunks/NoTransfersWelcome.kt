@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
@@ -11,6 +10,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -25,26 +34,48 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        EmptyListArt()
-        Text("Welcome to Chunks", style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.testTag(ChunksSemantics.WELCOME_HEADING).semantics { heading() })
-        Text("Start a download on this device, or connect a remote BitTorrent client. " +
-            "You can use Chunks with either, or both.",
-            style = MaterialTheme.typography.bodyMedium)
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Button(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)
-                .testTag(ChunksSemantics.WELCOME_ADD)) {
-                GlyphLabel(R.drawable.chunks_glyph_add, "Add a torrent")
-            }
-            if (onConnections != null) OutlinedButton(onClick = onConnections,
-                modifier = Modifier.heightIn(min = 48.dp)
-                .testTag(ChunksSemantics.WELCOME_CONNECTIONS)) {
-                GlyphLabel(R.drawable.chunks_glyph_connections, "Connections")
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        androidx.compose.material3.Card(shape = RoundedCornerShape(24.dp)) {
+            // The mascots stand on the panel that holds the words, as on the brand boards.
+            if (!large) WelcomeMascots()
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Welcome to Chunks", style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.testTag(ChunksSemantics.WELCOME_HEADING).semantics { heading() })
+                Text("Start a download on this device, or connect a remote BitTorrent client. " +
+                    "You can use Chunks with either, or both.",
+                    style = MaterialTheme.typography.bodyMedium)
+                val add: @Composable (Modifier) -> Unit = { each ->
+                    ActionTile("Add a torrent", ChunksColors.PurpleLight, onAdd,
+                        each.testTag(ChunksSemantics.WELCOME_ADD),
+                        icon = R.drawable.chunks_glyph_add, stacked = false)
+                }
+                val connect: (@Composable (Modifier) -> Unit)? = onConnections?.let { open -> { each ->
+                    OutlinedButton(onClick = open, contentPadding = CompactButtonPadding,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = each.heightIn(min = 56.dp).testTag(ChunksSemantics.WELCOME_CONNECTIONS)) {
+                        GlyphLabel(R.drawable.chunks_glyph_connections, "Connections")
+                    }
+                } }
+                if (large) { add(Modifier.fillMaxWidth()); connect?.invoke(Modifier.fillMaxWidth()) }
+                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    add(Modifier.weight(1f)); connect?.invoke(Modifier.weight(1f))
+                }
             }
         }
         io.github.gamesbyian.chunks.privacy.FirstRunLockOffer()
+    }
+}
+
+/** The library's dimensional folder between its download and storage blocks, on the reference yellow in both themes. Decorative. */
+@Composable
+private fun WelcomeMascots() {
+    Box(Modifier.fillMaxWidth().height(148.dp).background(ChunksDarkPalette.yellow)) {
+        listOf(Triple(R.drawable.chunks_art_download, -100, 104), Triple(R.drawable.chunks_art_storage, 100, 104),
+            Triple(R.drawable.chunks_art_folder, 0, 144)).forEach { (art, across, size) ->
+            Image(painterResource(art), contentDescription = null,
+                modifier = Modifier.align(Alignment.BottomCenter).offset(x = across.dp).size(size.dp))
+        }
     }
 }
 
@@ -53,7 +84,7 @@ internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?)
 internal fun EmptyListArt() {
     if (androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.5f) androidx.compose.foundation.Image(
         androidx.compose.ui.res.painterResource(R.drawable.chunks_art_folder), contentDescription = null,
-        modifier = Modifier.size(96.dp))
+        modifier = Modifier.size(80.dp))
 }
 
 /**

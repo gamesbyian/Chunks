@@ -14,7 +14,7 @@ paths = [
 legacy = re.compile(r"\b(?:Phone[A-Z]\w*|phone[A-Z]\w*|PHONE_[A-Z0-9_]+)\b|(?:EnvironmentId|const val \w+)\s*\(\s*\"phone\"\s*\)")
 bad = []
 for path in paths:
-    text = path.read_text(encoding="utf8").replace("chunks_ic_phone", "")
+    text = path.read_text(encoding="utf8").replace("chunks_glyph_phone", "")
     if "Phone" in path.name or legacy.search(text):
         bad.append(path.relative_to(root).as_posix())
 # These are shared execution identities, not presentation copy. Check the exact

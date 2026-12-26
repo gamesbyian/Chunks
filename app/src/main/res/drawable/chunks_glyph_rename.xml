@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/icons/files/rename.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 e9880e6dac44064b); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/icons/files/rename.svg (solid) by tools/generate_icon_vectors.cjs (sha256 e9880e6dac44064b); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M12 46 L43 14 Q46 11 50 15 L53 18 Q56 22 53 25 L22 57 L9 59 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M37 20 L49 32" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M12 46 L43 14 L43.507 13.549 L44.028 13.194 L44.563 12.938 L45.111 12.778 L45.674 12.715 L46.25 12.75 L46.84 12.882 L47.444 13.111 L48.063 13.438 L48.694 13.861 L49.34 14.382 L50 15 L53 18 L53.458 18.66 L53.833 19.306 L54.125 19.938 L54.333 20.556 L54.458 21.16 L54.5 21.75 L54.458 22.326 L54.333 22.889 L54.125 23.438 L53.833 23.972 L53.458 24.493 L53 25 L22 57 L9 59 Z M35.232 21.768 L47.232 33.768 L48.353 34.415 L49.647 34.415 L50.768 33.768 L51.415 32.647 L51.415 31.353 L50.768 30.232 L38.768 18.232 L37.647 17.585 L36.353 17.585 L35.232 18.232 L34.585 19.353 L34.585 20.647 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M12 46 L43 14 L43.507 13.549 L44.028 13.194 L44.563 12.938 L45.111 12.778 L45.674 12.715 L46.25 12.75 L46.84 12.882 L47.444 13.111 L48.063 13.438 L48.694 13.861 L49.34 14.382 L50 15 L53 18 L53.458 18.66 L53.833 19.306 L54.125 19.938 L54.333 20.556 L54.458 21.16 L54.5 21.75 L54.458 22.326 L54.333 22.889 L54.125 23.438 L53.833 23.972 L53.458 24.493 L53 25 L22 57 L9 59 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
 </vector>

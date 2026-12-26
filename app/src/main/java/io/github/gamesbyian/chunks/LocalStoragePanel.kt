@@ -229,7 +229,7 @@ private fun LocalStorageReadings(
             when (snapshot.status) {
                 DeviceSpaceStatus.LOW_WARNING_ACTIVE -> Unit
                 DeviceSpaceStatus.NO_WARNING_DETECTED ->
-                    Text("Android isn't reporting low storage right now.")
+                    Text("Android isn't reporting low storage right now.", style = MaterialTheme.typography.bodyMedium)
                 DeviceSpaceStatus.UNKNOWN ->
                     Text("Couldn't check Android's low-storage warning.")
             }
@@ -240,6 +240,7 @@ private fun LocalStorageReadings(
             }
             Text(if (volume == null) "Selected volume capacity unavailable"
                 else "Selected volume · ${Units.bytes(volume.available)} available of ${Units.bytes(volume.total)}",
+                style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.exactValues { bytes("Available", volume?.available); bytes("Volume", volume?.total) })
             val usage = folderUsage
             when {
@@ -266,7 +267,7 @@ private fun LocalStorageReadings(
                         stateDescription = if (advancedStorageOpen) "Expanded" else "Collapsed"
                     }
             ) {
-                Text(if (advancedStorageOpen) "Hide advanced local device storage" else "Advanced local device storage")
+                GlyphLabel(R.drawable.chunks_glyph_settings, if (advancedStorageOpen) "Hide advanced local device storage" else "Advanced local device storage")
             }
             if (advancedStorageOpen) {
             Text("Observed allocated storage", fontWeight = FontWeight.SemiBold)
@@ -409,7 +410,7 @@ private fun LocalStorageReadings(
                 }
             } else {
                 OutlinedButton(onClick = { storageReviewOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Review exact storage readings")
+                    GlyphLabel(R.drawable.chunks_glyph_scan, "Review exact storage readings")
                 }
             }
         }

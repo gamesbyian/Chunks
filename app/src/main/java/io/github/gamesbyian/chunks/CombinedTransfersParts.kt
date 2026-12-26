@@ -43,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -348,6 +349,13 @@ internal fun Modifier.exactTotals(totals: io.github.gamesbyian.chunks.model.Unif
     if (!totals.uploadTotalBeyondRange) rate("Live upload", totals.uploadBytesPerSecond)
 }
 
+/** Takes [height] in the layout while the control keeps its full, centred touch target. */
+private fun Modifier.overhangHeight(height: androidx.compose.ui.unit.Dp): Modifier = this.layout { measurable, constraints ->
+    val control = measurable.measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
+    val taken = height.roundToPx()
+    layout(control.width, taken) { control.placeRelative(0, (taken - control.height) / 2) }
+}
+
 @Composable
 internal fun CombinedTransferRow(
     row: UnifiedTransferObservation,
@@ -377,12 +385,12 @@ internal fun CombinedTransferRow(
     val spacing = when (presentation.density) {
         TransferRowDensity.COMPACT -> 2.dp
         TransferRowDensity.STANDARD -> 4.dp
-        TransferRowDensity.ROOMY -> 8.dp
+        TransferRowDensity.ROOMY -> 7.dp
     }
     val collapsedArtworkHeight = when (presentation.density) {
-        TransferRowDensity.COMPACT -> 84.dp
-        TransferRowDensity.STANDARD -> 108.dp
-        TransferRowDensity.ROOMY -> 132.dp
+        TransferRowDensity.COMPACT -> 60.dp
+        TransferRowDensity.STANDARD -> 72.dp
+        TransferRowDensity.ROOMY -> 100.dp
     }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(12.dp))
         .background(ChunksColors.Surface)) {
@@ -396,7 +404,7 @@ internal fun CombinedTransferRow(
         val detailsTag = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${row.key.environment.value}.${row.key.infoHash}"
         val rowDetailsTag = if (onToggleExpanded == null) Modifier.testTag(detailsTag) else Modifier
         Column(Modifier.weight(1f).heightIn(min = 48.dp)
-            .padding(start = 10.dp, end = 4.dp, top = spacing, bottom = spacing * 2)
+            .padding(start = 10.dp, end = 10.dp, top = spacing + 4.dp, bottom = spacing + 4.dp)
             .then(rowDetailsTag)
             .clickable(role = Role.Button,
                 onClickLabel = if (onToggleExpanded == null) "Open full transfer details"
@@ -421,11 +429,11 @@ internal fun CombinedTransferRow(
             Row(Modifier.fillMaxWidth().onSizeChanged {
                     measuredWidth = with(density) { it.width.toDp() }
                 }, verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!presentation.textOnly) TransferRowArtwork(row.privateRecordKey, row.originalName,
                         modifier = Modifier.testTag("combined-card-artwork"),
                         hidden = source?.availability == EnvironmentAvailability.LOCKED,
-                        height = if (expanded) 132.dp else collapsedArtworkHeight,
+                        height = if (expanded) 100.dp else collapsedArtworkHeight,
                         maxWidth = artMaxWidth)
                     Column(Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(spacing)) {
@@ -441,30 +449,40 @@ internal fun CombinedTransferRow(
                 if (onToggleExpanded == null) Text("Details", style = MaterialTheme.typography.labelSmall,
                     color = ChunksColors.TextSecondary)
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(compactTransferTitle(row.displayName), style = TransferTitleStyle, fontSize = 15.sp, lineHeight = 19.sp,
-                    maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).semantics {
-                        contentDescription = row.displayName
-                    })
-                // A nested control in the title line (no extra row height): opening Details
-                // never toggles the row.
-                if (onToggleExpanded != null) androidx.compose.material3.TextButton(onClick = onDetails,
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag(detailsTag).semantics {
-                        contentDescription = "Details for ${row.displayName} on $environmentLabel"
-                    }) { Text("Details", style = MaterialTheme.typography.labelMedium) }
-            }
+            // The title has the whole column: nothing shares its line.
+            Text(compactTransferTitle(row.displayName), style = TransferTitleStyle, fontSize = 16.sp, lineHeight = 20.sp,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = row.displayName
+                })
             // A time estimate needs a live, complete source; last-known facts never get one.
             val fresh = source?.canClaimCompleteLiveInventory == true
-            WrapRow {
+            val status: @Composable () -> Unit = {
                 StatusPill(combinedReportedRowState(row, fresh), combinedStatusTone(row))
                 Text(row.progressPpm?.let { "${it / 10_000}%" } ?: "Progress unknown",
                     style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
                     modifier = Modifier.exactValues { percent("Progress", row.progressPpm) })
             }
+            // Opening Details never toggles the row. Beside the status it keeps its 48dp target
+            // without adding height; at large text it takes its own place in the wrapping line.
+            val roomy = density.fontScale < 1.3f
+            val details: @Composable () -> Unit = {
+                if (onToggleExpanded != null) androidx.compose.material3.TextButton(onClick = onDetails,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = (if (roomy) Modifier.overhangHeight(24.dp) else Modifier)
+                        .heightIn(min = 48.dp).testTag(detailsTag).semantics {
+                        contentDescription = "Details for ${row.displayName} on $environmentLabel"
+                    }) { Text("Details", style = MaterialTheme.typography.labelMedium) }
+            }
+            if (roomy) Row(verticalAlignment = Alignment.CenterVertically) {
+                WrapRow(Modifier.weight(1f)) { status() }
+                details()
+            } else WrapRow { status(); details() }
+                    }
+                }
+            // Progress, rates and controls use the full card width beneath the artwork.
+            val fresh = source?.canClaimCompleteLiveInventory == true
             row.progressPpm?.let { ppm ->
                 ChunkedProgressBar(
                     progress = ppm / 1_000_000f,
@@ -485,8 +503,6 @@ internal fun CombinedTransferRow(
             if (row.hasError) Text("Needs attention in its own list",
                 color = ChunksColors.Red, style = MaterialTheme.typography.bodySmall)
             if (expanded) quickControls?.invoke()
-                    }
-                }
         }
     }
 }

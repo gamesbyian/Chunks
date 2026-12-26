@@ -75,7 +75,7 @@ internal fun TransferAliasEditor(
             editor.editing = true
             showSuggestions = false
         }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Change list name")
+            GlyphLabel(R.drawable.chunks_glyph_rename, "Change list name")
         }
         return
     }

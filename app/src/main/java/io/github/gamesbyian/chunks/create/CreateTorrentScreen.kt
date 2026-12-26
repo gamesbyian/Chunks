@@ -192,14 +192,14 @@ internal fun CreateTorrentScreen(
         val stack = LocalDensity.current.fontScale >= 1.5f
         if (stack) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionTile("Choose a file", ChunksColors.Cyan, { filePicker.launch(arrayOf("*/*")) },
-                Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_ic_document, stacked = false)
+                Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_glyph_file, stacked = false)
             ActionTile("Choose a folder", ChunksColors.Yellow, { folderPicker.launch(null) },
-                Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_ic_folder, stacked = false)
+                Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_glyph_folder, stacked = false)
         } else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionTile("Choose a file", ChunksColors.Cyan, { filePicker.launch(arrayOf("*/*")) },
-                Modifier.weight(1f).fillMaxHeight(), enabled = !busy, icon = R.drawable.chunks_ic_document)
+                Modifier.weight(1f).fillMaxHeight(), enabled = !busy, icon = R.drawable.chunks_glyph_file)
             ActionTile("Choose a folder", ChunksColors.Yellow, { folderPicker.launch(null) },
-                Modifier.weight(1f).fillMaxHeight(), enabled = !busy, icon = R.drawable.chunks_ic_folder)
+                Modifier.weight(1f).fillMaxHeight(), enabled = !busy, icon = R.drawable.chunks_glyph_folder)
         }
         if (scanning) Text("Reading the file list…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 
@@ -401,7 +401,7 @@ internal fun CreateTorrentScreen(
                         }
                     }
                 }
-            }, Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_ic_add_torrent, stacked = false)
+            }, Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_glyph_add_torrent, stacked = false)
         }
 
         created?.takeIf { it.source === source }?.let { finished ->
@@ -518,7 +518,7 @@ internal fun CreateTorrentScreen(
                             if (currentResult() && copying == null && seeding == null && unconfirmed == null && seedReview == null)
                                 seedReview = checked
                         }
-                    }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_phone, stacked = false)
+                    }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_phone, stacked = false)
                 }
             }
             // Chunks cannot give another client its peer certificate, so a job there could never seed.
@@ -745,10 +745,10 @@ private fun CreatedShareActions(finished: CreatedTorrentReview, current: () -> B
     }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     ActionTile("Share or save .torrent file", ChunksColors.Blue, { review(CreatedExport.FILE) },
-        Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_document, stacked = false)
+        Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_file, stacked = false)
     if (magnet != null) {
         ActionTile("Share magnet link", ChunksColors.Purple, { review(CreatedExport.SHARE) },
-            Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_magnet, stacked = false)
+            Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_magnet, stacked = false)
         OutlinedButton({ review(CreatedExport.COPY) }, button) { Text("Copy magnet link") }
     }
     val action = pending ?: return

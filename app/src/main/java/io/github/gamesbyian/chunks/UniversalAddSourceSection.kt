@@ -3,8 +3,6 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -40,7 +38,6 @@ internal object UniversalAddSourceText {
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 internal fun UniversalAddSourceSection(
     text: String,
     onTextChange: (String) -> Unit,
@@ -90,28 +87,28 @@ internal fun UniversalAddSourceSection(
         )
         // A stable label: reading is a disabled state with its own description, so the
         // one Open .torrent action never disappears while a document is read.
-        ActionTile(UniversalAddSourceText.OPEN_TORRENT,
+        // Two equal primary sources, then two equal quieter ones; one column at large text.
+        AddSourcePair({ each -> ActionTile(UniversalAddSourceText.OPEN_TORRENT,
             ChunksColors.Cyan, onClick = onOpenTorrent,
             enabled = enabled && !readingTorrent,
-            modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.ADD_OPEN_TORRENT)
+            modifier = each.testTag(ChunksSemantics.ADD_OPEN_TORRENT)
                 .semantics { if (readingTorrent) stateDescription = "Reading torrent" },
-            icon = R.drawable.chunks_ic_folder_yellow, stacked = false)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PasteMagnetButton(localDraft = localDraft, enabled = enabled, onPaste = onPaste, onNothingToPaste = onNothingToPaste)
-            QrAddSourceButton(
+            icon = R.drawable.chunks_glyph_folder, stacked = false) }, { each ->
+            PasteMagnetButton(localDraft = localDraft, enabled = enabled, onPaste = onPaste,
+                onNothingToPaste = onNothingToPaste, modifier = each) })
+        AddSourcePair({ each -> QrAddSourceButton(
+                modifier = each,
                 enabled = enabled && !readingTorrent && !linkFetching,
                 captureSource = captureQrSource,
                 localDraft = localDraft,
                 onBrowserDefinition = onBrowserDefinition.takeIf { text.isBlank() },
                 onUseLink = onTextChange
-            )
-            if (onDiscover != null) OutlinedButton(onClick = onDiscover,
+            ) }, onDiscover?.let { discover -> { each -> OutlinedButton(onClick = discover,
                 enabled = enabled && !readingTorrent && !linkFetching,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.add.discover")) {
+                contentPadding = CompactButtonPadding,
+                modifier = each.heightIn(min = 48.dp).testTag("chunks.add.discover")) {
                 GlyphLabel(R.drawable.chunks_glyph_search, "Discover torrents")
-            }
-        }
+            } } })
         if (localDraft && onBrowserDefinition != null && (browserInput || text.isBlank())) {
             androidx.compose.runtime.key(text) { PasteBrowserDefinition(text, onBrowserDefinition) }
         }
@@ -123,6 +120,20 @@ internal fun UniversalAddSourceSection(
                 Text("Magnet · SHA-256 ${reportedTopics.v2}")
                 reportedTopics.v1?.let { Text("SHA-1 $it") }
             } else MagnetDraftSummary(magnetCheck)
+        }
+    }
+}
+
+/** Two equal-width source actions side by side; stacked at large text or when narrow. */
+@Composable
+private fun AddSourcePair(first: @Composable (Modifier) -> Unit, second: (@Composable (Modifier) -> Unit)?) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val sideBySide = maxWidth >= 320.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.3f
+        if (second != null && sideBySide) androidx.compose.foundation.layout.Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            first(Modifier.weight(1f)); second(Modifier.weight(1f))
+        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            first(Modifier.fillMaxWidth()); second?.invoke(Modifier.fillMaxWidth())
         }
     }
 }
