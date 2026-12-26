@@ -33,6 +33,7 @@ internal class RemoteAdmission private constructor(
         /** The key its receipts use, and the whole hash to show: a v2 or hybrid job's locator is shortened. */
         val receiptHash get() = key.registration?.receiptHash ?: hash
         val shownHash get() = key.registration?.identity?.v2 ?: hash
+        val directory get() = key.directory
         override fun toString() = "Remote job (redacted)"
     }
     data class Key(val hash: String, val name: String, val added: Long, val priority: Long,
@@ -40,6 +41,7 @@ internal class RemoteAdmission private constructor(
         val seed: Boolean = priority == 0L,
         /** Set for a v2 or hybrid qBittorrent job, so every comparison covers its complete registration. */
         val registration: QBittorrentReportedIdentity? = null) {
+        val directory get() = place
         override fun toString() = "Remote registration (redacted)"
     }
     val active = jobs.filter { it.state == State.ACTIVE || it.state == State.FORCED }

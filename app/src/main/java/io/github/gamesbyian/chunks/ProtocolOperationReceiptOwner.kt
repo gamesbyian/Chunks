@@ -321,7 +321,10 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     @Synchronized fun completeAdmissionStep(ticket: Ticket, outcome: ClientOperationOutcome): Boolean {
         val dispatched = entries[ticket.key]?.let { it.ticket === ticket && it.phase == Phase.POSSIBLE_WRITE } == true
         complete(ticket, outcome)
-        return dispatched && outcome is ClientOperationOutcome.Verified && entries[ticket.key] == null
+        // A removal with its files is confirmed by the missing job. Its receipt stays, because no client proves the files gone.
+        val removed = outcome is ClientOperationOutcome.Pending && outcome.registrationAbsent &&
+            ticket.kind == ProtocolOperationKind.REMOVE_DATA && entries[ticket.key]?.phase == Phase.REGISTRATION_ABSENT
+        return dispatched && (outcome is ClientOperationOutcome.Verified && entries[ticket.key] == null || removed)
     }
 
     @Synchronized fun cancel(ticket: Ticket) {

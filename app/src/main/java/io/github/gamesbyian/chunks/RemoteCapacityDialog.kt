@@ -34,12 +34,15 @@ import androidx.compose.ui.semantics.Role
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientCapability
+import io.github.gamesbyian.chunks.rpc.ClientHashes
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.NativeQueue
 import io.github.gamesbyian.chunks.rpc.RemoteAdmission
 import io.github.gamesbyian.chunks.rpc.RemoteAdmission.Mode
 import io.github.gamesbyian.chunks.rpc.ReviewedAdmissionClient
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
@@ -51,8 +54,9 @@ internal class RemoteCapacityDialog(
     private val generation: String,
     private val receipts: ProtocolOperationReceiptOwner
 ) {
-    class Choice(val mode: Mode, val holds: Set<String>, val removals: Set<String>)
-    private class Pending(val plan: RemoteAdmission, val result: CompletableDeferred<Choice?>)
+    /** [deletes] are the [removals] whose downloaded files go too. */
+    class Choice(val mode: Mode, val holds: Set<String>, val removals: Set<String>, val deletes: Set<String> = emptySet())
+    private class Pending(val plan: RemoteAdmission, val deletable: Set<String>, val result: CompletableDeferred<Choice?>)
     private var pending by mutableStateOf<Pending?>(null)
     @Volatile private var visibleLease: Any? = null
     var confirmed: String? = null
@@ -88,23 +92,32 @@ internal class RemoteCapacityDialog(
         if (!ready()) return refuse(unready)
         RemoteWriteOwnerFence.check()
         if (visibleLease !== lease || pending != null) return refuse("Open this transfer again")
-        val prompt = Pending(plan, CompletableDeferred())
+        // Deletion uses the same exact-folder and shared-file proof as Details. v2 and hybrid jobs keep their own review there.
+        val deletable = if (plan.stopOnly || ClientCapability.REMOVE_WITH_DATA !in operations.session().capabilities) emptySet()
+            else plan.active.filter { it.key.registration == null && ClientHashes.usableDirectory(it.directory) }.mapTo(mutableSetOf()) { it.hash }
+        val prompt = Pending(plan, deletable, CompletableDeferred())
         pending = prompt
         val choice = try { prompt.result.await() } finally { pending = null }
             ?: return refuse("Review cancelled. No changes sent")
         val holds = choice.holds.toSet()
         val removals = choice.removals.toSet()
-        if (visibleLease !== lease || !plan.permits(choice.mode, holds, removals) || plan.active.any { it.hash in holds && receipts.blocksWrite(key(it.receiptHash)) })
+        val deletes = choice.deletes.toSet()
+        if (visibleLease !== lease || !plan.permits(choice.mode, holds, removals) ||
+            !removals.containsAll(deletes) || !deletable.containsAll(deletes) || plan.active.any { it.hash in holds && receipts.blocksWrite(key(it.receiptHash)) })
             return refuse("Check pending commands and review the queue again")
         val selected = plan.active.filter { it.hash in holds }
         val done = linkedSetOf<String>()
-        fun action(row: RemoteAdmission.Job) = if (row.hash in removals) "Remove job" else "Stop"
+        fun action(row: RemoteAdmission.Job) = when (row.hash) {
+            in deletes -> "Remove job and delete files"
+            in removals -> "Remove job"
+            else -> "Stop"
+        }
         val lines = selected.map { "${it.name} · ${action(it)} not attempted" }.toMutableList()
         evidence = lines.toList()
         for ((index, row) in selected.withIndex()) {
             RemoteWriteOwnerFence.check()
             val full = row.key.registration != null
-            val kind = if (row.hash in removals) { if (full) ProtocolOperationKind.FULL_REMOVE_JOB else ProtocolOperationKind.REMOVE }
+            val kind = if (row.hash in deletes) ProtocolOperationKind.REMOVE_DATA else if (row.hash in removals) { if (full) ProtocolOperationKind.FULL_REMOVE_JOB else ProtocolOperationKind.REMOVE }
                 else if (full) ProtocolOperationKind.QBITTORRENT_STOP else ProtocolOperationKind.STOP
             val ticket = receipts.begin(key(row.receiptHash), generation, kind)
                 ?: return refuse("Start withheld. Check prior requests")
@@ -112,7 +125,11 @@ internal class RemoteCapacityDialog(
                 val outcome = withContext(ClientOperationWriteBoundary {
                     if (visibleLease !== lease || !receipts.possibleWrite(ticket)) throw ClientRefusedException("Action unavailable")
                     lines[index] = "${row.name} · ${action(row)} unconfirmed"
-                }) { client.applyAdmissionStep(plan, choice.mode, holds, done, removals) }
+                }) {
+                    // The next step compares the complete queue, so a job that is still there stops the sequence.
+                    if (row.hash in deletes) operations.removeReviewedPayload(row.hash, row.directory)
+                    else client.applyAdmissionStep(plan, choice.mode, holds, done, removals)
+                }
                 val cleared = receipts.completeAdmissionStep(ticket, if (outcome.hash == row.hash) outcome.under(row.receiptHash) else outcome)
                 if (receipts.receipt(ticket.key)?.clearancePending == true) {
                     lines[index] = "${row.name} · ${action(row)} · $RECEIPT_SAVE_FAILURE"
@@ -122,7 +139,8 @@ internal class RemoteCapacityDialog(
                     if (outcome is ClientOperationOutcome.Refused) lines[index] = "${row.name} · ${action(row)} refused"
                     return refuse("Start withheld. Check the selected jobs before continuing")
                 }
-                lines[index] = "${row.name} · ${action(row)} confirmed"
+                lines[index] = "${row.name} · ${action(row)} " +
+                    if (row.hash in deletes) "· Job removed. File deletion is not independently verified" else "confirmed"
                 done += row.hash
             } finally {
                 receipts.cancel(ticket)
@@ -144,7 +162,8 @@ internal class RemoteCapacityDialog(
             Mode.FORCE -> if (plan.transmission) "Transmission confirmed an active ${category.lowercase()} above the normal limit."
                 else "Forced ${category.lowercase()} confirmed on $backend. Stop to end the override."
             Mode.MAKE_ROOM -> if (removals.isEmpty()) "$category admitted on $backend after ${done.size} confirmed stops."
-                else "$category admitted on $backend. Stopped · ${done.size - removals.size}. Removed · ${removals.size}. No data deletion requested."
+                else "$category admitted on $backend. Stopped · ${done.size - removals.size}. Removed · ${removals.size}. " +
+                    if (deletes.isEmpty()) "No data deletion requested." else "File deletion requested · ${deletes.size}."
         }
         return result
     }
@@ -161,7 +180,9 @@ internal class RemoteCapacityDialog(
         if (visible) {
             evidence.forEach { Text(it) }
             pending?.let { request ->
-                RemoteCapacityPrompt(request.plan, label) { request.result.complete(it) }
+                RemoteCapacityPrompt(request.plan, label, request.deletable, { RemoteDeleteSpace(it, label, client as TorrentClient) }) {
+                    request.result.complete(it)
+                }
             }
         }
     }
@@ -169,10 +190,12 @@ internal class RemoteCapacityDialog(
 
 @Composable
 internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
+    deletable: Set<String> = emptySet(), deleteSpace: @Composable (String) -> Unit = {},
     finish: (RemoteCapacityDialog.Choice?) -> Unit) {
     var selected by remember(plan) { mutableStateOf(emptySet<String>()) }
     var excluded by remember(plan) { mutableStateOf(emptySet<String>()) }
     var removals by remember(plan) { mutableStateOf(emptySet<String>()) }
+    var deletes by remember(plan) { mutableStateOf(emptySet<String>()) }
     var mode by remember(plan) { mutableStateOf<Mode?>(null) }
     val touch = Modifier.heightIn(min = 48.dp)
     val list = androidx.compose.runtime.key(mode) { rememberLazyListState() }
@@ -214,7 +237,8 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                     if (!plan.ready) Text("Changes unavailable. Check slow-job exemptions, forced jobs, waiting jobs and limits.")
                     else if (chosen == null) {
                         Text("Pause and Stop both hold until resumed. These jobs are already managed." +
-                            if (plan.stopOnly) "" else " Remove unregisters a job. Deleting data needs a separate Details review.")
+                            if (plan.stopOnly) "" else " Remove unregisters a job" +
+                                if (deletable.isEmpty()) ". Deleting data needs a separate Details review." else ", and can also delete its files.")
                         Text("Exclude a transfer to keep it out of this review’s actions. The client’s queue rules still apply.")
                         if (plan.active.size > 1) {
                             ClearableTransferSearchField(filter, { filter = it.take(200) }, "Find active transfers by name or hash")
@@ -230,6 +254,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                         OutlinedButton(onClick = {
                             selected = selected + available
                             removals = removals - available
+                            deletes = deletes - available
                         }, enabled = available.isNotEmpty(), modifier = touch) {
                             Text(when {
                                 filter.isNotBlank() -> "Set eligible matches to Stop"
@@ -237,7 +262,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                                 else -> "Select all except excluded for Stop"
                             })
                         }
-                        OutlinedButton(onClick = { selected = emptySet(); removals = emptySet() }, modifier = touch) { Text("Clear selection") }
+                        OutlinedButton(onClick = { selected = emptySet(); removals = emptySet(); deletes = emptySet() }, modifier = touch) { Text("Clear selection") }
                     }
                 }
                 val visible = if (chosen != null) plan.active else plan.active.filter { it.hash in matches || it.hash in selected }
@@ -255,6 +280,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                             OutlinedButton(onClick = {
                                 selected = selected - row.hash
                                 removals = removals - row.hash
+                                deletes = deletes - row.hash
                                 excluded = if (isExcluded) excluded - row.hash else excluded + row.hash
                             }, modifier = touch.semantics {
                                 contentDescription = "$change · ${row.name} · ${row.hash} · $label"
@@ -264,25 +290,44 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                         else if (chosen == null && plan.ready) {
                             Column(touch.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = {
                                 removals = removals - row.hash
+                                deletes = deletes - row.hash
                                 selected = if (it) selected + row.hash else selected - row.hash
                             }).semantics { contentDescription = "Select · ${row.name} · ${row.hash} · $label" }) {
                                 Checkbox(checked, onCheckedChange = null)
-                                Text(if (row.hash in removals) "Remove, keep files" else "Pause / Stop")
+                                Text(when (row.hash) {
+                                    in deletes -> "Remove and delete files"
+                                    in removals -> "Remove, keep files"
+                                    else -> "Pause / Stop"
+                                })
                             }
                             if (checked && !plan.stopOnly) {
                                 val remove = row.hash in removals
                                 val change = if (remove) "Switch to Stop" else "Switch to Remove, keep files"
                                 OutlinedButton(onClick = {
                                     removals = if (remove) removals - row.hash else removals + row.hash
+                                    deletes = deletes - row.hash
                                 }, modifier = touch.semantics {
                                     contentDescription = "$change · ${row.name} · ${row.hash} · $label"
                                 }) { Text(change) }
+                                if (remove && row.hash in deletable) {
+                                    val files = if (row.hash in deletes) "Keep files instead" else "Also delete its files"
+                                    OutlinedButton(onClick = {
+                                        deletes = if (row.hash in deletes) deletes - row.hash else deletes + row.hash
+                                    }, modifier = touch.semantics {
+                                        contentDescription = "$files · ${row.name} · ${row.hash} · $label"
+                                    }) { Text(files) }
+                                }
                             }
                         } else Text(when {
+                            row.hash in deletes -> "Remove registration and delete files"
                             row.hash in removals -> "Remove registration, keep files"
                             checked -> "Stop until resumed"
                             else -> "No action"
                         })
+                        if (chosen != null && row.hash in deletes) {
+                            Text("Folder on $label: ${row.directory}", style = MaterialTheme.typography.bodySmall)
+                            deleteSpace(row.hash)
+                        }
                     }
                 }
                 item {
@@ -319,19 +364,23 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                             Mode.MAKE_ROOM -> if (removals.isEmpty())
                                 "Stop every selected transfer before starting. A later refusal leaves confirmed stops in place."
                             else "Remove ${removals.size} registrations and stop ${selected.size - removals.size} transfers before starting. " +
-                                "Removal loses the client entry and its history. Files are kept by request. " +
+                                "Removal loses the client entry and its history. " +
+                                (if (deletes.isEmpty()) "Files are kept by request. " else "The client is asked to delete the files of ${deletes.size}, " +
+                                    "after a check that no other transfer uses them. This cannot be undone. ") +
                                 "Chunks cannot verify the remote disk. Earlier changes remain in place if a later step fails."
                         })
                         Button(onClick = {
                             if (selected.none { it in excluded } && plan.permits(chosen, selected, removals)) {
-                                val run = { finish(RemoteCapacityDialog.Choice(chosen, selected, removals)) }
-                                if (removals.size > 1) confirmSensitive("Remove ${removals.size} transfers", run) else run()
+                                val run = { finish(RemoteCapacityDialog.Choice(chosen, selected, removals, deletes)) }
+                                if (deletes.isNotEmpty()) confirmSensitive("Delete the files of ${deletes.size} transfers", run)
+                                else if (removals.size > 1) confirmSensitive("Remove ${removals.size} transfers", run) else run()
                             }
                         }, modifier = touch) {
                             Text(when (chosen) {
                                 Mode.WAIT -> "Confirm Queue next"
                                 Mode.FORCE -> "Start anyway"
-                                Mode.MAKE_ROOM -> if (removals.isEmpty()) "Apply stops and start" else "Remove, keep files and apply choices"
+                                Mode.MAKE_ROOM -> if (removals.isEmpty()) "Apply stops and start"
+                                    else if (deletes.isEmpty()) "Remove, keep files and apply choices" else "Remove, delete chosen files and start"
                             })
                         }
                         OutlinedButton(onClick = { mode = null }, modifier = touch) { Text("Edit choices") }
