@@ -73,7 +73,7 @@ internal object WebDavReadRoutes {
     fun route(folder: String, user: String): String? {
         val address = folder.trim().let { if (it.endsWith('/')) it else "$it/" }
         // The same review the sign-in uses, with a stand-in password, so only a usable address is saved.
-        return LocalFolderDeliveries.DavRoute(address, user.trim()).takeIf { it.place("x") != null }?.encode()
+        return LocalFolderDeliveries.DavRoute(address, user.trim()).takeIf { it.place("x") is WebDavPlace }?.encode()
     }
 
     fun label(value: String): String? = LocalFolderDeliveries.DavRoute.of(value)?.let { "${it.user} · ${it.folder}" }
@@ -85,7 +85,7 @@ internal object WebDavReadRoutes {
 
     fun signIn(value: String, password: String): Boolean {
         if (password.length !in 1..512) return false
-        val place = LocalFolderDeliveries.DavRoute.of(value)?.place(password) ?: return false
+        val place = LocalFolderDeliveries.DavRoute.of(value)?.place(password) as? WebDavPlace ?: return false
         signOut(value)
         val entry = SignIn()
         entry.place = place
@@ -119,6 +119,11 @@ internal object WebDavReadRoutes {
 
 /** A rule or file reached through a signed-in server instead of a folder on this device. */
 internal fun isServerRoute(value: String) = SftpReadRoutes.isSftp(value) || WebDavReadRoutes.isWebDav(value)
+
+/** An existing WebDAV or FTPS folder that files may be written to. */
+internal fun serverFolderRoute(address: String, user: String): String? =
+    LocalFolderDeliveries.DavRoute(address.trim().let { if (it.endsWith('/')) it else "$it/" }, user.trim())
+        .takeIf { it.place("x") != null }?.encode()
 
 internal fun serverRouteLabel(value: String) = SftpReadRoutes.place(value)?.label ?: WebDavReadRoutes.label(value)
 

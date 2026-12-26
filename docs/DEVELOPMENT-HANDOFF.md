@@ -19,12 +19,13 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 
 7. The remote full-queue review can delete a transfer's files (O214), releases are in the action history (O077), running limits work on qBittorrent 4.6.3 (O043), Local Add names another app's .parts file (O158), and BiglyBT restore is proven on a real client (O122).
 8. A remote command sent before the receipt journal was attached no longer blocks every later command in that process (O019).
+9. Whole-folder delivery, standing rules and copies from a remote client can go to an FTPS server (O094). `FtpsFolderDeliveryTest` runs against its own TLS server, and against real ones named in `CHUNKS_INTEROP_FTPS`; vsftpd 3.0.5 with session reuse required and pyftpdlib 2.0.1 pass.
 
 Checked in source and recorded as met: split nested extraction (O053), byte check after a remote move (O102) and batch queue moves (O137). #3960 has nothing left that main lacks.
 
 ### Next
 
-Take the rows below 4/4 in the register one at a time. Check the stated residual against production source first, because several are restated from older records. Then finish it, or record the client limit that prevents it. Known software gap: FTPS as a delivery destination (O094). Not yet compared with source: O006, O019, O059, O081, O162, O171–O175, O178–O180, O222 and O223.
+Take the rows below 4/4 in the register one at a time. Check the stated residual against production source first, because several are restated from older records. Then finish it, or record the client limit that prevents it. Not yet compared with source: O006, O019, O059, O081, O162, O171–O175, O178–O180, O222 and O223.
 
 ### Deferred by owner
 

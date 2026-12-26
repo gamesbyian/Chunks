@@ -9,6 +9,9 @@ import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.rpc.ClientAccount
 import io.github.gamesbyian.chunks.rpc.ClientTrustLookup
 import io.github.gamesbyian.chunks.rpc.verifiedSavedProfileMainInventory
+import io.github.gamesbyian.chunks.storage.FtpsClient
+import io.github.gamesbyian.chunks.storage.FtpsPlace
+import io.github.gamesbyian.chunks.storage.WebDavPlace
 import io.github.gamesbyian.chunks.storage.SftpReadTree
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -210,10 +213,12 @@ internal class RecoverySignIns(
 
     private fun reachable(server: RecoveryFile.Server): Boolean {
         val dav = LocalFolderDeliveries.DavRoute.of(server.route)
-        if (dav != null) return WebDavReadTree(dav.place(server.password) ?: return false, WebDavReadRoutes.server()) { true }.root() != null
-        val place = SftpReadRoutes.place(server.route) ?: return false
-        return LocalFolderDeliveries.open(place, server.password).use { session ->
-            SftpReadTree(place, session.route, session::live, session.login).use { it.root() != null }
+        val place = dav?.place(server.password)
+        if (place is FtpsPlace) return LocalFolderDeliveries.ftps(place).use { it.kind(place.root) == FtpsClient.Kind.FOLDER }
+        if (dav != null) return WebDavReadTree(place as? WebDavPlace ?: return false, WebDavReadRoutes.server()) { true }.root() != null
+        val sftp = SftpReadRoutes.place(server.route) ?: return false
+        return LocalFolderDeliveries.open(sftp, server.password).use { session ->
+            SftpReadTree(sftp, session.route, session::live, session.login).use { it.root() != null }
         }
     }
 

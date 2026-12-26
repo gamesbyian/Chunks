@@ -1,0 +1,275 @@
+package io.github.gamesbyian.chunks.storage
+
+import io.github.gamesbyian.chunks.HomeServices
+import io.github.gamesbyian.chunks.PinnedTorrentSocketFactory
+import io.github.gamesbyian.chunks.WebTraffic
+import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+import java.security.cert.CertificateException
+import java.util.Locale
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+
+/** One existing folder on a server, with the account and password that open it. */
+internal sealed interface ServerPlace
+
+/** An existing folder on an FTP server reached only over TLS. Port 990 is encrypted from the start, any other after AUTH TLS. */
+internal class FtpsPlace private constructor(val uri: URI, val user: String, internal val password: String) : ServerPlace {
+    override fun toString() = "FTPS place (private)"
+
+    val host: String get() = uri.host
+    val port: Int get() = if (uri.port == -1) 21 else uri.port
+    /** The folder's path without a closing slash, so the top folder is empty. */
+    val root: String get() = uri.path.trimEnd('/')
+
+    companion object {
+        fun review(address: String, user: String, password: String): FtpsPlace? = runCatching {
+            val uri = URI(address.trim())
+            val path = uri.rawPath.orEmpty()
+            require(uri.scheme.equals("ftps", true) && !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.port != 0 &&
+                uri.port <= 65535 && uri.rawQuery == null && uri.rawFragment == null && path.length in 1..1024 &&
+                path.startsWith('/') && path.endsWith('/') && !path.contains("//") &&
+                uri.path.split('/').none { it == "." || it == ".." || '\\' in it || '\uFFFD' in it || it.any(Char::isISOControl) } &&
+                !Regex("%2f|%5c", RegexOption.IGNORE_CASE).containsMatchIn(path))
+            require(user.length in 1..128 && user.none(Char::isISOControl) && password.length in 1..512 && password.none(Char::isISOControl))
+            FtpsPlace(uri, user, password)
+        }.getOrNull()
+    }
+}
+
+/**
+ * The few FTP commands a folder delivery needs, on one connection. The sign-in, every command and every byte of a file
+ * travel inside TLS with a certificate Android trusts for this exact host. Nothing is sent before that, and the
+ * server cannot move a file's connection to another address.
+ */
+internal class FtpsClient(
+    private val place: FtpsPlace,
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
+    private val sockets: ((InetAddress, Int) -> Socket)? = null,
+    private val tls: () -> SSLSocketFactory = { SSLSocketFactory.getDefault() as SSLSocketFactory }
+) : Closeable {
+    enum class Kind { FILE, FOLDER }
+
+    /** The server's own answer, without its text, which may name accounts and paths. */
+    class Refused(val code: Int) : IOException("The FTPS server answered $code")
+
+    private class Reply(val code: Int, val text: String)
+
+    private val lease = WebTraffic.DELIVERY.lease()
+    private var address: InetAddress? = null
+    private var plain: Socket? = null
+    private var control: SSLSocket? = null
+    private var features = ""
+    private var protocol = "TLSv1.2"
+
+    private fun socket(ip: InetAddress, port: Int): Socket {
+        if (!lease.current()) throw IOException("Route changed")
+        val made = sockets?.invoke(ip, port) ?: PinnedTorrentSocketFactory(setOf(ip), port, lease.route()?.forHost(place.host),
+            { HomeServices.permits(place.uri, it) }, namedPort = place.port).createSocket()
+        try {
+            made.keepAlive = true
+            made.connect(InetSocketAddress(ip, port), CONNECT_MS)
+            made.soTimeout = REPLY_MS
+        } catch (failure: Exception) {
+            made.close()
+            throw failure
+        }
+        return made
+    }
+
+    /**
+     * Every connection names the same host and port, its socket included, so a file's connection resumes the first
+     * one's TLS session. Many servers require that, since it shows both belong to the same client. A TLS 1.3 session can
+     * be resumed only once and an upload never receives another, so 1.3 is used only where the server refuses 1.2.
+     */
+    private fun secure(raw: Socket): SSLSocket {
+        val made = tls().createSocket(raw, place.host, place.port, true) as SSLSocket
+        made.sslParameters = made.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+        made.enabledProtocols = arrayOf(protocol)
+        try { made.startHandshake() } catch (failure: SSLException) {
+            made.close()
+            if (generateSequence<Throwable>(failure) { it.cause }.take(8).any { it is CertificateException || it is javax.net.ssl.SSLPeerUnverifiedException })
+                throw SftpFolderDelivery.Conflict("Android does not trust the certificate of ${place.host}. Nothing was sent.")
+            throw failure
+        }
+        return made
+    }
+
+    /** Signs in once. Everything else needs it first. */
+    fun open(): FtpsClient {
+        if (control != null) return this
+        val pinned = resolve(place.host)
+        if (pinned.isEmpty() || !HomeServices.admits(place.uri, pinned, HomeServices.Use.WEBDAV)) throw IOException("The FTPS server is unavailable")
+        val ip = pinned.first().also { address = it }
+        control = try { encrypted(ip) } catch (failure: SSLException) {
+            close()
+            protocol = "TLSv1.3"
+            encrypted(ip)
+        }
+        if (place.port == IMPLICIT) expect(reply(input()), 220)
+        signIn()
+        return this
+    }
+
+    private fun encrypted(ip: InetAddress): SSLSocket {
+        val raw = socket(ip, place.port).also { plain = it }
+        if (place.port != IMPLICIT) {
+            expect(reply(raw.getInputStream()), 220)
+            raw.getOutputStream().write("AUTH TLS\r\n".toByteArray())
+            if (reply(raw.getInputStream()).code != 234)
+                throw SftpFolderDelivery.Conflict("${place.host} does not offer encryption on port ${place.port}. Nothing was sent.")
+            // Anything already here was not protected and must not be read as if it were.
+            if (raw.getInputStream().available() != 0) throw IOException("Unexpected data before encryption")
+        }
+        return secure(raw)
+    }
+
+    private fun signIn() {
+        val user = ask("USER ${place.user}")
+        val signedIn = if (user.code == 331) ask("PASS ${place.password}") else user
+        if (signedIn.code == 530 || signedIn.code == 331 || signedIn.code == 332) throw WebDavDelivery.SignInRefused()
+        expect(signedIn, 230, 202, 232)
+        features = ask("FEAT").takeIf { it.code == 211 }?.text.orEmpty().uppercase(Locale.ROOT)
+        if ("UTF8" in features) ask("OPTS UTF8 ON")
+        expect(ask("PBSZ 0"), 200)
+        if (ask("PROT P").code != 200) throw SftpFolderDelivery.Conflict("${place.host} does not encrypt files. Nothing was sent.")
+        expect(ask("TYPE I"), 200)
+    }
+
+    private fun input() = (control ?: throw IOException("Not connected")).inputStream
+
+    /** One reply, of any number of lines, read byte by byte so nothing after it is taken. */
+    private fun reply(input: InputStream): Reply {
+        val text = StringBuilder()
+        var first: String? = null
+        while (true) {
+            val line = ByteArrayOutputStream()
+            while (true) {
+                val byte = input.read()
+                if (byte < 0) throw IOException("The FTPS server ended the connection")
+                if (byte == '\n'.code) break
+                if (line.size() >= 8192) throw IOException("The FTPS reply is too long")
+                line.write(byte)
+            }
+            val value = line.toString("UTF-8").trimEnd('\r')
+            if (text.length + value.length > 65_536) throw IOException("The FTPS reply is too long")
+            text.append(value).append('\n')
+            val code = value.take(3)
+            if (first == null) {
+                if (!Regex("[1-5][0-9]{2}( .*|-.*|)").matches(value)) throw IOException("Not an FTP server")
+                first = code
+                if (value.getOrNull(3) != '-') return done(code, text)
+            } else if (code == first && (value.length == 3 || value[3] == ' ')) return done(code, text)
+        }
+    }
+
+    private fun done(code: String, text: StringBuilder): Reply {
+        if (code == "421") throw IOException("The FTPS server ended the connection")
+        return Reply(code.toInt(), text.toString())
+    }
+
+    private fun ask(command: String): Reply {
+        require(command.none { it == '\r' || it == '\n' || it == '\u0000' })
+        val output = (control ?: throw IOException("Not connected")).outputStream
+        output.write((command + "\r\n").toByteArray())
+        output.flush()
+        return reply(input())
+    }
+
+    private fun expect(reply: Reply, vararg codes: Int): Reply = if (reply.code in codes) reply else throw Refused(reply.code)
+
+    /** What has this exact name, or null when the server knows nothing there. */
+    fun kind(path: String): Kind? {
+        open()
+        if (path.isEmpty()) return Kind.FOLDER
+        if (Regex("(?m)^ ?MLST\\b").containsMatchIn(features)) {
+            val found = ask("MLST $path")
+            when (found.code) {
+                250 -> when (found.text.lines().getOrNull(1).orEmpty().trimStart().substringBefore(' ').lowercase(Locale.ROOT)
+                    .split(';').firstOrNull { it.startsWith("type=") }?.substringAfter('=')) {
+                    "file" -> return Kind.FILE
+                    "dir", "cdir", "pdir" -> return Kind.FOLDER
+                    else -> throw SftpFolderDelivery.Conflict("$path is neither a file nor a folder.")
+                }
+                550 -> return null
+            }
+        }
+        if (ask("CWD $path").code == 250) return Kind.FOLDER
+        val size = ask("SIZE $path")
+        return if (size.code == 213) Kind.FILE else if (size.code == 550) null else throw Refused(size.code)
+    }
+
+    fun size(path: String): Long {
+        open()
+        return expect(ask("SIZE $path"), 213).text.drop(4).trim().toLongOrNull()?.takeIf { it >= 0 } ?: throw IOException("The FTPS server gave no size")
+    }
+
+    fun makeFolder(path: String) { open(); expect(ask("MKD $path"), 257, 250) }
+    fun remove(path: String) { open(); expect(ask("DELE $path"), 250, 200) }
+
+    /** Some servers replace a file that has the new name, so callers look there first. */
+    fun rename(from: String, to: String) {
+        open()
+        expect(ask("RNFR $from"), 350)
+        expect(ask("RNTO $to"), 250)
+    }
+
+    /** Lends the file's bytes. [use] tells whether it read them all; the server may object when it did not. */
+    fun read(path: String, use: (InputStream) -> Boolean) = transfer("RETR $path") { use(it.inputStream) }
+
+    /** Creates [path], or continues at the end of what is there. */
+    fun write(path: String, append: Boolean, use: (OutputStream) -> Unit) =
+        transfer((if (append) "APPE " else "STOR ") + path) { use(it.outputStream); it.outputStream.flush(); true }
+
+    private fun transfer(command: String, use: (SSLSocket) -> Boolean) {
+        open()
+        val ip = requireNotNull(address)
+        val raw = socket(ip, dataPort())
+        var ended = false
+        val whole: Boolean
+        try {
+            expect(ask(command), 150, 125)
+            // Closing sends the end of the file inside TLS, so a cut connection is never taken for a complete one.
+            whole = secure(raw).use { use(it) }
+            ended = true
+        } finally {
+            raw.close()
+            // Its reply can no longer be told apart from a later one.
+            if (!ended) close()
+        }
+        val result = reply(input())
+        if (!whole) { if (result.code !in setOf(226, 250, 426, 450, 451, 551)) throw Refused(result.code) }
+        else expect(result, 226, 250)
+    }
+
+    /** Only the port is taken from the server. The address stays the one already checked. */
+    private fun dataPort(): Int {
+        val extended = ask("EPSV")
+        val port = if (extended.code == 229) Regex("\\((.)\\1\\1([0-9]{1,5})\\1\\)").find(extended.text)?.groupValues?.get(2)?.toInt()
+            else expect(ask("PASV"), 227).text.let { Regex("([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3})").find(it) }
+                ?.groupValues?.let { it[5].toInt() * 256 + it[6].toInt() }
+        return port?.takeIf { it in 1024..65535 } ?: throw IOException("The FTPS server gave no usable port")
+    }
+
+    override fun close() {
+        runCatching { control?.close() }
+        runCatching { plain?.close() }
+        control = null
+        plain = null
+    }
+
+    private companion object {
+        const val IMPLICIT = 990
+        const val CONNECT_MS = 15_000
+        const val REPLY_MS = 60_000
+    }
+}

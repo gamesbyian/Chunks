@@ -35,8 +35,7 @@ import io.github.gamesbyian.chunks.storage.SafRoute
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
 import io.github.gamesbyian.chunks.storage.SftpReadPlace
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
-import io.github.gamesbyian.chunks.storage.WebDavFolderDelivery
-import io.github.gamesbyian.chunks.storage.WebDavPlace
+import io.github.gamesbyian.chunks.storage.ServerPlace
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
 import io.github.gamesbyian.chunks.model.TransferActionKind
@@ -70,7 +69,7 @@ internal object RemoteFolderCopies {
     /** The running or waiting copy of each owner, by its rule's own ID, so an ended run cannot clear a newer one. */
     private val running = HashMap<String, String>()
     /** An open sign-in to the server a copy goes to, by owner. */
-    private class SignIn(val route: String, val sftp: SftpSession?, val dav: WebDavPlace?) {
+    private class SignIn(val route: String, val sftp: SftpSession?, val dav: ServerPlace?) {
         fun live() = sftp?.live() != false
     }
     private val signIns = HashMap<String, SignIn>()
@@ -212,7 +211,7 @@ internal object RemoteFolderCopies {
         val place = SftpReadRoutes.place(rule.route)
         return if (place != null && signIn.sftp != null)
             SftpFolderDelivery({ signIn.sftp.connect(live) }, place.root, rule.folder, live, record).let { Writer(it::run, it::discard) }
-        else WebDavFolderDelivery(LocalFolderDeliveries.dav(), requireNotNull(signIn.dav), rule.folder, live, record).let { Writer(it::run, it::discard) }
+        else LocalFolderDeliveries.writer(requireNotNull(signIn.dav), rule.folder, live, record).let { Writer(it.run, it.discard) }
     }
 
     private fun run(app: Context, begun: LocalFolderDeliveries.Rule, items: List<Item>, wholeFrom: String?,
@@ -365,24 +364,25 @@ internal data class CopyServer(val webDav: Boolean, val address: String = "", va
 internal fun copyTargetLabel(route: String): String = SafRoute.of(route)?.label ?: SftpReadRoutes.place(route)?.let { "${it.label}${it.root}" }
     ?: LocalFolderDeliveries.DavRoute.of(route)?.folder?.trimEnd('/').orEmpty()
 
-/** Where a copy goes: a folder picked on this device, or an existing folder on an SFTP or WebDAV server. */
+/** Where a copy goes: a folder picked on this device, or an existing folder on an SFTP, WebDAV or FTPS server. */
 @Composable
 internal fun CopyTarget(server: CopyServer?, chosen: SafRoute?, password: String, onServer: (CopyServer?) -> Unit, onChosen: (SafRoute) -> Unit,
                         onPassword: (String) -> Unit, /** For a standing rule, which keeps it. */ tag: String = REMOTE_COPY_TAG, kept: Boolean = false) {
     FilterChip(server == null, { onServer(null) }, { Text("Folder on this device") }, modifier = Modifier.testTag("$tag.device"))
     FilterChip(server?.webDav == false, { if (server?.webDav != false) onServer(CopyServer.last(false)) }, { Text("SFTP server") },
         modifier = Modifier.testTag("$tag.sftp"))
-    FilterChip(server?.webDav == true, { if (server?.webDav != true) onServer(CopyServer.last(true)) }, { Text("WebDAV server") },
+    FilterChip(server?.webDav == true, { if (server?.webDav != true) onServer(CopyServer.last(true)) }, { Text("WebDAV or FTPS server") },
         modifier = Modifier.testTag("$tag.webdav"))
     if (server == null) return ChooseDeliveryFolder(chosen, "$tag.choose") { onChosen(it) }
     Text("The files pass through this device on their way there. " +
         if (kept) "The password is encrypted on this device and kept until you stop these copies or turn off remembered sign-ins."
         else "The password stays in memory and is asked for again after a restart.",
         style = MaterialTheme.typography.bodySmall)
-    if (server.webDav) DeliveryField("Existing HTTPS folder ending in /", "copy_address", server.address) { onServer(server.copy(address = it.take(2048))) }
+    if (server.webDav) DeliveryField(DAV_OR_FTPS, "copy_address", server.address) { onServer(server.copy(address = it.take(2048))) }
     else DeliveryField("Server or server:port", "copy_address", server.address) { onServer(server.copy(address = it)) }
+    if (server.webDav) FtpsNote(server.address)
     if (server.webDav) HomeServiceAccess(server.address, HomeServices.Use.WEBDAV, enabled = true)
-    DeliveryField(if (server.webDav) "WebDAV account" else "SFTP account", "copy_user", server.user) { onServer(server.copy(user = it.take(128))) }
+    DeliveryField(if (server.webDav) "Account" else "SFTP account", "copy_user", server.user) { onServer(server.copy(user = it.take(128))) }
     if (!server.webDav) {
         DeliveryField("Host fingerprint (SHA256:…)", "copy_pin", server.pin) { onServer(server.copy(pin = it)) }
         DeliveryField("Existing folder on the server", "copy_root", server.root) { onServer(server.copy(root = it)) }

@@ -459,10 +459,13 @@ internal class PinnedTorrentSocketFactory(
     private val expectedPort: Int,
     private val route: WebProxyRoute? = null,
     private val permitted: (InetAddress) -> Boolean = TorrentLinkAddressPolicy::allowed,
+    /** The port a connected socket says it has. TLS sessions are kept by it, and FTPS resumes one on another port. */
+    private val namedPort: Int? = null,
     private val beforeConnect: (InetSocketAddress) -> Unit = {}
 ) : SocketFactory() {
     private val pins = addresses.toSet()
     override fun createSocket(): Socket = object : Socket(Proxy.NO_PROXY) {
+        override fun getPort(): Int = namedPort?.takeIf { isConnected } ?: super.getPort()
         override fun connect(endpoint: SocketAddress?, timeout: Int) {
             val target = endpoint as? InetSocketAddress
             val peer = target?.address

@@ -112,6 +112,32 @@ internal object ProtocolOperationText {
     }
 }
 
+/** The job's own file paths once read, and the advised destination (target id to "why"). */
+private class RoutingAdvice(val fileNames: List<String>?, val suggestion: Pair<String, String>?)
+
+/** The advised destination for this job, once its own file paths were read and that destination was checked. */
+@Composable
+private fun rememberRoutingAdvice(
+    operations: ClientOperations, hash: String, wanted: Boolean, metadataPending: Boolean, started: Boolean,
+    moveTargets: List<ProtocolMoveTarget>, suggestForFiles: ((List<String>) -> Pair<String, String>?)?, byName: Pair<String, String>?
+): RoutingAdvice {
+    val fileEvidence = io.github.gamesbyian.chunks.media.LocalDetailFileEvidence.current
+    // Retain source evidence for this authenticated job. Destination eligibility
+    // can change while the panel is open, so derive the advice from current inputs.
+    var names by remember(operations, hash, metadataPending) { mutableStateOf<List<String>?>(null) }
+    val inspect = wanted && suggestForFiles != null && !metadataPending
+    LaunchedEffect(operations, hash, metadataPending, inspect) {
+        if (!inspect || names != null) return@LaunchedEffect
+        val read = try { filesOf(operations, hash, fileEvidence).map { it.path } }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+        if (!read.isNullOrEmpty()) names = read
+    }
+    val proposed = if (!wanted || metadataPending) null
+        else names?.let { suggestForFiles?.invoke(it) } ?: if (names == null) byName else null
+    val verified = rememberVerifiedMoveDestination(moveTargets.singleOrNull { it.id == proposed?.first }, started)
+    return RoutingAdvice(names, proposed?.takeIf { verified })
+}
+
 /**
  * Details operations for one exact Transmission / qBittorrent / Deluge
  * transfer. Every command goes through the shared [ClientOperations]
@@ -211,24 +237,8 @@ internal fun ProtocolClientOperationsPanel(
     var deleteData by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf(false) }
     var files by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<List<ClientFile>?>(null) }
     var showMove by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
-    // Retain source evidence for this authenticated job. Destination eligibility
-    // can change while the panel is open, so derive the advice from current inputs.
-    var routingFileNames by remember(operations, hash, routingMetadataPending) {
-        mutableStateOf<List<String>?>(null)
-    }
-    val inspectRoutingFiles = current && showMove && suggestForFiles != null && routingMetadataPending != true
-    LaunchedEffect(operations, hash, routingMetadataPending, inspectRoutingFiles) {
-        if (!inspectRoutingFiles || routingFileNames != null) return@LaunchedEffect
-        val names = try { filesOf(operations, hash, fileEvidence).map { it.path } }
-            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-        if (!names.isNullOrEmpty()) routingFileNames = names
-    }
-    val proposedMove = if (!current || !showMove || routingMetadataPending == true) null
-        else routingFileNames?.let { suggestForFiles?.invoke(it) }
-            ?: if (routingFileNames == null) suggestedTarget else null
-    val proposedDestination = moveTargets.singleOrNull { it.id == proposedMove?.first }
-    val verifiedMoveDestination = rememberVerifiedMoveDestination(proposedDestination, observedStarted == true)
-    val routingSuggestion = proposedMove?.takeIf { verifiedMoveDestination }
+    val routing = rememberRoutingAdvice(operations, hash, current && showMove, routingMetadataPending == true,
+        observedStarted == true, moveTargets, suggestForFiles, suggestedTarget)
     var copied by remember(operations) { mutableStateOf<VerifiedMoveCopy?>(null) }
     val currentConnections by rememberUpdatedState(moveConnections)
     val currentOwner by rememberUpdatedState(operations.takeIf { current })
@@ -586,8 +596,8 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (showMove) {
             val copyHash = runCatching { ClientHashes.requireHash(hash) }.getOrNull()
-            JobCopyChoice(operations.client, sourceClientId, clientLabel, moveTargets, routingSuggestion, copyHash, enabled && !busy)
-            JobCopyTargets(moveTargets, routingSuggestion?.first) { target ->
+            JobCopyChoice(operations.client, sourceClientId, clientLabel, moveTargets, routing.suggestion, copyHash, enabled && !busy)
+            JobCopyTargets(moveTargets, routing.suggestion?.first) { target ->
                 val targetKey = copyHash?.let { ProtocolOperationReceiptOwner.Key(target.id, it) }
                 val targetReceipt = targetKey?.let(receiptOwner::receipt)
                 val history = remember(sourceAliasScope, target.aliasScope, copyHash) {
@@ -625,7 +635,7 @@ internal fun ProtocolClientOperationsPanel(
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             val routeRecord = if (history == null) null else withContext(Dispatchers.IO) {
-                                if (!ownerCurrent()) null else history.begin(if (late != null) RoutingHistory.Match.AUTOMATIC else when (routingSuggestion?.first) {
+                                if (!ownerCurrent()) null else history.begin(if (late != null) RoutingHistory.Match.AUTOMATIC else when (routing.suggestion?.first) {
                                     null -> RoutingHistory.Match.MANUAL
                                     target.id -> RoutingHistory.Match.SUGGESTED
                                     else -> RoutingHistory.Match.OVERRIDE
@@ -709,7 +719,7 @@ internal fun ProtocolClientOperationsPanel(
             // Recheck at dispatch as well as in the visible action.
             fun destinationClear(copy: VerifiedMoveCopy) = copyHash != null &&
                 !receiptOwner.blocksWrite(ProtocolOperationReceiptOwner.Key(copy.target.id, copyHash))
-            val evidence = routingFileNames
+            val evidence = routing.fileNames
             if (finishableCopy != null && evidence != null && finishableCopy.receipt.hash == hash &&
                 destinationClear(finishableCopy)) {
                 val owner = captureCopyOwner(finishableCopy.target)

@@ -56,7 +56,7 @@ internal fun StandingFolderDeliverySection() {
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Column(Modifier.fillMaxWidth().testTag(STANDING_DELIVERY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Deliver every finished download", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-        Text("Each download gets its own new folder on your server over SFTP or WebDAV, or in a folder you choose on this device, and every byte is read back. Nothing " +
+        Text("Each download gets its own new folder on your server over SFTP, WebDAV or FTPS, or in a folder you choose on this device, and every byte is read back. Nothing " +
             "there is replaced, and the download and its files stay here. Covers downloads still running and any you add later, " +
             "also after a restart. It works while Chunks is open or its transfer notification is showing. Progress is in each " +
             "transfer's Details, where you can also end one delivery.", style = MaterialTheme.typography.bodySmall)
@@ -195,7 +195,7 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     StandingScope(covered) { covered = it }
     FilterChip(!webDav && !picking, { webDav = false; picking = false }, { Text("SFTP") })
-    FilterChip(webDav && !picking, { webDav = true; picking = false }, { Text("WebDAV") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.webdav"))
+    FilterChip(webDav && !picking, { webDav = true; picking = false }, { Text("WebDAV or FTPS") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.webdav"))
     FilterChip(picking, { picking = true }, { Text("Folder or storage app") }, modifier = Modifier.testTag("$STANDING_DELIVERY_TAG.chosen"))
     if (!picking) RestoredServerChoice(webDav, !busy) { restored ->
         if (webDav) LocalFolderDeliveries.DavRoute.of(restored.route)?.let { root = it.folder; user = it.user; password = restored.password }
@@ -203,7 +203,10 @@ private fun StandingDeliveryForm(close: () -> Unit) {
             server = "${it.host}:${it.port}"; user = it.user; pin = it.pin; root = it.root; password = restored.password }
     }
     if (picking) ChooseDeliveryFolder(chosen, "$STANDING_DELIVERY_TAG.choose") { chosen = it }
-    else if (webDav) DeliveryField("Existing HTTPS folder", "standing_address", root) { root = it.take(2048) }
+    else if (webDav) {
+        DeliveryField(DAV_OR_FTPS, "standing_address", root) { root = it.take(2048) }
+        FtpsNote(root)
+    }
     else {
         DeliveryField("Server or server:port", "standing_server", server) { server = it }
         DeliveryField("Host fingerprint (SHA256:…)", "standing_pin", pin) { pin = it }
@@ -211,7 +214,7 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     }
     if (!picking) {
         if (webDav) HomeServiceAccess(root, HomeServices.Use.WEBDAV, enabled = true)
-        DeliveryField(if (webDav) "WebDAV account" else "SFTP account", "standing_user", user) { user = it.take(128) }
+        DeliveryField(if (webDav) "Account" else "SFTP account", "standing_user", user) { user = it.take(128) }
         DeliveryPassword(password, webDav) { password = it.take(512) }
         Text("The password is encrypted on this device and kept until you stop these deliveries or turn off remembered sign-ins.",
             style = MaterialTheme.typography.bodySmall)
@@ -220,7 +223,7 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     DeliveryNames(plex, STANDING_DELIVERY_TAG) { plex = it }
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
-    val route = if (picking) chosen?.encode() else if (webDav) WebDavReadRoutes.route(root, user)
+    val route = if (picking) chosen?.encode() else if (webDav) serverFolderRoute(root, user)
         else SftpReadPlace.of(server, user.trim(), pin.trim(), root.trim())?.let(SftpReadRoutes::encode)
     Button({
         val rule = StandingFolderDeliveries.Standing(requireNotNull(route), covered, conditions.unmetered, conditions.charging, files = files, plex = plex)

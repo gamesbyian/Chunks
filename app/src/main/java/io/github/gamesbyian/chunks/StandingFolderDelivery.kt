@@ -98,9 +98,9 @@ internal object StandingFolderDeliveries {
             return RemotePaths.normalRoot(folder.trim())?.let { SftpReadRoutes.encode(place.copy(root = it)) }
         }
         val dav = LocalFolderDeliveries.DavRoute.of(route) ?: return null
-        val next = WebDavReadRoutes.route(folder, dav.user) ?: return null
+        val next = serverFolderRoute(folder, dav.user) ?: return null
         fun origin(address: String) = runCatching { java.net.URI(address).let {
-            Triple(it.scheme.lowercase(), it.host.lowercase(), if (it.port == -1) 443 else it.port) } }.getOrNull()
+            Triple(it.scheme.lowercase(), it.host.lowercase(), if (it.port != -1) it.port else if (dav.ftps) 21 else 443) } }.getOrNull()
         return next.takeIf { origin(dav.folder) != null && origin(dav.folder) == origin(LocalFolderDeliveries.DavRoute.of(it)!!.folder) }
     }
 
