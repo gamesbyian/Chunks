@@ -733,7 +733,7 @@ private fun CustomTileFocus(state: TransferMediaUiState, wide: Boolean, onChoose
     TransferMediaArtwork(state.copy(assignment = assignment.copy(squareCrop = choice)), 112.dp,
         description = "Square tile preview")
     Text("$axis · $position%", color = ChunksColors.Text)
-    androidx.compose.material3.Slider(value = position.toFloat(), onValueChange = { position = it.roundToInt() },
+    io.github.gamesbyian.chunks.ChunksSlider(value = position.toFloat(), onValueChange = { position = it.roundToInt() },
         valueRange = 0f..100f, steps = 99, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
             contentDescription = "Tile position, $axis"
         })
@@ -1157,7 +1157,7 @@ private fun DetailFocusChooser(label: String, bitmap: android.graphics.Bitmap, r
     else Image(remember(bitmap) { bitmap.asImageBitmap() }, contentDescription = null,
         contentScale = ContentScale.Crop, alignment = detailAlignment(bitmap, ratio, focus),
         modifier = Modifier.size(96.dp, 144.dp))
-    androidx.compose.material3.Slider(value = percent.toFloat(), onValueChange = { percent = it.roundToInt() },
+    io.github.gamesbyian.chunks.ChunksSlider(value = percent.toFloat(), onValueChange = { percent = it.roundToInt() },
         valueRange = 0f..100f, steps = 99, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
             contentDescription = "Detail $label position, $axis"
         })

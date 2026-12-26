@@ -2,49 +2,53 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Slider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-// The approved "Soft asymmetry" rocker, in its own 116 by 65 units: docs/design/ROOT-HEADERS-AND-CONTROL-GEOMETRY.md.
+// The reference drawing's units: docs/design/ROOT-HEADERS-AND-CONTROL-GEOMETRY.md.
 internal const val ROCKER_WIDTH = 116f
 internal const val ROCKER_HEIGHT = 65f
-private const val THUMB_ON = 63f
-private const val THUMB_TOP = 3f
-private const val LIP = 4f
-
-private fun shape(data: String): Path = PathParser().parsePathString(data).toPath()
-private val track by lazy {
-    shape("M10 14 L104 13 Q115 13 115 25 L113 43 Q113 54 102 54 L11 53 Q0 52 0 41 L1 25 Q1 15 10 14Z")
-}
-private val thumb by lazy {
-    shape("M10 1 Q28 -1 43 4 Q50 6 50 17 L48 43 Q47 53 37 54 L12 52 Q1 52 1 41 L3 12 Q3 3 10 1 Z")
-}
+internal const val ROCKER_ON = 63f
+internal const val ROCKER_TOP = 3f
+internal const val ROCKER_TRACK_TOP = 13f
 
 /**
  * The one switch for on/off choices owned by the app: a raised block on a low track. Off is always left and on is right,
  * also in right-to-left layouts, so the position tells the state without colour. With a null [onCheckedChange] the row
- * around it carries the switch role, the label and the touch target.
+ * around it carries the switch role, the label and the touch target. Each switch keeps its own slightly irregular shape,
+ * which follows from its place in the app and so stays the same whatever its state.
  */
 @Composable
 internal fun ChunksSwitch(
     checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier,
     enabled: Boolean = true, accent: Color = ChunksColors.PurpleLight
 ) {
+    val seed = currentCompositeKeyHashCode.hashCode()
+    val track = remember(seed) { MouldedShapes.track(seed, ROCKER_WIDTH - MouldedShapes.TRACK_INSET) }
+    val thumb = remember(seed) { MouldedShapes.block(seed) }
     val on by animateFloatAsState(if (checked) 1f else 0f, label = "switch")
     val act = if (onCheckedChange == null) Modifier else Modifier.minimumInteractiveComponentSize()
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
@@ -56,13 +60,61 @@ internal fun ChunksSwitch(
         val block = lerp(off, accent, on)
         translate((size.width - ROCKER_WIDTH * unit) / 2, (size.height - ROCKER_HEIGHT * unit) / 2) {
             scale(unit, Offset.Zero) {
-                drawPath(track, lerp(ground, accent, 0.3f * on))
-                drawPath(track, edge, style = Stroke(1.5f))
-                translate(THUMB_ON * on, THUMB_TOP) {
-                    translate(top = LIP) { drawPath(thumb, lerp(block, Color.Black, 0.4f)) }
-                    drawPath(thumb, block)
+                translate(top = ROCKER_TRACK_TOP) {
+                    drawPath(track, lerp(ground, accent, 0.3f * on))
+                    drawPath(track, edge, style = Stroke(1.5f))
                 }
+                translate(ROCKER_ON * on, ROCKER_TOP) { with(MouldedShapes) { drawBlock(thumb, block) } }
             }
         }
     }
 }
+
+/**
+ * The one slider for values owned by the app, with the switch's block and track. Material's slider keeps the range
+ * semantics, steps, dragging, tapping and keyboard; only what it draws differs.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChunksSlider(
+    value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0, accent: Color = ChunksColors.PurpleLight
+) {
+    val seed = currentCompositeKeyHashCode.hashCode()
+    val thumb = remember(seed) { MouldedShapes.block(seed) }
+    val ground = ChunksColors.Trough
+    val edge = ChunksColors.ProgressEdge
+    val span = valueRange.endInclusive - valueRange.start
+    val share = if (span > 0f) ((value - valueRange.start) / span).coerceIn(0f, 1f) else 0f
+    Slider(value, onValueChange, modifier.alpha(if (enabled) 1f else 0.45f), enabled, valueRange = valueRange, steps = steps,
+        thumb = {
+            // As tall as a touch target, because the slider can be dragged only where this and the track are.
+            Canvas(Modifier.size(SLIDER_BLOCK, 48.dp)) {
+                val unit = size.width / MouldedShapes.BLOCK_WIDTH
+                translate(top = (size.height - MouldedShapes.BLOCK_HEIGHT * unit) / 2) {
+                    scale(unit, Offset.Zero) { with(MouldedShapes) { drawBlock(thumb, accent) } }
+                }
+            }
+        },
+        track = {
+            // Material ends the track under the middle of the block, so the block covers both ends.
+            Spacer(Modifier.fillMaxWidth().height(SLIDER_TRACK).drawWithCache {
+                val unit = size.height / SLIDER_TRACK_UNITS
+                val shape = MouldedShapes.track(seed, size.width / unit + MouldedShapes.TRACK_INSET)
+                    .apply { translate(Offset(-MouldedShapes.TRACK_INSET, 0f)) }
+                val reversed = layoutDirection == LayoutDirection.Rtl
+                onDrawBehind {
+                    val done = size.width * share
+                    scale(unit, Offset.Zero) { drawPath(shape, ground) }
+                    clipRect(if (reversed) size.width - done else 0f, -size.height, if (reversed) size.width else done, size.height * 2) {
+                        scale(unit, Offset.Zero) { drawPath(shape, accent) }
+                    }
+                    scale(unit, Offset.Zero) { drawPath(shape, edge, style = Stroke(1.5f)) }
+                }
+            })
+        })
+}
+
+private val SLIDER_BLOCK = 26.dp
+private val SLIDER_TRACK = 14.dp
+private const val SLIDER_TRACK_UNITS = 43f

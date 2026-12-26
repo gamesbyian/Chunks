@@ -1,9 +1,9 @@
 package io.github.gamesbyian.chunks
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -277,22 +278,16 @@ private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolea
             },
                 style = MaterialTheme.typography.bodySmall)
             Text(remotePieceBasis(source.title), style = MaterialTheme.typography.bodySmall)
-            Canvas(Modifier.fillMaxWidth().height(24.dp)) {
+            Spacer(Modifier.fillMaxWidth().height(24.dp).drawWithCache {
                 val width = size.width / 8
+                val tiles = MouldedShapes.Tiles(Size(width * 0.9f, size.height))
+                onDrawBehind {
                 shown.forEachIndexed { index, range ->
-                    val offset = index * width
-                    val space = width * 0.9f
-                    val done = space * range.downloaded / range.size
-                    val active = space * range.inProgress / range.size
-                    val waiting = space * range.availableNotDownloaded / range.size
-                    drawRect(empty, Offset(offset, 0f), Size(space, size.height))
-                    drawRect(downloaded, Offset(offset, 0f), Size(done, size.height))
-                    drawRect(downloading, Offset(offset + done, 0f), Size(active, size.height))
-                    if (range.availableNotDownloaded > 0) {
-                        drawRect(available, Offset(offset + done + active, 0f), Size(waiting, size.height))
-                    }
+                    with(tiles) { drawTile(range.start, Offset(index * width, 0f), empty, downloaded to range.downloaded.toFloat() / range.size,
+                        downloading to range.inProgress.toFloat() / range.size, available to range.availableNotDownloaded.toFloat() / range.size) }
                 }
-            }
+                }
+            })
             OutlinedButton(onClick = { clipboard.copy((listOf(title) + lines).joinToString("\n")) },
                 modifier = target) { Text("Copy reviewed piece states") }
             if (map.ranges.size > 8) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
