@@ -56,8 +56,29 @@ Start with the explicit new progress-bar direction and shared icon integration; 
 
 Accept one representative before/after set from a successor commit before propagation. Suggested captures: populated combined Transfers with 0/partial/complete reference-style bars and different status tones; expanded row + full Details/file operations; storage overview; Options index + nested settings; Add review; Connections roster and settings export/import; one dark/light counterpart and narrow/large-text example. Then integrate the same shared pieces across existing surfaces using proportionate compilation and targeted interactions. No new exhaustive workflow or release claim. Keep the frozen 819e0b8 candidate and existing atlas as the baseline, never mislabel a later visual build as the previous candidate.
 
+## Visual refinement progress — fixed owner-approved tracking basis
+
+Track implementation of this handoff separately from the 214 functional/decision gates, final release assurance, and subjective owner visual approval. The weights below are fixed planning judgments, not estimates of hours or aesthetic quality. Do not expand the denominator when the owner later requests adjustments.
+
+| Area | Weight | Scope for credit | Milestone | Evidence |
+| --- | ---: | --- | --- | --- |
+| Progress bars | 10 | Revised reference-style fraction renderer and applicable consumers | Unassessed | — |
+| Shared iconography | 15 | Library-derived vectors, theme contrast, footer and toolbar integration | Unassessed | — |
+| Transfer cards and metrics | 15 | Compact/expanded presentation, state and rate hierarchy, artwork and identity | Unassessed | — |
+| Details and action controls | 10 | Shared action hierarchy, panels and contextual operations | Unassessed | — |
+| File management | 10 | File/folder glyphs, tree rows, selection and file progress | Unassessed | — |
+| Storage presentation | 10 | Truthful capacity summary, legend and warnings | Unassessed | — |
+| Options and settings | 10 | Category icons, nested groups and consistent controls | Unassessed | — |
+| Connections and portability | 5 | Roster, management and distinct save/import/recovery actions | Unassessed | — |
+| Add and alerts | 10 | Source/action hierarchy, validation and banners | Unassessed | — |
+| Branding and empty states | 5 | Wordmark, appropriate existing illustration and empty-state cohesion | Unassessed | — |
+
+**Scoring:** 0% of area weight for no implementation; 25% for concrete implementation started; 50% for the relevant shared components or area implementation delivered; 75% for application across applicable surfaces; 100% for integrated work with representative actual native renders inspected. Use the highest evidenced milestone, not additive credit. Overall percentage = sum of weight × milestone fraction (weights total 100). Unassessed is unknown, not zero; do not publish a definitive total until all areas are assessed. Identify unmerged progress separately; full credit requires main integration. Shared work may support multiple areas only where it actually satisfies each area's distinct outcome. Record PR/commit and capture references, and revise downward if evidence warrants.
+
+**Initial checkpoint:** tracking basis established; no independent assessment of the current implementation session yet. Update this table at meaningful review checkpoints, using existing PRs and captures. No per-commit bookkeeping, new issues, workflow, test campaign or separate tracker required. A reviewer can maintain it without interrupting development. At 100%, refresh the exact-build atlas for owner review; later aesthetic feedback is a separate acceptance/refinement record, not denominator creep. Do not interpret implementation completion as visual approval or release readiness.
+
 ## Exact-source anchors
-- docs/UX.md (recency-preserving segmented progress, list density, and visual language).
+- docs/UX.md (reference-style segmented progress, list density, and visual language).
 - docs/design/ROOT-HEADERS-AND-CONTROL-GEOMETRY.md (Nov 15 header/footer and Dec 25 rocker/slider/piece-map decisions).
 - docs/design/OPTIONS-SOLID-COLOUR-INDEX.md (deep card fills; actual later source has nine categories).
 - docs/design/TRANSFER-ARTWORK-ASPECT-RATIOS.md and TRANSFER-DETAILS-UNIFIED-IDENTITY.md.
