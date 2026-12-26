@@ -869,54 +869,13 @@ internal fun ProtocolClientOperationsPanel(
             { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } }, onChanged)
         val removal = removeReview
         if (!moveOnly && removal != null) {
-            Text("Remove this transfer from $clientLabel? By default its downloaded files stay on the remote client.",
-                style = MaterialTheme.typography.bodySmall)
-            if (ariaRegistration != null) {
-                Text("Remove only this paused aria2 job from the running session. Other jobs must be paused. " +
-                    "A previous session file can restore the job on restart. Chunks cannot delete aria2 payloads.",
-                    style = MaterialTheme.typography.bodySmall)
+            ProtocolRemoveConfirmation(operations.client, clientLabel, hash, removal.directory, aria = ariaRegistration != null,
+                canDelete = ClientCapability.REMOVE_WITH_DATA in caps, deleteData, { deleteData = it }, enabled) { folder ->
+                removeReview = null
+                if (folder != null) run("Remove and delete files", ProtocolOperationKind.REMOVE_DATA) {
+                    operations.removeReviewedPayload(hash, folder)
+                } else run("Remove", ProtocolOperationKind.REMOVE) { operations.remove(hash, deleteData = false) }
             }
-            if (operations.client.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT) {
-                Text("Remove only this stopped BiglyBT registration. All other transfers must be stopped. " +
-                    "Chunks requests no data deletion and cannot verify remote files or the client's own removal rules.")
-            }
-            val reviewedFolder = removal.directory
-            if (ClientCapability.REMOVE_WITH_DATA in caps && reviewedFolder != null) Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                    value = deleteData, enabled = enabled, role = Role.Checkbox,
-                    onValueChange = { deleteData = it }),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Checkbox(checked = deleteData, onCheckedChange = null)
-                Text("Also delete its downloaded files on the remote client", modifier = Modifier.padding(start = 8.dp))
-            }
-            if (deleteData && reviewedFolder != null) {
-                Text("Folder on $clientLabel: $reviewedFolder", style = MaterialTheme.typography.bodySmall)
-                RemoteDeleteSpace(hash, clientLabel, operations.client)
-            }
-            val confirmSensitive = rememberSensitiveActionGate()
-            Button(
-                onClick = {
-                    val withData = deleteData
-                    if (withData && reviewedFolder == null) return@Button
-                    if (withData) {
-                        confirmSensitive("Delete this transfer's files") {
-                            removeReview = null
-                            run("Remove and delete files", ProtocolOperationKind.REMOVE_DATA) {
-                                operations.removeReviewedPayload(hash, requireNotNull(reviewedFolder))
-                            }
-                        }
-                        return@Button
-                    }
-                    removeReview = null
-                    run("Remove", ProtocolOperationKind.REMOVE) {
-                        operations.remove(hash, deleteData = false)
-                    }
-                },
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .testTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM)
-            ) { Text(if (deleteData) "Remove and delete files" else "Remove, keep files") }
         }
         if (!moveOnly) RemotePeerChecks(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
         if (!moveOnly && (operations.client.supportsPeerBans || operations.client.supportsPeerAdd))
@@ -968,6 +927,42 @@ internal fun ProtocolClientOperationsPanel(
 }
 
 private class ProtocolRemoveReview(val directory: String?)
+
+/** What removal does, and its confirmation. [confirm] receives the reviewed folder only when its files go too. */
+@Composable
+private fun ProtocolRemoveConfirmation(
+    client: TorrentClient, clientLabel: String, hash: String, folder: String?, aria: Boolean, canDelete: Boolean,
+    deleteData: Boolean, choose: (Boolean) -> Unit, enabled: Boolean, confirm: (String?) -> Unit
+) {
+    Text("Remove this transfer from $clientLabel? By default its downloaded files stay on the remote client.",
+        style = MaterialTheme.typography.bodySmall)
+    if (aria) Text("Remove only this paused aria2 job from the running session. Other jobs must be paused. " +
+        "A previous session file can restore the job on restart. Chunks cannot delete aria2 payloads.",
+        style = MaterialTheme.typography.bodySmall)
+    if (client.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT)
+        Text("BiglyBT removes only this stopped job. Chunks cannot verify remote files or BiglyBT's own removal rules.")
+    if (canDelete && folder != null) Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+            value = deleteData, enabled = enabled, role = Role.Checkbox, onValueChange = choose),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(checked = deleteData, onCheckedChange = null)
+        Text("Also delete its downloaded files on the remote client", modifier = Modifier.padding(start = 8.dp))
+    }
+    if (deleteData && folder != null) {
+        Text("Folder on $clientLabel: $folder", style = MaterialTheme.typography.bodySmall)
+        RemoteDeleteSpace(hash, clientLabel, client)
+    }
+    val confirmSensitive = rememberSensitiveActionGate()
+    Button(
+        onClick = {
+            if (!deleteData) confirm(null)
+            else if (folder != null) confirmSensitive("Delete this transfer's files") { confirm(folder) }
+        },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM)
+    ) { Text(if (deleteData) "Remove and delete files" else "Remove, keep files") }
+}
 
 /** Only the draft changes here. Apply always checks the original complete file roster. */
 @Composable

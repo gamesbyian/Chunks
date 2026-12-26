@@ -15,7 +15,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -31,6 +33,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -39,6 +42,7 @@ import io.github.gamesbyian.chunks.LocalEngineHolder
 import io.github.gamesbyian.chunks.TransferCollectionStore
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.model.LocalReachability
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import java.net.Inet4Address
@@ -86,8 +90,12 @@ private class TrackerReview(
     val invitation: LanSeedTracker.Invitation,
     val seedPort: Int,
     val engine: LocalTorrentEngine,
-    val preparedAt: Long
-)
+    val preparedAt: Long,
+    /** Starting values for an outside address: what peers and the router last reported. */
+    val reported: LocalReachability? = null
+) {
+    fun from(outside: LanSeedTracker.Outside) = TrackerReview(route, invitation.from(outside), seedPort, engine, preparedAt, reported)
+}
 
 private fun reviewTracker(app: Context, seed: CreateSeedCopy.Outcome.Seeding): TrackerReview? {
     return try {
@@ -95,7 +103,7 @@ private fun reviewTracker(app: Context, seed: CreateSeedCopy.Outcome.Seeding): T
         val engine = LocalEngineHolder.current() ?: return null
         val port = seedPort(engine, seed) ?: return null
         TrackerReview(route, LanSeedTracker.prepare(route.address, route.prefix, port, seed.infoHash),
-            port, engine, SystemClock.elapsedRealtime())
+            port, engine, SystemClock.elapsedRealtime(), engine.reachability(seed.infoHash))
     } catch (_: RuntimeException) {
         null
     }
@@ -217,8 +225,13 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
             SystemClock.elapsedRealtime() - reviewed.preparedAt < LanSeedTracker.LIFETIME_MS
         val sharingOpen = TrackerTimeRemaining(reviewed, tracker)
         val clipboard = rememberInformationClipboard(reviewed, sensitive = true) { freshReview() }
-        Text("${reviewed.route.name} · ${invitation.addressText}:${invitation.trackerPort}")
+        Text("${reviewed.route.name} · ${invitation.addressText}:${invitation.trackerPort}" +
+            if (invitation.outside == null) " · Local network only" else "")
+        invitation.outside?.let { OutsideAddressSummary(it, invitation, reviewed.seedPort) }
         Text(if (tracker == null) "Tracker stopped. Share the invitation, then return here and start the tracker."
+            else if (tracker.reachedFromInternet) "Tracker running · A peer on the internet reached it and got the seed address. Download is unverified."
+            else if (announced && invitation.outside != null) "Tracker running · A peer requested the seed address. Not yet reached from the internet."
+            else if (invitation.outside != null) "Tracker running · Not yet reached from the internet."
             else if (announced) "Tracker running · A peer requested the seed address. Download is unverified."
             else "Tracker running · Waiting for a peer on this network.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -246,7 +259,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                 }
             }, enabled = sharingOpen && !busy, modifier = button) { Text("Share tracker invitation") }
             val validPeers = !restrictPeers || invitation.peerList(addresses) != null
-            androidx.compose.material3.FilterChip(selected = restrictPeers,
+            if (invitation.outside == null) androidx.compose.material3.FilterChip(selected = restrictPeers,
                 onClick = { if (!busy && active == null) restrictPeers = !restrictPeers },
                 enabled = sharingOpen && !busy, modifier = button,
                 label = { Text("Limit tracker replies to specific devices") })
@@ -299,10 +312,57 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                     }
                 }
             }, enabled = sharingOpen && !busy && validPeers, modifier = button) { Text("Start local tracker") }
+            if (invitation.outside == null && !restrictPeers) OutsideAddressReview(reviewed, sharingOpen && !busy, button) { outside ->
+                if (review === reviewed && active == null) review = reviewed.from(outside)
+            }
             OutlinedButton(onClick = { stop() }, enabled = !busy, modifier = button) { Text("Discard invitation") }
         }
     }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}
+
+/** What the person has to forward on the router. Chunks never changes the router. */
+@Composable
+private fun OutsideAddressSummary(outside: LanSeedTracker.Outside, invitation: LanSeedTracker.Invitation, seedPort: Int) {
+    val address = outside.address.hostAddress.orEmpty()
+    Text("The invitation uses $address:${outside.trackerPort}. Your router must forward TCP port ${outside.trackerPort} to " +
+        "${invitation.addressText}:${invitation.trackerPort}, and port ${outside.seedPort} to ${invitation.addressText}:$seedPort. " +
+        "Anyone on the internet with this link can use it while the tracker runs. Remove the forward for the tracker afterwards.")
+}
+
+@Composable
+private fun OutsideAddressReview(review: TrackerReview, enabled: Boolean, button: Modifier, use: (LanSeedTracker.Outside) -> Unit) {
+    var open by remember(review) { mutableStateOf(false) }
+    if (!open) {
+        OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = button) { Text("Invite someone outside this network…") }
+        return
+    }
+    val reported = review.reported
+    var address by remember(review) { mutableStateOf(reported?.externalAddresses.orEmpty()
+        .firstOrNull { text -> LanSeedTracker.ipv4(text)?.let(LanSeedTracker::isPublic) == true }.orEmpty()) }
+    var trackerPort by remember(review) { mutableStateOf(review.invitation.trackerPort.toString()) }
+    var seedPort by remember(review) { mutableStateOf((reported?.mappings.orEmpty()
+        .firstNotNullOfOrNull { mapping -> mapping.externalPort.takeIf { mapping.protocol.equals("TCP", true) } } ?: review.seedPort).toString()) }
+    Text("This works only if your internet connection has its own public IPv4 address and you forward two ports on your router " +
+        "yourself. Chunks does not change your router. The link is new, uses unencrypted HTTP and stops after 15 minutes. " +
+        "Chunks says that it works from outside only after a peer on the internet has used it.")
+    val parsed = LanSeedTracker.ipv4(address)?.takeIf(LanSeedTracker::isPublic)
+    fun port(text: String) = text.toIntOrNull()?.takeIf { it in 1..65535 }
+    val numbers = KeyboardOptions(keyboardType = KeyboardType.Number)
+    OutlinedTextField(address, { address = it.take(15) }, enabled = enabled, singleLine = true,
+        isError = address.isNotEmpty() && parsed == null, keyboardOptions = numbers.copy(keyboardType = KeyboardType.Decimal),
+        label = { Text("Your public IPv4 address") }, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(trackerPort, { trackerPort = it.take(5) }, enabled = enabled, singleLine = true,
+        isError = port(trackerPort) == null, keyboardOptions = numbers,
+        label = { Text("Tracker port on your router") }, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(seedPort, { seedPort = it.take(5) }, enabled = enabled, singleLine = true,
+        isError = port(seedPort) == null, keyboardOptions = numbers,
+        label = { Text("Seed port on your router") }, modifier = Modifier.fillMaxWidth())
+    val ready = if (parsed == null) null else port(trackerPort)?.let { tracker -> port(seedPort)?.takeIf { it != tracker }
+        ?.let { LanSeedTracker.Outside(parsed, tracker, it) } }
+    OutlinedButton(onClick = { ready?.let(use) }, enabled = enabled && ready != null, modifier = button) {
+        Text("Make an invitation for outside")
+    }
 }
 
 // A review can expire before the running listener. Display each actual deadline separately.

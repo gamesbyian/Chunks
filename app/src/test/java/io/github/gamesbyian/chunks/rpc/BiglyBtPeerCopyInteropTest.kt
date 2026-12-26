@@ -108,11 +108,37 @@ class BiglyBtPeerCopyInteropTest {
             val removed = asOwner { ClientOperations(next(), 40, 250).remove(other.infoHashV1, deleteData = false) }
             assertTrue("$removed", removed is ClientOperationOutcome.Verified)
             assertEquals(ClientRunState.SEEDING, client().torrent(hash)?.runState)
+            // Deleting files: a job that shares them is refused, the last one takes its files with it.
+            val stoppedSeed = asOwner { ClientOperations(client(), 40, 250).setStarted(hash, false) }
+            assertTrue("$stoppedSeed", stoppedSeed is ClientOperationOutcome.Verified)
+            val folder = requireNotNull(client().torrent(hash)?.downloadDirectory)
+            assertTrue(File(parent, "$name/a.bin").exists())
+            val sharing = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+                files.map { (f, b) -> TorrentMetainfoBuilder.Entry(listOf(f), b.size.toLong()) { b.inputStream() } },
+                trackerTiers = tiers, pieceLength = 32 * 1024))
+            val third = ClientOperations(rpc.AddClient(requireNotNull(rpc.transfers().instance)) { true }, 40, 250)
+            val shared = asOwner { third.add(ClientAddRequest(ClientAddSource.TorrentFile(sharing.torrent), parent.canonicalPath, false)) }
+            println("CHUNKS_DIAGNOSTIC: bigly_add_shared $shared")
+            if (shared is ClientOperationOutcome.Verified) {
+                val refused = asOwner { ClientOperations(client(), 40, 250).removeReviewedPayload(hash, folder) }
+                assertEquals(ClientPayloadOverlap.SHARED, (refused as? ClientOperationOutcome.Refused)?.reason)
+                val again = rpc.transfers()
+                val copy = BiglyBtLifecycleClient(rpc.Reports(again), again.jobs.single { it.catalogIdentity?.v1 == sharing.infoHashV1 })
+                assertTrue(asOwner { ClientOperations(copy, 40, 250).remove(sharing.infoHashV1, false) } is ClientOperationOutcome.Verified)
+            }
+            assertTrue("kept with the job that is left", File(parent, "$name/a.bin").exists())
+            val deleted = asOwner { ClientOperations(client(), 40, 250).removeReviewedPayload(hash, folder) }
+            assertTrue("$deleted", deleted is ClientOperationOutcome.Pending && deleted.registrationAbsent)
+            for (i in 0 until 40) { if (!File(parent, "$name/a.bin").exists()) break; delay(250) }
+            assertTrue(files.keys.none { File(parent, "$name/$it").exists() })
+            println("CHUNKS_BIGLYBT_DELETE: shared_refused=${shared is ClientOperationOutcome.Verified} files_deleted=true")
             println("CHUNKS_BIGLYBT_BESIDE_RUNNING: added=true started=true stopped=true removed=true")
             println("CHUNKS_BIGLYBT_PEER_COPY: peer=${planned.peer} bytes_identical=true source_kept=true")
         } finally {
-            asOwner { ClientOperations(client(), 20, 250).setStarted(hash, false) }
-            asOwner { ClientOperations(client(), 20, 250).remove(hash, deleteData = false) }
+            if (rpc.transfers().jobs.any { it.catalogIdentity?.v1 == hash }) {
+                asOwner { ClientOperations(client(), 20, 250).setStarted(hash, false) }
+                asOwner { ClientOperations(client(), 20, 250).remove(hash, deleteData = false) }
+            }
             tracker.stop(0)
             seed.close()
         }

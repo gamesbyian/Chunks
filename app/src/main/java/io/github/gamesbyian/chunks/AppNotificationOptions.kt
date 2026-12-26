@@ -107,7 +107,7 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) 
             }
         }).testTag("chunks.options.discovery_notifications"), verticalAlignment = Alignment.CenterVertically) {
         Text("Notify about new feed items", modifier = Modifier.weight(1f))
-        ChunksSwitch(current.watch.notifyNewItems, onCheckedChange = null)
+        ChunksSwitch(identity = "feed-alerts", checked = current.watch.notifyNewItems, onCheckedChange = null)
     }
     Text(when {
         !current.discoveryEnabled || !current.watch.enabled -> "Feed alerts wait until Discovery and background checks are enabled."

@@ -72,6 +72,32 @@ internal object BrowserSharingFixture {
         return requireNotNull(engine.status(added.infoHash)) to torrent
     }
 
+    /** Counts STUN binding requests and answers each with the address it came from. */
+    private class StunService : AutoCloseable {
+        private val socket = java.net.DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val address = "127.0.0.1:${socket.localPort}"
+        init {
+            Thread {
+                val packet = java.net.DatagramPacket(ByteArray(1500), 1500)
+                while (!socket.isClosed) {
+                    packet.length = 1500
+                    try { socket.receive(packet) } catch (_: Exception) { break }
+                    val ask = packet.data
+                    if (packet.length < 20 || ask[0].toInt() != 0 || ask[1].toInt() != 1) continue
+                    requests.incrementAndGet()
+                    val ip = packet.address.address
+                    val port = packet.port xor 0x2112
+                    val reply = byteArrayOf(1, 1, 0, 12) + ask.copyOfRange(4, 20) +
+                        byteArrayOf(0, 0x20, 0, 8, 0, 1, (port shr 8).toByte(), port.toByte()) +
+                        ByteArray(4) { (ip[it].toInt() xor ask[4 + it].toInt()).toByte() }
+                    runCatching { socket.send(java.net.DatagramPacket(reply, reply.size, packet.socketAddress)) }
+                }
+            }.apply { isDaemon = true; start() }
+        }
+        override fun close() = socket.close()
+    }
+
     /** An http tracker that answers every announce with no peers, so tier 0 counts as working. */
     private class OrdinaryTracker : AutoCloseable {
         private val socket = java.net.ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -113,7 +139,8 @@ internal object BrowserSharingFixture {
         waitFor(30_000, "ordinary announce") { ordinary.announces.get() >= 1 }
         assertEquals(LocalBrowserShareOutcome.NEEDS_ALL_TIERS, seeder.startBrowserSharing(row, signaling.url))
         assertTrue(seeder.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = true)))
-        assertEquals(LocalBrowserShareOutcome.STARTED, seeder.startBrowserSharing(row, signaling.url))
+        val stun = StunService().also { closers += it }
+        assertEquals(LocalBrowserShareOutcome.STARTED, seeder.startBrowserSharing(row, signaling.url, stun.address))
         waitFor(30_000, "seeder announce") { signaling.announcers.isNotEmpty() }
 
         val target = temp.newFolder("browser")
@@ -138,6 +165,7 @@ internal object BrowserSharingFixture {
         assertEquals("127.0.0.1", shared.host)
         assertTrue("$shared", shared.browserConnections >= 1 && shared.requestedHere)
         assertTrue(signaling.answersRelayed.get() >= 1)
+        assertTrue("the named STUN service was asked", stun.requests.get() >= 1)
 
         val exported = requireNotNull(seeder.exportTorrentFile(row.infoHash))
         assertFalse(String(exported, Charsets.ISO_8859_1).contains("wss://"))

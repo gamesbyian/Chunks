@@ -158,6 +158,14 @@ class Aria2ReadOnlyRpcTest {
                         if (lostReply) throw IOException("reply lost")
                         params.getString(1)
                     }
+                    "aria2.removeDownloadResult" -> {
+                        assertEquals(2, params.length())
+                        assertFalse(removed)
+                        val gone = (0 until stopped.length()).single { stopped.getJSONObject(it).getString("gid") == params.getString(1) }
+                        stopped.remove(gone)
+                        if (lostReply) throw IOException("reply lost")
+                        "OK"
+                    }
                     "aria2.tellStatus" -> {
                         val gid = params.getString(1)
                         val fields = params.getJSONArray(2)
@@ -1587,6 +1595,41 @@ class Aria2ReadOnlyRpcTest {
                 val sent = condition in listOf("valid", "lost", "disturbed")
                 assertEquals(if (sent) 1 else 0, fixture.methods.count { it == "aria2.remove" })
             }
+        }
+    }
+
+    @Test fun aFinishedOrFailedJobLeavesTheListAndKeepsItsFiles() = runBlocking {
+        val ended = "c".repeat(40)
+        for (condition in listOf("complete", "error", "lost", "gone", "restarted")) {
+            val row = job("c123000000000001", if (condition == "error") "error" else "complete", true).put("infoHash", ended)
+                .put("completedLength", if (condition == "error") "16384" else "32768").put("uploadLength", "700")
+            val fixture = Fixture(job(gid, "paused", true), job("b123000000000001", "paused", false).put("dir", "/tmp")
+                .put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0"), expectedStatusFields = emptySet(),
+                afterCount = "2")
+            fixture.stopped = JSONArray().put(row)
+            val rpc = Aria2Rpc(endpoint, secret, fixture.wire)
+            val traffic = rpc.jobTraffic()
+            assertEquals(700L, traffic.jobs.getValue("c123000000000001").uploaded)
+            assertFalse(fixture.session in traffic.run)
+            val ops = rpc.inspectForLifecycle().operations(ended)
+            assertEquals(setOf(ClientCapability.REMOVE), ops.session().capabilities)
+            when (condition) {
+                "gone" -> row.put("infoHash", "d".repeat(40))
+                "restarted" -> fixture.session = "b".repeat(40)
+                "lost" -> fixture.lostReply = true
+            }
+            val outcome = kotlinx.coroutines.withContext(ClientOperationWriteBoundary { }) {
+                assertTrue(ops.remove(ended, true) is ClientOperationOutcome.Refused)
+                ops.remove(ended, false)
+            }
+            assertTrue("$condition $outcome", when (condition) {
+                "complete", "error" -> outcome is ClientOperationOutcome.Verified
+                "lost" -> outcome is ClientOperationOutcome.Uncertain
+                else -> outcome is ClientOperationOutcome.Refused
+            })
+            val sent = condition in listOf("complete", "error", "lost")
+            assertEquals(if (sent) 1 else 0, fixture.methods.count { it == "aria2.removeDownloadResult" })
+            assertEquals(0, fixture.methods.count { it == "aria2.remove" })
         }
     }
 

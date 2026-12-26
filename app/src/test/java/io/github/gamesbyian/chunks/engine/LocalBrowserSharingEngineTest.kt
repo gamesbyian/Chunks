@@ -66,12 +66,10 @@ class LocalBrowserSharingEngineTest {
         }
     }
 
-    private val payload = ByteArray(300_001).also { java.util.Random(7).nextBytes(it) }
-
     private fun seeding(engine: LocalTorrentEngine, private: Boolean = false,
-                        tracker: String? = null): Pair<LocalTransferStatus, ByteArray> {
+                        tracker: String? = null, seed: Long = 7): Pair<LocalTransferStatus, ByteArray> {
         val parent = temp.newFolder()
-        val file = File(parent, "shared.bin").apply { writeBytes(payload) }
+        val file = File(parent, "shared.bin").apply { writeBytes(ByteArray(300_001).also { java.util.Random(seed).nextBytes(it) }) }
         val builder = TorrentBuilder().path(file).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
         if (private) builder.setPrivate(true)
         if (tracker != null) builder.addTracker(tracker)
@@ -93,6 +91,9 @@ class LocalBrowserSharingEngineTest {
             "wss://user@tracker.example/announce", "wss://tracker.example/announce?k=1",
             "wss://tracker.example/announce#x", "wss://tracker.example/a b", "wss://" + "a".repeat(600)))
             assertEquals(bad, LocalBrowserShareOutcome.INVALID_ADDRESS, engine.startBrowserSharing(row, bad))
+        for (bad in listOf("stun.example", "stun.example:0", "stun.example:70000", "turn:relay.example:1", "a b:1", "u@x:1", "x?:1"))
+            assertEquals(bad, LocalBrowserShareOutcome.INVALID_STUN,
+                engine.startBrowserSharing(row, "wss://tracker.example/announce", bad))
         assertNull(engine.browserSharing(row.infoHash))
 
         val (secret, _) = seeding(engine, private = true)
@@ -113,6 +114,23 @@ class LocalBrowserSharingEngineTest {
         assertEquals(LocalBrowserShareOutcome.NETWORK_PROTECTED,
             proxied.startBrowserSharing(behindProxy, "wss://tracker.example/announce"))
         assertNull(proxied.browserSharing(behindProxy.infoHash))
+    }
+
+    @Test fun theStunServiceIsTheOneNamedForTheShareAndLeavesWithTheLastShare() {
+        val engine = engine()
+        assertTrue(engine.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = true)))
+        val (first, _) = seeding(engine)
+        val (second, _) = seeding(engine, tracker = "http://127.0.0.1:9/announce", seed = 8)
+        val signaling = "wss://tracker.example/announce"
+        assertEquals(LocalBrowserShareOutcome.STARTED, engine.startBrowserSharing(first, signaling, "stun:127.0.0.1:9"))
+        assertEquals("127.0.0.1:9", engine.browserSharing(first.infoHash)?.stun)
+        assertEquals(LocalBrowserShareOutcome.OTHER_STUN, engine.startBrowserSharing(second, signaling))
+        assertEquals(LocalBrowserShareOutcome.STARTED, engine.startBrowserSharing(second, signaling, "127.0.0.1:9"))
+        assertEquals(LocalBrowserShareOutcome.STOPPED, engine.stopBrowserSharing(first.infoHash))
+        assertEquals("127.0.0.1:9", engine.browserSharing(second.infoHash)?.stun)
+        assertEquals(LocalBrowserShareOutcome.STOPPED, engine.stopBrowserSharing(second.infoHash))
+        assertEquals(LocalBrowserShareOutcome.STARTED, engine.startBrowserSharing(first, signaling))
+        assertNull(requireNotNull(engine.browserSharing(first.infoHash)).stun)
     }
 
     @Test fun aRestartNeverResumesBrowserSharing() {

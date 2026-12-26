@@ -310,16 +310,18 @@ data class LocalShareModeStatus(val live: Boolean, val recorded: Boolean, val du
 /** O108: result of starting or stopping browser (WebTorrent) sharing for one transfer. */
 enum class LocalBrowserShareOutcome {
     STARTED, STOPPED, INVALID_ADDRESS, NETWORK_PROTECTED, NOT_FOUND, CHANGED, NOT_RUNNING, PRIVATE, NO_V1,
-    NEEDS_ALL_TIERS, UNCONFIRMED
+    NEEDS_ALL_TIERS, UNCONFIRMED, INVALID_STUN, OTHER_STUN
 }
 
 /**
  * O108: one transfer's browser signaling, as read back. [host] only, never the path; [message] is
  * the signaling service's last reply; [browserPeers] counts connected WebRTC peers now and
- * [browserConnections] every WebRTC connection this session made for the transfer.
+ * [browserConnections] every WebRTC connection this session made for the transfer. [stun] is the address
+ * service the person chose for browser connections, if any.
  */
 data class LocalBrowserShareStatus(val host: String, val state: LocalTrackerState, val failures: Int,
-    val browserPeers: Int, val browserConnections: Int, val message: String?, val requestedHere: Boolean)
+    val browserPeers: Int, val browserConnections: Int, val message: String?, val requestedHere: Boolean,
+    val stun: String? = null)
 
 enum class LocalTrackerEditOutcome { UDP_ORDER, APPLIED, APPLIED_NOT_SAVED, PRIVATE, INVALID, DUPLICATE, LIMIT, CHANGED, UNCONFIRMED, NOT_FOUND }
 
@@ -1492,8 +1494,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (config.countSlowTransfers)
             pack.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), false)
         config.transports.applyTo(pack)
-        // O108: browser (WebRTC) peers only through an explicit per-transfer opt-in, and never ask a
-        // third-party STUN server (upstream default) for this device's public address.
+        // O108: browser (WebRTC) peers only through an explicit per-transfer opt-in, and never ask a STUN
+        // server (upstream default) for this device's public address unless that opt-in names one.
         pack.setWebtorrentStunServer("")
         // Last, so nothing above re-enables a direct path.
         config.peerProxy?.let { proxyPack(pack, it) }
@@ -5465,18 +5467,42 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 uri.rawQuery == null && uri.rawFragment == null && uri.port in -1..65535
         } catch (_: Exception) { false }
 
+    /** O108: a STUN server as host:port, with an optional "stun:" in front; null when it is not one. */
+    internal fun browserStunAdmitted(text: String): String? {
+        val address = text.trim().removePrefix("stun:")
+        if (!Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?:[0-9]{1,5}").matches(address) || ".." in address) return null
+        return address.takeIf { it.substringAfterLast(':').toInt() in 1..65535 }
+    }
+
+    private fun browserStun(): String? =
+        session.settings()?.getString(settings_pack.string_types.webtorrent_stun_server.swigValue())?.takeIf(String::isNotEmpty)
+
+    private fun useBrowserStun(server: String?) {
+        if (browserStun() != server) session.applySettings(SettingsPack().also { it.setWebtorrentStunServer(server.orEmpty()) })
+    }
+
+    /** The STUN server belongs to the shares that asked for it and goes with the last of them. */
+    @Synchronized
+    private fun endBrowserShare(key: String) {
+        browserShares.remove(key)
+        if (browserShares.isEmpty() && started) runCatching { useBrowserStun(null) }
+    }
+
     /**
      * O108: share one exact, public, running transfer with WebTorrent browser peers through the
      * wss signaling address the person chose. Refused under a peer proxy, a VPN-required route or
      * anonymous mode, because WebRTC connections do not follow them. The address is added as a
      * last tier and read back; it lasts until [stopBrowserSharing] or the app restarts (restore
-     * admits http(s) and udp trackers only), and is never exported.
+     * admits http(s) and udp trackers only), and is never exported. [stun] is asked for this device's
+     * public address only when the person names one; the engine has a single one for all browser shares.
      */
-    internal fun startBrowserSharing(row: LocalTransferStatus, url: String,
+    internal fun startBrowserSharing(row: LocalTransferStatus, url: String, stun: String = "",
         readbackTimeoutMs: Long = 5_000L): LocalBrowserShareOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val address = url.trim()
         if (!browserSignalingUrlAdmitted(address)) return LocalBrowserShareOutcome.INVALID_ADDRESS
+        val stunServer = if (stun.isBlank()) null else
+            browserStunAdmitted(stun) ?: return LocalBrowserShareOutcome.INVALID_STUN
         val key = row.infoHash
         val handle: TorrentHandle
         try {
@@ -5492,8 +5518,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val info = handle.torrentFile()?.takeIf { it.isValid } ?: return LocalBrowserShareOutcome.NOT_RUNNING
                 if (info.isPrivate) return LocalBrowserShareOutcome.PRIVATE
                 if (LocalResumeIdentity.read(info).v1 != key) return LocalBrowserShareOutcome.NO_V1
+                if (browserShares.keys.any { it != key } && browserStun() != stunServer)
+                    return LocalBrowserShareOutcome.OTHER_STUN
                 val current = handle.trackerRoster()
                 if (current.any { it.first == address }) {
+                    useBrowserStun(stunServer)
                     browserShares[key] = address
                     return LocalBrowserShareOutcome.STARTED
                 }
@@ -5505,6 +5534,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return LocalBrowserShareOutcome.NEEDS_ALL_TIERS
                 browserPeers.remove(key)
                 browserConnections.remove(key)
+                useBrowserStun(stunServer)
                 val tier = (current.maxOfOrNull { it.second } ?: -1) + 1
                 handle.addTracker(AnnounceEntry(address).also { it.tier(tier.toShort()) })
             }
@@ -5537,12 +5567,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             synchronized(this) {
                 handle = handles[key]?.takeIf { started && it.isValid } ?: run {
-                    browserShares.remove(key)
+                    endBrowserShare(key)
                     return LocalBrowserShareOutcome.STOPPED
                 }
                 val current = handle.trackerRoster()
                 if (current.all { nativeTrackerUrlAdmitted(it.first) }) {
-                    browserShares.remove(key)
+                    endBrowserShare(key)
                     return LocalBrowserShareOutcome.STOPPED
                 }
                 handle.replaceTrackers(current.filter { nativeTrackerUrlAdmitted(it.first) }
@@ -5557,7 +5587,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
             } catch (_: Exception) { null }
             if (clear == true) {
-                browserShares.remove(key)
+                endBrowserShare(key)
                 return LocalBrowserShareOutcome.STOPPED
             }
             if (System.nanoTime() >= deadline) return LocalBrowserShareOutcome.UNCONFIRMED
@@ -5583,7 +5613,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 .firstNotNullOfOrNull { it.message?.filterNot(Char::isISOControl)?.takeIf(String::isNotBlank) }
             val host = try { java.net.URI(entry.url()).host.orEmpty() } catch (_: Exception) { "" }
             LocalBrowserShareStatus(host, trackerState(infos), infos.maxOfOrNull { it.fails.toInt() } ?: 0,
-                browserPeers[key] ?: 0, browserConnections[key] ?: 0, message?.take(200), browserShares[key] == entry.url())
+                browserPeers[key] ?: 0, browserConnections[key] ?: 0, message?.take(200), browserShares[key] == entry.url(), browserStun())
             }
         }
     } catch (_: Exception) { null }

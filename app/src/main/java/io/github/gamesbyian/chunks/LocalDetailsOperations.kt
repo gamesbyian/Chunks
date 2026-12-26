@@ -156,7 +156,7 @@ internal interface LocalDetailsPort {
     /** O108: browser (WebTorrent) sharing as read back; null when not shared. */
     fun browserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareStatus? = null
     /** O108: start sharing with browsers for the reviewed registration (when one was reviewed). */
-    fun startBrowserSharing(infoHash: String, registration: String?, url: String):
+    fun startBrowserSharing(infoHash: String, registration: String?, url: String, stun: String = ""):
         io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome =
         io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
     fun stopBrowserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome =
@@ -340,12 +340,12 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun enterShareMode(reviewed: LocalTransferStatus) = engine.enterShareMode(reviewed)
     override fun exitShareMode(reviewed: LocalTransferStatus) = engine.exitShareMode(reviewed)
     override fun clearShareMode(reviewed: LocalTransferStatus) = engine.clearUnrecordedShareMode(reviewed)
-    override fun startBrowserSharing(infoHash: String, registration: String?, url: String):
+    override fun startBrowserSharing(infoHash: String, registration: String?, url: String, stun: String):
         io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome {
         val row = engine.status(infoHash) ?: return io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
         if (registration != null && row.nativeReviewToken != registration)
             return io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.CHANGED
-        return engine.startBrowserSharing(row, url)
+        return engine.startBrowserSharing(row, url, stun)
     }
     override fun stopBrowserSharing(infoHash: String) = engine.stopBrowserSharing(infoHash)
     override fun dhtEnabled() = engine.isDhtEnabled()

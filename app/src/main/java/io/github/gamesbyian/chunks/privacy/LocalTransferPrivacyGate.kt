@@ -529,7 +529,7 @@ private fun PrivacyPolicySettings(
         onValueChange = { change(PrivacyPolicyEdit.ConfirmSensitive(it)) }),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Ask again before deleting files, removing several transfers or changing saved logins", Modifier.weight(1f))
-        ChunksSwitch(checked = confirmsSensitive, onCheckedChange = null, enabled = enabled)
+        ChunksSwitch(identity = "confirm-sensitive", checked = confirmsSensitive, onCheckedChange = null, enabled = enabled)
     }
     Text("Unlock with: " + method.label, style = MaterialTheme.typography.bodyMedium)
     val available = remember(activity, TransferPrivacyRuntime.lifecycleRevision) {

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.model.LocalReachability
 import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.IOException
@@ -13,7 +14,10 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** A short-lived LAN invitation for exactly one public v1 seed. It only advertises that seed. */
+/**
+ * A short-lived LAN invitation for exactly one public v1 seed. It only advertises that seed. The listener always binds the
+ * reviewed LAN address; an [LanSeedTracker.Outside] address only works through port forwards the person made on the router.
+ */
 internal class LanSeedTracker private constructor(
     private val invitation: Invitation,
     private val listener: ServerSocket,
@@ -22,25 +26,43 @@ internal class LanSeedTracker private constructor(
     val singleReply: Boolean,
     private val permitted: Set<Inet4Address>?
 ) : Closeable {
+    /** What the person's own router forwards to this device: the address and ports that peers on the internet use. */
+    data class Outside(val address: Inet4Address, val trackerPort: Int, val seedPort: Int) {
+        init { require(isPublic(address) && trackerPort in 1..65535 && seedPort in 1..65535) }
+        override fun toString() = "Outside address"
+    }
+
     class Invitation internal constructor(
         val address: Inet4Address,
         private val prefixLength: Int,
         val trackerPort: Int,
         private val seedPort: Int,
         private val infoHash: String,
-        private val token: String
+        private val token: String,
+        val outside: Outside? = null,
+        /** The outside link has its own token, so a link given out for the local network never works from the internet. */
+        private val outsideToken: String? = null
     ) {
         private val path = "/announce/$token"
+        private val outsidePath = outsideToken?.let { "/announce/$it" }
         val addressText: String get() = address.hostAddress.orEmpty()
-        val announceUrl: String get() = "http://$addressText:$trackerPort$path"
+        val announceUrl: String get() = outside?.let { "http://${it.address.hostAddress}:${it.trackerPort}$outsidePath" }
+            ?: "http://$addressText:$trackerPort$path"
         val magnet: String get() = "magnet:?xt=urn:btih:$infoHash&tr=" + URLEncoder.encode(announceUrl, "UTF-8")
+
+        /** A new invitation for the same seed and listener. Links made before it stop working. */
+        fun from(outside: Outside) = Invitation(address, prefixLength, trackerPort, seedPort, infoHash, newToken(), outside, newToken())
         private val hashBytes = ByteArray(20) { infoHash.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-        private val compactSeed = address.address + byteArrayOf((seedPort shr 8).toByte(), seedPort.toByte())
+        private val compactSeed = compact(address, seedPort)
+        private val outsideSeed = outside?.let { compact(it.address, it.seedPort) }
 
         init {
             require(prefixLength in 1..30 && trackerPort in 1024..65535 && seedPort in 1..65535)
-            require(token.length == 48)
+            require(token.length == 48 && (outside == null) == (outsideToken == null) && outsideToken?.length in listOf(null, 48))
         }
+
+        /** Peers on the internet only with an outside address, and then only through its own link. */
+        fun accepts(peer: Inet4Address) = permitsPeer(peer) || outside != null && isPublic(peer)
 
         fun permitsPeer(peer: Inet4Address): Boolean {
             if (address.isSiteLocalAddress != peer.isSiteLocalAddress || address.isLoopbackAddress != peer.isLoopbackAddress ||
@@ -61,18 +83,19 @@ internal class LanSeedTracker private constructor(
             if (items.size !in 1..8) return null
             val peers = linkedSetOf<Inet4Address>()
             for (item in items) {
-                val parts = item.trim().split('.')
-                if (parts.size != 4 || parts.any { !it.matches(Regex("0|[1-9][0-9]{0,2}")) || it.toInt() > 255 }) return null
-                val peer = java.net.InetAddress.getByAddress(ByteArray(4) { parts[it].toInt().toByte() }) as Inet4Address
+                val peer = ipv4(item) ?: return null
                 if (peer == address || !permitsPeer(peer) || !peers.add(peer)) return null
             }
             return peers
         }
 
-        internal fun announce(target: String): Reply? {
+        internal fun announce(target: String, fromInternet: Boolean = false): Reply? {
             val requestPath = target.substringBefore('?')
-            if (!MessageDigest.isEqual(path.toByteArray(Charsets.US_ASCII),
-                    requestPath.toByteArray(Charsets.US_ASCII))) return null
+            fun given(path: String?) = path != null &&
+                MessageDigest.isEqual(path.toByteArray(Charsets.US_ASCII), requestPath.toByteArray(Charsets.US_ASCII))
+            // Some routers show their own address instead of the peer's, so the link and not the source picks the seed address.
+            val throughRouter = given(outsidePath)
+            if (!throughRouter && (fromInternet || !given(path))) return null
             val parameters = LinkedHashMap<String, String>()
             for (field in target.substringAfter('?', "").split('&')) {
                 val key = field.substringBefore('=')
@@ -87,7 +110,7 @@ internal class LanSeedTracker private constructor(
             // No caller-supplied IP, port, or peer list is ever advertised. Stopping needs no discovery result.
             val offersSeed = event != "stopped" && parameters["numwant"] != "0"
             val body = Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L,
-                "peers" to if (offersSeed) compactSeed else byteArrayOf()))
+                "peers" to if (!offersSeed) byteArrayOf() else if (throughRouter) requireNotNull(outsideSeed) else compactSeed))
             return Reply(body, offersSeed)
         }
 
@@ -104,6 +127,10 @@ internal class LanSeedTracker private constructor(
         private set
 
     @Volatile var spent = false
+        private set
+
+    /** A peer with an internet address got the seed address. Only this shows that the tracker is reachable from outside. */
+    @Volatile var reachedFromInternet = false
         private set
 
     fun isRunning(): Boolean = !closed.get()
@@ -124,8 +151,8 @@ internal class LanSeedTracker private constructor(
                     }
                     try {
                         val peer = connection.inetAddress as? Inet4Address
-                        if (peer != null && invitation.permitsPeer(peer) &&
-                            (permitted == null || peer in permitted) && authorized()) respond(connection)
+                        if (peer != null && invitation.accepts(peer) &&
+                            (permitted == null || peer in permitted) && authorized()) respond(connection, isPublic(peer))
                     } catch (_: IOException) {
                         // One disconnected or slow peer does not affect availability for the next peer.
                     } finally {
@@ -140,10 +167,10 @@ internal class LanSeedTracker private constructor(
         }
     }
 
-    private fun respond(socket: Socket) {
+    private fun respond(socket: Socket, fromInternet: Boolean) {
         val request = readRequest(socket) ?: return
         if (!authorized()) return
-        val reply = invitation.announce(request)
+        val reply = invitation.announce(request, fromInternet)
         val body = reply?.body
         val status = if (body != null) "200 OK" else "404 Not Found"
         val out = socket.getOutputStream()
@@ -155,7 +182,10 @@ internal class LanSeedTracker private constructor(
             try {
                 out.write(reply.body)
                 out.flush()
-                if (reply.offersSeed) peerAnnounced = true
+                if (reply.offersSeed) {
+                    if (fromInternet) reachedFromInternet = true
+                    peerAnnounced = true
+                }
             } finally {
                 if (spent) close()
             }
@@ -204,15 +234,29 @@ internal class LanSeedTracker private constructor(
         private val HTTP_VERSIONS = setOf("HTTP/1.0", "HTTP/1.1")
         private val random = SecureRandom()
 
+        private fun newToken() = ByteArray(24).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+
+        private fun compact(address: Inet4Address, port: Int) = address.address + byteArrayOf((port shr 8).toByte(), port.toByte())
+
+        /** An address literal; no name is ever looked up. */
+        fun ipv4(text: String): Inet4Address? {
+            val parts = text.trim().split('.')
+            if (parts.size != 4 || parts.any { !it.matches(Regex("0|[1-9][0-9]{0,2}")) || it.toInt() > 255 }) return null
+            return java.net.InetAddress.getByAddress(ByteArray(4) { parts[it].toInt().toByte() }) as Inet4Address
+        }
+
+        fun isPublic(address: Inet4Address) = LocalReachability.addressKind(address.hostAddress.orEmpty()) ==
+            LocalReachability.AddressKind.PUBLIC
+
         fun prepare(address: Inet4Address, prefixLength: Int, seedPort: Int, hash: String): Invitation {
             require(hash.matches(Regex("[0-9a-f]{40}")))
-            val token = ByteArray(24).also(random::nextBytes).joinToString("") { "%02x".format(it) }
             val trackerPort = 49_152 + random.nextInt(16_384)
-            return Invitation(address, prefixLength, trackerPort, seedPort, hash, token)
+            return Invitation(address, prefixLength, trackerPort, seedPort, hash, newToken())
         }
 
         fun start(invitation: Invitation, allowed: () -> Boolean, elapsedMillis: () -> Long,
                   singleReply: Boolean = false, peerList: String? = null): LanSeedTracker? {
+            if (peerList != null && invitation.outside != null) return null
             val permitted = if (peerList == null) null else invitation.peerList(peerList) ?: return null
             if (!runCatching(allowed).getOrDefault(false)) return null
             val listener = try { ServerSocket() } catch (_: IOException) { return null }

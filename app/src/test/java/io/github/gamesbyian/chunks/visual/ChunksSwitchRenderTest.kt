@@ -1,38 +1,61 @@
 package io.github.gamesbyian.chunks.visual
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertRangeInfoEquals
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.AppTheme
 import io.github.gamesbyian.chunks.ChunksColors
+import io.github.gamesbyian.chunks.ChunksSlider
 import io.github.gamesbyian.chunks.ChunksSwitch
 import io.github.gamesbyian.chunks.ChunksTheme
+import io.github.gamesbyian.chunks.MouldedShapes
+import io.github.gamesbyian.chunks.ROCKER_ON
+import io.github.gamesbyian.chunks.ROCKER_TOP
+import io.github.gamesbyian.chunks.ROCKER_TRACK_TOP
+import io.github.gamesbyian.chunks.ROCKER_WIDTH
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,18 +76,21 @@ class ChunksSwitchRenderTest {
     @Test fun theBlockShowsTheStateByPositionAndColour() {
         var on by mutableStateOf(false)
         rule.setContent {
-            ChunksTheme(AppTheme.DARK) { ChunksSwitch(on, { on = it }, Modifier.testTag("switch")) }
+            ChunksTheme(AppTheme.DARK) { ChunksSwitch("a", on, { on = it }, Modifier.testTag("switch")) }
         }
         val node = rule.onNodeWithTag("switch")
         node.assertIsOff().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).assertTouchHeightIsEqualTo(48.dp)
         node.captureToImage().toPixelMap().let {
             assertEquals(ChunksColors.TextSecondary, it.at(25f, 30f))
-            assertEquals(ChunksColors.Trough, it.at(88f, 30f))
+            assertEquals(ChunksColors.Muted, it.at(88f, 30f))
         }
         node.performClick()
         rule.waitForIdle()
         node.assertIsOn()
-        node.captureToImage().toPixelMap().let { assertEquals(ChunksColors.PurpleLight, it.at(88f, 30f)) }
+        node.captureToImage().toPixelMap().let { 
+            assertEquals(ChunksColors.PurpleLight, it.at(88f, 30f))
+            assertEquals("the track keeps its neutral colour", ChunksColors.Muted, it.at(25f, 30f))
+        }
     }
 
     @Test fun itIsDrawnOnDarkLightAndColouredSurfaces() {
@@ -74,12 +100,12 @@ class ChunksSwitchRenderTest {
                 Column(Modifier.background(ChunksColors.Background).padding(8.dp)) {
                     for (ground in listOf(ChunksColors.SurfaceRaised, ChunksColors.Purple, ChunksColors.Green, ChunksColors.Yellow)) {
                         Row(Modifier.background(ground).padding(8.dp), Arrangement.spacedBy(8.dp)) {
-                            ChunksSwitch(false, null)
-                            ChunksSwitch(true, null)
-                            ChunksSwitch(true, null, enabled = false)
+                            ChunksSwitch("a", false, null)
+                            ChunksSwitch("b", true, null)
+                            ChunksSwitch("c", true, null, enabled = false)
                         }
                     }
-                    ChunksSwitch(true, {}, Modifier.testTag("off limits"), enabled = false, accent = Color.Red)
+                    ChunksSwitch("d", true, {}, Modifier.testTag("off limits"), enabled = false, accent = Color.Red)
                 }
             }
         }
@@ -88,5 +114,96 @@ class ChunksSwitchRenderTest {
         theme = AppTheme.LIGHT
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/chunks-visual/switch-light.png")
+    }
+
+    @Test fun aBlockAtEitherEndHidesThatEndOfItsTrackInEveryVariant() {
+        for (seed in 0 until 400) for (on in listOf(false, true)) {
+            val at = Offset(if (on) ROCKER_ON else 0f, ROCKER_TOP)
+            val block = Path.combine(PathOperation.Union, MouldedShapes.block(seed).apply { translate(at) },
+                MouldedShapes.block(seed).apply { translate(at + Offset(0f, MouldedShapes.LIP)) })
+            val middle = if (on) ROCKER_ON + 25f else 25f
+            // The outline reaches a little beyond the track on every side.
+            for (edge in listOf(Offset(-1f, 0f), Offset(1f, 0f), Offset(0f, -1f), Offset(0f, 1f))) {
+                val track = MouldedShapes.track(seed, ROCKER_WIDTH - MouldedShapes.TRACK_INSET).apply { translate(edge + Offset(0f, ROCKER_TRACK_TOP)) }
+                val outer = Path().apply { addRect(if (on) Rect(middle, 0f, 200f, 100f) else Rect(-100f, 0f, middle, 100f)) }
+                val end = Path.combine(PathOperation.Intersect, track, outer)
+                val seen = Path.combine(PathOperation.Difference, end, block).getBounds()
+                assertTrue("$seed $on $seen", seen.isEmpty || seen.width < 0.05f || seen.height < 0.05f)
+            }
+        }
+    }
+
+    @Test fun neighboursDifferAndEachKeepsItsShape() {
+        var on by mutableStateOf(false)
+        var theme by mutableStateOf(AppTheme.DARK)
+        rule.setContent {
+            ChunksTheme(theme) {
+                Column(Modifier.background(ChunksColors.Background).padding(8.dp), Arrangement.spacedBy(8.dp)) {
+                    repeat(4) { ChunksSwitch("option $it", on, null, Modifier.testTag("switch $it")) }
+                    ChunksSwitch("option 4", on, null, Modifier.testTag("switch 4"))
+                    // The same option elsewhere has the same shape.
+                    Row { ChunksSwitch("option 0", on, null, Modifier.testTag("switch 5")) }
+                    var a by remember { mutableStateOf(0f) }
+                    ChunksSlider("a", a, { a = it }, Modifier.width(220.dp).testTag("slider"), valueRange = 0f..100f, steps = 99)
+                    ChunksSlider("b", 40f, {}, Modifier.width(220.dp), valueRange = 0f..100f)
+                    ChunksSlider("c", 100f, {}, Modifier.width(220.dp), valueRange = 0f..100f)
+                    ChunksSlider("d", 60f, {}, Modifier.width(220.dp), valueRange = 0f..100f, enabled = false)
+                }
+            }
+        }
+        /** The pixels the block covers. */
+        fun silhouette(index: Int): List<Boolean> = rule.onNodeWithTag("switch $index").captureToImage().toPixelMap().let { map ->
+            (0 until map.height).flatMap { y -> (0 until map.width / 2).map { x -> map[x, y] == ChunksColors.TextSecondary } }
+        }
+        val before = (0..4).map(::silhouette)
+        assertEquals("each its own", 5, before.toSet().size)
+        assertEquals(before[0], silhouette(5))
+        on = true
+        rule.waitForIdle()
+        on = false
+        rule.waitForIdle()
+        assertEquals("and always the same", before, (0..4).map(::silhouette))
+
+        val slider = rule.onNodeWithTag("slider")
+        slider.assertTouchHeightIsEqualTo(48.dp).assertRangeInfoEquals(ProgressBarRangeInfo(0f, 0f..100f, 99))
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(37f) }
+        slider.assertRangeInfoEquals(ProgressBarRangeInfo(37f, 0f..100f, 99))
+        slider.performTouchInput { swipe(Offset(width * 0.37f, centerY), Offset(width.toFloat(), centerY)) }
+        slider.assertRangeInfoEquals(ProgressBarRangeInfo(100f, 0f..100f, 99))
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/chunks-visual/moulded-dark.png")
+        theme = AppTheme.LIGHT
+        on = true
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/chunks-visual/moulded-light.png")
+    }
+
+    @Test fun pieceTilesStayInTheirCellsWithStraightSides() {
+        val size = Size(40f, 16f)
+        for (variant in 0 until MouldedShapes.VARIANTS) {
+            val bounds = MouldedShapes.tile(variant, size).getBounds()
+            assertTrue("$bounds", bounds.left >= 0f && bounds.top >= 0f && bounds.right <= size.width && bounds.bottom <= size.height)
+            assertTrue("$bounds", bounds.width > size.width - 2f && bounds.height > size.height - 2f)
+        }
+        val tiles = MouldedShapes.Tiles(size, "ab".repeat(20))
+        val order = { hash: String -> MouldedShapes.Tiles(size, hash).let { own -> (0 until 64).map { own.shape(it).getBounds() } } }
+        assertEquals("a transfer keeps its arrangement", order("ab".repeat(20)), order("AB".repeat(20)))
+        assertTrue("another transfer has its own", order("ab".repeat(20)).zip(order("ac".repeat(20))).count { (a, b) -> a != b } > 48)
+        assertEquals("names must keep their shapes in later versions", 0xe40c292c.toInt(), MouldedShapes.seed("a"))
+        for (width in listOf(280f, 411f, 900f)) for (count in listOf(1, 5, 64, 512)) MouldedShapes.Grid(count, width, 1f).let { grid ->
+            assertTrue(grid.cell in 24f..36f && grid.at(count - 1).x + grid.cell <= width + 0.01f)
+            assertEquals(grid.at(count - 1).y + grid.cell, grid.height, 0.01f)
+        }
+        assertTrue((0 until 64).map { tiles.shape(it) }.toSet().size > 24)
+        assertSame(tiles.shape(4096), tiles.shape(4096))
+        rule.setContent {
+            Canvas(Modifier.size(320.dp, 72.dp).background(Color.Black)) {
+                val grid = MouldedShapes.Grid(32, this.size.width, density)
+                val drawn = grid.tiles("cd".repeat(20))
+                repeat(32) { with(drawn) { drawTile(it, grid.at(it), Color.DarkGray, Color.Green to it / 32f, Color.Yellow to 0.1f) } }
+            }
+        }
+        rule.onRoot().captureRoboImage("build/chunks-visual/piece-tiles.png")
     }
 }

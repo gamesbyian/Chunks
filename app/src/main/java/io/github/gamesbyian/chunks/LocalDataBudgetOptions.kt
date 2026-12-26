@@ -171,7 +171,7 @@ internal fun LocalDataBudgetOptions(
             onValueChange = { on -> save { it.copy(enabled = on) } }
         ).testTag(TAG), verticalAlignment = Alignment.CenterVertically) {
             Text("Pause transfers at a monthly data limit", Modifier.weight(1f))
-            ChunksSwitch(checked = settings.enabled, onCheckedChange = null)
+            ChunksSwitch(identity = "monthly-limit", checked = settings.enabled, onCheckedChange = null)
         }
         Text("Chunks counts the torrent data that transfers on this device download and upload, while it runs " +
             "them. Network overhead and other apps are not included, so your carrier may count more. When the " +

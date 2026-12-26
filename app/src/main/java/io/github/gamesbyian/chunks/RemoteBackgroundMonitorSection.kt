@@ -33,7 +33,9 @@ private class MonitorRow(val id: String, val label: String, val binding: String?
                          val automatable: Boolean = false, val handsOff: Boolean = false, val traffic: Boolean = false,
                          val overhead: Boolean = false,
                          /** An older background consent for this kind of client did not name feed intake. */
-                         val feedsAskedLater: Boolean = false, val routes: Boolean = true) {
+                         val feedsAskedLater: Boolean = false, val routes: Boolean = true,
+                         /** Its traffic is counted for each job. */
+                         val perJob: Boolean = false) {
     /** Saved job copies (O153) reach every client that is a Smart Routing destination. */
     val copiesLater get() = automatable && routes
 }
@@ -64,7 +66,8 @@ internal fun RemoteBackgroundMonitorSection() {
                         RemoteBackgroundMonitor.tracksTraffic(p),
                         p.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.RTORRENT,
                         RemoteBackgroundMonitor.takesFeeds(p) && !RemoteBackgroundMonitor.automatable(p),
-                        p.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT)
+                        p.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT,
+                        perJob = p.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2)
                 }
             } catch (_: Exception) { emptyList() }
             // Monitoring left on for a client that is no longer listed stays visible so it can be turned off.
@@ -156,7 +159,7 @@ internal fun RemoteBackgroundMonitorSection() {
                 },
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(row.label, Modifier.weight(1f))
-                ChunksSwitch(on, onCheckedChange = null)
+                ChunksSwitch(identity = "background-client", checked = on, onCheckedChange = null)
             }
             row.entry?.let { entry ->
                 val status = when {
@@ -180,7 +183,7 @@ internal fun RemoteBackgroundMonitorSection() {
                             "turn this off and on again"
                         else "Also run completion handoffs in the background", Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium)
-                    ChunksSwitch(entry.automation, onCheckedChange = null)
+                    ChunksSwitch(identity = "background-automation", checked = entry.automation, onCheckedChange = null)
                 }
                 if (row.binding != null && row.handsOff && entry.automation)
                     MonitorPhoneConditions(entry, current.readable) { unmetered, charging -> setPhone(row, unmetered, charging) }
@@ -189,9 +192,9 @@ internal fun RemoteBackgroundMonitorSection() {
                         .toggleable(entry.traffic, enabled = current.readable, role = Role.Switch) { setTraffic(row, it) },
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Keep a traffic history from these checks", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        ChunksSwitch(entry.traffic, onCheckedChange = null)
+                        ChunksSwitch(identity = "background-traffic", checked = entry.traffic, onCheckedChange = null)
                     }
-                    if (entry.traffic) RemoteTrafficSummary(row.id, row.binding, entry.lastAttemptMillis, row.overhead)
+                    if (entry.traffic) RemoteTrafficSummary(row.id, row.binding, entry.lastAttemptMillis, row.overhead, row.perJob)
                 }
             }
         }
@@ -238,7 +241,7 @@ private fun MonitorAlerts(alerts: RemoteBackgroundMonitor.Alerts, listsErrors: B
                 .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                ChunksSwitch(on, onCheckedChange = null)
+                ChunksSwitch(identity = label, checked = on, onCheckedChange = null)
             }
         }
     }
@@ -256,7 +259,7 @@ private fun MonitorPhoneConditions(entry: RemoteBackgroundMonitor.Entry, enabled
                 .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                ChunksSwitch(on, onCheckedChange = null)
+                ChunksSwitch(identity = label, checked = on, onCheckedChange = null)
             }
         }
         if (entry.phone.enabled) Text("This depends on this device and on Android running the check. The client's own " +
@@ -267,7 +270,7 @@ private fun MonitorPhoneConditions(entry: RemoteBackgroundMonitor.Entry, enabled
 
 /** O080: this client's own counters over the last day and week, with what the checks could not cover. */
 @Composable
-private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: Long, overhead: Boolean) {
+private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: Long, overhead: Boolean, perJob: Boolean) {
     val context = LocalContext.current
     var lines by remember(profileId, binding) { mutableStateOf<List<Pair<String, RemoteTrafficHistory.Report>>?>(null) }
     LaunchedEffect(profileId, binding, checkedAt) {
@@ -281,8 +284,9 @@ private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: 
         }
     }
     Text("Saved on this device from this client's own " + (if (overhead) "total traffic counters, which include protocol " +
-        "overhead," else "payload counters") + " at each background check, for up to 35 days. " +
-        "Other clients are never added in. Turning this off deletes it.", style = MaterialTheme.typography.bodySmall)
+        "overhead," else if (perJob) "count for each torrent job" else "payload counters") + " at each background check, for up to 35 days. " +
+        "Other clients are never added in. Turning this off deletes it." + (if (perJob) " Files that aria2 found already " +
+        "there and checked count as downloaded." else ""), style = MaterialTheme.typography.bodySmall)
     lines?.forEach { (line, report) -> Text(line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues {
         bytes("Counted downloaded", report.downloaded); bytes("Counted uploaded", report.uploaded)
     }) }

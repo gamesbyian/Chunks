@@ -64,7 +64,7 @@ private fun GroupingSwitch(title: String, checked: Boolean, change: (Boolean) ->
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        ChunksSwitch(checked = checked, onCheckedChange = change,
+        ChunksSwitch(identity = title, checked = checked, onCheckedChange = change,
             modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = title })
     }
 }

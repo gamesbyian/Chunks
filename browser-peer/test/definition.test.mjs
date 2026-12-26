@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { completeFromCopy, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
+import { completeFromCopy, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, parse, verify, fromCode, iceServers, signaling, testPeer } from '../site/definition.mjs'
 
 const code = readFileSync(
   new URL(
@@ -208,4 +208,13 @@ test('offline finish combines complementary files without adding any bytes to a 
   const interrupted = { size: tail.size, slice(...args) { live = false; return tail.slice(...args) } }
   await assert.rejects(completeFromCopy(plan, pieces, prefix, () => live, [interrupted]))
   assert.deepEqual(pieces, snapshot)
+})
+
+test('a STUN service is only the one named, and never a relay or an address with extra parts', () => {
+  assert.deepEqual(iceServers('  '), [])
+  for (const value of ['stun.example.org:3478', ' stun:stun.example.org:3478 '])
+    assert.deepEqual(iceServers(value), [{ urls: 'stun:stun.example.org:3478' }])
+  for (const value of ['stun.example.org', 'turn:relay.example.org:3478', 'user@stun.example.org:1', 'a..b:1',
+    'stun.example.org:0', 'stun.example.org:65536', 'stun.example.org:1?transport=tcp', 'a b:1'])
+    assert.throws(() => iceServers(value), undefined, value)
 })

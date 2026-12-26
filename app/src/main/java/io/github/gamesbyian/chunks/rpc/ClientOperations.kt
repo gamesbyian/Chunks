@@ -557,7 +557,7 @@ internal class ClientOperations(
                 if (expectedState != null && pre.torrent.runState != expectedState)
                     return ClientOperationOutcome.Refused(exact, if (expectedState == ClientRunState.QUEUED) "The transfer is no longer waiting" else "The transfer is no longer paused")
                 if (sharedPayloadGuard)
-                    ClientPayloadOverlap.refusal(client, pre.torrent)?.let { return ClientOperationOutcome.Refused(exact, it) }
+                    ClientPayloadOverlap.refusal(client.payloadInventory, pre.torrent)?.let { return ClientOperationOutcome.Refused(exact, it) }
                 pre.torrent
             }
         }

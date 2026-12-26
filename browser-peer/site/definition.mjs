@@ -10,6 +10,16 @@ export const hex = (data) =>
 const sha1 = async (data) =>
   new Uint8Array(await crypto.subtle.digest('SHA-1', data))
 
+// One STUN server the person names, as host:port. Empty means that no address service is contacted.
+export function iceServers(value) {
+  const text = value.trim().replace(/^stun:/, '')
+  if (!text) return []
+  requireValid(/^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?:[0-9]{1,5}$/.test(text) && !text.includes('..'))
+  const port = Number(text.slice(text.lastIndexOf(':') + 1))
+  requireValid(port >= 1 && port <= 65535)
+  return [{ urls: 'stun:' + text }]
+}
+
 export function signaling(value) {
   requireValid(value.length <= 512)
   const url = new URL(value)

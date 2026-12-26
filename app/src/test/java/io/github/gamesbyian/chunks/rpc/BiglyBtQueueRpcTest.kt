@@ -560,7 +560,7 @@ class BiglyBtQueueRpcTest {
                     val job = snapshot.jobs.first()
                     val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
                     val expected = setOf(ClientCapability.START_STOP, ClientCapability.EXPORT_JOB, ClientCapability.SET_LOCATION) +
-                        (if (start) setOf(ClientCapability.REMOVE) else emptySet()) +
+                        (if (start) setOf(ClientCapability.REMOVE, ClientCapability.REMOVE_WITH_DATA) else emptySet()) +
                         (if (start && seed == 'B') setOf(ClientCapability.FILE_PRIORITIES) else emptySet())
                     // Files are checked only while the job is not running.
                     assertEquals(if (start) expected + ClientCapability.RECHECK else expected, client.session().capabilities)
@@ -628,7 +628,7 @@ class BiglyBtQueueRpcTest {
             val snapshot = rpc.transfers()
             val job = snapshot.jobs.first()
             val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
-            assertEquals(case != "active" && case != "partial", snapshot.permitsRemoval(job))
+            assertEquals(case != "active", snapshot.permitsRemoval(job))
             assertEquals(case in setOf("download", "changed", "partial"), snapshot.permitsPriorities(job))
             if (case == "changed") fixture.splitSeed = 'A'
             var writes = 0
@@ -736,7 +736,7 @@ class BiglyBtQueueRpcTest {
                 val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), target)
                 val session = client.session()
                 assertEquals(if (start) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES,
-                    ClientCapability.REMOVE, ClientCapability.RECHECK, ClientCapability.EXPORT_JOB, ClientCapability.SET_LOCATION)
+                    ClientCapability.REMOVE, ClientCapability.REMOVE_WITH_DATA, ClientCapability.RECHECK, ClientCapability.EXPORT_JOB, ClientCapability.SET_LOCATION)
                     else setOf(ClientCapability.START_STOP, ClientCapability.EXPORT_JOB, ClientCapability.SET_LOCATION), session.capabilities)
                 assertTrue(ClientFilePriority.SKIP in session.filePriorities)
                 if (!start) assertTrue(!snapshot.permitsLifecycle(snapshot.jobs.last()))
@@ -762,8 +762,6 @@ class BiglyBtQueueRpcTest {
             if (condition == "session") wire.challenge = "changed-session"
             if (condition == "registration") wire.registrationTime++
             val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
-                assertTrue(ops.remove(hash, true) is ClientOperationOutcome.Refused)
-                assertTrue(wire.writes.isEmpty())
                 ops.remove(hash, false)
             }
             when (condition) {
@@ -781,6 +779,41 @@ class BiglyBtQueueRpcTest {
                 else -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
             }
             assertEquals(listOf("torrent-remove" to 65L), wire.writes)
+        }
+    }
+
+    @Test fun filesAreDeletedOnlyFromTheReviewedFolderAndNeverWhenAnotherJobUsesThem() = runBlocking {
+        val hash = "a".repeat(40)
+        for (case in listOf("own", "shared", "moved", "unreadable")) {
+            val wire = Fixture().apply {
+                folders = if (case == "shared") emptyMap() else mapOf('A' to "/fixture/a", 'B' to "/fixture/b", 'C' to "/fixture/c")
+                if (case == "unreadable") {
+                    folders = mapOf('A' to "/fixture/a", 'B' to "/fixture", 'C' to "/fixture/c")
+                    alterSibling = { it.remove("files") }
+                }
+            }
+            val rpc = wire.client()
+            val roster = rpc.transfers()
+            val client = BiglyBtLifecycleClient(rpc.Reports(roster), roster.jobs.first())
+            assertTrue(ClientCapability.REMOVE_WITH_DATA in client.session().capabilities)
+            val folder = requireNotNull(client.torrent(hash)?.downloadDirectory)
+            if (case == "own") {
+                val space = requireNotNull(ClientPayloadOverlap.space(client.payloadInventory, hash))
+                assertEquals(2, space.files)
+                assertTrue(space.complete && space.users.isEmpty())
+            }
+            val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                ClientOperations(client, readbackAttempts = 2, readbackDelayMillis = 0)
+                    .removeReviewedPayload(hash, if (case == "moved") "/fixture/elsewhere" else folder)
+            }
+            if (case == "own") {
+                assertTrue("$outcome", outcome is ClientOperationOutcome.Pending && outcome.registrationAbsent)
+                assertEquals(true, wire.deletedData)
+            } else {
+                assertTrue("$case $outcome", outcome is ClientOperationOutcome.Refused)
+                assertTrue(wire.writes.isEmpty())
+                if (case == "shared") assertEquals(ClientPayloadOverlap.SHARED, (outcome as ClientOperationOutcome.Refused).reason)
+            }
         }
     }
 
@@ -810,7 +843,10 @@ class BiglyBtQueueRpcTest {
         val partial = job.copy(selectedBytes = 50)
         val partialRoster = snapshot.copy(jobs = listOf(partial))
         assertTrue(partialRoster.permitsLifecycle(partial) && partialRoster.permitsSelection(partial))
-        assertTrue(!partialRoster.permitsRemoval(partial))
+        assertTrue("skipped files do not keep a job in the list", partialRoster.permitsRemoval(partial))
+        val failed = job.copy(hasError = true, nativeState = 100)
+        assertTrue(snapshot.copy(jobs = listOf(failed)).permitsRemoval(failed))
+        assertFalse(snapshot.copy(jobs = listOf(failed), instance = null).permitsRemoval(failed))
         val ops = ClientOperations(BiglyBtLifecycleClient(rpc.Reports(snapshot), job))
         assertTrue(ops.setStarted("a".repeat(40), true) is ClientOperationOutcome.Refused)
         withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
@@ -1174,6 +1210,7 @@ class BiglyBtQueueRpcTest {
         var sequential: Any? = false
         var registrationTime = 1L
         var ignoreLifecycle = false
+        var deletedData: Boolean? = null
         val bands = mutableListOf(0, 0)
         val wanted = mutableListOf(true, true)
         var ignoreSelection = false
@@ -1343,7 +1380,7 @@ class BiglyBtQueueRpcTest {
                     }
                     method == "torrent-remove" -> {
                         assertEquals(2, args.length())
-                        assertEquals(false, args.get("delete-local-data"))
+                        deletedData = args.getBoolean("delete-local-data")
                         assertEquals("[65]", args.getJSONArray("ids").toString())
                         writes += method to 65L
                         if (!ignoreLifecycle) order.remove('A')

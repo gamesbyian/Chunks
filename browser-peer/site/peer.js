@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { MissingPieces, checkPiece, completeFromCopy, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
+import { MissingPieces, checkPiece, completeFromCopy, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, iceServers, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -42,6 +42,7 @@ function stop(message) {
   ui.finishLocal.hidden = true
   ui.finishLocal.disabled = false
   ui.start.disabled = false
+  ui.stun.value = ''
   ui.continueSeed.disabled = false
   ui.download.removeAttribute('href')
   ui.publicLink.value = ''
@@ -190,6 +191,7 @@ function showReview(s) {
     ...(s.expected ? ['Required file SHA-256 · ' + s.expected] : []),
   ].join('\n')
   ui.summary.hidden = ui.start.hidden = false
+  ui.stun.disabled = false
   if (!s.expires) report('Checked locally. No peer or tracker contacted.')
 }
 
@@ -583,6 +585,12 @@ ui.completeLocal.onclick = async () => {
 ui.start.onclick = async () => {
   const s = session
   if (!s?.tracker || s.started !== undefined || document.hidden || ui.summary.hidden || ui.start.disabled) return
+  let servers
+  try {
+    servers = iceServers(ui.stun.value)
+  } catch {
+    return report('Enter the STUN service as host:port, or leave it empty. No connection started.')
+  }
   ui.finishLocal.hidden = true
   ui.lastCopy.value = ''
   s.offline = null
@@ -594,6 +602,7 @@ ui.start.onclick = async () => {
     if (session === s) stop('Session expired.')
   }, s.expires - s.started)
   ui.start.hidden = true
+  ui.stun.disabled = true
   const fail = () => {
     if (session === s)
       stop('Transfer unconfirmed. Check signaling and peer connectivity.')
@@ -625,7 +634,7 @@ ui.start.onclick = async () => {
       lsd: false,
       webSeeds: false,
       maxConns: 5,
-      tracker: { rtcConfig: { iceServers: [] } },
+      tracker: { rtcConfig: { iceServers: servers } },
     }))
     client.on('error', fail)
     const torrent = client.add(bytes, {

@@ -127,6 +127,13 @@ internal object RemoteBackgroundMonitor {
             entry.traffic && entry.binding == binding && traffic.add(profileId, binding, sample)
         }
 
+        /** The same for a client that counts only per job. */
+        fun addJobTraffic(profileId: String, binding: String, atMillis: Long,
+            read: io.github.gamesbyian.chunks.rpc.ClientJobTraffic): Boolean = synchronized(LOCK) {
+            val entry = entriesOrNull()?.firstOrNull { it.profileId == profileId } ?: return@synchronized false
+            entry.traffic && entry.binding == binding && traffic.addJobs(profileId, binding, atMillis, read)
+        }
+
         /** Keep or stop a traffic history for a monitored client; its observations are kept. */
         fun setTraffic(profileId: String, on: Boolean): Boolean = synchronized(LOCK) {
             val all = entriesOrNull() ?: return@synchronized false
@@ -229,8 +236,8 @@ internal object RemoteBackgroundMonitor {
     fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2 ||
         p.backend == RemoteBackendKind.RTORRENT || p.backend == RemoteBackendKind.BIGLYBT
 
-    /** Clients that report byte counters of their own. aria2 reports only current speeds and each listed job's progress. */
-    fun tracksTraffic(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) ||
+    /** Clients that report byte counters of their own. aria2 has them only per job. */
+    fun tracksTraffic(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2 ||
         p.backend == RemoteBackendKind.RTORRENT || p.backend == RemoteBackendKind.BIGLYBT
 
     /** The person's lock for this exact server and account; an unknown scope counts as locked. */
@@ -262,7 +269,8 @@ internal object RemoteBackgroundMonitor {
         }
         RemoteBackendKind.BIGLYBT -> BiglyMonitorClient(io.github.gamesbyian.chunks.rpc.BiglyBtRpc(p.credentials))
         else -> io.github.gamesbyian.chunks.media.InventoryReadClient(
-            io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) { readAria2(p) }
+            io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2,
+            byJob = { io.github.gamesbyian.chunks.rpc.Aria2Rpc(p.credentials.endpoint, p.credentials.password).jobTraffic() }) { readAria2(p) }
     }
 
     /** aria2 through the same authenticated read-only inventory as Transfers, bound to the saved exact identity. */
@@ -425,13 +433,16 @@ internal object RemoteBackgroundMonitor {
     /** One read of the client's own counters into its traffic history. A failed read leaves a gap, nothing else. */
     private suspend fun recordTraffic(store: Store, profile: RememberedRemoteProtocolProfiles.Profile, binding: String,
                                       client: TorrentClient, now: () -> Long) {
+        var byJob: io.github.gamesbyian.chunks.rpc.ClientJobTraffic? = null
         val totals = try {
-            client.trafficTotals()
+            client.trafficTotals().also { if (it == null) byJob = client.jobTraffic() }
         } catch (slow: kotlinx.coroutines.TimeoutCancellationException) {
             null
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) { null } ?: return
+        } catch (_: Exception) { null }
+        byJob?.let { store.addJobTraffic(profile.id, binding, now(), it) }
+        if (totals == null) return
         // Rechecked under the store's lock: turning the history or monitoring off meanwhile keeps this sample out.
         store.addTraffic(profile.id, binding,
             RemoteTrafficHistory.Sample(now(), totals.downloadedBytes, totals.uploadedBytes, totals.scope))

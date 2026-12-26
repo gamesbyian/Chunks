@@ -32,24 +32,49 @@ internal fun rTorrentDailyLimitsLines(window: Window): List<String> {
     return listOf("From ${scheduleTime(window.from)} · ${rates(window.during)}", "From ${scheduleTime(window.to)} · ${rates(window.after)}")
 }
 
+/**
+ * The daily limits last confirmed on each rTorrent account. rTorrent forgets them when it restarts, so Chunks offers to
+ * review and set them again. Never applied by itself.
+ */
+internal class RTorrentDailyLimitsMemory(context: android.content.Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(FILE, android.content.Context.MODE_PRIVATE)
+    fun read(profileId: String): Window? = runCatching { prefs.getString(profileId, null) }.getOrNull()
+        ?.let(RTorrentDailyLimits::parse)?.window
+    /** After a confirmed change; null when the person removed the daily limits. */
+    fun keep(profileId: String, window: Window?) =
+        prefs.edit().apply { if (window == null) remove(profileId) else putString(profileId, window.record()) }.apply()
+
+    companion object {
+        const val FILE = "chunks_rtorrent_daily_limits_v1"
+        fun forget(context: android.content.Context, profileId: String) = RTorrentDailyLimitsMemory(context).keep(profileId, null)
+    }
+}
+
 /** The two daily limit changes rTorrent's own scheduler makes for Chunks. */
 @Composable
-internal fun RTorrentDailyLimitsSettings(label: String, editor: RTorrentDailyLimitsEditor, ownerCurrent: () -> Boolean) {
-    val setting = remember(editor, label) {
+internal fun RTorrentDailyLimitsSettings(label: String, editor: RTorrentDailyLimitsEditor, profileId: String, ownerCurrent: () -> Boolean) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val setting = remember(editor, label, profileId) {
+        val memory = RTorrentDailyLimitsMemory(app)
+        // rTorrent keeps its record as long as the limits, so a missing record after a confirmed change means a restart.
+        fun lost(limits: RTorrentDailyLimits) = if (limits.stored) null else memory.read(profileId)
         ReviewedClientSetting<RTorrentDailyLimits, Boolean, RTorrentDailyLimitsTarget>(
             title = "rTorrent · Daily speed limits", noun = "daily speed limits",
-            read = editor::read, apply = { reviewed, _, target -> editor.apply(reviewed, target) },
-            status = { if (it.window == null) "No daily limits set by Chunks." else "Daily limits confirmed by this client." },
+            read = editor::read, apply = { reviewed, _, target -> editor.apply(reviewed, target).also {
+                if (it is io.github.gamesbyian.chunks.rpc.SettingEditOutcome.Verified) memory.keep(profileId, target.window) } },
+            status = { if (lost(it) != null) "rTorrent restarted and forgot the daily limits you set."
+                else if (it.window == null) "No daily limits set by Chunks." else "Daily limits confirmed by this client." },
             values = { limits, current ->
+                lost(limits)?.let { Text(rTorrentDailyLimitsLines(it).joinToString("\n")) }
                 limits.window?.let { CopyableClientSettingValues(editor, rTorrentDailyLimitsLines(it), "Copy daily limits", current = current) }
                 Text("rTorrent changes its limits itself at these times, on its own device's clock, even when Chunks is closed. It forgets " +
                     "them when it restarts. Schedules in its configuration file are separate and Chunks cannot see them.",
                     style = MaterialTheme.typography.bodySmall)
             },
-            actions = { limits, edit -> RTorrentDailyLimitsActions(limits.window != null, edit) },
+            actions = { limits, edit -> RTorrentDailyLimitsActions(limits.window != null, lost(limits) != null, edit) },
             // The edited field is whether a window is being set (true) or removed (false).
             editor = { limits, set, cancel, apply ->
-                if (set) RTorrentDailyLimitsEdit(label, limits.window, cancel) { apply(RTorrentDailyLimitsTarget(it)) }
+                if (set) RTorrentDailyLimitsEdit(label, limits.window ?: lost(limits), cancel) { apply(RTorrentDailyLimitsTarget(it)) }
                 else RTorrentDailyLimitsReview("Remove the daily limits from $label? The limits in use now stay until you change them.",
                     cancel) { apply(RTorrentDailyLimitsTarget(null)) }
             })
@@ -58,8 +83,8 @@ internal fun RTorrentDailyLimitsSettings(label: String, editor: RTorrentDailyLim
 }
 
 @Composable
-private fun RTorrentDailyLimitsActions(set: Boolean, edit: (Boolean) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    OutlinedButton(onClick = { edit(true) }, modifier = touch) { Text(if (set) "Change daily limits" else "Set daily limits") }
+private fun RTorrentDailyLimitsActions(set: Boolean, lost: Boolean, edit: (Boolean) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    OutlinedButton(onClick = { edit(true) }, modifier = touch) { Text(if (set) "Change daily limits" else if (lost) "Set them again…" else "Set daily limits") }
     if (set) OutlinedButton(onClick = { edit(false) }, modifier = touch) { Text("Remove daily limits") }
 }
 

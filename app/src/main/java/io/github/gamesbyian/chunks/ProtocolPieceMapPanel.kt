@@ -1,9 +1,9 @@
 package io.github.gamesbyian.chunks
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -141,7 +142,7 @@ private fun ReportedDefinitionControls(
             V2AddressedShare.of(copy, registration.identity)
         }
     }
-    RemotePieceMapReport(PieceSource.QBITTORRENT, ownerCurrent) {
+    RemotePieceMapReport(PieceSource.QBITTORRENT, registration.locator, ownerCurrent) {
         val operations = profile.operations?.invoke() ?: return@RemotePieceMapReport null
         val client = operations.client as? QBittorrentClient ?: return@RemotePieceMapReport null
         val version = operations.session().version
@@ -161,7 +162,7 @@ internal fun ProtocolPieceMapPanel(
         else -> return
     }
     key(client, sessionVersion, exactHash, generation) {
-        RemotePieceMapReport(source, ownerCurrent) {
+        RemotePieceMapReport(source, exactHash, ownerCurrent) {
             when (client) {
                 is QBittorrentClient -> client.readPieceMap(exactHash, sessionVersion)
                 is TransmissionClient -> client.readPieceMap(exactHash, sessionVersion)
@@ -175,7 +176,7 @@ internal fun ProtocolPieceMapPanel(
 @Composable
 internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, active: Boolean, ownerCurrent: () -> Boolean) {
     key(remote, exactHash, active) {
-        RemotePieceMapReport(PieceSource.RTORRENT, ownerCurrent) { remote.readPieceMap(exactHash, active) }
+        RemotePieceMapReport(PieceSource.RTORRENT, exactHash, ownerCurrent) { remote.readPieceMap(exactHash, active) }
     }
 }
 
@@ -197,7 +198,7 @@ private enum class PieceSource(
 }
 
 @Composable
-private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolean, load: suspend () -> ReportedPieceMap?) {
+private fun RemotePieceMapReport(source: PieceSource, transfer: String, ownerCurrent: () -> Boolean, load: suspend () -> ReportedPieceMap?) {
     val includesRequests = source.includesRequests
     val lease by rememberUpdatedState(ownerCurrent)
     val scope = rememberCoroutineScope()
@@ -277,22 +278,16 @@ private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolea
             },
                 style = MaterialTheme.typography.bodySmall)
             Text(remotePieceBasis(source.title), style = MaterialTheme.typography.bodySmall)
-            Canvas(Modifier.fillMaxWidth().height(24.dp)) {
-                val width = size.width / 8
+            Spacer(with(MouldedShapes) { Modifier.fillMaxWidth().gridRoom(shown.size) }.drawWithCache {
+                val grid = MouldedShapes.Grid(shown.size, size.width, density)
+                val tiles = grid.tiles(transfer)
+                onDrawBehind {
                 shown.forEachIndexed { index, range ->
-                    val offset = index * width
-                    val space = width * 0.9f
-                    val done = space * range.downloaded / range.size
-                    val active = space * range.inProgress / range.size
-                    val waiting = space * range.availableNotDownloaded / range.size
-                    drawRect(empty, Offset(offset, 0f), Size(space, size.height))
-                    drawRect(downloaded, Offset(offset, 0f), Size(done, size.height))
-                    drawRect(downloading, Offset(offset + done, 0f), Size(active, size.height))
-                    if (range.availableNotDownloaded > 0) {
-                        drawRect(available, Offset(offset + done + active, 0f), Size(waiting, size.height))
-                    }
+                    with(tiles) { drawTile(range.start, grid.at(index), empty, downloaded to range.downloaded.toFloat() / range.size,
+                        downloading to range.inProgress.toFloat() / range.size, available to range.availableNotDownloaded.toFloat() / range.size) }
                 }
-            }
+                }
+            })
             OutlinedButton(onClick = { clipboard.copy((listOf(title) + lines).joinToString("\n")) },
                 modifier = target) { Text("Copy reviewed piece states") }
             if (map.ranges.size > 8) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

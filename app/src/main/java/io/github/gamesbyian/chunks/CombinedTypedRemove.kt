@@ -140,7 +140,7 @@ private suspend fun removeOneJob(
                 return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
             if (operations.client is BiglyBtLifecycleClient &&
                 ClientCapability.REMOVE !in operations.session().capabilities) return@withContext TypedRemoveLine(
-                "Not removed. BiglyBT removes only an unfinished download while all its jobs are stopped.", false)
+                "Not removed. Stop this BiglyBT job first.", false)
             removeV1Job(operations, receipts, ProtocolOperationReceiptOwner.Key(clientId, hash), owner)
         }
         val gone = outcome is ClientOperationOutcome.Verified ||
@@ -222,6 +222,6 @@ internal fun CombinedBatchRemove(
 
 internal fun combinedRemovePreview(names: List<String>): String =
     "Remove these ${names.size} jobs from their clients, one at a time. Downloaded files are kept and " +
-        "keep using storage. aria2 jobs must be paused. BiglyBT removes only unfinished downloads while all its jobs are stopped. The " +
+        "keep using storage. Stop a running aria2 or BiglyBT job first. The " +
         "first uncertain result stops the batch.\n" + names.take(20).joinToString("\n") { "• $it" } +
         (if (names.size > 20) "\nand ${names.size - 20} more" else "")

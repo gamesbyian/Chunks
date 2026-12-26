@@ -42,9 +42,12 @@ internal object RemoteProfileForget {
         true
     }
 
-    /** Removes the folders, pins and recent transfers kept here for one forgotten account. Nothing on its client changes. */
+    /** Removes the folders, pins, recent transfers and daily limits kept here for one forgotten account. Nothing on its client changes. */
     fun keepNothing(context: Context, scope: String?, environment: EnvironmentId?) {
         scope?.let { RecentRemotePlaceStore(context).forgetAccount(it) }
-        environment?.let { TransferShortcuts(context).forgetAccount(it) }
+        environment?.let {
+            TransferShortcuts(context).forgetAccount(it)
+            RTorrentDailyLimitsMemory.forget(context, it.value)
+        }
     }
 }

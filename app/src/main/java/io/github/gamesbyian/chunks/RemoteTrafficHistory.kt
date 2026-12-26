@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.rpc.ClientJobTraffic
 import io.github.gamesbyian.chunks.rpc.ClientTrafficTotals
 import org.json.JSONArray
 import org.json.JSONObject
@@ -89,6 +90,33 @@ internal object RemoteTrafficHistory {
             write(profileId, binding, (kept + sample).takeLast(MAX_SAMPLES))
         }
 
+        /**
+         * Adds a sample for a client that reports bytes only per job. What each job gained since the previous check in the
+         * same run is added to a running count, so a job that leaves the list takes nothing away. Another run starts at zero.
+         */
+        fun addJobs(profileId: String, binding: String, atMillis: Long, read: ClientJobTraffic): Boolean = synchronized(LOCK) {
+            val stored = read(profileId)?.takeIf { it.first == binding }?.second.orEmpty()
+            val last = stored.lastOrNull()
+            if (last != null && atMillis <= last.atMillis) return@synchronized false
+            val before = if (last == null) null else jobs(profileId)?.takeIf { it.run == read.run }
+            fun gained(count: (ClientJobTraffic.Bytes) -> Long) = before?.let { old ->
+                read.jobs.entries.sumOf { (id, now) -> (count(now) - (old.jobs[id]?.let(count) ?: 0)).coerceAtLeast(0) }
+            }
+            val sample = Sample(atMillis, gained { it.downloaded }?.plus(last!!.downloaded) ?: 0,
+                gained { it.uploaded }?.plus(last!!.uploaded) ?: 0, ClientTrafficTotals.Scope.SESSION)
+            val kept = stored.filter { it.atMillis >= atMillis - KEEP_MS }
+            write(profileId, binding, (kept + sample).takeLast(MAX_SAMPLES), read)
+        }
+
+        private fun jobs(profileId: String): ClientJobTraffic? = try {
+            prefs.getString(profileId, null)?.let { JSONObject(it) }?.optJSONObject("j")?.let { o ->
+                val rows = o.getJSONObject("t")
+                ClientJobTraffic(o.getString("r"), rows.keys().asSequence().associateWith { id ->
+                    rows.getJSONArray(id).let { ClientJobTraffic.Bytes(it.getLong(0), it.getLong(1)) }
+                })
+            }
+        } catch (_: Exception) { null }
+
         fun clear(profileId: String): Boolean = synchronized(LOCK) {
             try { prefs.edit().remove(profileId).commit() } catch (_: RuntimeException) { false }
         }
@@ -112,11 +140,15 @@ internal object RemoteTrafficHistory {
             }
         } catch (_: Exception) { null }
 
-        private fun write(profileId: String, binding: String, samples: List<Sample>): Boolean = try {
+        private fun write(profileId: String, binding: String, samples: List<Sample>, jobs: ClientJobTraffic? = null): Boolean = try {
             val rows = JSONArray().apply {
                 samples.forEach { put(JSONArray().put(it.atMillis).put(it.downloaded).put(it.uploaded).put(it.scope.name)) }
             }
-            prefs.edit().putString(profileId, JSONObject().put("b", binding).put("s", rows).toString()).commit()
+            val record = JSONObject().put("b", binding).put("s", rows)
+            if (jobs != null) record.put("j", JSONObject().put("r", jobs.run).put("t", JSONObject().apply {
+                jobs.jobs.forEach { (id, bytes) -> put(id, JSONArray().put(bytes.downloaded).put(bytes.uploaded)) }
+            }))
+            prefs.edit().putString(profileId, record.toString()).commit()
         } catch (_: RuntimeException) { false }
 
         private companion object { val LOCK = Any() }

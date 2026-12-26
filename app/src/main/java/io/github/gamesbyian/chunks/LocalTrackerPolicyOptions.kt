@@ -196,6 +196,6 @@ internal fun LocalPolicySwitch(label: String, checked: Boolean, enabled: Boolean
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = update),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 8.dp))
-        ChunksSwitch(checked, onCheckedChange = null, enabled = enabled)
+        ChunksSwitch(identity = label, checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }

@@ -23,9 +23,24 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 
 Checked in source and recorded as met: split nested extraction (O053), byte check after a remote move (O102) and batch queue moves (O137). #3960 has nothing left that main lacks.
 
+### Done in [#3965](https://github.com/gamesbyian/Chunks/pull/3965)
+
+1. BiglyBT deletes files with a stopped job and checks and starts an uploaded seed. Finished and failed aria2 jobs can be removed, and aria2 traffic history counts per job (O007, O080, O160).
+2. The LAN tracker has a separately reviewed outside invitation, and browser sharing accepts one named STUN service (O107, O108).
+3. Chunks notices when a restarted rTorrent forgot its daily limits (O037). The screen of client limits also lists folder browsing and file deletion (O004).
+4. The owner's December 25 geometry: shapes named after the option, neutral tracks, square piece-map cells and a lasting arrangement for each transfer.
+5. O008, O145, O184 and O209 were compared with source and recorded as met, with the client limits in their rows.
+
 ### Next
 
-Take the rows below 4/4 in the register one at a time. Check the stated residual against production source first, because several are restated from older records. Then finish it, or record the client limit that prevents it. Not yet compared with source: O006, O019, O059, O081, O162, O171–O175, O178–O180, O222 and O223.
+No adopted requirement has a known source gap. Four conditional rows stay at 1/4 until something outside this repository exists. Each needs an owner step first:
+
+| Gate | Blocker | Smallest owner action | What will show it is met |
+| --- | --- | --- | --- |
+| O090 | No approved, supported hosting provider API with its own limited permission. | Choose the provider, confirm that its terms allow this use, and approve a read-only grant. | An adapter test against the provider's contract, then one live read-only account check. |
+| O187 | BitComet publishes no authenticated API for other apps. | Obtain the official API or token procedure, or decline the row. | `BitComet` client tests against a real authorized instance. |
+| O188 | µTorrent Classic needs the vendor's permission and Windows. | Obtain permission and supply an authorized Windows machine, or decline the row. | The typed-client contract tests against that instance. |
+| O191 | Vuze, µTorrent Web and KTorrent have no supported interface or hosting rights on record. | Name one maintained client with an authorized interface, or decline the row. | The typed-client contract tests against that client. |
 
 ### Deferred by owner
 

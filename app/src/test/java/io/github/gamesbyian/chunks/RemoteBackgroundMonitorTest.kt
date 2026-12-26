@@ -34,6 +34,8 @@ class RemoteBackgroundMonitorTest {
         var reads = 0
         var totals: io.github.gamesbyian.chunks.rpc.ClientTrafficTotals? = null
         override suspend fun trafficTotals() = totals
+        var jobs: io.github.gamesbyian.chunks.rpc.ClientJobTraffic? = null
+        override suspend fun jobTraffic() = jobs
         override suspend fun session() = error("read-only")
         override suspend fun torrents(): List<ClientTorrent> { reads++; if (down) throw IOException("down"); return listed.values.toList() }
         override suspend fun torrent(hash: String) = error("read-only")
@@ -145,6 +147,37 @@ class RemoteBackgroundMonitorTest {
         check()
         assertEquals(listOf("Seedbox", null), told)
         assertEquals(0, entry().failures)
+    }
+
+    @Test fun aClientThatCountsOnlyPerJobStillGetsATrafficHistory() {
+        val client = Client()
+        val store = RemoteBackgroundMonitor.Store(context)
+        val history = RemoteTrafficHistory.Store(context)
+        val binding = CompletionHandoff.clientBinding(profile)
+        var clock = 1_000_000_000L
+        val hour = 3_600_000L
+        fun check(run: String, vararg jobs: Pair<String, Pair<Long, Long>>) = runBlocking {
+            clock += hour
+            client.jobs = io.github.gamesbyian.chunks.rpc.ClientJobTraffic(run, jobs.associate { (id, n) ->
+                id to io.github.gamesbyian.chunks.rpc.ClientJobTraffic.Bytes(n.first, n.second) })
+            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { client }, locked = { locked },
+                shown = { unread }, notify = { notices += it }, now = { clock })
+        }
+        assertTrue(store.set(profile.id, binding) && store.setTraffic(profile.id, true))
+        check("one", "a" to (500L to 50L), "b" to (100L to 10L))
+        // What was there before the first check is not traffic. A new job is, and one that leaves takes nothing away.
+        check("one", "a" to (700L to 90L), "c" to (30L to 0L))
+        check("one", "c" to (20L to 5L))
+        val before = RemoteTrafficHistory.report(history.samples(profile.id, binding), clock, 24 * hour)
+        assertEquals(listOf(230L, 45L, 2 * hour), listOf(before.downloaded, before.uploaded, before.coveredMillis))
+        assertEquals(0, before.resets)
+        // Another run of the client: its numbers say nothing about the earlier ones.
+        check("two", "c" to (900L to 900L))
+        check("two", "c" to (1_000L to 901L))
+        val day = RemoteTrafficHistory.report(history.samples(profile.id, binding), clock, 24 * hour)
+        assertEquals(listOf(330L, 46L, 1L), listOf(day.downloaded, day.uploaded, day.resets.toLong()))
+        assertTrue(store.setTraffic(profile.id, false))
+        assertTrue(history.samples(profile.id, binding).isEmpty())
     }
 
     @Test fun aTrafficHistoryIsKeptOnlyWhenChosenAndCountsOnlyUnbrokenRuns() {

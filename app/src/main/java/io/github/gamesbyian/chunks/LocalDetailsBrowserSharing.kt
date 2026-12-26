@@ -101,6 +101,7 @@ private fun BrowserSharingBody(
 ) {
     // Not saveable: a signaling address is the person's choice for this session only.
     var address by remember(infoHash) { mutableStateOf("") }
+    var stun by remember(infoHash) { mutableStateOf("") }
     val status = view?.status
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(BROWSER_SHARING_EXPLANATION, style = MaterialTheme.typography.bodySmall)
@@ -123,12 +124,21 @@ private fun BrowserSharingBody(
                 label = { Text("Signaling address (wss://…)") }, singleLine = true, enabled = !locked,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_LOCAL_BROWSER_SHARING_ADDRESS))
+            Text("Optional: a STUN service helps browsers on other networks reach this device. It sees this device's public IP " +
+                "address. No service is contacted when this is empty. Some networks still block direct connections.",
+                style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(
+                value = stun, onValueChange = { stun = it.take(270) },
+                label = { Text("STUN service (host:port), optional") }, singleLine = true, enabled = !locked,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth())
             OutlinedButton(
                 onClick = {
                     val proposed = address
+                    val service = stun
                     val registration = expected?.localRegistration
                     change { port ->
-                        val outcome = port.startBrowserSharing(infoHash, registration, proposed)
+                        val outcome = port.startBrowserSharing(infoHash, registration, proposed, service)
                         if (outcome == LocalBrowserShareOutcome.STARTED) address = ""
                         browserSharingFeedback(outcome)
                     }
@@ -159,7 +169,8 @@ internal fun browserSharingLine(status: LocalBrowserShareStatus): String {
     }
     val reply = status.message?.let { " The service replied: $it." }.orEmpty()
     val origin = if (status.requestedHere) "" else " Sharing was found on this transfer without a request in this session."
-    return "Sharing through ${status.host.ifEmpty { "an unreadable address" }}: $state.$reply " +
+    val service = status.stun?.let { " STUN service: $it." }.orEmpty()
+    return "Sharing through ${status.host.ifEmpty { "an unreadable address" }}: $state.$reply$service " +
         "Browsers connected now: ${status.browserPeers}. Browser connections this session: ${status.browserConnections}. " +
         "Stopping ends new browser connections; browsers already connected stay until they leave or this transfer stops.$origin"
 }
@@ -169,6 +180,9 @@ internal fun browserSharingFeedback(outcome: LocalBrowserShareOutcome): String =
     LocalBrowserShareOutcome.STOPPED -> "Browser sharing stopped. This transfer no longer announces to the signaling service."
     LocalBrowserShareOutcome.INVALID_ADDRESS ->
         "Not started. Enter a wss:// address with a host, and no user name, query or fragment."
+    LocalBrowserShareOutcome.INVALID_STUN -> "Not started. Enter the STUN service as host:port, or leave it empty."
+    LocalBrowserShareOutcome.OTHER_STUN -> "Not started. Another transfer is shared with a different STUN choice. " +
+        "Use the same one, or stop sharing that transfer first."
     LocalBrowserShareOutcome.NETWORK_PROTECTED ->
         "Not started. Browser connections would not use the peer proxy, VPN required or anonymous mode that is on."
     LocalBrowserShareOutcome.PRIVATE -> "Not started. A private torrent is shared only through its own trackers."

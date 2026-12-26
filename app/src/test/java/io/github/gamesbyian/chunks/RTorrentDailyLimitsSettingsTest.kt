@@ -123,7 +123,7 @@ class RTorrentDailyLimitsSettingsTest {
         val editor = RTorrentDailyLimitsEditor(remote, 2, 0)
         rule.setContent {
             ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
-                RTorrentDailyLimitsSettings("Studio", editor) { true }
+                RTorrentDailyLimitsSettings("Studio", editor, "account") { true }
             } }
         }
         fun await(text: String) = rule.waitUntil(10_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -148,5 +148,19 @@ class RTorrentDailyLimitsSettingsTest {
         await("the client now reports the new daily speed limits")
         await("From 06:30 · Download 2000 KiB/s · Upload 50 KiB/s")
         assertEquals(night.record(), record)
+        // A restart clears rTorrent's tasks and record. The same limits are offered again, and nothing is sent without a review.
+        record = null
+        val sent = writes.size
+        rule.onNodeWithText("Refresh daily speed limits", substring = true).performScrollTo().performClick()
+        await("rTorrent restarted and forgot the daily limits you set")
+        rule.onNodeWithText("Set them again…").performScrollTo().performClick()
+        rule.onNodeWithText("Review daily limits").performScrollTo().performClick()
+        assertEquals(sent, writes.size)
+        rule.onNodeWithText("Apply daily limits change").performScrollTo().performClick()
+        rule.waitUntil(10_000) { record == night.record() }
+        val memory = RTorrentDailyLimitsMemory(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        assertNull("another account", memory.read("other"))
+        memory.keep("account", null)
+        assertNull(memory.read("account"))
     }
 }

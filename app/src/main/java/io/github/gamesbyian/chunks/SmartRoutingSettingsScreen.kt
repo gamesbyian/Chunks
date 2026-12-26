@@ -145,7 +145,7 @@ internal fun SmartRoutingSettingsScreen(
                     onValueChange = { on -> save { it.copy(enabled = on) } }
                 ).testTag("chunks.smart_routing.enabled"), verticalAlignment = Alignment.CenterVertically) {
                     Text("Suggest a client in Add", Modifier.weight(1f))
-                    ChunksSwitch(checked = policy.enabled, onCheckedChange = null)
+                    ChunksSwitch(identity = "routing-suggest", checked = policy.enabled, onCheckedChange = null)
                 }
                 // Explicit, separate opt-in. Choosing a target is a draft edit; Add
                 // still needs the person's tap and re-checks the exact client.
@@ -158,7 +158,7 @@ internal fun SmartRoutingSettingsScreen(
                         Text("Add still waits for your tap. Your own choice always wins.",
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    ChunksSwitch(checked = policy.autoSelect, onCheckedChange = null)
+                    ChunksSwitch(identity = "routing-preselect", checked = policy.autoSelect, onCheckedChange = null)
                 }
                 if (policy.enabled) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                     value = policy.leaveInPlace, enabled = !saving, role = Role.Switch,
@@ -169,7 +169,7 @@ internal fun SmartRoutingSettingsScreen(
                         Text("Skip Move suggestions when metadata arrives. You can still move a job manually.",
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    ChunksSwitch(checked = policy.leaveInPlace, onCheckedChange = null)
+                    ChunksSwitch(identity = "routing-leave", checked = policy.leaveInPlace, onCheckedChange = null)
                 }
                 val labels = targets.associate { it.environmentId to it.label }
                 StandingRouteList(labels, current.revision)

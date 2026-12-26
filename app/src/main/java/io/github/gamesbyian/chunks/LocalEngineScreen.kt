@@ -3324,7 +3324,7 @@ internal fun LocalEngineScreen(
                 dhtError?.let { SelectableMessage(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error) }
             }
-            ChunksSwitch(checked = dht, enabled = !dhtSaving, onCheckedChange = null)
+            ChunksSwitch(identity = "dht", checked = dht, enabled = !dhtSaving, onCheckedChange = null)
         }
         // Clipboard suggestions can only fill an empty foreground Add draft.
         // The durable preference is configured here in Options, not on each Add.
@@ -3917,7 +3917,7 @@ internal fun LocalEngineScreen(
                     }), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Show client colours", modifier = Modifier.weight(1f))
-                ChunksSwitch(checked = showEnvironmentColours, onCheckedChange = null)
+                ChunksSwitch(identity = "client-colours", checked = showEnvironmentColours, onCheckedChange = null)
             }
             colourPreferenceNotice?.let {
                 SelectableMessage(it, color = MaterialTheme.colorScheme.error,

@@ -94,7 +94,7 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
-        MAGNET("addUri"), ADD("addTorrent"), REMOVE("remove"), CHANGE_OPTION("changeOption"), JOB_OPTIONS("getOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
+        MAGNET("addUri"), ADD("addTorrent"), REMOVE("remove"), REMOVE_RESULT("removeDownloadResult"), CHANGE_OPTION("changeOption"), JOB_OPTIONS("getOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
         SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
@@ -581,6 +581,27 @@ internal class Aria2Rpc(
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { throw ClientPostWritePendingException("The aria2 queue could not be confirmed") }
             if (after != expected) throw ClientPostWritePendingException("The aria2 queue could not be confirmed")
+        }
+
+        /** Takes one finished or failed job off aria2's list. aria2 already stopped using its files. */
+        suspend fun removeEnded(row: Torrent) = withTimeout(40_000L) {
+            try {
+                if (row.state != State.COMPLETE && row.state != State.ERROR || snapshot.torrents.none { it === row } ||
+                    currentCoroutineContext()[ClientOperationWriteBoundary] == null)
+                    throw ClientRefusedException("Review this finished transfer again")
+                verifyEndpoint()
+                if (selectedStatus(row, keys).first != row.state || sessionId() != session)
+                    throw ClientRefusedException("Refresh this transfer before removing it")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (refused: ClientRefusedException) {
+                throw refused
+            } catch (_: Exception) {
+                throw ClientRefusedException("Could not verify this aria2 transfer")
+            }
+            RemoteWriteOwnerFence.check()
+            if (response(Method.REMOVE_RESULT, true, row.gid).opt("result") != "OK")
+                throw ClientWriteUncertainException("Unconfirmed aria2 registration removal")
         }
 
         suspend fun admission(row: Torrent, expected: State = row.state,
@@ -1358,6 +1379,17 @@ internal class Aria2Rpc(
         val inventory = inventory()
         if (sessionId() != before) throw IOException("aria2 restarted during inventory")
         RegistrationRead(before, inventory)
+    }
+
+    /** What each torrent job received and sent in this run. aria2 has no total, and its run number is not kept or shown. */
+    suspend fun jobTraffic(): ClientJobTraffic = withTimeout(40_000) {
+        verifyEndpoint()
+        val session = sessionId()
+        val rows = readInventory(true).snapshot.torrents.filter { !it.metadataPending }
+        if (sessionId() != session) throw IOException("aria2 restarted during the read")
+        val run = MessageDigest.getInstance("SHA-256").digest("traffic:$session".encodeToByteArray())
+            .joinToString("") { "%02x".format(it) }
+        ClientJobTraffic(run, rows.associate { it.gid to ClientJobTraffic.Bytes(it.completedBytes, it.uploadedBytes) })
     }
 
     suspend fun reviewQueue(): QueueReview = withTimeout(40_000) {
