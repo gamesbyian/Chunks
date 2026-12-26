@@ -11,7 +11,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -24,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -38,21 +38,21 @@ internal const val ROCKER_TRACK_TOP = 13f
 /**
  * The one switch for on/off choices owned by the app: a raised block on a low track. Off is always left and on is right,
  * also in right-to-left layouts, so the position tells the state without colour. With a null [onCheckedChange] the row
- * around it carries the switch role, the label and the touch target. Each switch keeps its own slightly irregular shape,
- * which follows from its place in the app and so stays the same whatever its state.
+ * around it carries the switch role, the label and the touch target. [identity] names the option, never a device, an account
+ * or the state. It gives the switch its own slightly irregular shape, the same one on every device.
  */
 @Composable
 internal fun ChunksSwitch(
-    checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier,
+    identity: String, checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier,
     enabled: Boolean = true, accent: Color = ChunksColors.PurpleLight
 ) {
-    val seed = currentCompositeKeyHashCode.hashCode()
+    val seed = MouldedShapes.seed(identity)
     val track = remember(seed) { MouldedShapes.track(seed, ROCKER_WIDTH - MouldedShapes.TRACK_INSET) }
     val thumb = remember(seed) { MouldedShapes.block(seed) }
     val on by animateFloatAsState(if (checked) 1f else 0f, label = "switch")
     val act = if (onCheckedChange == null) Modifier else Modifier.minimumInteractiveComponentSize()
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
-    val ground = ChunksColors.Trough
+    val ground = ChunksColors.Muted
     val edge = ChunksColors.ProgressEdge
     val off = ChunksColors.TextSecondary
     Canvas(modifier.then(act).size(58.dp, 32.5.dp).alpha(if (enabled) 1f else 0.45f)) {
@@ -61,7 +61,7 @@ internal fun ChunksSwitch(
         translate((size.width - ROCKER_WIDTH * unit) / 2, (size.height - ROCKER_HEIGHT * unit) / 2) {
             scale(unit, Offset.Zero) {
                 translate(top = ROCKER_TRACK_TOP) {
-                    drawPath(track, lerp(ground, accent, 0.3f * on))
+                    drawPath(track, ground)
                     drawPath(track, edge, style = Stroke(1.5f))
                 }
                 translate(ROCKER_ON * on, ROCKER_TOP) { with(MouldedShapes) { drawBlock(thumb, block) } }
@@ -77,12 +77,13 @@ internal fun ChunksSwitch(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChunksSlider(
-    value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    identity: String, value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0, accent: Color = ChunksColors.PurpleLight
 ) {
-    val seed = currentCompositeKeyHashCode.hashCode()
+    val seed = MouldedShapes.seed(identity)
     val thumb = remember(seed) { MouldedShapes.block(seed) }
-    val ground = ChunksColors.Trough
+    val ground = ChunksColors.Muted
+    val filled = filledTrack(ground)
     val edge = ChunksColors.ProgressEdge
     val span = valueRange.endInclusive - valueRange.start
     val share = if (span > 0f) ((value - valueRange.start) / span).coerceIn(0f, 1f) else 0f
@@ -107,13 +108,16 @@ internal fun ChunksSlider(
                     val done = size.width * share
                     scale(unit, Offset.Zero) { drawPath(shape, ground) }
                     clipRect(if (reversed) size.width - done else 0f, -size.height, if (reversed) size.width else done, size.height * 2) {
-                        scale(unit, Offset.Zero) { drawPath(shape, accent) }
+                        scale(unit, Offset.Zero) { drawPath(shape, filled) }
                     }
                     scale(unit, Offset.Zero) { drawPath(shape, edge, style = Stroke(1.5f)) }
                 }
             })
         })
 }
+
+/** The part of a slider's track up to its value: the same neutral, slightly darker. A dark neutral needs a larger step to show. */
+internal fun filledTrack(ground: Color) = lerp(ground, Color.Black, if (ground.luminance() > 0.5f) 0.12f else 0.28f)
 
 private val SLIDER_BLOCK = 26.dp
 private val SLIDER_TRACK = 14.dp

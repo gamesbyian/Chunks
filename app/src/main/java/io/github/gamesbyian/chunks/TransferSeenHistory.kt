@@ -321,7 +321,7 @@ internal fun TransferSeenHistoryOptions() {
             value = on == true, enabled = on != null && !busy, role = Role.Switch,
             onValueChange = { next -> if (next || rows.isEmpty()) turn(next) else erasing = true }), verticalAlignment = Alignment.CenterVertically) {
             Text("Record changes", Modifier.weight(1f))
-            ChunksSwitch(checked = on == true, onCheckedChange = null, enabled = on != null && !busy)
+            ChunksSwitch(identity = "record-changes", checked = on == true, onCheckedChange = null, enabled = on != null && !busy)
         }
         if (on == true && rows.isEmpty()) Text("No changes recorded.", style = MaterialTheme.typography.bodyMedium)
         SeenHistoryReview(rows, reviewing) { reviewing = it }

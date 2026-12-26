@@ -142,7 +142,7 @@ private fun ReportedDefinitionControls(
             V2AddressedShare.of(copy, registration.identity)
         }
     }
-    RemotePieceMapReport(PieceSource.QBITTORRENT, ownerCurrent) {
+    RemotePieceMapReport(PieceSource.QBITTORRENT, registration.locator, ownerCurrent) {
         val operations = profile.operations?.invoke() ?: return@RemotePieceMapReport null
         val client = operations.client as? QBittorrentClient ?: return@RemotePieceMapReport null
         val version = operations.session().version
@@ -162,7 +162,7 @@ internal fun ProtocolPieceMapPanel(
         else -> return
     }
     key(client, sessionVersion, exactHash, generation) {
-        RemotePieceMapReport(source, ownerCurrent) {
+        RemotePieceMapReport(source, exactHash, ownerCurrent) {
             when (client) {
                 is QBittorrentClient -> client.readPieceMap(exactHash, sessionVersion)
                 is TransmissionClient -> client.readPieceMap(exactHash, sessionVersion)
@@ -176,7 +176,7 @@ internal fun ProtocolPieceMapPanel(
 @Composable
 internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, active: Boolean, ownerCurrent: () -> Boolean) {
     key(remote, exactHash, active) {
-        RemotePieceMapReport(PieceSource.RTORRENT, ownerCurrent) { remote.readPieceMap(exactHash, active) }
+        RemotePieceMapReport(PieceSource.RTORRENT, exactHash, ownerCurrent) { remote.readPieceMap(exactHash, active) }
     }
 }
 
@@ -198,7 +198,7 @@ private enum class PieceSource(
 }
 
 @Composable
-private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolean, load: suspend () -> ReportedPieceMap?) {
+private fun RemotePieceMapReport(source: PieceSource, transfer: String, ownerCurrent: () -> Boolean, load: suspend () -> ReportedPieceMap?) {
     val includesRequests = source.includesRequests
     val lease by rememberUpdatedState(ownerCurrent)
     val scope = rememberCoroutineScope()
@@ -278,12 +278,12 @@ private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolea
             },
                 style = MaterialTheme.typography.bodySmall)
             Text(remotePieceBasis(source.title), style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.fillMaxWidth().height(24.dp).drawWithCache {
-                val width = size.width / 8
-                val tiles = MouldedShapes.Tiles(Size(width * 0.9f, size.height))
+            Spacer(with(MouldedShapes) { Modifier.fillMaxWidth().gridRoom(shown.size) }.drawWithCache {
+                val grid = MouldedShapes.Grid(shown.size, size.width, density)
+                val tiles = grid.tiles(transfer)
                 onDrawBehind {
                 shown.forEachIndexed { index, range ->
-                    with(tiles) { drawTile(range.start, Offset(index * width, 0f), empty, downloaded to range.downloaded.toFloat() / range.size,
+                    with(tiles) { drawTile(range.start, grid.at(index), empty, downloaded to range.downloaded.toFloat() / range.size,
                         downloading to range.inProgress.toFloat() / range.size, available to range.availableNotDownloaded.toFloat() / range.size) }
                 }
                 }

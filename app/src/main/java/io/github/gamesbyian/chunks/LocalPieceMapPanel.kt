@@ -136,18 +136,13 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
                     Text("Each cell represents up to " + map.ranges.maxOf { it.count } +
                         " consecutive pieces. The highlighted share shows the exact count.",
                         style = MaterialTheme.typography.bodySmall)
-                    val rows = (map.ranges.size + 7) / 8
                     val base = MaterialTheme.colorScheme.outlineVariant
-                    Spacer(Modifier.fillMaxWidth().height((rows * 18).dp).drawWithCache {
-                        val width = size.width / 8f
-                        val height = size.height / rows
-                        val gap = minOf(width, height) * 0.12f
-                        val tiles = MouldedShapes.Tiles(Size(width - gap, height - gap))
+                    Spacer(with(MouldedShapes) { Modifier.fillMaxWidth().gridRoom(map.ranges.size) }.drawWithCache {
+                        val grid = MouldedShapes.Grid(map.ranges.size, size.width, density)
+                        val tiles = grid.tiles(status.infoHash)
                         onDrawBehind {
                         map.ranges.forEachIndexed { index, range ->
-                            val left = (index % 8) * width
-                            val top = (index / 8) * height
-                            with(tiles) { drawTile(range.first, Offset(left, top), base,
+                            with(tiles) { drawTile(range.first, grid.at(index), base,
                                 selectedLayer.highlight to counts[index].toFloat() / range.count) }
                         }
                         }

@@ -89,7 +89,7 @@ internal fun LocalAnonymousModeOptions(portFactory: (Context) -> LocalAnonymousM
                     }
                 }), verticalAlignment = Alignment.CenterVertically) {
                 Text("Use anonymous mode", Modifier.weight(1f).padding(end = 8.dp))
-                ChunksSwitch(checked = current, onCheckedChange = null, enabled = !busy)
+                ChunksSwitch(identity = "anonymous-mode", checked = current, onCheckedChange = null, enabled = !busy)
             }
             Text(localAnonymousModeStatus(current, engine), style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("$ANONYMOUS_MODE_TAG.status"))

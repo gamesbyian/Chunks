@@ -159,7 +159,7 @@ internal fun RemoteBackgroundMonitorSection() {
                 },
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(row.label, Modifier.weight(1f))
-                ChunksSwitch(on, onCheckedChange = null)
+                ChunksSwitch(identity = "background-client", checked = on, onCheckedChange = null)
             }
             row.entry?.let { entry ->
                 val status = when {
@@ -183,7 +183,7 @@ internal fun RemoteBackgroundMonitorSection() {
                             "turn this off and on again"
                         else "Also run completion handoffs in the background", Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium)
-                    ChunksSwitch(entry.automation, onCheckedChange = null)
+                    ChunksSwitch(identity = "background-automation", checked = entry.automation, onCheckedChange = null)
                 }
                 if (row.binding != null && row.handsOff && entry.automation)
                     MonitorPhoneConditions(entry, current.readable) { unmetered, charging -> setPhone(row, unmetered, charging) }
@@ -192,7 +192,7 @@ internal fun RemoteBackgroundMonitorSection() {
                         .toggleable(entry.traffic, enabled = current.readable, role = Role.Switch) { setTraffic(row, it) },
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Keep a traffic history from these checks", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        ChunksSwitch(entry.traffic, onCheckedChange = null)
+                        ChunksSwitch(identity = "background-traffic", checked = entry.traffic, onCheckedChange = null)
                     }
                     if (entry.traffic) RemoteTrafficSummary(row.id, row.binding, entry.lastAttemptMillis, row.overhead, row.perJob)
                 }
@@ -241,7 +241,7 @@ private fun MonitorAlerts(alerts: RemoteBackgroundMonitor.Alerts, listsErrors: B
                 .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                ChunksSwitch(on, onCheckedChange = null)
+                ChunksSwitch(identity = label, checked = on, onCheckedChange = null)
             }
         }
     }
@@ -259,7 +259,7 @@ private fun MonitorPhoneConditions(entry: RemoteBackgroundMonitor.Entry, enabled
                 .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                ChunksSwitch(on, onCheckedChange = null)
+                ChunksSwitch(identity = label, checked = on, onCheckedChange = null)
             }
         }
         if (entry.phone.enabled) Text("This depends on this device and on Android running the check. The client's own " +

@@ -407,7 +407,7 @@ private fun VideoPreviewSection(fileName: String, durationMs: Long?, open: () ->
     if (length != null) {
         val position = requested?.let { formatChapterTime(it) } ?: "Automatic"
         Text("Preview time · $position / ${formatChapterTime(length)}")
-        io.github.gamesbyian.chunks.ChunksSlider(value = progress ?: 0.1f, onValueChange = { progress = it },
+        io.github.gamesbyian.chunks.ChunksSlider(identity = "preview-time", value = progress ?: 0.1f, onValueChange = { progress = it },
             enabled = !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
                 contentDescription = "Choose preview time"
                 stateDescription = position

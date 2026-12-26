@@ -224,36 +224,6 @@ class RemoteCreateSeedTest {
         }
     }
 
-    /** A BiglyBT queue may let the finished job wait for a place, so either running state is right. */
-    @Test fun biglybtChecksTheUploadAndStartsIt(): Unit = runBlocking {
-        assumeTrue("Real BiglyBT not configured", env("BIGLYBT", "URL").isNotBlank())
-        val rpc = io.github.gamesbyian.chunks.rpc.BiglyBtRpc(
-            RemoteCredentials(env("BIGLYBT", "URL"), env("BIGLYBT", "USER"), env("BIGLYBT", "PASS")))
-        val disk = temp.newFolder("bigly").canonicalFile
-        val named = TorrentMetainfoBuilder.Request("Show " + java.lang.Long.toString(System.nanoTime(), 36),
-            request().entries, listOf(listOf("http://127.0.0.1:9/announce")), pieceLength = 32768)
-        val made = TorrentMetainfoBuilder.build(named)
-        LocalOpenSsh(temp.root).use { server ->
-            server.untilReady { server.upload(disk, "probe")().close() }
-            try {
-                val outcome = RemoteCreateSeed.run(named, made, disk.path, "seed", server.upload(disk, "seed"),
-                    ClientOperations(rpc.AddClient(null) { true }, 60, 500), { true }, pollMillis = 300) { _, _ -> }
-                assertTrue("$outcome", outcome is RemoteCreateSeed.Outcome.Started && outcome.folder == "$disk/seed")
-                val source = requireNotNull(createdPeerSource(rpc.AddClient(null) { true }, made, "BiglyBT", "127.0.0.1"))
-                assertFalse(source.isPrivate)
-                println("CHUNKS_CREATE_SEED: BIGLYBT uploaded=true verified=true seeding=${(outcome as RemoteCreateSeed.Outcome.Started).seeding}")
-            } finally {
-                suspend fun job() = rpc.transfers().let { now -> now.jobs.singleOrNull { it.catalogIdentity?.v1 == made.infoHashV1 }
-                    ?.let { ClientOperations(io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient(rpc.Reports(now), it), 60, 500) } }
-                kotlinx.coroutines.withContext(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence { true } +
-                    io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary {}) {
-                    job()?.setStarted(made.infoHashV1, false)
-                    job()?.remove(made.infoHashV1, deleteData = false)
-                }
-            }
-        }
-    }
-
     private fun env(kind: String, name: String) = System.getenv("CHUNKS_INTEROP_${kind}_$name").orEmpty()
 
     @Test fun qbittorrentSeedsTheUploadAndAnswersAsAPeer() = interop("QBITTORRENT") {

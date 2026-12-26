@@ -167,7 +167,7 @@ internal fun ArchiveSwitch(label: String, checked: Boolean, enabled: Boolean, ch
         value = checked, enabled = enabled, role = Role.Switch, onValueChange = change),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        ChunksSwitch(checked, onCheckedChange = null, enabled = enabled)
+        ChunksSwitch(identity = label, checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

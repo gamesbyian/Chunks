@@ -841,7 +841,7 @@ private fun RemoteSeedingEnforcementRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text("Apply while Chunks is open", modifier = Modifier.weight(1f))
-        ChunksSwitch(checked = on, onCheckedChange = null)
+        ChunksSwitch(identity = "seeding-remote", checked = on, onCheckedChange = null)
     }
     Text(if (on) "Transfers added to this remote client from now on follow these rules while Chunks is open and " +
             "connected. Chunks stops a transfer at most once and never deletes anything."
@@ -878,7 +878,7 @@ private fun AriaLimitEnforcement(
             }
         }.testTag(ChunksSemantics.SEEDING_REMOTE_ENFORCEMENT), verticalAlignment = Alignment.CenterVertically) {
         Text("Apply aria2 upload limits while Chunks is open", modifier = Modifier.weight(1f))
-        ChunksSwitch(checked = active == true, enabled = active != null, onCheckedChange = null)
+        ChunksSwitch(identity = "seeding-aria2", checked = active == true, enabled = active != null, onCheckedChange = null)
     }
     if (failed) Text("Could not confirm the saved switch. Check it again.", color = MaterialTheme.colorScheme.error)
 }

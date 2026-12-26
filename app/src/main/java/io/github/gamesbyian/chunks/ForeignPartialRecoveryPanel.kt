@@ -57,7 +57,7 @@ internal fun ForeignPartialRecoveryPanel(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Reuse these partial files", Modifier.weight(1f))
-                ChunksSwitch(checked = useRecovery, onCheckedChange = null, enabled = enabled)
+                ChunksSwitch(identity = "reuse-partial", checked = useRecovery, onCheckedChange = null, enabled = enabled)
             }
             Text("When you add, Chunks renames them to the torrent's file names and then checks every " +
                 "piece. Only pieces that pass are kept and the rest download again. Nothing is deleted, " +

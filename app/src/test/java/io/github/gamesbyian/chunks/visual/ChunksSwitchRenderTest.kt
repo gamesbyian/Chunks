@@ -76,18 +76,21 @@ class ChunksSwitchRenderTest {
     @Test fun theBlockShowsTheStateByPositionAndColour() {
         var on by mutableStateOf(false)
         rule.setContent {
-            ChunksTheme(AppTheme.DARK) { ChunksSwitch(on, { on = it }, Modifier.testTag("switch")) }
+            ChunksTheme(AppTheme.DARK) { ChunksSwitch("a", on, { on = it }, Modifier.testTag("switch")) }
         }
         val node = rule.onNodeWithTag("switch")
         node.assertIsOff().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).assertTouchHeightIsEqualTo(48.dp)
         node.captureToImage().toPixelMap().let {
             assertEquals(ChunksColors.TextSecondary, it.at(25f, 30f))
-            assertEquals(ChunksColors.Trough, it.at(88f, 30f))
+            assertEquals(ChunksColors.Muted, it.at(88f, 30f))
         }
         node.performClick()
         rule.waitForIdle()
         node.assertIsOn()
-        node.captureToImage().toPixelMap().let { assertEquals(ChunksColors.PurpleLight, it.at(88f, 30f)) }
+        node.captureToImage().toPixelMap().let { 
+            assertEquals(ChunksColors.PurpleLight, it.at(88f, 30f))
+            assertEquals("the track keeps its neutral colour", ChunksColors.Muted, it.at(25f, 30f))
+        }
     }
 
     @Test fun itIsDrawnOnDarkLightAndColouredSurfaces() {
@@ -97,12 +100,12 @@ class ChunksSwitchRenderTest {
                 Column(Modifier.background(ChunksColors.Background).padding(8.dp)) {
                     for (ground in listOf(ChunksColors.SurfaceRaised, ChunksColors.Purple, ChunksColors.Green, ChunksColors.Yellow)) {
                         Row(Modifier.background(ground).padding(8.dp), Arrangement.spacedBy(8.dp)) {
-                            ChunksSwitch(false, null)
-                            ChunksSwitch(true, null)
-                            ChunksSwitch(true, null, enabled = false)
+                            ChunksSwitch("a", false, null)
+                            ChunksSwitch("b", true, null)
+                            ChunksSwitch("c", true, null, enabled = false)
                         }
                     }
-                    ChunksSwitch(true, {}, Modifier.testTag("off limits"), enabled = false, accent = Color.Red)
+                    ChunksSwitch("d", true, {}, Modifier.testTag("off limits"), enabled = false, accent = Color.Red)
                 }
             }
         }
@@ -136,13 +139,15 @@ class ChunksSwitchRenderTest {
         rule.setContent {
             ChunksTheme(theme) {
                 Column(Modifier.background(ChunksColors.Background).padding(8.dp), Arrangement.spacedBy(8.dp)) {
-                    repeat(4) { ChunksSwitch(on, null, Modifier.testTag("switch $it")) }
-                    ChunksSwitch(on, null, Modifier.testTag("switch 4"))
+                    repeat(4) { ChunksSwitch("option $it", on, null, Modifier.testTag("switch $it")) }
+                    ChunksSwitch("option 4", on, null, Modifier.testTag("switch 4"))
+                    // The same option elsewhere has the same shape.
+                    Row { ChunksSwitch("option 0", on, null, Modifier.testTag("switch 5")) }
                     var a by remember { mutableStateOf(0f) }
-                    ChunksSlider(a, { a = it }, Modifier.width(220.dp).testTag("slider"), valueRange = 0f..100f, steps = 99)
-                    ChunksSlider(40f, {}, Modifier.width(220.dp), valueRange = 0f..100f)
-                    ChunksSlider(100f, {}, Modifier.width(220.dp), valueRange = 0f..100f)
-                    ChunksSlider(60f, {}, Modifier.width(220.dp), valueRange = 0f..100f, enabled = false)
+                    ChunksSlider("a", a, { a = it }, Modifier.width(220.dp).testTag("slider"), valueRange = 0f..100f, steps = 99)
+                    ChunksSlider("b", 40f, {}, Modifier.width(220.dp), valueRange = 0f..100f)
+                    ChunksSlider("c", 100f, {}, Modifier.width(220.dp), valueRange = 0f..100f)
+                    ChunksSlider("d", 60f, {}, Modifier.width(220.dp), valueRange = 0f..100f, enabled = false)
                 }
             }
         }
@@ -152,6 +157,7 @@ class ChunksSwitchRenderTest {
         }
         val before = (0..4).map(::silhouette)
         assertEquals("each its own", 5, before.toSet().size)
+        assertEquals(before[0], silhouette(5))
         on = true
         rule.waitForIdle()
         on = false
@@ -180,14 +186,22 @@ class ChunksSwitchRenderTest {
             assertTrue("$bounds", bounds.left >= 0f && bounds.top >= 0f && bounds.right <= size.width && bounds.bottom <= size.height)
             assertTrue("$bounds", bounds.width > size.width - 2f && bounds.height > size.height - 2f)
         }
-        val tiles = MouldedShapes.Tiles(size)
+        val tiles = MouldedShapes.Tiles(size, "ab".repeat(20))
+        val order = { hash: String -> MouldedShapes.Tiles(size, hash).let { own -> (0 until 64).map { own.shape(it).getBounds() } } }
+        assertEquals("a transfer keeps its arrangement", order("ab".repeat(20)), order("AB".repeat(20)))
+        assertTrue("another transfer has its own", order("ab".repeat(20)).zip(order("ac".repeat(20))).count { (a, b) -> a != b } > 48)
+        assertEquals("names must keep their shapes in later versions", 0xe40c292c.toInt(), MouldedShapes.seed("a"))
+        for (width in listOf(280f, 411f, 900f)) for (count in listOf(1, 5, 64, 512)) MouldedShapes.Grid(count, width, 1f).let { grid ->
+            assertTrue(grid.cell in 24f..36f && grid.at(count - 1).x + grid.cell <= width + 0.01f)
+            assertEquals(grid.at(count - 1).y + grid.cell, grid.height, 0.01f)
+        }
         assertTrue((0 until 64).map { tiles.shape(it) }.toSet().size > 24)
         assertSame(tiles.shape(4096), tiles.shape(4096))
         rule.setContent {
             Canvas(Modifier.size(320.dp, 72.dp).background(Color.Black)) {
-                val cell = Size(this.size.width / 8, this.size.height / 4)
-                val drawn = MouldedShapes.Tiles(Size(cell.width * 0.95f, cell.height * 0.88f))
-                repeat(32) { with(drawn) { drawTile(it, Offset(it % 8 * cell.width, it / 8 * cell.height), Color.DarkGray, Color.Green to it / 32f, Color.Yellow to 0.1f) } }
+                val grid = MouldedShapes.Grid(32, this.size.width, density)
+                val drawn = grid.tiles("cd".repeat(20))
+                repeat(32) { with(drawn) { drawTile(it, grid.at(it), Color.DarkGray, Color.Green to it / 32f, Color.Yellow to 0.1f) } }
             }
         }
         rule.onRoot().captureRoboImage("build/chunks-visual/piece-tiles.png")

@@ -130,7 +130,7 @@ internal fun TransferActionHistoryOptions(modifier: Modifier = Modifier) {
                 store.setEnabled(next)
             } }), verticalAlignment = Alignment.CenterVertically) {
             Text("Record commands", Modifier.weight(1f))
-            ChunksSwitch(checked = on == true, onCheckedChange = null, enabled = on != null && !busy)
+            ChunksSwitch(identity = "record-commands", checked = on == true, onCheckedChange = null, enabled = on != null && !busy)
         }
         if (actions.isEmpty()) Text("No commands recorded.", style = MaterialTheme.typography.bodyMedium)
         else ActionHistoryReview(actions, reviewing) { reviewing = it }

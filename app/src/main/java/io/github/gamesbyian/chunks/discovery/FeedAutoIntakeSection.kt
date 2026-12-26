@@ -251,7 +251,7 @@ internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> U
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        ChunksSwitch(checked = checked, onCheckedChange = null)
+        ChunksSwitch(identity = label, checked = checked, onCheckedChange = null)
     }
 }
 

@@ -226,6 +226,6 @@ private fun ConditionChoice(label: String, checked: Boolean, enabled: Boolean, c
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, modifier = Modifier.weight(1f))
-        ChunksSwitch(checked = checked, enabled = enabled, onCheckedChange = null)
+        ChunksSwitch(identity = label, checked = checked, enabled = enabled, onCheckedChange = null)
     }
 }

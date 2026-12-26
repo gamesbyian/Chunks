@@ -8,6 +8,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import kotlin.random.Random
 
 /**
@@ -68,13 +71,42 @@ internal object MouldedShapes {
         drawPath(shape, colour)
     }
 
-    /** Piece-map tiles of one size: straight sides, softly rounded corners and a fixed number of variants. */
-    class Tiles(private val size: Size) {
+    /** The same number for the same name on every device and in every later version. Changing it would reshape everything. */
+    fun seed(identity: String): Int = identity.fold(0x811c9dc5.toInt()) { hash, letter -> (hash xor letter.code) * 0x01000193 }
+
+    /**
+     * Square cells for [count] ranges in [width]: as many columns as fit cells of about [CELL], and as many rows as that
+     * needs. Cells never stretch to fill the width.
+     */
+    class Grid(val count: Int, width: Float, density: Float) {
+        val columns = (width / (CELL * density)).toInt().coerceIn(1, maxOf(count, 1))
+        val cell = minOf(width / columns, CELL * density * 1.5f)
+        val height = (count + columns - 1) / columns * cell
+        fun at(index: Int) = Offset(index % columns * cell, index / columns * cell)
+        fun tiles(transfer: String) = Tiles(Size(cell * 0.9f, cell * 0.9f), transfer)
+    }
+
+    private const val CELL = 24f
+
+    /** Room for a [Grid] of [count] cells across the available width. */
+    fun Modifier.gridRoom(count: Int) = layout { measurable, constraints ->
+        val height = kotlin.math.ceil(Grid(count, constraints.maxWidth.toFloat(), density).height).toInt()
+        val room = measurable.measure(Constraints.fixed(constraints.maxWidth, height))
+        layout(room.width, room.height) { room.place(0, 0) }
+    }
+
+    /**
+     * Piece-map tiles of one size: straight sides, softly rounded corners and a fixed number of variants. [transfer] is the
+     * transfer's info hash, which gives each transfer its own lasting arrangement of them.
+     */
+    class Tiles(private val size: Size, transfer: String) {
+        private val own = seed(transfer.lowercase(java.util.Locale.ROOT))
         private val shapes = arrayOfNulls<Path>(VARIANTS)
 
         /** The shape for a piece or a group of pieces, by its first piece's number only. */
         fun shape(piece: Int): Path {
-            val variant = Math.floorMod(piece * -0x61c88647 ushr 16, VARIANTS)
+            val mixed = (piece xor own) * -0x61c88647
+            val variant = Math.floorMod((mixed xor (mixed ushr 15)) * 0x2c1b3c6d ushr 16, VARIANTS)
             return shapes[variant] ?: tile(variant, size).also { shapes[variant] = it }
         }
 
