@@ -178,6 +178,12 @@ internal object CompletionHandoff {
                 (t.runState == ClientRunState.STOPPED || t.runState == ClientRunState.QUEUED))
 
     private val HASH = Regex("[0-9a-f]{40}")
+    /** What the saved record names: both digests of a v2 or hybrid job, never the short locator its client lists it by. */
+    private val ClientTorrent.recordId: String get() = reportedBep52?.identity?.storedIdentity() ?: hash
+    /** Records saved before December 25 name such a job by its locator. It still counts as handled. */
+    private fun ClientTorrent.recordedIn(ids: Collection<String>) = recordId in ids || hash in ids
+    private fun validRecordId(id: String) = id.matches(HASH) || id.matches(Regex("[0-9a-f]{64}")) ||
+        io.github.gamesbyian.chunks.model.TorrentIdentity.decode(id)?.let { it.v1 != null && it.v2 != null } == true
     /** States that show a transfer is past its error. Checking and unknown ones do not. */
     private val WORKING = setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING, ClientRunState.QUEUED,
         ClientRunState.METADATA, ClientRunState.STOPPED)
@@ -263,7 +269,7 @@ internal object CompletionHandoff {
         private fun sentOrNull(): Map<String, List<String>>? = try {
             val json = JSONObject(prefs.getString(K_SENT, "{}") ?: "{}")
             json.keys().asSequence().toList().associateWith { id ->
-                json.getJSONArray(id).let { a -> (0 until a.length()).map { a.getString(it).also { h -> require(h.matches(HASH)) } } }
+                json.getJSONArray(id).let { a -> (0 until a.length()).map { a.getString(it).also { h -> require(validRecordId(h)) } } }
             }
         } catch (_: Exception) { null }
 
@@ -458,7 +464,7 @@ internal object CompletionHandoff {
         }.toString()
 
         private fun decodeRecord(o: JSONObject) = Record(o.getString("key"), o.getString("rule"),
-            o.getString("hash").also { require(it.matches(HASH)) }, State.entries.single { it.wire == o.getString("state") },
+            o.getString("hash").also { require(validRecordId(it)) }, State.entries.single { it.wire == o.getString("state") },
             o.getLong("at"), if (o.has("command")) o.getLong("command") else null,
             (o.opt("scanBinding") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
             if (o.has("webhookAt")) o.getLong("webhookAt") else null,
@@ -540,8 +546,10 @@ internal object CompletionHandoff {
                     for (row in listed.filter { it.hash.matches(HASH) && covers(rule, it) }) {
                         val failing = row.runState == ClientRunState.ERROR
                         // A first check records every failure. Later a transfer that does not match stays unknown.
-                        if (failing && rule.known != null && row.hash !in rule.known && matches(rule, row, torrentClient) != true) continue
-                        rows += DeviceTransfer(row.hash, finished = false, running = row.runState in WORKING, row.totalBytes, failing)
+                        if (failing && rule.known != null && !row.recordedIn(rule.known) && matches(rule, row, torrentClient) != true) continue
+                        // One that failed before this change stays claimed under the name it was claimed with.
+                        rows += DeviceTransfer(if (rule.known != null && row.hash in rule.known) row.hash else row.recordId,
+                            finished = false, running = row.runState in WORKING, row.totalBytes, failing)
                     }
                     attempted += failures(rule, rows, ownerCurrent) { true }
                     continue
@@ -549,7 +557,7 @@ internal object CompletionHandoff {
                 val known = rule.known
                 if (known == null) {
                     // First check: what is complete now is recorded, not handed off.
-                    val now = completeNow.map { it.hash }.distinct()
+                    val now = completeNow.map { it.recordId }.distinct()
                     store.advance(rule, if (now.size <= MAX_KNOWN) rule.copy(known = now)
                         else rule.copy(lastIssue = "This client lists too many completed transfers.", nextDueMillis = clock() + MAX_RETRY_MS))
                     continue
@@ -559,7 +567,8 @@ internal object CompletionHandoff {
                 var issue: String? = null
                 for (row in completeNow) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
-                    if (row.hash in knownSet || store.sent(rule.id, row.hash)) continue
+                    if (row.recordedIn(knownSet) || store.sent(rule.id, row.recordId) ||
+                        row.recordId != row.hash && store.sent(rule.id, row.hash)) continue
                     val matched: Boolean?
                     val t = try {
                         val found = if (rule.clientRoot.isEmpty()) row else placed(rule, row, torrentClient) ?: continue
@@ -574,18 +583,18 @@ internal object CompletionHandoff {
                     // The client did not report a folder: nothing is known yet, so nothing is recorded.
                     if (t.downloadDirectory == null && rule.clientRoot.isNotEmpty()) continue
                     if (matched == null) { issue = "The client did not report labels, so nothing was done. Chunks tries again later."; break }
-                    if (!matched) { handled += t.hash; continue }
+                    if (!matched) { handled += t.recordId; continue }
                     val at = clock()
-                    val initial = Record(recordKey(rule.id, t.hash), rule.id, t.hash, State.SENDING, at,
+                    val initial = Record(recordKey(rule.id, t.recordId), rule.id, t.recordId, State.SENDING, at,
                         webhookAt = at.takeIf { rule.webhook }, omitTime = rule.webhook && rule.omitTime)
                     val path = if (rule.webhook || rule.here != null) "".takeIf { covers(rule, t) } else mapPath(rule, t)
                     if (path == null) {
-                        if (store.begin(initial.copy(state = State.UNMAPPED))) handled += t.hash
+                        if (store.begin(initial.copy(state = State.UNMAPPED))) handled += t.recordId
                         else issue = OPEN_LIMIT
                         continue
                     }
                     if (unmet(rule, t.totalBytes)) {
-                        if (store.begin(initial.copy(state = State.CONDITIONS))) handled += t.hash
+                        if (store.begin(initial.copy(state = State.CONDITIONS))) handled += t.recordId
                         else issue = OPEN_LIMIT
                         continue
                     }
@@ -602,19 +611,19 @@ internal object CompletionHandoff {
                             rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path, ::current)
                             rule.plexSection != null -> scan(rule, rule.plexSection, record, apiKey,
                                 plexFolder(torrentClient, rule, t, path), path, ::current)
-                            else -> act(rule, record, apiKey, t.hash) {
+                            else -> act(rule, record, apiKey, t.recordId) {
                                 current() && record in store.journal() && current()
                             }
                         }
                         // A withdrawn item stays out of the known set so a later check tries it again.
-                        if (issue == null) handled += t.hash
+                        if (issue == null) handled += t.recordId
                         if (issue == STOPPED) { issue = null; break }
                     } finally {
                         inFlight -= record.key
                     }
                 }
                 // Known = complete jobs the client still lists that were known or handled; removed jobs drop out.
-                val listedHashes = listed.map { it.hash }.toHashSet()
+                val listedHashes = listed.flatMap { listOf(it.hash, it.recordId) }.toHashSet()
                 val nextKnown = (known.filter { it in listedHashes } + handled).distinct()
                 val failures = if (issue != null) rule.failures + 1 else 0
                 val delay = if (issue != null) minOf(MAX_RETRY_MS, RETRY_MS shl minOf(failures - 1, 6)) else 0
@@ -704,7 +713,7 @@ internal object CompletionHandoff {
             store.settleStale()
             val full = store.fullHistories()
             val finished = rows.filter { it.finished && it.hash.matches(HASH) }
-            val running = rows.filter { it.running }.map { it.hash }.toSet()
+            val running = rows.filter { it.running }.flatMap { listOf(it.hash, it.identity) }.toSet()
             var attempted = 0
             for (rule in due.filter { it.id !in full }) {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
@@ -715,7 +724,7 @@ internal object CompletionHandoff {
                     continue
                 }
                 if (rule.known == null) {
-                    store.advance(rule, rule.copy(known = finished.map { it.hash }.distinct().take(MAX_KNOWN)))
+                    store.advance(rule, rule.copy(known = finished.map { it.identity }.distinct().take(MAX_KNOWN)))
                     continue
                 }
                 val known = LinkedHashSet(rule.known)
@@ -723,14 +732,14 @@ internal object CompletionHandoff {
                 var issue: String? = null
                 for (row in finished) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
-                    if (row.hash in known || store.sent(rule.id, row.hash)) continue
-                    if (rule.match?.name(row.name) == false) { known += row.hash; continue }
+                    if (listOf(row.identity, row.hash).any { it in known || store.sent(rule.id, it) }) continue
+                    if (rule.match?.name(row.name) == false) { known += row.identity; continue }
                     if (!verified(row)) continue
                     val at = clock()
-                    val record = Record(recordKey(rule.id, row.hash), rule.id, row.hash, State.SENDING, at,
+                    val record = Record(recordKey(rule.id, row.identity), rule.id, row.identity, State.SENDING, at,
                         webhookAt = at.takeIf { rule.webhook }, omitTime = rule.webhook && rule.omitTime, device = true)
                     if (unmet(rule, row.selectedBytes)) {
-                        if (store.begin(record.copy(state = State.CONDITIONS))) known += row.hash else issue = OPEN_LIMIT
+                        if (store.begin(record.copy(state = State.CONDITIONS))) known += row.identity else issue = OPEN_LIMIT
                         continue
                     }
                     val secret = secretOf(rule)
@@ -740,7 +749,7 @@ internal object CompletionHandoff {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
                         attempted++
                         issue = act(rule, record, secret, row.identity) { current() && record in store.journal() && current() }
-                        if (issue == null) known += row.hash
+                        if (issue == null) known += row.identity
                         if (issue == STOPPED) { issue = null; break }
                     } finally {
                         inFlight -= record.key

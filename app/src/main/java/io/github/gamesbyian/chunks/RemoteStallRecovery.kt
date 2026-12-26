@@ -101,7 +101,9 @@ internal data class RemoteStallWatch(
     val hash: String, val action: RemoteStallAction,
     val runs: Int = 0, val actedAt: Long = 0, val state: State = State.WATCHING,
     /** The person also allowed this in background checks, which the client's own background automation must allow too. */
-    val background: Boolean = false
+    val background: Boolean = false,
+    /** Both digests of a v2 or hybrid job, whose [hash] is only the short name its client lists it by. */
+    val full: String? = null
 ) {
     enum class State { WATCHING, SENDING, DONE, REFUSED, UNCONFIRMED }
     init {
@@ -198,11 +200,11 @@ internal class RemoteStallStore(context: Context) {
         val revision = MutableStateFlow(0L)
 
         private fun encode(w: RemoteStallWatch) = JSONObject().put("p", w.profileId).put("b", w.binding).put("h", w.hash)
-            .put("a", w.action.name).put("n", w.runs).put("t", w.actedAt).put("s", w.state.name).put("g", w.background)
+            .put("a", w.action.name).put("n", w.runs).put("t", w.actedAt).put("s", w.state.name).put("g", w.background).putOpt("f", w.full)
 
         private fun decode(o: JSONObject) = RemoteStallWatch(o.getString("p"), o.getString("b"), o.getString("h"),
             RemoteStallAction.valueOf(o.getString("a")), o.getInt("n"), o.getLong("t"), RemoteStallWatch.State.valueOf(o.getString("s")),
-            o.optBoolean("g"))
+            o.optBoolean("g"), o.opt("f") as? String)
     }
 }
 
@@ -267,6 +269,7 @@ internal object RemoteStallRecovery {
             val row = rows[watch.hash]
             // Another account, or a job that is gone or finished: this consent no longer has a subject.
             if (watch.binding != binding || row == null ||
+                watch.full != null && row.reportedBep52?.identity?.storedIdentity() != watch.full ||
                 row.totalBytes?.let { it > 0 && row.completedBytes == it } == true) {
                 seen.remove(key)
                 store.forget(watch)
@@ -380,6 +383,8 @@ internal class RTorrentStallClient(private val remote: RTorrentRemote,
 /** One v2 or hybrid job, read, announced and stopped only while qBittorrent still reports this complete registration. */
 internal class QBittorrentReportedClient(private val client: QBittorrentClient,
                                          private val registration: QBittorrentReportedIdentity) : TorrentClient by client {
+    val storedIdentity: String get() = registration.identity.storedIdentity()
+
     override suspend fun torrent(hash: String): ClientTorrent? =
         if (hash == registration.locator) client.reportedTransfer(registration) else null
 
@@ -541,7 +546,7 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
                 if (active || ownerCurrent()) scope.launch(Dispatchers.IO) {
                     if (active) store.cancel(requireNotNull(watch))
                     else store.arm(RemoteStallWatch(target.profileId, target.binding, hash.lowercase(), action,
-                        background = alsoBackground), System.currentTimeMillis())
+                        background = alsoBackground, full = (client as? QBittorrentReportedClient)?.storedIdentity), System.currentTimeMillis())
                 }
             }) { Text(if (active) "Stop watching" else "Watch this download") }
     }

@@ -175,6 +175,7 @@ class FullIdentityDeleteInteropTest {
                 try {
                     for ((bytes, identity) in definitions.zip(listOf(mine, other))) {
                         val added = client.addFullStopped(identity, bytes) {}
+                        println("CHUNKS_DIAGNOSTIC: full_delete v2_only=$v2Only first=${identity == mine} $added")
                         assertTrue("$added", added is ClientOperationOutcome.Verified)
                     }
                     val receipts = ProtocolOperationReceiptOwner()
