@@ -100,6 +100,8 @@ class VisualRefinementRenderTest {
     fun detailsWhole() {
         transfers()
         val name = "${rows[0].name} on $label"
+        // Rows arrive from a background sort, which a busy worker can finish late.
+        rule.waitUntil(10_000) { rule.onAllNodes(hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription(name).performClick()
         rule.onNodeWithContentDescription("Details for $name").performClick()
         rule.waitForIdle()
