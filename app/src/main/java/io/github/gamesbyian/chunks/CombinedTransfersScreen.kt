@@ -2973,7 +2973,23 @@ private fun ariaDetailsControls(
         it.environment == key.environment && it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2
     } ?: return null
     val listing = sources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness } ?: return null
-    if (listing.ariaRegistration == null && current && !listing.failed) {
+    val registration = listing.ariaRegistration
+    val row = registration?.snapshot?.torrents?.singleOrNull { it.infoHash == key.infoHash }
+    val review = row != null && registration.awaitsReview(row)
+    val removable = row?.state == io.github.gamesbyian.chunks.rpc.Aria2Rpc.State.PAUSED ||
+        row?.state == io.github.gamesbyian.chunks.rpc.Aria2Rpc.State.ERROR
+    val operate: @Composable () -> Unit = {
+        if (registration != null && row != null) {
+            val factory = remember(registration, row) { { registration.operations(row.infoHash) } }
+            ProtocolClientOperationsPanel(hash = key.infoHash, clientLabel = profile.label,
+                sourceClientId = profile.id, sourceGeneration = profile.identityWitness, observedStarted = started,
+                current = current && !listing.loading && !listing.failed,
+                createOperations = factory, onChanged = { sources.reload(profile.environment) },
+                isOwnerCurrent = { ownerCurrent(profile) }, onRefreshList = { sources.reload(profile.environment) },
+                listRefreshing = listing.loading, listRefreshFailed = listing.failed)
+        }
+    }
+    if ((registration == null || review) && current && !listing.failed) {
         return {
             AriaMetadataReceipt(profile, key.infoHash) { !listing.loading && ownerCurrent(profile) }
             val observed = listing.snapshot?.transfers?.singleOrNull { it.key == key }
@@ -2988,20 +3004,15 @@ private fun ariaDetailsControls(
                         !listing.loading && ownerCurrent(profile)
                     }
                 }
-            } else Text("Check metadata in aria2. Chunks cannot start payload from this inventory.")
+            } else if (!removable) Text("Check metadata in aria2. Chunks cannot start payload from this inventory.")
+            if (removable) operate()
         }
     }
-    val registration = listing.ariaRegistration ?: return null
-    val row = registration.snapshot.torrents.singleOrNull { it.infoHash == key.infoHash } ?: return null
+    if (registration == null || row == null) return null
     return {
-        val factory = remember(registration, row) { { registration.operations(row.infoHash) } }
+        if (row.magnetGid != null) AriaMetadataReceipt(profile, key.infoHash) { !listing.loading && ownerCurrent(profile) }
         Text("Start can allocate files. Start directly on an idle client or review available or full slots under a fixed limit. Stop pauses an active job and can change queue order. Pausing a queued job needs a full queue. Other waiting jobs must be paused. Finished jobs cannot change state here.")
-        ProtocolClientOperationsPanel(hash = key.infoHash, clientLabel = profile.label,
-            sourceClientId = profile.id, sourceGeneration = profile.identityWitness, observedStarted = started,
-            current = current && !listing.loading && !listing.failed,
-            createOperations = factory, onChanged = { sources.reload(profile.environment) },
-            isOwnerCurrent = { ownerCurrent(profile) }, onRefreshList = { sources.reload(profile.environment) },
-            listRefreshing = listing.loading, listRefreshFailed = listing.failed)
+        operate()
         if (current && !listing.loading && !listing.failed)
             AriaRegistrationReports(registration, row) { ownerCurrent(profile) }
     }

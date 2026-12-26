@@ -23,7 +23,7 @@ internal class Aria2Admission(
     val size = queue.rows.size
     val target get() = requireNotNull(queue.rows[position - 1].torrent)
 
-    val candidates = active.filterNot { detachSeeds && it.seeder == true }.sortedBy { it.gid }
+    val candidates = active.filterNot { it.metadataPending || detachSeeds && it.seeder == true }.sortedBy { it.gid }
 
     // RequestGroupMan 1.37.0 prepends a paused registration. No other waiting
     // row (including non-BitTorrent downloads) may change or move.

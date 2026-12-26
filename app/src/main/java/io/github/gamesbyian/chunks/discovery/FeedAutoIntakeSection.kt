@@ -95,7 +95,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
             val clients = saved.map { it.id to "${it.label} · " +
                     io.github.gamesbyian.chunks.RemoteProtocolLabels.kind(it.backend) }
             val limits = saved.filter(AdditionalClientFeedIntake::serves).associate {
-                it.id to FeedAutoIntake.Limits(magnetsStopped = true, documentsOnly = AdditionalClientFeedIntake.documentsOnly(it)) }
+                it.id to FeedAutoIntake.Limits(noLabel = true, documentsOnly = AdditionalClientFeedIntake.documentsOnly(it)) }
             val showLocal = localVisible(context)
             IntakeView(store.rules(), store.journal().filter { showLocal || it.profileId != "local" }, store.readable(), listOf("local" to "This device · Downloads/Chunks Downloads") + clients.filterNot { it.first == "local" }, limits, store.fullHistories(), showLocal)
         }
@@ -112,8 +112,8 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         Text("Add new matching feed items to a saved client without opening Add. Checks run at the chosen interval or later, only while " +
             "Chunks is open and that client is connected, or in background checks you allow for that client. The first check records the feed without adding anything. " +
             "Only items with one exact v1 magnet, or, where a rule allows it, an HTTPS .torrent link whose file matches the " +
-            "feed's v1 hash, are added, each once. qBittorrent ${io.github.gamesbyian.chunks.rpc.QBittorrentClient.FULL_IDENTITY_VERSIONS_TEXT} also takes v2 and hybrid items; " +
-            "their magnets stay stopped. During later checks Chunks can read up to three pending states per client for 24 hours. It never resends the request.", style = MaterialTheme.typography.bodySmall)
+            "feed's v1 hash, are added, each once. qBittorrent ${io.github.gamesbyian.chunks.rpc.QBittorrentClient.FULL_IDENTITY_VERSIONS_TEXT} also takes v2 and hybrid items. " +
+            "During later checks Chunks can read up to three pending states per client for 24 hours. It never resends the request.", style = MaterialTheme.typography.bodySmall)
         SwitchRow("Allow automatic intake", settings.automaticIntake) { on ->
             if (on) confirmIntake = true
             else save({ gate.setAutomaticIntake(false) }, "Could not save. Automatic intake is off for now.")
@@ -309,7 +309,6 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     }
                 }
                 if (limitsOf(client).documentsOnly) Text("Only .torrent links are added here, not magnets.")
-                else if (limitsOf(client).magnetsStopped) Text("aria2 always adds magnets stopped. Start applies to .torrent links.")
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { closed = false; start = it; if (!it) fileStart = false },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(start, onCheckedChange = null)
@@ -356,9 +355,9 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                         label = { Text("Folder on the client (optional)") })
                     Text(folderProblem ?: "Leave blank for the client's own folder. The client must be allowed to write there, and an Add " +
                         "that it puts elsewhere stays unconfirmed.", style = MaterialTheme.typography.bodySmall)
-                    if (!limitsOf(client).magnetsStopped) OutlinedTextField(label, { label = it }, singleLine = true, isError = labelProblem != null,
+                    if (!limitsOf(client).noLabel) OutlinedTextField(label, { label = it }, singleLine = true, isError = labelProblem != null,
                         label = { Text("Label on the client (optional)") })
-                    if (!limitsOf(client).magnetsStopped) Text(labelProblem ?: "Set once each new transfer is confirmed. On qBittorrent this is its category. " +
+                    if (!limitsOf(client).noLabel) Text(labelProblem ?: "Set once each new transfer is confirmed. On qBittorrent this is its category. " +
                         "Deluge needs its Label plugin.", style = MaterialTheme.typography.bodySmall)
                 }
                 IntakeNoticeChoice(notify) { notify = it }

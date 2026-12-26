@@ -13,7 +13,7 @@ import java.io.IOException
 
 /**
  * O027: feed rules of a saved aria2 or BiglyBT client, through the same Add that the person uses in Add. Both register
- * stopped first; a rule can then start a .torrent file. BiglyBT takes .torrent files only.
+ * stopped first; a rule can then start the job. BiglyBT takes .torrent files only.
  */
 internal object AdditionalClientFeedIntake {
     fun serves(p: RememberedRemoteProtocolProfiles.Profile) =
@@ -27,7 +27,7 @@ internal object AdditionalClientFeedIntake {
                      bigly: () -> BiglyBtRpc = { BiglyBtRpc(profile.credentials) }): Int {
         if (!serves(profile) || !RemoteBackgroundMonitor.eligible(profile) ||
             FeedAutoIntake.Store(context).rules().values.none { it.profileId == profile.id && !it.paused }) return 0
-        return runner().tick(profile.id, ownerCurrent, limits = FeedAutoIntake.Limits(magnetsStopped = true, documentsOnly = documentsOnly(profile)),
+        return runner().tick(profile.id, ownerCurrent, limits = FeedAutoIntake.Limits(noLabel = true, documentsOnly = documentsOnly(profile)),
             observe = { hash -> observe(profile, hash, ownerCurrent, bigly) }) {
             ClientOperations(adder(profile, ownerCurrent, bigly))
         }

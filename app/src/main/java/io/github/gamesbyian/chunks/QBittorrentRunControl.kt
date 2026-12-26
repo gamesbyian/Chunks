@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
 internal fun QBittorrentRunControl(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, active: Boolean?,
     refresh: () -> Unit, ownerCurrent: () -> Boolean, documentPicker: QBittorrentDocumentPicker?, stopLookup: Boolean = false,
+    /** A stopped magnet that has no metadata yet. */ startLookup: Boolean = false,
     copyOwner: DetailCopyOwner? = null, fileCheck: ClientFileCheckState? = null
 ) {
     val create = profile.operations ?: return
@@ -66,7 +67,7 @@ internal fun QBittorrentRunControl(
                 } finally { busy = false }
             }
         }) { Text("Check ${receipt.ticket.kind.label} without retrying") }
-    } else if (stopLookup || active != null) {
+    } else if (stopLookup || startLookup || active != null) {
         val stop = stopLookup || active == true
         val kind = when {
             stopLookup -> ProtocolOperationKind.QBITTORRENT_METADATA_STOP
@@ -77,6 +78,8 @@ internal fun QBittorrentRunControl(
             if (stop) "With its queue on, a waiting transfer may take the free place."
             else "If its queue is full, you choose what happens before anything changes.")
         if (stopLookup) Text("Only an active metadata lookup with no payload is eligible. If metadata arrives during Stop, the same job may be paused. Check it in qBittorrent before resuming.")
+        else if (startLookup) Text("qBittorrent fetches the file list, then downloads every file at once. To choose files first, add the magnet again " +
+            "with metadata fetched before the download.")
         else if (stop) Text("Chunks reads the private definition to verify this job. Files are kept.")
         else Text("Chunks reads two private definitions and checks that every file is wanted. Start can allocate files, download and share data on this client.")
         val operations = remember(profile.identityWitness, registration) { create() }
@@ -86,8 +89,8 @@ internal fun QBittorrentRunControl(
         }
         admission?.Host(profile.label, latest())
         suspend fun run(client: QBittorrentClient, document: QBittorrentClient.RunDocument? = null): ClientOperationOutcome =
-            if (stop || admission == null || operations.session().version !in QBittorrentClient.admissionVersions)
-                client.setReportedStarted(registration, start = !stop, metadataOnly = stopLookup, document = document)
+            if (stop || startLookup || admission == null || operations.session().version !in QBittorrentClient.admissionVersions)
+                client.setReportedStarted(registration, start = !stop, metadataOnly = stopLookup || startLookup, document = document)
             else admission.start(registration.locator, operations, registration.receiptHash,
                 ready = { client.readyToStart(registration, document) }) {
                 client.setReportedStarted(registration, start = true, document = document)
@@ -124,8 +127,8 @@ internal fun QBittorrentRunControl(
         OutlinedButton(enabled = enabled, modifier = touch, onClick = {
             val client = operations.client as? QBittorrentClient ?: return@OutlinedButton
             if (client.ownsProfile(profile.id)) dispatch(kind) { run(client) }
-        }) { Text(if (stopLookup) "Check and stop metadata lookup" else "Verify and ${kind.label.lowercase()}") }
-        if (stopLookup) return
+        }) { Text(if (stopLookup) "Check and stop metadata lookup" else if (startLookup) "Fetch metadata and start" else "Verify and ${kind.label.lowercase()}") }
+        if (stopLookup || startLookup) return
         if (!stop) ExistingDataCheck(profile, registration, enabled, { latest() }) {
             val client = create().client as? QBittorrentClient
             if (client?.ownsProfile(profile.id) == true)

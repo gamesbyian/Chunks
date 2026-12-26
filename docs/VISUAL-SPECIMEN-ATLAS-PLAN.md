@@ -18,6 +18,16 @@ An atlas image is a **visual observation only**. It cannot attest to actual Add/
 
 The November pilot was an early source snapshot, not a scope ceiling. Start from the current [contract index](INDEX.md), [technical requirements](TECHNICAL-COMPLETENESS-REQUIREMENTS.md), [work queue](WORK-QUEUE.md), [spec coverage](SPEC-COVERAGE.md) and [canonical v1 register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md). Inspect the actual final candidate (including merged work after the register checkpoint), not the old enum alone. Map all applicable adopted v1 user-facing gates to route/component/state keys, including subordinate destinations and action-driven UI. Record nonvisual requirements as such; explicitly distinguish shipped, missing, capability-gated/refused, conditional/unadopted, and external-system UI. Neither prototype screens nor unadopted candidate features are shipping requirements. An inaccessible required design is a visual coverage gap, not a reason to fabricate it.
 
+**Final feature set (December 26).** Functional development is complete, so the inventory can be taken from the test candidate. It has not been captured. Besides the families below, make sure these are visible, because they came after the November pilot:
+
+- **Moulded shapes:** rocker switches in both positions, sliders, and several of each on one screen, so that the lasting difference between controls shows. The tracks keep one neutral color in both positions; the filled part is a darker neutral.
+- **Piece maps:** square cells for a Local and a client transfer, partly done, with the lasting arrangement of each transfer. Two transfers side by side show the difference.
+- **Reviews and limits:** full queue, delete with files, seeding rules, settings compared with a new installation, and the list of what each client cannot do.
+- **Sharing:** Create with v1, v2 and hybrid, LAN tracker with its outside invitation, browser sharing with a named STUN service.
+- **Late states:** a v2 or hybrid magnet with **Fetch metadata and start**, an aria2 magnet waiting for metadata, a paused magnet payload before its first Start, and an uncertain request with its check.
+
+Moulded corners, spacing and variation are the owner's to judge from the atlas. Do not tune them beforehand.
+
 Use the following acquisition families as a **minimum search checklist**, not assertions that specific controls are implemented or a fixed screen count:
 
 | Family | Final-v1 visual subjects and distinct state candidates |

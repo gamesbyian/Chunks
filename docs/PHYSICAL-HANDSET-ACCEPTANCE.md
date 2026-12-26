@@ -35,6 +35,29 @@ Derive the run list from current main and the [canonical v1 register](audits/AND
 
 Use [visual specimen atlas](VISUAL-SPECIMEN-ATLAS-PLAN.md) for the separate minimal comprehensive visual review. Capture ordinary viewport/insets/permission/IME geometry on a disposable fixture installation where appropriate; use isolated emulator captures for deterministic tall layouts and other dimensions. A visual specimen is not a functional pass.
 
+## Remaining cases for v1
+
+These need a real phone, another network or time. Everything else is covered by JVM, emulator or real-client tests. Nothing here has passed yet. Start from the [test candidate](RELEASE-ACCEPTANCE.md#making-the-test-candidate), use `chunks-preview.apk` and disposable public or generated files, and follow the workflow above. Mark a case NOT RUN when its prerequisite is missing.
+
+| Case (gate) | Prerequisite | Procedure | Expected result |
+|---|---|---|---|
+| Install and upgrade (O127) | Two signed builds, disposable install | Install the older one, save a client and a setting, install the newer one over it | Same certificate accepted; client, setting and Local jobs are still there |
+| 16 KB pages and ABI (O225, O126) | Candidate on the phone | `getconf PAGE_SIZE`, then start Local and open an archive | Local starts, the archive opens, no native crash; record the page size |
+| Lock and saved logins (O087, O148) | Screen lock and fingerprint set | Turn on the Chunks lock, cancel once, unlock once, restart the phone, unlock again. Export a recovery file and import it into a fresh install | Nothing private shows while locked; cancel changes nothing; logins return after unlocking; a wrong passphrase changes nothing |
+| Pickers and folders (O059, O094) | Files app and one cloud document provider | Open a .torrent from each, save a settings file to each, grant a folder, then revoke it in Android settings | Both open and save; after revoking, Chunks names the lost access and deletes nothing |
+| Local transfer in the background (O126) | Public torrent with peers | Manual check 1 below, at least 2 hours, with the maker's battery saver on and then off | Verified bytes grow, or a visible paused state explains why; hash check passes afterwards |
+| Timeout, sudden death, Doze, radio loss (O126) | USB cable, no wireless ADB | The scripts below. Run those that name the normal package only on a disposable device | Each script's own pass line; settings read back as before |
+| Wi-Fi to cellular, VPN and transfer conditions (O126) | Mobile data the owner agrees to use, one VPN | Manual check 2, then repeat with the VPN going down and with "unmetered only" on | Local pauses when its condition fails, never uses the wrong network, and resumes only as its rule says |
+| Reboot and background checks overnight (O027, O126) | One saved client with background checks allowed | Manual check 3, then one night with a feed rule and a completion notice | Local returns stopped; each feed item is added once; a night's checks may be late but never double |
+| Outside port (O078) | Router with a forwarded port | Run the outside port check with the port open, then closed | Open and closed are told apart; without the outside service it says unknown |
+| LAN tracker invitation (O107) | Second device on another network | Create the outside invitation, download with an ordinary client from outside | The file arrives and matches; stopping the tracker ends the access |
+| Browser sharing (O108) | Computer browser outside the home network | Share one public file, open the invitation, once with the named STUN service and once without | The browser gets the exact file, or says plainly that no connection was possible |
+| Camera and sharing between apps (O126) | Printed or second-screen QR code | Scan an invitation; share a magnet and a .torrent into Chunks from another app | A draft opens; nothing is added before confirmation |
+| TalkBack, keyboard, large text (O126, O200) | TalkBack, a hardware keyboard, 200% text | The human accessibility checklist at the end of this page, plus copying from Details | Every control is announced with its client and state; nothing is cut off or unreachable |
+| rTorrent journey from the phone (O125) | Named development server, licensed file and magnet | The rTorrent section below | Received and verified bytes grow; remove keeps the files |
+
+Provider service actions (O090) and the conditional clients (O187, O188, O191) are outside v1 and have no phone case.
+
 ## Setup
 
 Enable USB debugging, connect one handset (`adb devices` lists exactly it), and use a **disposable** install: the scripts install the debug APKs and create/remove their own test transfers in app storage. From the repository root with the Android SDK and Gradle 9.3.1 (see [BUILD](BUILD.md)):

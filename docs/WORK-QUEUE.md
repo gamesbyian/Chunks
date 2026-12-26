@@ -1,14 +1,16 @@
 # Chunks active work queue
 
-**Current dispatch:** follow the [development handoff](DEVELOPMENT-HANDOFF.md) for concrete priorities and live overlap. Physical testing, atlas production and long trials remain deferred by owner.
+**Current phase: waiting for final qualification.** Adopted functional development finished on December 26. The [development handoff](DEVELOPMENT-HANDOFF.md#what-is-left) lists what remains and what each item needs. The owner starts phone testing, the visual atlas, broad qualification and release; none of them starts by itself.
 
-**Current phase: functional completion.** [Accelerated development](ACCELERATED-DEVELOPMENT.md) governs integration. Complete every adopted Android requirement using safe, independently integrable production slices. All 58 advanced IDs, C1, E1–E4, specialist and cross-cutting requirements share one [outcome register](audits/V1-COMPLETION-REGISTER.md) and [detailed requirements](TECHNICAL-COMPLETENESS-REQUIREMENTS.md). Use current source and outcome status rather than dated estimates; retain actual defects, conditional limitations, external blockers and remaining evidence separately. Do not add a second backlog or discard any approved scope.
+Development work now means fixing a defect that qualification or use turns up, in the affected owner, with a proportionate check. [Accelerated development](ACCELERATED-DEVELOPMENT.md) still governs integration. All requirements share one [outcome register](audits/V1-COMPLETION-REGISTER.md) and [detailed requirements](TECHNICAL-COMPLETENESS-REQUIREMENTS.md). Do not add a second backlog.
 
 **Functional progress:** use the [fixed gate scoring projection](audits/V1-COMPLETION-REGISTER.md#functional-completion-measurement-active-baseline-2026-12-22) in the canonical register and `python3 tools/v1_functional_progress.py`, not informal percentages or acceptance counts. The dated [December 22 baseline](https://github.com/gamesbyian/Chunks/blob/7f7849a01375fefd4b18aa172c90d1c54b3a6228/docs/audits/V1-COMPLETION-REGISTER.md#functional-completion-measurement-active-baseline-2026-12-22) is 75.6% on the 214 functional/decision gates; all 224 remain recorded; owner-approved conditional dispositions satisfy decision scope without requiring an unadopted adapter to ship. Reconcile only affected rows between development sessions using ordinary integrated PR/issue records; developers need not score each PR. Preserve the fixed score basis, final assurance and genuine downward revisions.
 
 **Final v1 owner review (2026-12-25):** The [visual atlas plan](VISUAL-SPECIMEN-ATLAS-PLAN.md) has been reactivated for final-v1 inventory/capture readiness and owner review, using the current source and all applicable adopted visual scope (not the November pilot ceiling). The [physical handset runbook](PHYSICAL-HANDSET-ACCEPTANCE.md) defines the owner's narrow Desktop Commander/USB QA preparation authorization, test-package safety and exact-evidence approach. These are final-review deliverables and do not add gates or award functional progress; actual visual/physical acceptance remains open and is explicitly deferred until the owner starts final testing.
 
 ## Dependency-first completion dispatch
+
+**This section and the packages below are reference.** Their functional work is done. Use them to find the owner and the safety limits of an area when a defect needs fixing. "Start now" in the table is historical.
 
 Historical dispatch snapshots are retained in [Git history](https://github.com/gamesbyian/Chunks/blob/f788594532ab16098f891f323c02a4bd55a4e0ce/docs/WORK-QUEUE.md). The current handoff supersedes them.
 

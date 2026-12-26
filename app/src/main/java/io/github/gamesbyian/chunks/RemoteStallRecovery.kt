@@ -413,9 +413,9 @@ internal class AriaStallClient(private val inspect: suspend () -> Aria2Rpc.Regis
     io.github.gamesbyian.chunks.media.InventoryReadClient(TorrentClientKind.ARIA2, read = { emptyList() }) {
     private var bound: Pair<String, TorrentClient>? = null
     private suspend fun registration() =
-        inspect() ?: throw java.io.IOException("aria2 shows a linked magnet, so its jobs cannot be told apart yet")
+        inspect() ?: throw java.io.IOException("The aria2 jobs could not be read")
 
-    override suspend fun torrents() = registration().snapshot.torrents.map { it.asClientTorrent() }
+    override suspend fun torrents() = registration().snapshot.torrents.filter { !it.metadataPending }.map { it.asClientTorrent() }
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         bound?.takeIf { it.first == hash }?.let { return it.second.torrent(hash) }

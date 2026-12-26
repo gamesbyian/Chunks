@@ -50,7 +50,7 @@ internal interface FullIntakePort {
     /** Whether this client's version can take them. Throws when unsure. */
     suspend fun ready(): Boolean
 
-    /** One stopped registration. [start] sends one separate Start for a file once the registration was seen. */
+    /** One stopped registration. [start] sends one separate Start once the registration was seen. */
     suspend fun add(item: FullFeedItem, folder: String?, start: Boolean, beforeAdd: () -> String?): ClientOperationOutcome
     suspend fun observe(identity: TorrentIdentity): FeedAutoIntake.ObservedJob?
     /** Null when this exact job is not listed now. */
@@ -83,13 +83,13 @@ internal class QBittorrentFullIntake(private val client: QBittorrentClient) : Fu
             boundary?.beforeWrite()
         }
         stopped?.let { return ClientOperationOutcome.Refused(key, it) }
-        if (added !is ClientOperationOutcome.Verified || !start || item.document == null) return named(added, key)
+        if (added !is ClientOperationOutcome.Verified || !start) return named(added, key)
         val registration = added.observed?.reportedBep52
             ?: return ClientOperationOutcome.Pending(key, null, "Added stopped; Start was not sent")
-        val document = try { QBittorrentClient.RunDocument.check(registration, item.document) } catch (_: Exception) { null }
+        val document = if (item.document == null) null else try { QBittorrentClient.RunDocument.check(registration, item.document) } catch (_: Exception) { null }
             ?: return ClientOperationOutcome.Pending(key, added.observed, "Added stopped; Start was not sent")
         return when (val started = withContext(boundary ?: ClientOperationWriteBoundary {}) {
-            client.setReportedStarted(registration, start = true, document = document)
+            client.setReportedStarted(registration, start = true, metadataOnly = item.document == null, document = document)
         }) {
             is ClientOperationOutcome.Verified -> ClientOperationOutcome.Verified(key, started.observed)
             is ClientOperationOutcome.Refused ->

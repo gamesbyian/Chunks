@@ -8,6 +8,17 @@
 
 **Repository governance verification:** On the 2026-11-21 read, the public branch endpoint reported `main.protected=false` and an active ruleset exposed deletion/non-fast-forward restrictions, but no visible required-status rule. A fresh 2026-11-24 read on `1046dbb5` still reported `protected=false`. Classic branch-protection inspection returned HTTP 403, and the only listed GitHub environment was `github-pages`. This is an **unverified release governance gate**, tracked in [#10](https://github.com/gamesbyian/Chunks/issues/10), not permission to presume no other rules exist or to silently waive source-exact checks. An authorized administrator must verify configured effective rules, PR-only merges and required status contexts. Required checks must be always-emitted or otherwise explicitly resolved for docs-only/path-filtered PRs; do not require absent optional jobs.
 
+## Making the test candidate
+
+Only after the owner authorizes testing:
+
+1. Freeze `main` and write down its full commit. No pull request may merge until testing ends, or the candidate is made again.
+2. Run [Publish Chunks installable Android debug APK](../.github/workflows/publish-debug-apk.yml) on `main`. It refuses any other branch, runs the JVM tests, checks the version stamp and publishes `chunks-debug.apk`, `chunks-preview.apk` and `CHUNKS-BUILD-SHA256.txt` in a prerelease named after the commit. Use `chunks-preview.apk` for exploring on the owner's phone: it installs beside the normal app.
+3. For upgrade and signing checks, run [Build signed Chunks release APK](../.github/workflows/release-apk.yml) on the same commit. It also publishes a prerelease, so it needs the owner's word too.
+4. Compare the commit and SHA-256 with the receipt before each installation, and record both with every result.
+
+Both workflows last ran successfully on 2026-11-16. Neither has run on the current source, so the first run is itself a check.
+
 ## Release identity
 
 Capture in the final release receipt, before publishing:
@@ -46,6 +57,7 @@ All apply regardless of cosmetic readiness:
 
 - [ ] Affected JVM/Gradle checks, Android foundation, R8 minified smoke and native Add API29/API35 shards/verifier pass on the release source. Keep original red/flaky receipts and exact test counts; no empty or skipped acceptance.
 - [ ] Real disposable peers/demons verify bytes and piece hashes, not only RPC ACK or a row flag. Protected Seedhost tests use approved scoped credentials and safe redacted receipts.
+- [ ] Job Move from Local to Transmission passes with the two on separate addresses. `LocalCrossClientInteropTest.transmission` last failed on one machine (2026-12-26): the peers never connected. The hosted run does not include this class. qBittorrent, Deluge and rTorrent passed.
 - [ ] Physical Android handset testing covers external .torrent via Files/Downloads/Drive, cold/warm/rotation/process death, navigation, unreadable/offline states, 320/412dp or representative screen widths, 200% font and TalkBack. Emulator != physical acceptance.
 - [ ] FGS/Doze/VPN/wifi-to-cellular and API29/35 restore/storage permissions checked where relevant; distinguish unavailable OEM endurance observations as explicit release holds.
 - [ ] Coordinated final approved Transfers/Add/Connections/Details/Options UI inspected from **actual installed captures** for correct hierarchy, artwork aspect ratio, 48dp-class targets, focus/IME/footer; a screenshot artifact alone is not visual approval.

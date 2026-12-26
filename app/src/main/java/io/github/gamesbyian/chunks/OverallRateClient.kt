@@ -77,8 +77,7 @@ internal class OverallRateClient<S : Any> private constructor(
         /** Reads the aria2 process that runs now. After a restart its startup limits are back, and those are left alone. */
         fun aria2(rpc: Aria2Rpc): TorrentClient {
             var running: Aria2Rpc.RegistrationRead? = null
-            suspend fun registration() = running ?: (rpc.inspectForLifecycle()
-                ?: throw java.io.IOException("aria2 shows a linked magnet, so its settings cannot be checked yet")).also { running = it }
+            suspend fun registration() = running ?: rpc.inspectForLifecycle().also { running = it }
             return OverallRateClient(TorrentClientKind.ARIA2, { rpc.queueScope }, { rates(it) }, { registration().limits() }) { reviewed, field, bytes ->
                 registration().limitFamily { true }.write(reviewed,
                     if (field == BandwidthField.DOWNLOAD) Aria2Limit.DOWNLOAD else Aria2Limit.UPLOAD, bytes)

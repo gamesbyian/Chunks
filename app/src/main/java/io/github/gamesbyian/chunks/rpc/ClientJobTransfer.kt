@@ -111,9 +111,8 @@ internal class ClientJobTransfer(
         if (approved is ClientAddSource.Magnet && ClientCapability.ADD_MAGNET !in choices.capabilities.orEmpty() && choices.capabilities != null)
             return@withLock CopyResult.Refused(exact,
                 "The destination needs the .torrent file, and this client shares only a link")
-        // aria2 takes a magnet only stopped. A job never starts there with files the person had skipped.
-        val stoppedOnly = targetClient.kind == TorrentClientKind.ARIA2 && !targetClient.startsAfterStoppedAdd(approved)
-        val start = startOnTarget && !stoppedOnly && !choices.skipsLost
+        // A job never starts there with files the person had skipped.
+        val start = startOnTarget && !choices.skipsLost
         val directory = targetDirectory ?: choices.directory.takeIf { targetClient.kind == TorrentClientKind.BIGLYBT }
         val note = listOfNotNull(choices.note, "It was added stopped. Start it there".takeIf { startOnTarget && !start })
             .joinToString(". ").ifEmpty { null }

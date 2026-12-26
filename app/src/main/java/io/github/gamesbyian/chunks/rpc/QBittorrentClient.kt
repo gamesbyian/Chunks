@@ -1625,7 +1625,7 @@ internal class QBittorrentClient(
         RemoteBackendKind.QBITTORRENT, auth.endpoint, auth.username).value == profileId
 
     /** Reconciliation only establishes membership, never the effect of an earlier command. */
-    suspend fun reportedMembership(key: String, metadataStop: Boolean = false): Boolean {
+    suspend fun reportedMembership(key: String, lookup: Boolean = false): Boolean {
         val identity = if (key.length == 64) TorrentIdentity(null, key) else requireNotNull(TorrentIdentity.decode(key))
         val locator = requireNotNull(identity.v2).take(40)
         suspend fun member(): QBittorrentReportedIdentity? {
@@ -1633,10 +1633,10 @@ internal class QBittorrentClient(
             val related = rows.filter { it.hash == locator || identity.v1 != null &&
                 (it.hash == identity.v1 || it.reportedBep52?.identity?.v1 == identity.v1) }
             if (related.isEmpty()) return null
-            // A lookup can acquire its second topic while Stop is in flight. This establishes
-            // membership only, never that Stop took effect or that another command is authorized.
+            // A lookup can acquire its second topic while Start or Stop is in flight. This establishes
+            // membership only, never that either took effect or that another command is authorized.
             return related.singleOrNull()?.reportedBep52?.takeIf {
-                it.identity == identity || metadataStop && identity.v1 == null && it.identity.v2 == identity.v2
+                it.identity == identity || lookup && identity.v1 == null && it.identity.v2 == identity.v2
             }
                 ?: throw IOException("A related qBittorrent registration needs review")
         }
@@ -2064,6 +2064,13 @@ internal class QBittorrentClient(
         }
     }
 
+    /** A started magnet by its v2 topic, because the metadata can add the v1 half of a hybrid at any moment. */
+    private suspend fun startedMagnet(expected: QBittorrentReportedIdentity, generation: Any): ClientRunState {
+        val row = info(null).singleOrNull { it.hash == expected.locator && it.reportedBep52?.identity?.v2 == expected.identity.v2 }
+        if (row == null || generation !== loginGeneration) throw IOException("Registration changed")
+        return row.runState
+    }
+
     /** Offline identity and layout evidence only. The original, its trackers and its URI stay on the device. */
     class RunDocument private constructor(val registration: QBittorrentReportedIdentity, val definition: TorrentV2Definition) {
         companion object {
@@ -2074,7 +2081,10 @@ internal class QBittorrentClient(
         }
     }
 
-    /** Only the full registration selected in Details can address this single request. */
+    /**
+     * Only the full registration selected in Details can address this single request. With [metadataOnly], Start is for a
+     * stopped magnet without metadata: qBittorrent fetches it and then downloads every file.
+     */
     suspend fun setReportedStarted(expected: QBittorrentReportedIdentity, start: Boolean, metadataOnly: Boolean = false,
         document: RunDocument? = null): ClientOperationOutcome =
         setReviewedStarted(expected, start, metadataOnly, document, null, null)
@@ -2139,7 +2149,7 @@ internal class QBittorrentClient(
         val key = expected.receiptHash
         fun refused() = ClientOperationOutcome.Refused(key, "Check the registration and queue on qBittorrent $FULL_IDENTITY_VERSIONS_TEXT")
         if (document != null && (metadataOnly || document.registration != expected)) return refused()
-        if (metadataOnly && start || boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
+        if (boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
         var dispatched = false
         return try {
             val version = request("GET", "app/version", maxResponseBytes = 64).trim()
@@ -2158,7 +2168,7 @@ internal class QBittorrentClient(
             }
             val running = setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING)
             suspend fun eligible() = when {
-                metadataOnly -> current() == ClientRunState.METADATA
+                metadataOnly -> current() == if (start) ClientRunState.STOPPED else ClientRunState.METADATA
                 start -> current() == ClientRunState.STOPPED
                 else -> current().let { it in running || it == ClientRunState.QUEUED && document == null }
             }
@@ -2169,7 +2179,7 @@ internal class QBittorrentClient(
             if (!eligible()) return refused()
             if (!placeFree()) return noPlace()
             RemoteWriteOwnerFence.check()
-            if (start || document != null) {
+            if (start && !metadataOnly || document != null) {
                 val report = runnableReport(expected, version, generation, document, start, selection) ?: return refused()
                 if (completeOnly && report.state != "stoppedUP") return refused()
             } else if (!metadataOnly) {
@@ -2190,9 +2200,9 @@ internal class QBittorrentClient(
             // The WebUI publishes cached state asynchronously. Poll only the observation.
             var waiting = false
             repeat(8) {
-                val observed = current()
+                val observed = if (metadataOnly && start) startedMagnet(expected, generation) else current()
                 waiting = start && observed == ClientRunState.QUEUED
-                if (if (start) observed in running else observed == ClientRunState.STOPPED &&
+                if (if (start) observed in running || metadataOnly && observed == ClientRunState.METADATA else observed == ClientRunState.STOPPED &&
                     (!metadataOnly || current() == ClientRunState.STOPPED))
                     return if (selection == null || selectionMatches(expected, selection, generation))
                         ClientOperationOutcome.Verified(key, null)
