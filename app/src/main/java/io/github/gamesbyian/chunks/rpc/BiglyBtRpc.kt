@@ -1044,9 +1044,9 @@ internal class BiglyBtRpc(
         val stats = row.optJSONArray("fileStats") ?: throw IOException("BiglyBT returned no file selection")
         if (files.length() !in 1..MAX_FILES || files.length() != stats.length())
             throw IOException("Incomplete BiglyBT file roster")
-        if (priorities && (files.length() > 256 || row.optJSONArray("priorities")?.length() != files.length() ||
+        if (priorities && (row.optJSONArray("priorities")?.length() != files.length() ||
                 row.optJSONArray("wanted")?.length() != files.length()))
-            throw IOException("Need a complete BiglyBT priority list of up to 256 files")
+            throw IOException("Need a complete BiglyBT priority list")
         val filesByIndex = exactIndexedFiles(files).sortedBy { it.first }
         val statsByIndex = exactIndexedFiles(stats).sortedBy { it.first }
         val paths = HashSet<String>()
@@ -1152,7 +1152,7 @@ internal class BiglyBtRpc(
         const val IDENTITY_TAG = 35L
         /** The same number of transfers that an rTorrent list may have. */
         const val MAX_ROWS = 12_000
-        const val MAX_FILES = 512
+        const val MAX_FILES = 5_000
         const val MAX_PIECES = ReportedPieceMap.MAX_PIECES.toLong()
         // The pinned plugin generates a synthetic btih on v2. Every btmh or unexpected
         // parameter disqualifies this entire read, including a plausible 40-character prefix.

@@ -389,7 +389,7 @@ internal fun ProtocolAddScreen(
             "Use a v2 magnet with only exact topics, a display name and trackers."
         pausedBigly && source != null -> when {
             source !is ClientAddSource.TorrentFile -> "BiglyBT needs a reviewed public v1 .torrent."
-            biglyPlan == null -> "Check the absolute folder and document. Use simple names without padding or extra fields."
+            biglyPlan == null -> "Check the absolute folder and document. BiglyBT takes no padding files, names with a double quote or hidden characters, or extra client fields here."
             else -> null
         }
         pausedAria && source is ClientAddSource.Magnet -> Aria2Rpc.magnetRefusal(source)
@@ -697,7 +697,7 @@ internal fun ProtocolAddScreen(
             if (source != null || topics != null) AddClientLabelChoice(operations.client, clientLabel, chosenLabel.value,
                 !attempt.busy && !unresolved) { chosenLabel.value = it }
             if (pausedBigly) {
-                Text("BiglyBT accepts plain public v1 documents up to 1 MiB and ${BiglyBtRpc.MAX_FILES} files. Enter an absolute Unix folder. " +
+                Text("BiglyBT accepts public v1 documents of up to ${BiglyBtRpc.MAX_FILES} files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on its own screen. " +
                     "Check for existing files there first. Start is sent once the job is confirmed stopped.",
                     style = MaterialTheme.typography.bodySmall)
@@ -723,7 +723,7 @@ internal fun ProtocolAddScreen(
                     "Fetch metadata separately after registration or in aria2. Review Files in Details before starting a new payload. " +
                     "A linked payload has separate controls. Other jobs may become read-only until the metadata record is cleared in aria2.",
                 style = MaterialTheme.typography.bodySmall)
-            else if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and ${Aria2Rpc.MAX_FILES} files here. Start is sent once the job " +
+            else if (pausedAria) Text("aria2 accepts a v1 .torrent of up to ${Aria2Rpc.MAX_FILES} files here. Start is sent once the job " +
                 "is confirmed paused. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
                 "in aria2 first. Chunks can verify the reported path only. It asks aria2 to skip saving uploaded metadata. " +
                 "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)

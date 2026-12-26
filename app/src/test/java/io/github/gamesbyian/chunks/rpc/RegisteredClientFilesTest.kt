@@ -35,6 +35,51 @@ class RegisteredClientFilesTest {
             .toByteArray(Charsets.ISO_8859_1))
     }
 
+    /** O185: names, field lists and sizes that public torrents really have, added stopped and read back by both clients. */
+    @Test fun ordinaryUnicodeNamesAndLargeDefinitionsAreAddedAndConfirmed() = runBlocking {
+        fun b(text: String) = text.toByteArray().let { "${it.size}:".toByteArray() + it }
+        fun define(name: String, files: List<Pair<String, Long>>, extra: String = ""): ClientAddSource.TorrentFile {
+            val out = java.io.ByteArrayOutputStream()
+            fun put(vararg parts: Any) = parts.forEach { out.write(if (it is ByteArray) it else (it as String).toByteArray()) }
+            put("d4:infod5:filesl")
+            for ((path, size) in files) {
+                put("d$extra", "6:lengthi${size}e4:pathl"); path.split('/').forEach { put(b(it)) }; put("ee")
+            }
+            val pieces = ByteArray(((files.sumOf { it.second } + 16383) / 16384 * 20).toInt()) { (it * 31 + name.hashCode()).toByte() }
+            put("e4:name", b(name), "12:piece lengthi16384e6:pieces${pieces.size}:", pieces, "e8:url-listl22:http://127.0.0.1:2/f/xee")
+            return ClientAddSource.TorrentFile(out.toByteArray())
+        }
+        val tag = System.nanoTime().toString()
+        val sources = listOf(
+            define("[Group] Ünïcødé 日本語 & It's, Vol. 1 [1080p] $tag", listOf("Привет.mkv" to 10L, "sub [1]/emoji 😀.srt" to 11L, "a:b?.txt" to 12L), "5:crc328:aabbccdd"),
+            define("Many $tag", (1..1200).map { "disc ${it / 100}/file number %05d.flac".format(it) to 10L }),
+            define("Large $tag", listOf("a.bin" to 16384L * 70_000, "b.bin" to 1L)))
+        assertTrue(sources[2].sizeBytes > 1_048_576)
+        val folded = define("x", listOf("é.mkv" to 1L, "e\u0301.mkv" to 1L))
+        assertNull("two names that one server may keep as one", BiglyBtAddPlan.review(folded, "/data"))
+        assertNull(BiglyBtAddPlan.review(define("x", listOf("a\"b" to 1L)), "/data"))
+        val huge = define("Huge $tag", listOf("a.bin" to 16384L * 90_000, "b.bin" to 1L))
+        assumeTrue("Needs real aria2 and BiglyBT", env("ARIA2_URL").isNotBlank() && env("BIGLYBT_URL").isNotBlank())
+        val aria = Aria2Rpc(env("ARIA2_URL"), env("ARIA2_SECRET"))
+        val bigly = BiglyBtRpc(RemoteCredentials(env("BIGLYBT_URL"), env("BIGLYBT_USER"), env("BIGLYBT_PASS")))
+        for (source in sources) for (kind in listOf("aria2", "biglybt")) {
+            val into = if (kind == "aria2") aria.AddClient("a") { true } else bigly.AddClient(null) { true }
+            val folder = requireNotNull(into.session().defaultDownloadDirectory) + "/Größe [new]"
+            val added = asOwner { ClientOperations(into, 20, 250).add(ClientAddRequest(source, folder, false)) }
+            assertTrue("$kind ${source.preview.name.take(8)} $added", added is ClientOperationOutcome.Verified)
+            asOwner {
+                val job = if (kind == "aria2") aria.inspectForLifecycle().let { requireNotNull(RegisteredClientFiles.aria2(it, source.infoHash)) }
+                    else bigly.transfers().let { requireNotNull(RegisteredClientFiles.biglyBt(bigly.Reports(it), source.infoHash)) }
+                assertEquals(source.preview.files.size, job.read(5_000).size)
+                job.operations().remove(source.infoHash, deleteData = false)
+            }
+        }
+        // The fixture has aria2's own request limit of 2 MiB. Chunks says so and sends nothing.
+        val refused = asOwner { ClientOperations(aria.AddClient("a") { true }).add(ClientAddRequest(huge, null, false)) }
+        assertTrue("$refused", refused is ClientOperationOutcome.Refused && "rpc-max-request-size" in refused.reason)
+        println("CHUNKS_NATIVE_ADD: unicode=true files=1200 metainfo=${sources[2].sizeBytes} clients=aria2,biglybt")
+    }
+
     @Test fun oneSearchFindsAndChangesFilesInRealAria2AndBiglyBtJobs() = runBlocking {
         assumeTrue("Needs real aria2 and BiglyBT", env("ARIA2_URL").isNotBlank() && env("BIGLYBT_URL").isNotBlank())
         val aria = Aria2Rpc(env("ARIA2_URL"), env("ARIA2_SECRET"))

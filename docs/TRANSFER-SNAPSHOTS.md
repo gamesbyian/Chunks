@@ -132,7 +132,7 @@ Review any other magnet in Add.
 For BiglyBT, choose **Restore from a snapshot** beside its saved account in
 **Connections**, then connect. Its connection closes when a document picker opens,
 so the snapshot is chosen first. Every transfer there must be stopped. It takes
-public v1 definitions only, up to 1 MiB with up to 512 files and plain names, each
+public v1 definitions only, with up to 5,000 files and ordinary names, each
 confirmed as its own registration. It takes no file choices, magnets, v2 or hybrid
 definitions. This was checked against a simulated BiglyBT, not a running one.
 

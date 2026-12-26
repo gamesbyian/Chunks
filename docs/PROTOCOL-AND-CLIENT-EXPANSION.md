@@ -316,7 +316,9 @@ Select the exact saved or temporary client, choose a reviewed v1 .torrent
 and turn off Start. Use Details to start later. This destination checks
 the account privacy gate before its session probe and exposes only Add
 authority. It cannot supply generic Details, rule, copy or routing writers.
-The source must fit 1 MiB and the 96-file report bound.
+The daemon accepts one request up to its own `rpc-max-request-size` (2 MiB unless changed where aria2 is
+started). Chunks reads that limit first and names it when a .torrent does not fit. A job can have up to
+5,000 files (December 25; aria2 1.37 kept every ordinary file name tried).
 Use **Files to download** to untick individual files. Keep at least one
 selected. A shared piece can still leave bytes in a skipped file. Padding,
 immediate Start and Low or High priorities remain
@@ -385,6 +387,9 @@ in Details. This fresh review binds the parent, child, daemon process, hash and 
 from the earlier Add. Check the displayed payload GID and paths. The shared file editor sends one
 complete wanted list and rereads every file, including untouched siblings. It cannot grant Start
 or Remove. Reopen the review if the daemon or either GID changes.
+The review also shows the seed ratio, seed time and upload limit that aria2 reports for the payload,
+and whether they are the magnet's own. Aria2 1.37 copied them, the download limit and the piece order
+to the payload in a live check. File choices do not exist before the payload does, so they are made here.
 
 After any selection edit, reread **Files**. **Start reviewed files** requires a new payload
 with zero reported completed bytes, no other active or waiting work, integrity checking on,
@@ -458,8 +463,10 @@ fresh review. Every listed job must be public v1 with complete metadata. Other j
 If Start is chosen, one separate request follows the confirmed stopped Add. Use a destination without existing data. The plugin can
 create directories and may open the server's own options dialog.
 
-Only plain public v1 definitions up to 1 MiB and 512 files with simple names
-are accepted. No magnets, padding, file choices at Add or alternate client
+Only public v1 definitions with complete metadata are accepted, up to 5,000 files and the shared 8 MiB
+request bound (December 25). Ordinary Unicode names are accepted. Control and invisible formatting characters,
+`/`, `\`, `"`, `.` and `..` are refused, and so are two paths that a server in a plain ASCII locale could store as one.
+A server that cannot keep a name leaves the job stopped and unconfirmed. No magnets, padding, file choices at Add or alternate client
 instructions. Keep both `files-unwanted` and a partial `files-wanted` list out of
 BiglyBT Add. In an [isolated 4.2.0.0 and XMWebUI 1.3.3 test](https://github.com/gamesbyian/Chunks/issues/2669#issuecomment-7733086073),
 either form truncated a matching 16 KiB file to zero bytes while stopped.

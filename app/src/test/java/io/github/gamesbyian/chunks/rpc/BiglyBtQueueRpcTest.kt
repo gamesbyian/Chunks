@@ -845,7 +845,7 @@ class BiglyBtQueueRpcTest {
         assertTrue(ops.add(request.copy(directory = null)) is ClientOperationOutcome.Refused)
         assertEquals(null, BiglyBtAddPlan.review(document("4:vuzede"), request.directory))
         assertEquals(null, BiglyBtAddPlan.review(document(privateFlag = "7:privatei1e"), request.directory))
-        for (path in listOf("/", "/a/../b", "/folder//a", "/a/.", "/a/", "/one?two"))
+        for (path in listOf("/", "/a/../b", "/folder//a", "/a/.", "/a/", "/one\"two", "/one\u202Etwo", "/one /two\u0000"))
             assertEquals(null, BiglyBtAddPlan.review(file, path))
         enabled = false
         assertTrue(ops.add(request) is ClientOperationOutcome.Refused)
@@ -864,9 +864,9 @@ class BiglyBtQueueRpcTest {
         fixture.folders = mapOf('A' to "/fixture/shows/Synthetic A")
         assertEquals(listOf("/fixture/shows", "/fixture/payload", "/fixture/payload"), client.transferFolders())
         // A renamed root, a single file in a folder of its own name and a folder Add refuses are all left out.
-        fixture.folders = mapOf('A' to "/fixture/shows/Renamed", 'B' to "/fixture/Synthetic B", 'C' to "/fixture/[tv]")
+        fixture.folders = mapOf('A' to "/fixture/shows/Renamed", 'B' to "/fixture/Synthetic B", 'C' to "/fixture/\"tv\"")
         assertEquals(emptyList<String>(), client.transferFolders())
-        for (unusable in listOf(null, "", "relative", "/fixture/[tv]")) {
+        for (unusable in listOf(null, "", "relative", "/fixture/\"tv\"")) {
             fixture.defaultFolder = unusable
             assertEquals(null, client.session().defaultDownloadDirectory)
         }
