@@ -113,10 +113,10 @@ internal fun observedAgeText(ageMillis: Long): String {
 /** Small in-app identity; the full illustrated branding belongs to onboarding. */
 @Composable
 internal fun CompactChunksHeader() {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    DisplayTextScale { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Chunks", style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
             modifier = Modifier.semantics { heading() })
         Text(".", style = MaterialTheme.typography.headlineMedium, color = ChunksColors.Pink)
-    }
+    } }
 }

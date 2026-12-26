@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/new-variants/missing-glyph-icons/save-snapshot.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 3901b1d25753e218); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/new-variants/missing-glyph-icons/save-snapshot.svg (solid) by tools/generate_icon_vectors.cjs (sha256 3901b1d25753e218); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M17 13 H47 A6 6 0 0 1 53 19 V48 A6 6 0 0 1 47 54 H17 A6 6 0 0 1 11 48 V19 A6 6 0 0 1 17 13 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
-  <path android:pathData="M32 17 V42 M22 32 L32 42 L42 32 M19 49 H45" android:strokeColor="#FF0B0F17" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M17 13 L47 13 L47.588 13.029 L48.171 13.115 L48.742 13.258 L49.296 13.457 L49.828 13.708 L50.333 14.011 L50.806 14.362 L51.243 14.757 L51.638 15.194 L51.989 15.667 L52.292 16.172 L52.543 16.704 L52.742 17.258 L52.885 17.829 L52.971 18.412 L53 19 L53 48 L52.971 48.588 L52.885 49.171 L52.742 49.742 L52.543 50.296 L52.292 50.828 L51.989 51.333 L51.638 51.806 L51.243 52.243 L50.806 52.638 L50.333 52.989 L49.828 53.292 L49.296 53.543 L48.742 53.742 L48.171 53.885 L47.588 53.971 L47 54 L17 54 L16.412 53.971 L15.829 53.885 L15.258 53.742 L14.704 53.543 L14.172 53.292 L13.667 52.989 L13.194 52.638 L12.757 52.243 L12.362 51.806 L12.011 51.333 L11.708 50.828 L11.457 50.296 L11.258 49.742 L11.115 49.171 L11.029 48.588 L11 48 L11 19 L11.029 18.412 L11.115 17.829 L11.258 17.258 L11.457 16.704 L11.708 16.172 L12.011 15.667 L12.362 15.194 L12.757 14.757 L13.194 14.362 L13.667 14.011 L14.172 13.708 L14.704 13.457 L15.258 13.258 L15.829 13.115 L16.412 13.029 L17 13 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M32 17 L32 42" android:strokeColor="#FF0B0F17" android:strokeWidth="5.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M22 32 L32 42 L42 32" android:strokeColor="#FF0B0F17" android:strokeWidth="5.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M19 49 L45 49" android:strokeColor="#FF0B0F17" android:strokeWidth="5.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
 </vector>

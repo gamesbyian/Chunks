@@ -93,7 +93,7 @@ internal fun LocalUnfinishedCopiesPanel() {
             }
         }
     }, enabled = !working, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("unfinished-copies.check")) {
-        Text("Check unfinished server copies")
+        GlyphLabel(R.drawable.chunks_glyph_copy, "Check unfinished server copies")
     }
     found?.let { shown ->
         UnfinishedCopies(shown, !working, { found = null }) {

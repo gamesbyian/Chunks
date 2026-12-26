@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/new-variants/missing-glyph-icons/shield-with-check.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 2d9807f649a10fa0); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/new-variants/missing-glyph-icons/shield-with-check.svg (solid) by tools/generate_icon_vectors.cjs (sha256 2d9807f649a10fa0); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M32 6 L52 14 V31 Q52 46 32 58 Q12 46 12 31 V14 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M22 31 L29 38 L43 24" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M32 6 L52 14 L52 31 L51.861 33.479 L51.444 35.917 L50.75 38.313 L49.778 40.667 L48.528 42.979 L47 45.25 L45.194 47.479 L43.111 49.667 L40.75 51.813 L38.111 53.917 L35.194 55.979 L32 58 L28.806 55.979 L25.889 53.917 L23.25 51.813 L20.889 49.667 L18.806 47.479 L17 45.25 L15.472 42.979 L14.222 40.667 L13.25 38.313 L12.556 35.917 L12.139 33.479 L12 31 L12 14 Z M19.525 33.475 L29 42.95 L45.475 26.475 L46.381 24.906 L46.381 23.094 L45.475 21.525 L43.906 20.619 L42.094 20.619 L40.525 21.525 L29 33.05 L24.475 28.525 L22.906 27.619 L21.094 27.619 L19.525 28.525 L18.619 30.094 L18.619 31.906 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M32 6 L52 14 L52 31 L51.861 33.479 L51.444 35.917 L50.75 38.313 L49.778 40.667 L48.528 42.979 L47 45.25 L45.194 47.479 L43.111 49.667 L40.75 51.813 L38.111 53.917 L35.194 55.979 L32 58 L28.806 55.979 L25.889 53.917 L23.25 51.813 L20.889 49.667 L18.806 47.479 L17 45.25 L15.472 42.979 L14.222 40.667 L13.25 38.313 L12.556 35.917 L12.139 33.479 L12 31 L12 14 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
 </vector>

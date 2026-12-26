@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/icons/navigation/settings.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 1ee503262655ef6f); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/icons/navigation/settings.svg (solid) by tools/generate_icon_vectors.cjs (sha256 1ee503262655ef6f); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M27 7 H37 L39 14 L45 17 L51 14 L57 24 L52 29 V35 L57 40 L51 50 L44 47 L38 50 L37 57 H27 L25 50 L19 47 L13 50 L7 40 L12 35 V29 L7 24 L13 14 L19 17 L25 14 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M23 32 A9 9 0 1 1 41 32 A9 9 0 1 1 23 32 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M27 7 L37 7 L39 14 L45 17 L51 14 L57 24 L52 29 L52 35 L57 40 L51 50 L44 47 L38 50 L37 57 L27 57 L25 50 L19 47 L13 50 L7 40 L12 35 L12 29 L7 24 L13 14 L19 17 L25 14 Z M23 32 L23.173 30.244 L23.685 28.556 L24.517 27 L25.636 25.636 L27 24.517 L28.556 23.685 L30.244 23.173 L32 23 L33.756 23.173 L35.444 23.685 L37 24.517 L38.364 25.636 L39.483 27 L40.315 28.556 L40.827 30.244 L41 32 L40.827 33.756 L40.315 35.444 L39.483 37 L38.364 38.364 L37 39.483 L35.444 40.315 L33.756 40.827 L32 41 L30.244 40.827 L28.556 40.315 L27 39.483 L25.636 38.364 L24.517 37 L23.685 35.444 L23.173 33.756 L23 32 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M27 7 L37 7 L39 14 L45 17 L51 14 L57 24 L52 29 L52 35 L57 40 L51 50 L44 47 L38 50 L37 57 L27 57 L25 50 L19 47 L13 50 L7 40 L12 35 L12 29 L7 24 L13 14 L19 17 L25 14 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
 </vector>

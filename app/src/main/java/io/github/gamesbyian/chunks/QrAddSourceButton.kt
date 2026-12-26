@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun QrAddSourceButton(
+    modifier: Modifier = Modifier,
     enabled: Boolean, localDraft: Boolean = false, captureSource: () -> (() -> Boolean),
     publicQr: PublicQr? = null, onBrowserDefinition: ((PendingLocalAdd) -> Unit)? = null, onUseLink: (String) -> Unit
 ) {
@@ -110,8 +111,8 @@ internal fun QrAddSourceButton(
         }
     }
 
-    TextButton(enabled = enabled, onClick = { open = true },
-        modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_QR)) {
+    OutlinedButton(enabled = enabled, onClick = { open = true }, contentPadding = CompactButtonPadding,
+        modifier = modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_QR)) {
         GlyphLabel(R.drawable.chunks_glyph_scan, if (publicQr != null) "Read ${publicQr.label} QR code" else "Use a QR code")
     }
     if (!open) return

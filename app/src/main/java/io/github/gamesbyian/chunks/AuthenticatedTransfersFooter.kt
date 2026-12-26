@@ -49,7 +49,9 @@ internal fun footerDestinationForRoute(section: String, origin: String? = null):
  * Persistent, measured navigation beneath the authenticated server inventory.
  * The parent owns the actual Transfers/Add/Connections/Options callbacks; this UI
  * cannot change a server or torrent. All destinations occupy one stable row
- * at 320dp and 200% font scale; labels may wrap but never disappear.
+ * at 320dp and 200% font scale; labels stay whole on one line and never disappear.
+ * Tabs are equal while every label fits an equal tab. Enlarged text shares the row by label
+ * length instead, so the short names give their spare room to the long ones.
  * The parent measures this bar outside its scrollable content.
  */
 @Composable
@@ -70,20 +72,41 @@ internal fun AuthenticatedTransfersFooter(
     activeDestination: FooterDestination = FooterDestination.TRANSFERS
 ) {
     Surface(color = ChunksColors.Surface) {
+        // One size for every tab: the reader's own size, or the largest at which every name still
+        // fits on one line. Selection never changes a width.
+        val base = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        androidx.compose.foundation.layout.BoxWithConstraints {
+        val tabs = if (onConnections != null) 4 else 3
+        val row = maxWidth - 8.dp - 4.dp * (tabs - 1)
+        val names = if (onConnections != null) listOf("Transfers", "Add", "Connections", "Options")
+            else listOf("Transfers", "Add", "Options")
+        val widths = with(density) { names.map {
+            measurer.measure(it, base, maxLines = 1, softWrap = false).size.width.toDp() + 1.dp } }
+        fun tab(width: androidx.compose.ui.unit.Dp, scale: Float) = maxOf(width * scale + 4.dp, 48.dp)
+        val equal = widths.all { it + 4.dp <= row / tabs }
+        var scale = 1f
+        while (!equal && scale > .5f && widths.fold(0.dp) { sum, it -> sum + tab(it, scale) } > row) scale -= .02f
+        val label = 11.sp * scale
+        val shares = widths.map { if (equal) 1f else tab(it, scale).value }
+        androidx.compose.runtime.CompositionLocalProvider(LocalFooterLabelSize provides label) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            FooterTransfers(onTransfers, Modifier.weight(1f), environmentLabel,
+            FooterTransfers(onTransfers, Modifier.weight(shares[0]), environmentLabel,
                 FourItemPadding, compact = true, isCurrent = activeDestination == FooterDestination.TRANSFERS)
-            FooterAdd(onAdd, Modifier.weight(1f), environmentLabel, addDescription,
+            FooterAdd(onAdd, Modifier.weight(shares[1]), environmentLabel, addDescription,
                 FourItemPadding, compact = true, isCurrent = activeDestination == FooterDestination.ADD)
             if (onConnections != null) {
-                FooterConnections(onConnections, Modifier.weight(1f), FourItemPadding, compact = true,
+                FooterConnections(onConnections, Modifier.weight(shares[2]), FourItemPadding, compact = true,
                     isCurrent = activeDestination == FooterDestination.CONNECTIONS)
             }
-            FooterOptions(optionsOpen, onOptions, Modifier.weight(1f), environmentLabel,
+            FooterOptions(optionsOpen, onOptions, Modifier.weight(shares.last()), environmentLabel,
                 FourItemPadding, compact = true, isCurrent = activeDestination == FooterDestination.OPTIONS)
+        }
+        }
         }
     }
 }
@@ -103,20 +126,24 @@ internal val FooterButtonShape = RoundedCornerShape(16.dp)
 
 private val FourItemPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 1.dp, vertical = 6.dp)
 
+private val LocalFooterLabelSize = androidx.compose.runtime.compositionLocalOf { 11.sp }
+
 /** One tab's glyph and label. The current tab is bolder and coloured; the outline and semantics also mark it. */
 @Composable
 private fun FooterTab(@androidx.annotation.DrawableRes icon: Int, label: String, isCurrent: Boolean, compact: Boolean) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        ChunksGlyph(icon, 22.dp)
-        Text(label, fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-            fontSize = if (compact) 11.sp else 14.sp, lineHeight = if (compact) 14.sp else 18.sp,
-            maxLines = 3, textAlign = TextAlign.Center, overflow = TextOverflow.Clip)
+        val size = if (compact) LocalFooterLabelSize.current else 14.sp
+        ChunksGlyph(icon, 24.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.5f))
+        Text(label, fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+            fontSize = size, lineHeight = size * 1.28f,
+            maxLines = 1, softWrap = false, textAlign = TextAlign.Center, overflow = TextOverflow.Clip)
     }
 }
 
-/** Unselected tabs are quiet; the selected one carries the brand purple. */
+/** Unselected tabs are quiet tiles without an outline; the selected one carries the brand purple and the outline. */
 @Composable
 private fun footerTabColors(isCurrent: Boolean) = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+    containerColor = ChunksColors.Text.copy(alpha = .05f),
     contentColor = if (isCurrent) ChunksColors.PurpleLight else ChunksColors.TextSecondary)
 
 @Composable
@@ -126,7 +153,7 @@ private fun FooterTransfers(
     compact: Boolean = false,
     isCurrent: Boolean = false
 ) {
-    OutlinedButton(onClick = onClick, shape = FooterButtonShape, colors = footerTabColors(isCurrent), contentPadding = contentPadding, modifier = modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = onClick, shape = FooterButtonShape, colors = footerTabColors(isCurrent), border = null, contentPadding = contentPadding, modifier = modifier.heightIn(min = 48.dp)
         .testTag(ChunksSemantics.FOOTER_TRANSFERS)
         .currentDestination(isCurrent)
         .then(if (environmentLabel == null) Modifier else Modifier.semantics {
@@ -157,7 +184,7 @@ private fun FooterConnections(onClick: () -> Unit, modifier: Modifier,
     contentPadding: androidx.compose.foundation.layout.PaddingValues = androidx.compose.material3.ButtonDefaults.ContentPadding,
     compact: Boolean = false,
     isCurrent: Boolean = false) {
-    OutlinedButton(onClick = onClick, shape = FooterButtonShape, colors = footerTabColors(isCurrent), contentPadding = contentPadding,
+    OutlinedButton(onClick = onClick, shape = FooterButtonShape, colors = footerTabColors(isCurrent), border = null, contentPadding = contentPadding,
         modifier = modifier.heightIn(min = 48.dp)
         .testTag(ChunksSemantics.FOOTER_CONNECTIONS)
         .currentDestination(isCurrent)
@@ -176,6 +203,7 @@ private fun FooterOptions(
     OutlinedButton(
         shape = FooterButtonShape,
         colors = footerTabColors(isCurrent),
+        border = null,
         contentPadding = contentPadding,
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp)

@@ -1,5 +1,15 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.material3.Card
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ColumnScope
+import io.github.gamesbyian.chunks.R
+import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.PendingLocalAdd
 import io.github.gamesbyian.chunks.SharedTorrentDocument
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -263,19 +273,20 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
             onClick = { if (!busy && !savingTorrent) choose.launch(arrayOf("*/*")) },
             enabled = !busy && !savingTorrent,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-        ) { Text(if (busy) "Checking snapshot…" else "Choose .chunksnap file") }
+        ) { GlyphLabel(R.drawable.chunks_glyph_folder, if (busy) "Checking snapshot…" else "Choose .chunksnap file") }
         if (problem != null) Text(problem.orEmpty(),
             color = MaterialTheme.colorScheme.error)
         val checked = inspected
         if (checked != null) {
             val items = checked.manifest.items
+            val manual = checked.manifest.bep52.count { it.hasDefinition }
             Text("Archive verified", style = MaterialTheme.typography.titleLarge)
+            SnapshotCard {
             Text("Created: " + checked.manifest.createdAtUtc)
             Text("Source: " + checked.manifest.source.wire)
             Text("Total transfer records: " + checked.manifest.size)
             Text("Definitions with verified complete v1 .torrent metainfo: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.METAINFO })
-            val manual = checked.manifest.bep52.count { it.hasDefinition }
             if (manual > 0) Text("Verified v2 or hybrid definitions for manual Add: $manual")
             Text("Magnet fallbacks requiring network metadata discovery: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.MAGNET })
@@ -283,6 +294,7 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                 (checked.manifest.bep52.size - manual + items.count { it.recovery == SnapshotManifestV1.Recovery.INVENTORY }))
             Text("Failed source records: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.FAILED })
+            }
             if (checked.manifest.source.inventoryOnly ||
                 checked.manifest.source.listsInventory && !checked.requiresSensitiveExportWarning) {
                 Text("Names and hashes can identify private transfers. This inventory has no restore data.",
@@ -344,9 +356,9 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                 " of " + result.matchingCount + " matching records (" +
                 result.totalCount + " in archive).",
                 style = MaterialTheme.typography.bodySmall)
-            result.items.forEach { item ->
-                Text(item.originalName + "\n" + item.infoHashV1 + " · " +
-                    item.recovery.wire, style = MaterialTheme.typography.bodySmall)
+            result.items.forEach { item -> SnapshotCard {
+                Text(recordTitle(item.originalName, "\n" + item.infoHashV1 + " · " + item.recovery.wire),
+                    style = MaterialTheme.typography.bodySmall)
                 if (item.canMatchSeparateDocument) key(checked, item, search, pageIndex, recoveryFilter) {
                     MatchInventoryDocument(!busy && !savingTorrent, { inspected === checked }, onReview) {
                         SnapshotAddDraft.Definition.matchInventory(checked, it, item = item)
@@ -365,7 +377,7 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                         onClick = { reviewDefinition(checked, item.infoHashV1, fallback = item) },
                         enabled = !busy && !savingTorrent,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Review magnet in Add") }
+                    ) { GlyphLabel(R.drawable.chunks_glyph_magnet, "Review magnet in Add") }
                 }
                 if (item.recovery == SnapshotManifestV1.Recovery.METAINFO) {
                     item.settings?.filePriorities?.let { Text("Saved file priorities · ${it.size} files") }
@@ -374,17 +386,16 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                         onClick = { shareDefinition(checked, item.infoHashV1) },
                         enabled = !busy && !savingTorrent,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Share or save original .torrent") }
+                    ) { GlyphLabel(R.drawable.chunks_glyph_save, "Share or save original .torrent") }
                 }
-            }
-            result.bep52.forEach { row ->
-                Text(buildString {
-                    appendLine(row.originalName)
+            } }
+            result.bep52.forEach { row -> SnapshotCard {
+                Text(recordTitle(row.originalName, "\n" + buildString {
                     row.identity.v1?.let { appendLine("v1 $it") }
                     appendLine("v2 ${row.identity.v2}")
                     append(if (row.hasDefinition) "Verified definition available for Add."
                         else "Inventory only. No definition or restore permission.")
-                }, style = MaterialTheme.typography.bodySmall)
+                }), style = MaterialTheme.typography.bodySmall)
                 if (!row.hasDefinition) key(checked, row, search, pageIndex, recoveryFilter) {
                     MatchInventoryDocument(!busy && !savingTorrent, { inspected === checked }, onReview) {
                         SnapshotAddDraft.Definition.matchInventory(checked, it, row = row)
@@ -402,8 +413,8 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                     onClick = { shareDefinition(checked, requireNotNull(row.identity.v2), row) },
                     enabled = !busy && !savingTorrent,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Share or save verified .torrent") }
-            }
+                ) { GlyphLabel(R.drawable.chunks_glyph_save, "Share or save verified .torrent") }
+            } }
             if (result.matchingCount == 0) {
                 Text("No records match your filters. The backup hasn't changed.")
             }
@@ -430,10 +441,23 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
     }
 }
 
+/** The record's name first and bold, so a page of records scans by name rather than by hash. */
+private fun recordTitle(name: String, rest: String) = buildAnnotatedString {
+    withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 16.sp)) { append(name) }
+    append(rest)
+}
+
+@Composable
+private fun SnapshotCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
 @Composable
 private fun SnapshotAddButton(enabled: Boolean, review: () -> Unit) {
     OutlinedButton(enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        onClick = review) { Text("Review in Add") }
+        onClick = review) { GlyphLabel(R.drawable.chunks_glyph_add, "Review in Add") }
 }
 
 @Composable
@@ -442,7 +466,7 @@ private fun SnapshotAliasButton(alias: String, enabled: Boolean, review: () -> U
     Text("You can edit this Chunks name in Add. It can affect routing suggestions. It won’t rename files.",
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        onClick = review) { Text("Review in Add with saved display name") }
+        onClick = review) { GlyphLabel(R.drawable.chunks_glyph_rename, "Review in Add with saved display name") }
 }
 
 /** No persistent URI grant. Only the pending picker survives its foreground transition. */
@@ -490,7 +514,7 @@ private fun MatchInventoryDocument(
             }
         }
     }, enabled = enabled && !reading && !awaiting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (reading) "Checking definition…" else "Choose matching .torrent for Add")
+        GlyphLabel(R.drawable.chunks_glyph_folder, if (reading) "Checking definition…" else "Choose matching .torrent for Add")
     }
     if (notice.isNotEmpty()) Text(notice)
 }

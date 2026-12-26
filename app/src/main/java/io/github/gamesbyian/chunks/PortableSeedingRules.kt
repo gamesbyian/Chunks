@@ -78,7 +78,7 @@ internal fun ExportSeedingRules(rules: List<SeedingRule>) {
     var open by remember(export, privacy, lifecycle, credential) { mutableStateOf(false) }
     val touch = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = { open = !open }, modifier = touch) {
-        Text(if (open) "Hide all rules export" else "Review all rules export")
+        GlyphLabel(R.drawable.chunks_glyph_save, if (open) "Hide all rules export" else "Review all rules export")
     }
     if (!open) return
     Text("${export.included} rules with their names, tracker host names and limits. Tracker hosts and names may be " +
@@ -106,7 +106,7 @@ internal fun ImportSeedingRules(enabled: Boolean, saved: List<SeedingRule>,
         input = ""
         invalid = false
         reviewed = null
-    }) { Text(if (open) "Cancel rules import" else "Import a set of rules") }
+    }) { GlyphLabel(R.drawable.chunks_glyph_restore, if (open) "Cancel rules import" else "Import a set of rules") }
     if (!open) return
     val entries = reviewed
     if (entries == null) {

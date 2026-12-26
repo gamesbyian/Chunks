@@ -40,15 +40,16 @@ import kotlinx.coroutines.launch
 internal fun MediaManagerConnectionPanel() {
     var manager by remember { mutableStateOf<MediaManagerKind?>(null) }
     var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    ToolGroup("Media managers") {
         MediaManagerKind.entries.forEach { kind ->
             OutlinedButton(onClick = { manager = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Check a ${kind.title} connection")
+                GlyphLabel(R.drawable.chunks_glyph_scan, "Check a ${kind.title} connection")
             }
         }
         MediaManagerKind.entries.forEach { kind ->
-            OutlinedButton(onClick = { importer = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Ask ${kind.title} to import a completed download")
+            OutlinedButton(onClick = { importer = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                contentPadding = CompactButtonPadding) {
+                GlyphLabel(R.drawable.chunks_glyph_transfers, "Ask ${kind.title} to import a completed download")
             }
         }
         MediaCompletionHandoffSection()
@@ -68,7 +69,8 @@ internal fun MediaManagerDetailsHandoff(reportedFolder: String, torrentName: Str
     val suggestion = remember(reportedFolder, torrentName) { mediaManagerPathSuggestion(reportedFolder, torrentName) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MediaManagerKind.entries.forEach { kind ->
-            OutlinedButton(onClick = { importer = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            OutlinedButton(onClick = { importer = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                contentPadding = CompactButtonPadding) {
                 Text("Ask ${kind.title} to import this download")
             }
         }

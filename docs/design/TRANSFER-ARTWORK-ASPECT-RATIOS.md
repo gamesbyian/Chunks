@@ -17,6 +17,8 @@ The values above are **preferred conventions**, not proof that every provider re
 
 ## Compact list geometry
 
+> **Owner refinement (2026-12-26; supersedes the full-height, right-column-only rule below):** Artwork now heads the card beside the client, title, status, percentage and Details. The progress bar, rates, notes and expanded controls span the full card width **beneath** it. Native aspect ratios, the consistent artwork gap, responsive width cap, 25% larger-artwork preference and all accessibility rules below still apply.
+
 **Owner refinement (2026-11-16; supersedes the earlier bounded ~60dp thumbnail-slot geometry):** Each canonical transfer card has a two-column arrangement. Artwork is anchored at the left and renders at **almost the full inner card height**, with a small consistent inset. All other information, including the client short name/colour, release name, Details action, transfer status, download/upload rates, ratio and **the entire progress bar**, occupies the right column. Neither progress text nor progress bar may wrap or extend beneath the artwork.
 
 - **Fix the artwork-to-information gap, not the information column's absolute x-position.** Artwork retains its actual/native aspect ratio, so a narrow 2:3 poster, wider 1:1 cover and landscape/manual image produce different text-column starting x-coordinates in different cards. Never impose a single fixed artwork width or align text starts across cards by inserting artificial empty space.

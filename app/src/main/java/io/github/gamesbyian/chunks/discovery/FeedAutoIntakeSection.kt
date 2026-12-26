@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import androidx.compose.foundation.layout.padding
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
@@ -297,7 +298,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 usable.forEach { text ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(filter == text, role = Role.RadioButton) { if (filter != text) { closed = false; folders = false; fileStart = false }; filter = text },
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(filter == text, onClick = null)
+                        RadioButton(filter == text, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(text)
                     }
                 }
@@ -306,7 +307,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 clients.forEach { (id, name) ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; folder = ""; start = false; links = limitsOf(id).documentsOnly; label = ""; background = false; closed = false; folders = false; fileStart = false } },
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(client == id, onClick = null)
+                        RadioButton(client == id, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(name)
                     }
                 }
@@ -369,7 +370,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(limit == count, role = Role.RadioButton) {
                         limit = count
                     }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(limit == count, onClick = null)
+                        RadioButton(limit == count, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(if (count == 1) "1 attempt" else "$count attempts")
                     }
                 }
@@ -454,7 +455,7 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
         if (count > 0) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .selectable(outcome == option, role = Role.RadioButton) { outcome = option },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(outcome == option, onClick = null)
+            RadioButton(outcome == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text("${option.label} · $count")
         }
     }
@@ -524,7 +525,7 @@ private fun IntakeInterval(hours: Int, choose: (Int) -> Unit) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(hours == value, role = Role.RadioButton) {
             choose(value)
         }, verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(hours == value, onClick = null)
+            RadioButton(hours == value, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(intervalLabel(value))
         }
     }

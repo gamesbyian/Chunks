@@ -31,7 +31,11 @@ internal fun ResponsiveActionGroup(
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val columns = minOf(maxColumns, if (maxWidth < 380.dp || fontScale >= 1.5f) 2 else 3)
         val gap = 8.dp
-        val buttonWidth = (maxWidth - gap * (columns - 1)) / columns
+        // Whole pixels, rounded down: rounding each cell up would overflow the row by a pixel at odd
+        // widths and drop the last button onto a line of its own.
+        val buttonWidth = with(LocalDensity.current) {
+            ((maxWidth.roundToPx() - gap.roundToPx() * (columns - 1)) / columns).toDp()
+        }
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(gap),

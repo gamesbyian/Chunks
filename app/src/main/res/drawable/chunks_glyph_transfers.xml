@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/icons/navigation/transfers.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 74742d0d2ff339a2); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/icons/navigation/transfers.svg (solid) by tools/generate_icon_vectors.cjs (sha256 74742d0d2ff339a2); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M32 8 V40 M20 28 L32 40 L44 28" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M12 43 V52 Q12 56 18 56 H46 Q52 56 52 52 V43" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    android:width="24dp" android:height="24dp" android:viewportWidth="58" android:viewportHeight="58">
+<group android:translateX="-3" android:translateY="-3">
+  <path android:pathData="M32 8 L32 40" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M20 28 L32 40 L44 28" android:fillColor="#FF0B0F17" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M12 43 L12 52 L12.042 52.639 L12.167 53.222 L12.375 53.75 L12.667 54.222 L13.042 54.639 L13.5 55 L14.042 55.306 L14.667 55.556 L15.375 55.75 L16.167 55.889 L17.042 55.972 L18 56 L46 56 L46.958 55.972 L47.833 55.889 L48.625 55.75 L49.333 55.556 L49.958 55.306 L50.5 55 L50.958 54.639 L51.333 54.222 L51.625 53.75 L51.833 53.222 L51.958 52.639 L52 52 L52 43" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
 </vector>

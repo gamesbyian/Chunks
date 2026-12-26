@@ -943,9 +943,10 @@ internal fun LocalEngineScreen(
     }
     // The footer occupies measured space and never overlays a transfer action.
     Column(Modifier.fillMaxSize()) {
+    val topDocked = returnToTopDocked()
     Box(Modifier.weight(1f).onGloballyPositioned(optionsNavigation::onViewportPlaced)) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(scrollState)
+        Modifier.fillMaxSize().returnToTopStrip(topDocked) { showBackToTop }.verticalScroll(scrollState)
             .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -3080,11 +3081,8 @@ internal fun LocalEngineScreen(
         } // Transfers presentation
         if (pane == LocalPane.OPTIONS) {
         // App-wide settings live behind a real Options destination.
-        if (optionsCategory != null) Text(optionsCategory?.title.orEmpty(), style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 12.dp)
-                .bringIntoViewRequester(scrollTargets.optionsRequester)
-                .semantics { heading() })
+        optionsCategory?.let { OptionsCategoryTitle(it, Modifier.padding(top = 12.dp)
+            .bringIntoViewRequester(scrollTargets.optionsRequester)) }
         if (optionsCategory != null) OutlinedButton(onClick = optionsNavigation::returnToIndex,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("All options") }
         ClearableTransferSearchField(value = localOptionsSearch, onValueChange = { localOptionsSearch = it },
@@ -3260,30 +3258,34 @@ internal fun LocalEngineScreen(
         ) {
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
         if (optionsCategory == OptionsCategory.DOWNLOADS)
+SettingsCard {
             LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester),
                 reviewVisible = { localOptionsSearch.isBlank() })
+}
         if (remoteEnvironmentLabel != null && onRemotePlaces != null &&
             onRemoteOrganize != null && onRemoteNames != null && onRemoteSnapshot != null) {
             // The local Options route is independently privacy-gated from
             // remote profiles. Do not speak the server host/username here.
+SettingsCard {
             Text("Connected remote client tools", style = MaterialTheme.typography.titleMedium)
             Text("These tools operate only on the currently authenticated remote client. Opening a tool does not submit an Add or change any torrent.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = onRemotePlaces,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Remote folders & destinations")
+                GlyphLabel(R.drawable.chunks_glyph_folder, "Remote folders & destinations")
             }
             OutlinedButton(onClick = onRemoteOrganize,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Remote collections")
+                GlyphLabel(R.drawable.chunks_glyph_collection, "Remote collections")
             }
+}
         }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE) {
         if (remoteEnvironmentLabel != null && onRemoteNames != null) {
             OutlinedButton(onClick = onRemoteNames,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Remote transfer names")
+                GlyphLabel(R.drawable.chunks_glyph_rename, "Remote transfer names")
             }
         }
         }
@@ -3291,24 +3293,29 @@ internal fun LocalEngineScreen(
         if (remoteEnvironmentLabel != null && onRemoteSnapshot != null) {
             OutlinedButton(onClick = onRemoteSnapshot,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Remote inventory backup")
+                GlyphLabel(R.drawable.chunks_glyph_save, "Remote inventory backup")
             }
         }
         } // server tools remain scoped to the authenticated account
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
         if (onSeedingRules != null) OutlinedButton(onClick = onSeedingRules,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).bringIntoViewRequester(toolReturnTargets.seedingReturnIntoView).focusRequester(toolReturnTargets.seedingFocus)) {
-            Text("Seeding rules…")
+            GlyphLabel(R.drawable.chunks_glyph_speed, "Seeding rules…")
         }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.PRIVACY) {
         io.github.gamesbyian.chunks.privacy.LocalPrivacyControls.current?.let { controls ->
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.privacyRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { controls() }
         }
+SettingsCard {
         RemoteInventoryRefreshOptions(Modifier.bringIntoViewRequester(scrollTargets.remoteInventoryRefreshRequester))
+}
+SettingsCard {
         TransferActionHistoryOptions(Modifier.bringIntoViewRequester(scrollTargets.actionHistoryRequester))
+}
         // Settings first, then occasional tools: the person looking for a
         // speed limit does not have to scroll past snapshot and export panels.
+SettingsCard {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .bringIntoViewRequester(scrollTargets.dhtRequester)
             .toggleable(value = dht, enabled = !dhtSaving, role = Role.Switch,
@@ -3324,9 +3331,10 @@ internal fun LocalEngineScreen(
             }
             ChunksSwitch(identity = "dht", checked = dht, enabled = !dhtSaving, onCheckedChange = null)
         }
+}
         // Clipboard suggestions can only fill an empty foreground Add draft.
         // The durable preference is configured here in Options, not on each Add.
-        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.clipboardRequester)) {
+        SettingsCard(Modifier.bringIntoViewRequester(scrollTargets.clipboardRequester)) {
             clipboardPrefillOn?.let { current ->
                 ClipboardPrefillToggle(checked = current,
                     enabled = !clipboardPrefillSaving, onChange = { requested ->
@@ -3357,37 +3365,37 @@ internal fun LocalEngineScreen(
         // F04.12: an opt-in blocklist from a file the person chooses.
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.blocklistRequester),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            LocalPeerBlocklistOptions()
-            LocalPeerFilterOverrides()
-            LocalPeerProxyOptions()
-            WebProxyOptions()
-            LocalVpnRequiredOptions()
+            SettingsCard { LocalPeerBlocklistOptions() }
+            SettingsCard { LocalPeerFilterOverrides() }
+            SettingsCard { LocalPeerProxyOptions() }
+            SettingsCard { WebProxyOptions() }
+            SettingsCard { LocalVpnRequiredOptions() }
             ReloadedAfterPreferenceChange {
-            LocalAnonymousModeOptions()
-            LocalTrackerPolicyOptions(Modifier.bringIntoViewRequester(scrollTargets.trackerRequester))
-            LocalPeerExchangeOptions(Modifier.bringIntoViewRequester(scrollTargets.exchangeRequester))
-            LocalPeerTransportOptions(Modifier.bringIntoViewRequester(scrollTargets.transportRequester))
-            LocalWebSeedLimitOptions(Modifier.bringIntoViewRequester(scrollTargets.webSeedRequester))
-            LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
+            SettingsCard { LocalAnonymousModeOptions() }
+            SettingsCard { LocalTrackerPolicyOptions(Modifier.bringIntoViewRequester(scrollTargets.trackerRequester)) }
+            SettingsCard { LocalPeerExchangeOptions(Modifier.bringIntoViewRequester(scrollTargets.exchangeRequester)) }
+            SettingsCard { LocalPeerTransportOptions(Modifier.bringIntoViewRequester(scrollTargets.transportRequester)) }
+            SettingsCard { LocalWebSeedLimitOptions(Modifier.bringIntoViewRequester(scrollTargets.webSeedRequester)) }
+            SettingsCard { LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester)) }
             }
-            DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
+            SettingsCard { DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() }) }
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ReloadedAfterPreferenceChange {
-                    LocalSpeedLimits()
-                    LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() })
-                    LocalQueueActivityOptions(Modifier.bringIntoViewRequester(scrollTargets.queueRequester))
+                    SettingsCard { LocalSpeedLimits() }
+                    SettingsCard { LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() }) }
+                    SettingsCard { LocalQueueActivityOptions(Modifier.bringIntoViewRequester(scrollTargets.queueRequester)) }
                 }
             }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
             if (onOpenAdd != null) OutlinedButton(onClick = onOpenAdd,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Download location and Save to…") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_folder, "Download location and Save to…") }
             if (onSmartRouting != null) OutlinedButton(onClick = onSmartRouting,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .testTag("chunks.options.smart_routing")) { Text("Smart Routing…") }
+                    .testTag("chunks.options.smart_routing")) { GlyphLabel(R.drawable.chunks_glyph_connections, "Smart Routing…") }
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.restoreRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         var bep52Notice by remember(place) { mutableStateOf<String?>(null) }
         bep52Notice?.let { Text(it) }
@@ -3768,23 +3776,23 @@ internal fun LocalEngineScreen(
         OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT) {
         if (onCreateTorrent != null) OutlinedButton(onClick = onCreateTorrent,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).bringIntoViewRequester(toolReturnTargets.createReturnIntoView).focusRequester(toolReturnTargets.createFocus)) {
-            Text("Create a torrent…")
+            GlyphLabel(R.drawable.chunks_glyph_add_torrent, "Create a torrent…")
         }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
         if (onZipReview != null) OutlinedButton(onClick = onZipReview,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).bringIntoViewRequester(toolReturnTargets.zipReturnIntoView).focusRequester(toolReturnTargets.zipFocus)) {
-            Text("Review ZIP archives…")
+            GlyphLabel(R.drawable.chunks_glyph_archive, "Review ZIP archives…")
         }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT) {
-        DevicePreferencesPanel(Modifier.bringIntoViewRequester(scrollTargets.devicePreferencesRequester))
-        PortableSettingsFilePanel()
+        SettingsCard { DevicePreferencesPanel(Modifier.bringIntoViewRequester(scrollTargets.devicePreferencesRequester)) }
+        SettingsCard { PortableSettingsFilePanel() }
         OutlinedButton(
             onClick = { showLocalTools = !showLocalTools },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .semantics { stateDescription = if (showLocalTools) "Expanded" else "Collapsed" }
-        ) { Text(if (showLocalTools) "Hide local tools" else "More local tools") }
+        ) { GlyphLabel(R.drawable.chunks_glyph_settings, if (showLocalTools) "Hide local tools" else "More local tools") }
         if (showLocalTools) {
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.exportsRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val snapshotEngine = LocalEngineHolder.current()
@@ -3825,7 +3833,7 @@ internal fun LocalEngineScreen(
         }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsCard {
         CollectionNameManager(
             scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
             registry = nameRegistry,
@@ -3839,20 +3847,24 @@ internal fun LocalEngineScreen(
             var storageOpen by remember { mutableStateOf(false) }
             OutlinedButton(onClick = { storageOpen = !storageOpen },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (storageOpen) "Hide local device storage" else "Check local device storage")
+                GlyphLabel(R.drawable.chunks_glyph_storage, if (storageOpen) "Hide local device storage" else "Check local device storage")
             }
             if (storageOpen) LocalStoragePanel()
         }
         Box(Modifier.bringIntoViewRequester(scrollTargets.storageLimitsRequester)) {
+SettingsCard {
             LocalSpaceGuardOptions(reviewVisible = { localOptionsSearch.isBlank() })
+}
         }
-        LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
+        SettingsCard { LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() }) }
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
-            LocalStoppedSwarmOption(Modifier.bringIntoViewRequester(scrollTargets.swarmRequester))
+            SettingsCard { LocalStoppedSwarmOption(Modifier.bringIntoViewRequester(scrollTargets.swarmRequester)) }
         }
+SettingsCard {
         LocalTransferConditionOptions(Modifier.fillMaxWidth()
             .bringIntoViewRequester(scrollTargets.transferConditionsRequester))
+}
         if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             LocalWatchedFolderPanel(
                 onReviewFolderTorrent,
@@ -3861,13 +3873,14 @@ internal fun LocalEngineScreen(
         }
         if (onDiscover != null) OutlinedButton(onClick = onDiscover,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag("chunks.options.discover")) { Text("Discover: feeds and Enable Discovery…") }
+                .testTag("chunks.options.discover")) { GlyphLabel(R.drawable.chunks_glyph_search, "Discover: feeds and Enable Discovery…") }
         var defaultHandling by remember { mutableStateOf<OriginalTorrentHandling?>(null) }
         LaunchedEffect(optionsCategory) {
             if (optionsCategory == OptionsCategory.DOWNLOADS) DevicePreferences.revision.collect {
                 defaultHandling = withContext(Dispatchers.IO) { OriginalTorrentHandlingStore(context).default }
             }
         }
+SettingsCard {
         defaultHandling?.let { shown ->
             Text("Add & files", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, modifier = Modifier.bringIntoViewRequester(scrollTargets.originalFilesRequester)
@@ -3886,17 +3899,19 @@ internal fun LocalEngineScreen(
         Text("Applies to every .torrent file you open or share from another app. Only the original " +
             ".torrent document is affected, never downloaded files. Delete always asks again first.",
             style = MaterialTheme.typography.bodySmall)
-        LocalZipInterruptedExtractions()
+}
+        SettingsCard { LocalZipInterruptedExtractions() }
         }
         if (optionsCategory == OptionsCategory.AUTOMATION && localOptionsSearch.isBlank()) {
-            LocalCompletionAutomationOptions(onCombined)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalCompletionAutomationOptions(onCombined) }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.NOTIFICATIONS) {
             AppNotificationOptions(resumeTick, onDiscover)
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE) {
-            AppThemeOptions()
+            SettingsCard { AppThemeOptions() }
             LocalNamesReviewPanel(transfers, inventoryStale || busy, aliasStore, aliasRevision) { aliasRevision++ }
+SettingsCard {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .toggleable(value = showEnvironmentColours,
                     enabled = !savingEnvironmentColours, role = Role.Switch,
@@ -3925,8 +3940,9 @@ internal fun LocalEngineScreen(
                 io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "Local")
             Text("Each remote connection's colour is configured in Connections. Names and status remain visible when colours are off.",
                 style = MaterialTheme.typography.bodySmall)
+}
             if (onMediaSettings != null) OutlinedButton(onClick = onMediaSettings,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Artwork size and display…") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_video, "Artwork size and display…") }
             Text("Chunks follows Android's text size.",
                 style = MaterialTheme.typography.bodySmall)
         }
@@ -3934,13 +3950,15 @@ internal fun LocalEngineScreen(
             val appVersion = remember(context) {
                 context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
             }
+SettingsCard {
             Text("Chunks Torrent Client & Remote", style = MaterialTheme.typography.titleMedium)
             Text("Version $appVersion", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
                 try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
                     android.net.Uri.parse("https://github.com/gamesbyian/Chunks"))) }
                 catch (_: android.content.ActivityNotFoundException) { optionsLaunchError = "No browser is available to open Chunks help." }
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Help and project information") }
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_info, "Help and project information") }
+}
             OfflineHelpPanel()
             WhatsNewPanel()
             ProjectReleaseNotes()
@@ -3952,7 +3970,7 @@ internal fun LocalEngineScreen(
     }
     ReturnToTopControl(
         visible = showBackToTop,
-        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 22.dp),
+        modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked),
         onClick = {
             scope.launch {
                 if (ReturnToTopPolicy.animationsEnabled(context)) scrollState.animateScrollTo(0)

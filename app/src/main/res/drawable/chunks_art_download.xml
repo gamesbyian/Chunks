@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/characters/green-download/dimensional.svg by tools/generate_icon_vectors.cjs (sha256 5c94d1318c6df855); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="200" android:viewportHeight="200">
+  <path android:pathData="M32 174 A68 10 0 1 1 168 174 A68 10 0 1 1 32 174 Z" android:fillColor="#FF0B0F17" android:fillAlpha="0.16"/>
+  <path android:pathData="M143 66 L166 45 V134 Q165 144 155 151 L143 160 Z" android:fillColor="#FF00B83D"/>
+  <path android:pathData="M35 48 L62 25 Q66 22 76 23 L160 33 Q169 35 166 45 L143 66 Q142 53 131 51 L45 39 Q39 39 35 48 Z" android:fillColor="#FF89FF61"/>
+  <path android:pathData="M35 48 Q35 39 45 39 L131 51 Q143 53 143 66 V154 Q143 167 130 165 L48 153 Q35 151 35 139 Z" android:fillColor="#FF30E655"/>
+  <path android:pathData="M39 51 L132 63" android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeAlpha="0.55" android:strokeLineCap="round"/>
+  <path android:pathData="M88 78 V131 M69 114 L88 133 L107 114" android:strokeColor="#FF0B0F17" android:strokeWidth="13" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</vector>

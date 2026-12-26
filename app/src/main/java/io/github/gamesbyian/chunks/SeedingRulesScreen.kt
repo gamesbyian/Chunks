@@ -250,9 +250,9 @@ internal fun SeedingRulesScreen(
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Keep") }
                             } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { editing = r; message = null },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Edit") }
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_rename, "Edit") }
                                 OutlinedButton(onClick = { pendingDelete = r.id },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Delete…") }
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_remove, "Delete…") }
                             }
                         }
                     }
@@ -263,7 +263,7 @@ internal fun SeedingRulesScreen(
                     editing = SeedingRule(java.util.UUID.randomUUID().toString(), SeedingRule.suggestedName(emptySet(), SeedingPolicy()),
                         false, emptySet(), policy = SeedingPolicy(), environments = environments.map { it.id }.toSet(),
                         knownEnvironments = environments.map { it.id }.toSet())
-                }, Modifier.fillMaxWidth(), stacked = false)
+                }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_add, stacked = false)
                 ExportSeedingRules(snapshot.rules)
                 ImportSeedingRules(enabled = !snapshot.unreadable, saved = snapshot.rules) { entries ->
                     val current = store.load()

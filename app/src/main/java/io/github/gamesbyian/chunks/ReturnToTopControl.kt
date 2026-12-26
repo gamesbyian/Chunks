@@ -18,6 +18,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -54,6 +56,23 @@ internal object ReturnToTopPolicy {
             false // Unknown system setting: the instant jump is the safe option.
         }
 }
+
+/** On narrow screens and at large text the control takes a strip of its own instead of floating over a card. */
+@Composable
+internal fun returnToTopDocked(): Boolean =
+    LocalConfiguration.current.screenWidthDp < 380 || LocalDensity.current.fontScale >= 1.5f
+
+/** Leaves that strip free beneath the list, only while the control shows. Read in layout, so it never recomposes the list. */
+internal fun Modifier.returnToTopStrip(docked: Boolean, visible: () -> Boolean): Modifier = if (!docked) this else
+    layout { measurable, constraints ->
+        val height = (constraints.maxHeight - if (visible()) 56.dp.roundToPx() else 0).coerceAtLeast(0)
+        val list = measurable.measure(constraints.copy(minHeight = minOf(constraints.minHeight, height), maxHeight = height))
+        // Fill the original space: a smaller result would be centred, splitting the strip in two.
+        layout(list.width, constraints.maxHeight) { list.place(0, 0) }
+    }
+
+internal fun Modifier.returnToTopMargin(docked: Boolean): Modifier =
+    padding(end = 16.dp, bottom = if (docked) 4.dp else 16.dp)
 
 /** Scroll offset changes invalidate this visibility decision inside the overlay. */
 @Composable
@@ -97,15 +116,8 @@ internal fun ReturnToTopControl(
                 contentColor = ChunksColors.OnAccent
             )
         ) {
-            if (compact) {
-                Text("↑", style = MaterialTheme.typography.titleMedium)
-            } else {
-                Row {
-                    Text("↑", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Back to top")
-                }
-            }
+            if (compact) ChunksGlyph(R.drawable.chunks_glyph_rate_up, 24.dp)
+            else GlyphLabel(R.drawable.chunks_glyph_rate_up, "Back to top")
         }
     }
 }

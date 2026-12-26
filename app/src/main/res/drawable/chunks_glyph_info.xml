@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/icons/system/info.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 350433055930b41d); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/icons/system/info.svg (solid) by tools/generate_icon_vectors.cjs (sha256 350433055930b41d); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M8 32 A24 24 0 1 1 56 32 A24 24 0 1 1 8 32 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M29 19 A3 3 0 1 1 35 19 A3 3 0 1 1 29 19 Z" android:fillColor="#FF0B0F17"/>
-  <path android:pathData="M32 30 L32 45" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M8 32 L8.461 27.318 L9.827 22.816 L12.045 18.666 L15.029 15.029 L18.666 12.045 L22.816 9.827 L27.318 8.461 L32 8 L36.682 8.461 L41.184 9.827 L45.334 12.045 L48.971 15.029 L51.955 18.666 L54.173 22.816 L55.539 27.318 L56 32 L55.539 36.682 L54.173 41.184 L51.955 45.334 L48.971 48.971 L45.334 51.955 L41.184 54.173 L36.682 55.539 L32 56 L27.318 55.539 L22.816 54.173 L18.666 51.955 L15.029 48.971 L12.045 45.334 L9.827 41.184 L8.461 36.682 L8 32 Z M28.5 19 A3.5 3.5 0 1 1 35.5 19 A3.5 3.5 0 1 1 28.5 19 Z M28.5 30 L28.5 45 L28.969 46.75 L30.25 48.031 L32 48.5 L33.75 48.031 L35.031 46.75 L35.5 45 L35.5 30 L35.031 28.25 L33.75 26.969 L32 26.5 L30.25 26.969 L28.969 28.25 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M8 32 L8.461 27.318 L9.827 22.816 L12.045 18.666 L15.029 15.029 L18.666 12.045 L22.816 9.827 L27.318 8.461 L32 8 L36.682 8.461 L41.184 9.827 L45.334 12.045 L48.971 15.029 L51.955 18.666 L54.173 22.816 L55.539 27.318 L56 32 L55.539 36.682 L54.173 41.184 L51.955 45.334 L48.971 48.971 L45.334 51.955 L41.184 54.173 L36.682 55.539 L32 56 L27.318 55.539 L22.816 54.173 L18.666 51.955 L15.029 48.971 L12.045 45.334 L9.827 41.184 L8.461 36.682 L8 32 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
 </vector>

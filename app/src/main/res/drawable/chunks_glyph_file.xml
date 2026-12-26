@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/icons/files/document.svg (solid) by tools/generate_icon_vectors.cjs (sha256 d4eb49b71af92c82); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M16 7 L38 7 L50 19 L50 56 L16 56 Z M35.5 7 L35.5 21.5 L50 21.5 L51.25 21.165 L52.165 20.25 L52.5 19 L52.165 17.75 L51.25 16.835 L50 16.5 L40.5 16.5 L40.5 7 L40.165 5.75 L39.25 4.835 L38 4.5 L36.75 4.835 L35.835 5.75 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M16 7 L38 7 L50 19 L50 56 L16 56 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
+</vector>

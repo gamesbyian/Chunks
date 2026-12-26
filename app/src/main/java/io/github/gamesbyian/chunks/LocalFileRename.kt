@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -292,9 +293,9 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                     .selectable(selected = chosen == file, enabled = !busy, role = Role.RadioButton) {
                         chosen = file
                         name = LocalFileRenamePlan.leaf(file.path)
-                    }.testTag("$TAG.file.${file.index}")) {
-                    RadioButton(selected = chosen == file, onClick = null)
-                    Text(file.path, style = MaterialTheme.typography.bodySmall)
+                    }.testTag("$TAG.file.${file.index}"), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    RadioButton(selected = chosen == file, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                    Text(boldLeaf(file.path), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 }
             }
             chosen?.let { file ->
@@ -316,12 +317,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                     "Also rename its matching subtitles (${following.size})") { subtitles = it }
                 val problem = LocalFileRenamePlan.nameProblem(name, current)
                 problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { confirm = true }, enabled = !busy && problem == null,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.review")) { GlyphLabel(R.drawable.chunks_glyph_rename, "Rename…") }
-                    TextButton(onClick = { review = null; chosen = null }, enabled = !busy,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
-                }
+                RenameActions(!busy, problem == null, "$TAG.review", { confirm = true }) { review = null; chosen = null }
                 if (confirm) ReviewableAlertDialog(
                     onDismissRequest = { confirm = false },
                     title = { Text("Rename this file?") },
@@ -355,6 +351,16 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
         LocalFolderRename(infoHash, owner, engine)
     }
 }
+
+/** Review leads; Cancel is its equal-sized, quiet neighbour. */
+@Composable
+internal fun RenameActions(enabled: Boolean, valid: Boolean, tag: String, review: () -> Unit, cancel: () -> Unit) =
+    ResponsiveActionGroup(maxColumns = 2) { cell ->
+        Button(onClick = review, enabled = enabled && valid, modifier = cell.testTag(tag)) {
+            GlyphLabel(R.drawable.chunks_glyph_rename, "Rename…")
+        }
+        OutlinedButton(onClick = cancel, enabled = enabled, modifier = cell) { Text("Cancel") }
+    }
 
 private const val TAG = "local.fileRename"
 

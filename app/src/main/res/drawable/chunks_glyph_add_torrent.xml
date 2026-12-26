@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/icons/transfers/add-torrent.svg (solid) by tools/generate_icon_vectors.cjs (sha256 b525a3325c36a2dd); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M10 32 L10.423 27.708 L11.675 23.581 L13.708 19.777 L16.444 16.444 L19.777 13.708 L23.581 11.675 L27.708 10.423 L32 10 L36.292 10.423 L40.419 11.675 L44.223 13.708 L47.556 16.444 L50.292 19.777 L52.325 23.581 L53.577 27.708 L54 32 L53.577 36.292 L52.325 40.419 L50.292 44.223 L47.556 47.556 L44.223 50.292 L40.419 52.325 L36.292 53.577 L32 54 L27.708 53.577 L23.581 52.325 L19.777 50.292 L16.444 47.556 L13.708 44.223 L11.675 40.419 L10.423 36.292 L10 32 Z M28.5 19 L28.5 45 L28.969 46.75 L30.25 48.031 L32 48.5 L33.75 48.031 L35.031 46.75 L35.5 45 L35.5 19 L35.031 17.25 L33.75 15.969 L32 15.5 L30.25 15.969 L28.969 17.25 Z M19 35.5 L45 35.5 L46.75 35.031 L48.031 33.75 L48.5 32 L48.031 30.25 L46.75 28.969 L45 28.5 L19 28.5 L17.25 28.969 L15.969 30.25 L15.5 32 L15.969 33.75 L17.25 35.031 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M10 32 L10.423 27.708 L11.675 23.581 L13.708 19.777 L16.444 16.444 L19.777 13.708 L23.581 11.675 L27.708 10.423 L32 10 L36.292 10.423 L40.419 11.675 L44.223 13.708 L47.556 16.444 L50.292 19.777 L52.325 23.581 L53.577 27.708 L54 32 L53.577 36.292 L52.325 40.419 L50.292 44.223 L47.556 47.556 L44.223 50.292 L40.419 52.325 L36.292 53.577 L32 54 L27.708 53.577 L23.581 52.325 L19.777 50.292 L16.444 47.556 L13.708 44.223 L11.675 40.419 L10.423 36.292 L10 32 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
+</vector>

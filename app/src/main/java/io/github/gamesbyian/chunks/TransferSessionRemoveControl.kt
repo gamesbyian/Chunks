@@ -148,7 +148,7 @@ fun TransferSessionRemoveControl(
                 enabled = reviewReady,
                 modifier = Modifier.fillMaxWidth().then(rowReviewTarget(rowEnvironment.orEmpty(), transfer.hash,
                     TransferRowReview.REMOVE, reviewReady && rowEnvironment != null, openReview)),
-                icon = R.drawable.chunks_ic_remove, stacked = false)
+                icon = R.drawable.chunks_glyph_remove, stacked = false)
             if (environmentLabel == null) {
                 Text("The remote account could not be identified. Reconnect before removing a transfer.",
                     style = MaterialTheme.typography.bodySmall)

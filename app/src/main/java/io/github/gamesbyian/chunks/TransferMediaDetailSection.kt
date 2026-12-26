@@ -62,11 +62,11 @@ internal fun TransferMediaDetailSection(
         )
         identity?.invoke()
         ResponsiveActionGroup(maxColumns = 2) { cell ->
-            OutlinedButton(onClick = { editing = "identification" }, modifier = cell) {
-                Text("Edit identification")
+            OutlinedButton(onClick = { editing = "identification" }, modifier = cell, contentPadding = CompactButtonPadding) {
+                GlyphLabel(R.drawable.chunks_glyph_search, "Edit identification")
             }
-            OutlinedButton(onClick = { editing = "artwork" }, modifier = cell) {
-                Text("Choose artwork")
+            OutlinedButton(onClick = { editing = "artwork" }, modifier = cell, contentPadding = CompactButtonPadding) {
+                GlyphLabel(R.drawable.chunks_glyph_video, "Choose artwork")
             }
         }
         if (editing != null) {

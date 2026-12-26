@@ -166,7 +166,9 @@ internal fun ArchiveSwitch(label: String, checked: Boolean, enabled: Boolean, @a
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
         value = checked, enabled = enabled, role = Role.Switch, onValueChange = change),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        icon?.let { ChunksGlyph(it, 24.dp, ChunksColors.Green, Modifier.padding(end = 10.dp)) }
+        // Decorative: at large text the label needs the width more.
+        icon?.takeIf { androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.5f }
+            ?.let { ChunksGlyph(it, 24.dp, ChunksColors.Green) }
         Text(label, Modifier.weight(1f))
         ChunksSwitch(identity = label, checked = checked, onCheckedChange = null, enabled = enabled)
     }

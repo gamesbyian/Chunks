@@ -31,7 +31,7 @@ internal fun CollectionListImport(scope: String, registry: CollectionNameRegistr
         reviewed = null
         message = null
     }, enabled = !busy, modifier = button) {
-        Text(if (expanded) "Close list import" else "Import collection names")
+        GlyphLabel(R.drawable.chunks_glyph_restore, if (expanded) "Close list import" else "Import collection names")
     }
     if (!expanded) return
     Text("Paste one name per line for this client. Existing names and duplicates are skipped. No rules or memberships change.")

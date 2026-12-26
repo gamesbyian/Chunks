@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/icons/connectivity/broadcast.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 b04da7d85f366c85); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/icons/connectivity/broadcast.svg (solid) by tools/generate_icon_vectors.cjs (sha256 b04da7d85f366c85); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M10 49 A5 5 0 1 1 20 49 A5 5 0 1 1 10 49 Z" android:fillColor="#FF0B0F17" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M15 31 Q33 31 33 49 M15 15 Q49 15 49 49" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M15 31 L17.875 31.125 L20.5 31.5 L22.875 32.125 L25 33 L26.875 34.125 L28.5 35.5 L29.875 37.125 L31 39 L31.875 41.125 L32.5 43.5 L32.875 46.125 L33 49" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M15 15 L20.431 15.236 L25.389 15.944 L29.875 17.125 L33.889 18.778 L37.431 20.903 L40.5 23.5 L43.097 26.569 L45.222 30.111 L46.875 34.125 L48.056 38.611 L48.764 43.569 L49 49" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M10 49 L10.096 48.025 L10.381 47.087 L10.843 46.222 L11.464 45.464 L12.222 44.843 L13.087 44.381 L14.025 44.096 L15 44 L15.975 44.096 L16.913 44.381 L17.778 44.843 L18.536 45.464 L19.157 46.222 L19.619 47.087 L19.904 48.025 L20 49 L19.904 49.975 L19.619 50.913 L19.157 51.778 L18.536 52.536 L17.778 53.157 L16.913 53.619 L15.975 53.904 L15 54 L14.025 53.904 L13.087 53.619 L12.222 53.157 L11.464 52.536 L10.843 51.778 L10.381 50.913 L10.096 49.975 L10 49 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M10 49 L10.096 48.025 L10.381 47.087 L10.843 46.222 L11.464 45.464 L12.222 44.843 L13.087 44.381 L14.025 44.096 L15 44 L15.975 44.096 L16.913 44.381 L17.778 44.843 L18.536 45.464 L19.157 46.222 L19.619 47.087 L19.904 48.025 L20 49 L19.904 49.975 L19.619 50.913 L19.157 51.778 L18.536 52.536 L17.778 53.157 L16.913 53.619 L15.975 53.904 L15 54 L14.025 53.904 L13.087 53.619 L12.222 53.157 L11.464 52.536 L10.843 51.778 L10.381 50.913 L10.096 49.975 L10 49 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
 </vector>

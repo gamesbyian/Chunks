@@ -512,21 +512,23 @@ internal fun ProtocolClientOperationsPanel(
                 val seedReady = (operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient)?.waitingSeed == true || waitingToSeed
                 val waiting = observedStarted == null && (reviewedStart != null && waitingForDownload || aria?.waiting == true || seedReady)
                 val start = !waiting && observedStarted != true
-                OutlinedButton(
+                ActionTile(if (waiting && aria != null) "Pause queued transfer" else if (waiting && seedReady) "Stop waiting seed" else if (waiting) "Stop queued download" else if (start) "Start" else "Stop",
+                    if (start) ChunksColors.Green else ChunksColors.Purple,
                     onClick = { run(if (start) "Start" else "Stop", if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) {
                         if (start && reviewedStart != null) reviewedStart.start(hash, operations)
                         else if (waiting) operations.stopWaiting(hash)
                         else operations.setStarted(hash, start)
                     } },
                     enabled = enabled && (waiting || observedStarted != null),
-                    modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_START_STOP)
-                ) { Text(if (waiting && aria != null) "Pause queued transfer" else if (waiting && seedReady) "Stop waiting seed" else if (waiting) "Stop queued download" else if (start) "Start" else "Stop") }
+                    modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_START_STOP),
+                    icon = if (start) R.drawable.chunks_glyph_play else R.drawable.chunks_glyph_stop, stacked = false)
             }
             if (ClientCapability.RECHECK in caps) OutlinedButton(
                 onClick = { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } },
-                enabled = enabled, modifier = cell.heightIn(min = 48.dp)
-            ) { Text("Recheck") }
-            if (ClientCapability.FILE_PRIORITIES in caps || linked?.hasProgress == true) OutlinedButton(
+                enabled = enabled, modifier = cell.heightIn(min = 56.dp)
+            ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Recheck") }
+            if (ClientCapability.FILE_PRIORITIES in caps || linked?.hasProgress == true) ActionTile(
+                if (files == null) "Files" else "Hide files", ChunksColors.Cyan,
                 onClick = {
                     if (files != null) { files = null; draft = emptyMap() } else if (!busy) {
                         busy = true
@@ -545,14 +547,15 @@ internal fun ProtocolClientOperationsPanel(
                     }
                 },
                 enabled = current && !busy, modifier = cell.heightIn(min = 48.dp)
-                    .testTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES)
-            ) { Text(if (files == null) "Files" else "Hide files") }
+                    .testTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES),
+                icon = R.drawable.chunks_glyph_folder, stacked = false)
             if (ClientCapability.SET_LOCATION in caps) OutlinedButton(
                 onClick = { relocating = !relocating },
-                enabled = enabled, modifier = cell.heightIn(min = 48.dp)
-                    .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION)
-            ) { Text(if (relocating) "Cancel" else "Change folder…") }
-            if (ClientCapability.REMOVE in caps) OutlinedButton(
+                enabled = enabled, modifier = cell.heightIn(min = 56.dp)
+                    .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION), contentPadding = CompactButtonPadding
+            ) { if (relocating) Text("Cancel") else GlyphLabel(R.drawable.chunks_glyph_move, "Change folder…") }
+            if (ClientCapability.REMOVE in caps) ActionTile(
+                if (removeReview != null) "Cancel remove" else "Remove…", ChunksColors.Orange,
                 onClick = {
                     removeReview = if (removeReview != null) null else ProtocolRemoveReview(
                         observedDownloadDirectory?.let { runCatching { ClientHashes.requireDirectory(it) }.getOrNull() })
@@ -566,8 +569,8 @@ internal fun ProtocolClientOperationsPanel(
                             deleteData = false
                         }
                     })
-                    .testTag(ChunksSemantics.PROTOCOL_REMOVE)
-            ) { Text(if (removeReview != null) "Cancel remove" else "Remove…") }
+                    .testTag(ChunksSemantics.PROTOCOL_REMOVE),
+                icon = if (removeReview != null) null else R.drawable.chunks_glyph_remove, stacked = false)
         }
         if (moveTargets.isNotEmpty() && (ClientCapability.EXPORT_JOB in caps || (moveOnly && session == null))) {
             OutlinedButton(onClick = { showMove = !showMove; sessionWanted = true },
@@ -579,7 +582,7 @@ internal fun ProtocolClientOperationsPanel(
                         sessionWanted = true
                     })
                     .testTag(ChunksSemantics.PROTOCOL_MOVE)) {
-                Text(if (showMove) "Hide copy or move" else "Copy or move job to another client…")
+                GlyphLabel(R.drawable.chunks_glyph_copy, if (showMove) "Hide copy or move" else "Copy or move job to another client…")
             }
         }
         if (receiptKey != null) UnfinishedClientMoves(sourceClientId, receiptKey.hash, clientLabel, moveTargets,

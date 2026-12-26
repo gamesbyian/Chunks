@@ -369,10 +369,10 @@ internal fun LocalTransferCard(
                 val artMaxWidth = minOf(maxWidth * 0.32f, 112.dp,
                     (maxWidth - 164.dp).coerceAtLeast(48.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TransferRowArtwork(rememberLocalTransferKey(transfer), transfer.name,
                         modifier = Modifier.testTag("local-card-artwork"),
-                        height = if (diagnosticsOpen) 132.dp else 112.dp,
+                        height = if (diagnosticsOpen) 112.dp else 80.dp,
                         maxWidth = artMaxWidth)
                     Column(Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -403,6 +403,10 @@ internal fun LocalTransferCard(
                 StatusPill(stateLabel(transfer), stateTone(transfer))
                 Text("$percent% · " + transfer.peers + " peers", fontWeight = FontWeight.Bold)
             }
+                    }
+                }
+            }
+            // Progress, rates and byte counts use the full card width beneath the artwork.
             if (transfer.metadataKnown) ChunkedProgressBar(
                 progress = transfer.progressPpm / 1_000_000f,
                 tone = stateTone(transfer),
@@ -475,9 +479,6 @@ internal fun LocalTransferCard(
                     modifier = diagnosticsModifier.fillMaxWidth()
                 ) { Text(diagnosticsLabel) }
             }
-                    } // Compact information remains entirely to the right of artwork.
-                }
-            }
             if (diagnosticsOpen) {
             // Presentation only, keyed by the exact local job; never reads or changes payload files.
             rememberLocalTransferKey(transfer)?.let { key ->
@@ -542,21 +543,21 @@ internal fun LocalTransferCard(
                         contentDescription = (if (transfer.stopped) "Start " else "Stop ") +
                             transfer.name + " on this device"
                     },
-                    icon = if (transfer.stopped) R.drawable.chunks_ic_play else R.drawable.chunks_ic_stop,
+                    icon = if (transfer.stopped) R.drawable.chunks_glyph_play else R.drawable.chunks_glyph_stop,
                     stacked = !wideText)
                 ActionTile("Remove…", ChunksColors.Orange, onClick = { confirmRemove = true },
                     enabled = !busy && !confirmRemove,
                     modifier = each.semantics {
                         contentDescription = "Remove transfer " + transfer.name + " from this device"
                     },
-                    icon = R.drawable.chunks_ic_remove, stacked = !wideText)
+                    icon = R.drawable.chunks_glyph_remove, stacked = !wideText)
                 if (transfer.metadataKnown) ActionTile(if (filesShown) "Hide files" else "Files",
                     ChunksColors.Cyan, onClick = onShowFiles, enabled = !busy,
                     modifier = each.semantics {
                         contentDescription = (if (filesShown) "Hide files for " else "Show files for ") +
                             transfer.name + " on this device"
                     },
-                    icon = R.drawable.chunks_ic_folder, stacked = !wideText)
+                    icon = R.drawable.chunks_glyph_folder, stacked = !wideText)
             }
             if (wideText) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { actions(tile) }
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

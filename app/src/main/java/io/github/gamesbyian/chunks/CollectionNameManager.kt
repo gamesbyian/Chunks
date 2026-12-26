@@ -57,7 +57,7 @@ internal fun CollectionNameManager(
                 CollectionNameRegistryRules.add(registeredNames, draft) != null &&
                 draft.isNotBlank(),
             modifier = createActionModifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) { Text("Create empty collection") }
+        ) { GlyphLabel(R.drawable.chunks_glyph_collection, "Create empty collection") }
         if (note != null) Text(requireNotNull(note), style = MaterialTheme.typography.bodySmall)
         CollectionListImport(scope, registry, registeredNames, onNamesChanged)
         if (registeredNames.isNotEmpty()) {

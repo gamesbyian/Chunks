@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -145,7 +146,7 @@ internal fun RemoteInventoryRefreshOptions(modifier: Modifier = Modifier) {
                         }
                     }
                 }), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = selected, enabled = enabled, onClick = null)
+                RadioButton(selected = selected, enabled = enabled, onClick = null, modifier = Modifier.padding(end = 10.dp))
                 Text(mode.label)
             }
         }

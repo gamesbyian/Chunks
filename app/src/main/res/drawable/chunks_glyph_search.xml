@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from docs/design/svg/icons/system/search.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 6dd9bcb86c365603); edit the SVG, then regenerate. -->
+<!-- GENERATED from docs/design/svg/icons/system/search.svg (solid) by tools/generate_icon_vectors.cjs (sha256 6dd9bcb86c365603); edit the SVG, then regenerate. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
-  <path android:pathData="M10 27 A17 17 0 1 1 44 27 A17 17 0 1 1 10 27 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M40 40 L56 56" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M10 27 L10.327 23.683 L11.294 20.494 L12.865 17.555 L14.979 14.979 L17.555 12.865 L20.494 11.294 L23.683 10.327 L27 10 L30.317 10.327 L33.506 11.294 L36.445 12.865 L39.021 14.979 L41.135 17.555 L42.706 20.494 L43.673 23.683 L44 27 L43.673 30.317 L42.706 33.506 L41.135 36.445 L39.021 39.021 L36.445 41.135 L33.506 42.706 L30.317 43.673 L27 44 L23.683 43.673 L20.494 42.706 L17.555 41.135 L14.979 39.021 L12.865 36.445 L11.294 33.506 L10.327 30.317 L10 27 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="7.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M40 40 L56 56" android:strokeColor="#FF0B0F17" android:strokeWidth="7.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
 </vector>

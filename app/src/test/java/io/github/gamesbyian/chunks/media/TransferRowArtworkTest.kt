@@ -212,12 +212,13 @@ class TransferRowArtworkTest {
             }
         }
         rule.onNodeWithContentDescription("Artwork: Babylon 5 (automatic). $format").assertExists()
-            .assertHeightIsEqualTo(112.dp)
+            .assertHeightIsEqualTo(80.dp)
         val artwork = rule.onNodeWithTag("local-card-artwork", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val progress = rule.onNodeWithTag("local-card-progress", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("All local progress belongs right of artwork", progress.left >= artwork.right)
+        assertTrue("Progress spans the card beneath the artwork",
+            progress.top >= artwork.bottom && progress.left <= artwork.left)
         assertTrue("The local progress bar must remain visible at 320dp/200% text",
             progress.width > 0f && progress.height > 0f)
         rule.onRoot().captureRoboImage("build/chunks-visual/media-row-local-320dp-200pct.png")

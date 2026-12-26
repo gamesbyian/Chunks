@@ -73,7 +73,7 @@ internal fun LocalArchiveInventoryPanel(
             if (expanded) { expanded = false; review = null; failed = false }
             else read()
         }, enabled = !busy && !inspecting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(if (expanded) "Hide RAR volume review" else "Review RAR archive volumes…")
+            GlyphLabel(R.drawable.chunks_glyph_archive, if (expanded) "Hide RAR volume review" else "Review RAR archive volumes…")
         }
         if (!expanded) return@Column
         Text("Filename candidates and native hash-verified piece counts. Header review checks the selected group for volume order and an end marker. Archive identity and decoded data integrity require separate proof.",
@@ -90,7 +90,7 @@ internal fun LocalArchiveInventoryPanel(
             candidates.getOrNull(group)?.let { candidate ->
                 Text("Group " + (group + 1) + " of " + candidates.size,
                     style = MaterialTheme.typography.titleSmall)
-                Text(listOf(candidate.folder, candidate.stem).filter { it.isNotEmpty() }.joinToString("/"))
+                Text(boldLeaf(listOf(candidate.folder, candidate.stem).filter { it.isNotEmpty() }.joinToString("/")))
                 Text(when (candidate.form) {
                     RarVolumeCandidates.Form.MODERN -> "Modern numbered RAR names"
                     RarVolumeCandidates.Form.LEGACY_OR_SINGLE -> "Single or legacy-numbered RAR names"
@@ -120,7 +120,7 @@ internal fun LocalArchiveInventoryPanel(
                             }
                         }
                     }, enabled = !inspecting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Inspect this group’s volume headers")
+                        GlyphLabel(R.drawable.chunks_glyph_scan, "Inspect this group’s volume headers")
                     }
                     val headerStatus = when (structure) {
                         RarVolumeStructure.TERMINAL_CHAIN ->
@@ -151,7 +151,7 @@ internal fun LocalArchiveInventoryPanel(
                             } finally { inspecting = false }
                         }
                     }, enabled = !inspecting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Recheck exact archive source bytes")
+                        GlyphLabel(R.drawable.chunks_glyph_refresh, "Recheck exact archive source bytes")
                     }
                     Text("Checks every volume against the torrent's piece hashes, including shared piece boundaries. Groups up to 128 MiB are copied to temporary app storage; larger completed groups are read in place.",
                         style = MaterialTheme.typography.bodySmall)

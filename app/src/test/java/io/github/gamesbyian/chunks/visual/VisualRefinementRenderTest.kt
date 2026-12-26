@@ -62,12 +62,18 @@ class VisualRefinementRenderTest {
         rule.waitForIdle()
     }
 
-    private fun transfers(theme: AppTheme = AppTheme.DARK) = screen(theme) {
-        CombinedTransfersScreen(
-            server = CombinedServerSource(scope, rows, stale = false, fullView = true,
+    /** The production root: wordmark above, list, and the app's own footer. */
+    private fun transfers(theme: AppTheme = AppTheme.DARK, stale: Boolean = false) = screen(theme) {
+        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 16.dp)) { CompactChunksHeader() }
+        androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { CombinedTransfersScreen(
+            showNavigationFooter = false, onDiscover = {},
+            server = CombinedServerSource(scope, rows, stale = stale, fullView = true,
                 observedAtEpochMillis = System.currentTimeMillis(), lifecycle = CombinedServerLifecycle(
                     begin = { false }, settled = {}, setStarted = { _, _ -> error("no") })),
-            savedProfiles = emptyList(), onOpenLocal = {}, onOpenServer = {}, onBack = {}, onConnections = {})
+            savedProfiles = emptyList(), onOpenLocal = {}, onOpenServer = {}, onBack = {}, onConnections = {}) }
+        AuthenticatedTransfersFooter(null, {}, {}, {}, onConnections = {})
+        }
     }
 
     private fun save(name: String) {
@@ -87,6 +93,91 @@ class VisualRefinementRenderTest {
         save("transfers-expanded")
         rule.onNodeWithContentDescription("Details for $name").performClick()
         save("details")
+    }
+
+    /** The whole Details page, not only its first screen. */
+    @Test @Config(qualifiers = "w412dp-h2800dp-xhdpi")
+    fun detailsWhole() {
+        transfers()
+        val name = "${rows[0].name} on $label"
+        // Rows arrive from a background sort, which a busy worker can finish late.
+        rule.waitUntil(10_000) { rule.onAllNodes(hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription(name).performClick()
+        rule.onNodeWithContentDescription("Details for $name").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Show technical details for this transfer").performClick()
+        save("details-whole")
+    }
+
+    /** Folder rename choices, one verified 7z member and a verified ZIP listing, as their panels draw them. */
+    @Test @Config(qualifiers = "w412dp-h1100dp-xxhdpi")
+    fun renameAndArchives() {
+        val file = { index: Int, path: String -> io.github.gamesbyian.chunks.engine.LocalTransferFile(index, path, 1_400_000_000, 1_400_000_000, true) }
+        val season = LocalFolderRenamePlan.Choice("Our Planet/Season 01", listOf(file(0, "Our Planet/Season 01/E01.mkv"),
+            file(1, "Our Planet/Season 01/E02.mkv")), listOf("Use Plex suggestion" to "Season 1"))
+        val extras = LocalFolderRenamePlan.Choice("Our Planet/Extras", listOf(file(2, "Our Planet/Extras/Poster.jpg")), emptyList())
+        val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(
+            io.github.gamesbyian.chunks.model.TorrentIdentity("a".repeat(40), null), "session", "/place")
+        screen {
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsCard {
+                    FolderChoices(LocalFolderRenamePlan.Review(listOf(season, extras), 2, owner), season, true) {}
+                    FolderName(season, "Season 1", true, {}, {}) {}
+                }
+                val clipboard = rememberInformationClipboard("review", sensitive = true) { true }
+                SettingsCard {
+                    ArchiveMemberCard("Extras/Soundtrack.flac", 667_600_000, "4f".repeat(32), clipboard) {
+                        OutlinedButton({}) { GlyphLabel(R.drawable.chunks_glyph_copy, "Copy verified SHA-256") }
+                        OutlinedButton({}) { GlyphLabel(R.drawable.chunks_glyph_save, "Review save to Downloads") }
+                    }
+                }
+                LocalZipReviewResults(LocalZipReview("Posters.zip", 1_200_000,
+                    io.github.gamesbyian.chunks.model.ZipPreflightResult(
+                        io.github.gamesbyian.chunks.model.ZipPreflightStatus.entries.first {
+                            it != io.github.gamesbyian.chunks.model.ZipPreflightStatus.BLOCKED }, emptyList(), 2_400_000, 2,
+                        listOf("Art/Front.jpg", "Art/Back.jpg"), listOf("Art/Front.jpg", "Art/Back.jpg")),
+                    io.github.gamesbyian.chunks.model.ZipPayloadVerification(
+                        io.github.gamesbyian.chunks.model.ZipPayloadStatus.VERIFIED_READ_ONLY, 2, 2_400_000, null)))
+            }
+        }
+        save("rename-archives")
+    }
+
+    @Test fun transfersStaleExpanded() {
+        transfers(stale = true)
+        val name = "${rows[0].name} on $label"
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription(name))
+        rule.onNodeWithContentDescription(name).performClick()
+        rule.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp(startY = centerY, endY = centerY - 700f) }
+        save("transfers-stale")
+    }
+
+    private fun local(id: Char, name: String, ppm: Int, stopped: Boolean, down: Int, up: Int) =
+        io.github.gamesbyian.chunks.engine.LocalTransferStatus(infoHash = id.toString().repeat(40), name = name,
+            state = io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING, stopped = stopped,
+            progressPpm = ppm, wantedBytes = 1_400_000_000, doneBytes = 1_400L * ppm, payloadDownloadedBytes = 0,
+            payloadUploadedBytes = 0, peers = 12, savePath = "/data", error = null,
+            downloadPayloadRateBytesPerSecond = down, uploadPayloadRateBytesPerSecond = up)
+
+    @Test fun localCards() {
+        screen(AppTheme.DARK) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LocalTransferCard(local('6', "Public Domain Film Collection 1080p", 430_000, false, 5_200_000, 310_000),
+                    busy = false, onToggle = {}, onRemove = {})
+                LocalTransferCard(local('7', "Field Recordings (FLAC)", 1_000_000, true, 0, 0),
+                    busy = false, onToggle = {}, onRemove = {})
+            }
+        }
+        save("local-cards")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h700dp-xxhdpi", fontScale = 2f)
+    fun welcomeNarrowLargeText() {
+        screen { Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) { NoTransfersWelcome({}, {}) }
+            AuthenticatedTransfersFooter(null, {}, {}, {}, onConnections = {})
+        } }
+        save("welcome-320-200pct")
     }
 
     @Test fun transfersLight() { transfers(AppTheme.LIGHT); save("transfers-light") }
