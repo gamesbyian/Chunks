@@ -22,6 +22,16 @@
 - Keep the search + buttons on one compact row at normal Pixel 6 Pro font size. At 320dp / 200% fonts, adapt safely rather than clipping icons or reducing targets; retain usability for both controls and editable search.
 - Maintain all existing filter, sort, bulk operations and authorization/safety semantics. This is a geometric/presentation change, not a new interaction route or button functionality.
 
+
+## App-wide boolean switches — Soft asymmetry rocker (owner approved, 2026-12-25)
+
+Use the shared Chunks rocker for app-owned boolean switches throughout v1, including settings rows and coloured cards. This supersedes conventional circular thumbs and capsule tracks for boolean switches only; existing chips, checkboxes, navigation and other control contracts remain unchanged.
+
+- The approved option A is a softly irregular, raised rectangular moving block on a low, subtly asymmetric track. Uneven corner curvature, gently sloping edges and a shallow lower lip give it a moulded, tactile appearance. Keep the silhouette deterministic and consistent, not randomly distorted or hand-drawn.
+- Reference geometry (SVG path coordinates, scalable proportionally; illustrative viewBox 0 0 116 65): track `M10 14 L104 13 Q115 13 115 25 L113 43 Q113 54 102 54 L11 53 Q0 52 0 41 L1 25 Q1 15 10 14Z`; thumb `M10 1 Q28 -1 43 4 Q50 6 50 17 L48 43 Q47 53 37 54 L12 52 Q1 52 1 41 L3 12 Q3 3 10 1 Z`. Thumb origin (0,3) off and (63,3) on; repeat thumb silhouette 4 units lower in a darker tone for the shallow lip. These are the approved prototype proportions, not fixed dp dimensions.
+- Off is left with a neutral thumb; on is right with the applicable contextual accent. Use theme-appropriate contrasting track/thumb/lip colours on dark and coloured surfaces. Preserve position as a non-colour state cue, existing enabled/disabled/pending semantics, accessible switch role, checked state, label, focus and at least 48dp touch target. Reuse the existing shared switch owner or converge affected callers onto one reusable component; do not change settings behavior.
+- Verification is proportionate: normal affected compilation and a representative rendering/interaction check, reusing existing functional checks. No dedicated exhaustive switch screenshot matrix, new CI workflow or broad regression campaign for this visual change. Include representative on/off rocker appearances in the existing final v1 visual UI atlas and owner manual UI review, including dark and coloured surfaces where used. Final aesthetic acceptance is deferred to that review; implementation and acceptance are not claimed by this specification.
+
 ## Acceptance
 
 Physical Pixel 6 Pro and 320/412dp captures must show no duplicate **Transfers**/**Options** root heading, no extra blank area, exact selected/unselected footer shape match and two visibly rounded-square toolbar controls. Test all four footer selection states including purple Add, state/focus/TalkBack, large text, long labels, 0/1/many transfer results, active sorting/filters/batch and scrolled screens. Verify the selected visual ring fits the button's actual bounds. Record visual and functional acceptance separately. These documentation changes **do not assert implementation or APK acceptance**.
