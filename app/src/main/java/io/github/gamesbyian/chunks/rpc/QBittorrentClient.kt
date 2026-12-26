@@ -1125,11 +1125,11 @@ internal class QBittorrentClient(
                 1L + (size - 1L) / checked.pieceLength != pieces) return null
             val only = checked.files.singleOrNull()
             // A pure v2 tail may count toward total_size even for a single payload.
-            // Read-only reports must still corroborate its actual length, path and range.
+            // Its actual length, path and range must still agree.
             val padded = only != null && only.length != size
             if (only != null) {
                 if (only.offset != 0L) return null
-                if (padded && (!observation || expected == null || v1.isNotEmpty() ||
+                if (padded && (expected == null || v1.isNotEmpty() ||
                         size != pieces * checked.pieceLength || size - only.length !in 1L until checked.pieceLength)) return null
                 if (includeSingleFile || padded) {
                     // Incomplete single-file jobs can live in the separate download directory.
@@ -2347,14 +2347,14 @@ internal class QBittorrentClient(
         return reportedPrivate(expected.locator, before)?.takeIf { reportedRow(expected) != null && generation === loginGeneration }
     }
 
-    /** The one row still registered as [expected] and past its metadata. */
-    private suspend fun reportedRow(expected: QBittorrentReportedIdentity): JSONObject? {
+    /** The one row still registered as [expected], and past its metadata unless [pending] may be one that waits for it. */
+    private suspend fun reportedRow(expected: QBittorrentReportedIdentity, pending: Boolean = false): JSONObject? {
         val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=${expected.locator}"))
         return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, expected.locator) { it.optString("hash") }
-            ?.takeIf { QBittorrentReportedIdentity.read(it, expected.locator) == expected && metadataPending(it) != true }
+            ?.takeIf { QBittorrentReportedIdentity.read(it, expected.locator) == expected && (pending || metadataPending(it) != true) }
     }
 
-    suspend fun registered(expected: QBittorrentReportedIdentity): Boolean = reportedRow(expected) != null
+    suspend fun registered(expected: QBittorrentReportedIdentity): Boolean = reportedRow(expected, pending = true) != null
 
     /** This registration's own upload limit; null when it is no longer the same job. */
     suspend fun reportedUploadCap(expected: QBittorrentReportedIdentity): Long? {

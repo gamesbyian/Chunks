@@ -165,17 +165,17 @@ class FullIdentityDeleteInteropTest {
             for (v2Only in listOf(true, false)) {
                 val name = "chunks-delete-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
                 val data = ByteArray(70 * 1024 + 5).also(SecureRandom()::nextBytes)
-                val payload = File(root, "$name/a.bin").apply { parentFile!!.mkdirs(); writeBytes(data) }
+                // qBittorrent puts the one file of a v2-only definition straight into the save folder.
+                val payload = File(root, if (v2Only) "$name.bin" else "$name/$name.bin").apply { parentFile!!.mkdirs(); writeBytes(data) }
                 val bystander = File(root, "$name-bystander.bin").apply { writeBytes(data) }
                 fun definition(piece: Int) = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(name,
-                    listOf(TorrentMetainfoBuilder.Entry(listOf("a.bin"), data.size.toLong()) { data.inputStream() }),
+                    listOf(TorrentMetainfoBuilder.Entry(listOf("$name.bin"), data.size.toLong()) { data.inputStream() }),
                     pieceLength = piece, hybrid = !v2Only), v2Only = v2Only).torrent
                 val definitions = listOf(16 * 1024, 32 * 1024).map(::definition)
                 val (mine, other) = definitions.map { TorrentMetainfoReader.inspectV2(it).identity }
                 try {
                     for ((bytes, identity) in definitions.zip(listOf(mine, other))) {
                         val added = client.addFullStopped(identity, bytes) {}
-                        println("CHUNKS_DIAGNOSTIC: full_delete v2_only=$v2Only first=${identity == mine} $added")
                         assertTrue("$added", added is ClientOperationOutcome.Verified)
                     }
                     val receipts = ProtocolOperationReceiptOwner()
@@ -199,7 +199,8 @@ class FullIdentityDeleteInteropTest {
                     println("CHUNKS_FULL_DELETE: identity=${if (v2Only) "v2" else "hybrid"} shared_refused=true deleted=true bystander_kept=true")
                 } finally {
                     for (identity in listOf(mine, other)) runCatching { client.fullJob(identity)?.let { client.removeFullJob(it) {} } }
-                    payload.parentFile!!.deleteRecursively()
+                    payload.delete()
+                    File(root, name).deleteRecursively()
                     bystander.delete()
                 }
             }
