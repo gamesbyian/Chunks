@@ -29,9 +29,10 @@ class LateRouteDefinitionTest {
 
     private fun List<Pair<String, Long>>.single0() = size == 1 && first().first.isEmpty()
 
-    private fun prepare(kind: Kind, bytes: ByteArray, wantedBytes: Long? = null): LateRoute.Prepared? {
+    private fun prepare(kind: Kind, bytes: ByteArray, wantedBytes: Long? = null,
+                        conditions: List<io.github.gamesbyian.chunks.routing.RoutingCondition> = emptyList()): LateRoute.Prepared? {
         val plan = TorrentMetainfoReader.preview(bytes)
-        val rule = SmartRoutingPreview.Rule("rule", 0, kind, 60, "home")
+        val rule = SmartRoutingPreview.Rule("rule", 0, kind, 60, "home", conditions)
         val policy = SmartRoutingPolicyStore.Read.Ready(1, SmartRoutingPolicyStore.Policy(true, rules = listOf(rule)))
         val source = ClientTorrent(plan.infoHashV1, plan.name, ClientRunState.STOPPED, wantedBytes ?: plan.sizeBytes, 0, 0, 0,
             "/downloads", localRegistration = owner)
@@ -69,5 +70,20 @@ class LateRouteDefinitionTest {
         fun eligible(kind: Kind) = LateRoute.eligible(SmartRoutingPolicyStore.Read.Ready(1, SmartRoutingPolicyStore.Policy(true,
             rules = listOf(SmartRoutingPreview.Rule("rule", 0, kind, 60, "home")))), "home").isNotEmpty()
         assertEquals(setOf(Kind.ARCHIVE, Kind.DOCUMENT, Kind.PICTURE), Kind.entries.filterNot(::eligible).toSet())
+    }
+
+    /** O152/O153: the hash proves the folders, the kind and that nothing is private, so rules may ask for them. */
+    @Test fun folderKindAndPrivateConditionsAreDecidedFromTheVerifiedDefinition() {
+        val show = definition("Show S02", (1..3).map { "Season 2/Show.S02E%02d.mkv".format(it) to (2L shl 30) })
+        fun with(vararg conditions: io.github.gamesbyian.chunks.routing.RoutingCondition) = prepare(Kind.TV, show, conditions = conditions.toList())
+        assertNotNull(with(io.github.gamesbyian.chunks.routing.RoutingCondition.Folder("season 2")))
+        assertNull(with(io.github.gamesbyian.chunks.routing.RoutingCondition.Folder("season 3")))
+        assertNotNull(with(io.github.gamesbyian.chunks.routing.RoutingCondition.PrivateTorrent(false)))
+        assertNull(with(io.github.gamesbyian.chunks.routing.RoutingCondition.PrivateTorrent(true)))
+        assertNotNull(with(io.github.gamesbyian.chunks.routing.RoutingCondition.Kind(io.github.gamesbyian.chunks.media.MediaKind.TV_SEASON)))
+        assertNull(with(io.github.gamesbyian.chunks.routing.RoutingCondition.Kind(io.github.gamesbyian.chunks.media.MediaKind.MOVIE)))
+        for (unproven in listOf(io.github.gamesbyian.chunks.routing.RoutingCondition.TrackerHost("example.org"),
+                io.github.gamesbyian.chunks.routing.RoutingCondition.DisplayName("Mine")))
+            assertTrue(runCatching { with(unproven) }.isFailure)
     }
 }

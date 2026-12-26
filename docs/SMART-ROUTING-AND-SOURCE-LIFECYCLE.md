@@ -105,6 +105,10 @@ A saved rTorrent client also offers both. Its background check copies only if th
 
 The copy carries no trackers. An rTorrent with `dht.mode.set = disable` accepts such a job and then drops it, so Chunks reads that mode first and refuses without sending anything. The same check covers every Add, Copy and restore of a job without trackers to rTorrent. Turn DHT on in that client to use this route.
 
+Rules can use name, file, folder, size, content type and private conditions here, because the verified definition proves them. A rule with a tracker or **Name in Chunks** condition is not offered, and neither is any rule below it. A magnet's trackers are not covered by its hash, and a name given here can change while it waits.
+
+BiglyBT and aria2 take these copies too (December 25), and Add suggests both when a rule names them.
+
 The selected rule must match first at 90% confidence or higher and meet its own minimum. Only stopped, public v1 definitions qualify, with one file or a folder of up to 2,000 files. Payload size is not limited, because no payload is sent. Every file must be wanted. Each must match the category, except subtitles, playlists, checksums and release notes by extension. Any other file refuses the whole job. A video counts as a film at 92% only when a name has both a year and a release quality; other videos stay at 65%. Rules for archives, documents and pictures are not offered, because names alone never reach 90% for them. The destination receives an info-only definition and can check existing data. The Local job remains in place. Retirement requires separate approval.
 
 If the outcome is unclear, use **Check both clients without retrying**. The two observations are taken separately. They cannot establish where payload bytes are stored. Review the prior attempt before any manual action.

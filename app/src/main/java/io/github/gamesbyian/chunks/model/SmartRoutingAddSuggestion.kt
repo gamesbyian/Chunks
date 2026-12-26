@@ -151,13 +151,15 @@ internal object SmartRoutingAddSuggestion {
         targets: List<Candidate>,
         /** The job's own file paths when already read (read-only); empty = name only. */
         fileNames: List<String> = emptyList(),
-        sizeBytes: Long? = null
+        sizeBytes: Long? = null,
+        /** Null when nobody read it: a rule that asks then stays undecided. */
+        privateTorrent: Boolean? = null
     ): Suggestion? {
         if (policy?.leaveInPlace == true || metadataPending == true || originalName.isNullOrBlank() ||
             (metadataPending == null && fileNames.isEmpty())) return null
         val here = Candidate(currentEnvironmentId, "current", live = true, acceptsAdd = true, placeKnown = true)
         val result = evaluate(policy?.copy(fallback = RoutingFallback.Ask), originalName, fileNames,
-            targets.filter { it.environmentId != currentEnvironmentId } + here, sizeBytes = sizeBytes)
+            targets.filter { it.environmentId != currentEnvironmentId } + here, sizeBytes = sizeBytes, privateTorrent = privateTorrent)
         val suggestion = (result as? Result.Suggested)?.suggestion ?: return null
         return suggestion.takeIf { it.environmentId != currentEnvironmentId }
     }
