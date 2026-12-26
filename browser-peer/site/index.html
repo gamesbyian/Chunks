@@ -133,9 +133,13 @@
         copy.
       </p>
       <p>
-        After approval, the browser first checks for a direct WebRTC address. No external STUN or relay. Keep this page visible. Leaving stops the
+        After approval, the browser first checks for a direct WebRTC address. Only a STUN service that you enter below is contacted, and no relay. Keep this page visible. Leaving stops the
         connection. Sessions last up to 15 minutes.
       </p>
+      <label>STUN service for a peer on another network (optional)
+        <input id="stun" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="stun.example.org:3478" />
+      </label>
+      <p>The service sees your public IP address. Leave this empty to connect without one. Some networks still block direct connections.</p>
       <button id="start">Connect to this swarm</button>
     </section>
     <fieldset id="finishLocal" hidden>

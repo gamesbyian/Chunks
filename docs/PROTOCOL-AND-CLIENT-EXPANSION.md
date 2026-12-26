@@ -93,10 +93,10 @@ A complete hybrid destination piece must match the SHA-1 digest of its declared 
 
 An offline write requires the same verified effective roster used by Local recovery and Remove, exclusive target backing across Places and jobs, and a stopped native handle under the existing mutation fence. Stage bounded complete destination pieces with source descriptors pinned to the reviewed files. Revalidate the two exact jobs, backing identities, target reservations and free space before any commit. Recheck through libtorrent and confirm completed destination bytes independently. Keep both writer exclusion and staged recovery state across uncertainty. Prove the native cache and disk-writer handoff separately before permitting an active target. [Local recovery](TRANSFER-FILE-RECOVERY.md) · [Cross-seed and payload copy](CROSS-SEED-AND-PAYLOAD-COPY.md)
 
-### Running destinations under review
+### Running destinations
 
-[PR #3661](https://github.com/gamesbyian/Chunks/pull/3661) keeps its Details
-action disabled pending independent review. The tested path uses one
+Details offers this since [#3848](https://github.com/gamesbyian/Chunks/pull/3848). It was
+built in [#3661](https://github.com/gamesbyian/Chunks/pull/3661). The path uses one
 public, single-file running destination already placed in Upload only by
 the user. One pinned donor must cover every missing piece. Only the native
 writer submits pieces. Each submission requires a current registration,
@@ -261,11 +261,12 @@ created as a sparse zero-filled placeholder. Per-transfer `uploadLimited`
 and `downloadLimited` stay disabled. XMWebUI 1.3.3 passes the key name,
 not its value, to `getBoolean`, so any write resets that limit to unlimited.
 
-**Remove, keep files** requires every reported transfer to be stopped.
-The selected registration must still be incomplete, fully selected and
-public v1. Confirm the entire selected row, exact session and other jobs
-again before dispatch. Send one numeric ID in an array and explicitly set
-`delete-local-data` to false. XMWebUI 1.3.3 TorrentMethods.java lines 517–590
+**Remove, keep files** and **Remove and delete files** need the selected public
+v1 job to be stopped, or stopped by an error. Other jobs may run, and some of its
+files may be skipped. Confirm the exact session and registration again before
+dispatch. Send one numeric ID in an array and always state `delete-local-data`.
+Deleting files also needs the reviewed file list and folder, and is refused when
+another job of a fresh inventory uses any of the same files. XMWebUI 1.3.3 TorrentMethods.java lines 517–590
 can catch a removal failure without failing the RPC. Require two consistent
 inventory reads with the registration absent, the remaining jobs unchanged
 and only the expected rank compaction. A missing reply leaves a receipt for

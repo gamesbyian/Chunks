@@ -58,6 +58,8 @@ internal interface TorrentClient {
 
     /** O080: the client's own cumulative payload counters, or null when it reports none. Read-only. */
     suspend fun trafficTotals(): ClientTrafficTotals? = null
+    /** Byte counts per job, for a client that keeps no total of its own (aria2). */
+    suspend fun jobTraffic(): ClientJobTraffic? = null
 
     /**
      * O209: which of [hashes] the client's own magnet proves to be a job's only identity, a plain v1 hash. A job
@@ -178,6 +180,8 @@ internal interface TorrentClient {
      * one of the payload files. Otherwise [ClientOperations] proves that read-only before dispatch.
      */
     val provesNoSharedPayloadBeforeDelete: Boolean get() = false
+    /** Where every job of this client and its files can be read before a deletion. Differs for a client bound to one job. */
+    val payloadInventory: TorrentClient get() = this
     suspend fun remove(hash: String, deleteData: Boolean)
 
     /** Move's job-only removal. Implementations with preflight reads check after those reads. */
@@ -808,6 +812,14 @@ internal fun trackerHostsOnly(urls: List<String>): List<String> =
 data class ClientTrafficTotals(val downloadedBytes: Long, val uploadedBytes: Long, val scope: Scope) {
     enum class Scope { SESSION, ALL_TIME }
     init { require(downloadedBytes >= 0 && uploadedBytes >= 0) }
+}
+
+/**
+ * Bytes of each job in one read, by the client's own job number. [run] names one run of the client: the numbers and counts
+ * of another run are not comparable.
+ */
+internal data class ClientJobTraffic(val run: String, val jobs: Map<String, Bytes>) {
+    data class Bytes(val downloaded: Long, val uploaded: Long)
 }
 
 /** [port] only when the client names the exact port it had tested. */

@@ -45,7 +45,7 @@ internal fun remoteDeleteSpaceLines(space: ClientPayloadOverlap.Space?, client: 
 internal fun RemoteDeleteSpace(hash: String, clientLabel: String, client: TorrentClient) {
     var lines by remember(hash, client) { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(hash, client) {
-        val space = withContext(Dispatchers.IO) { withTimeoutOrNull(30_000) { ClientPayloadOverlap.space(client, hash) } }
+        val space = withContext(Dispatchers.IO) { withTimeoutOrNull(30_000) { ClientPayloadOverlap.space(client.payloadInventory, hash) } }
         lines = remoteDeleteSpaceLines(space, clientLabel)
     }
     Text(lines?.joinToString("\n") ?: "Checking what these files hold…", style = MaterialTheme.typography.bodySmall,

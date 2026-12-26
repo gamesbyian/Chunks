@@ -72,6 +72,35 @@ class LanSeedTrackerTest {
         assertFalse(private.permitsPeer(ipv4(203, 0, 113, 13)))
     }
 
+    @Test fun anOutsideInvitationOffersTheForwardedSeedOnlyThroughItsOwnLink() {
+        val public = ipv4(93, 184, 216, 34)
+        val stranger = ipv4(8, 8, 4, 4)
+        for (no in listOf(ipv4(192, 168, 1, 2), ipv4(100, 64, 0, 9), ipv4(127, 0, 0, 1), ipv4(169, 254, 1, 1)))
+            assertTrue(runCatching { LanSeedTracker.Outside(no, 4000, 4001) }.isFailure)
+        val forwarded = LanSeedTracker.Outside(public, 4000, 4001)
+        val outside = invite.from(forwarded)
+        assertTrue(outside.announceUrl.startsWith("http://93.184.216.34:4000/announce/"))
+        val outsidePath = outside.announceUrl.substringAfter(":4000")
+        val far = Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L,
+            "peers" to byteArrayOf(93, 184.toByte(), 216.toByte(), 34, 0x0f, 0xa1.toByte())))
+        assertArrayEquals(far, outside.announce(outsidePath + query, fromInternet = true)?.body)
+        // A router that hides where a peer comes from still leads to the forwarded address.
+        assertArrayEquals(far, outside.announce(outsidePath + query)?.body)
+        // Links of the local invitation end with it, and never work from the internet.
+        assertNull(outside.announce(path + query))
+        assertNull(invite.announce(path + query, fromInternet = true))
+        assertNull(invite.announce(outsidePath + query))
+        assertTrue(outside.accepts(stranger) && outside.accepts(ipv4(127, 0, 0, 9)))
+        assertFalse(outside.accepts(ipv4(192, 168, 1, 9)) || outside.accepts(ipv4(100, 64, 0, 9)))
+        assertFalse(invite.accepts(stranger))
+        assertNull(LanSeedTracker.start(outside, { true }, ::elapsed, peerList = "127.0.0.2"))
+        requireNotNull(LanSeedTracker.start(outside, { true }, ::elapsed)).use { tracker ->
+            assertArrayEquals(far, request("GET $outsidePath$query", outside).takeLast(far.size).toByteArray())
+            assertTrue(tracker.peerAnnounced)
+            assertFalse("this peer was on this network", tracker.reachedFromInternet)
+        }
+    }
+
     @Test fun restrictedInvitationUsesSocketPeerAndRejectsInvalidListsBeforeBinding() {
         for (input in listOf("", "127.1", "localhost", "127.0.0.1", "127.0.0.02", "127.0.1.2",
             "127.0.0.2,", "127.0.0.2,127.0.0.2", "127.0.0.256", (2..10).joinToString(",") { "127.0.0.$it" }))

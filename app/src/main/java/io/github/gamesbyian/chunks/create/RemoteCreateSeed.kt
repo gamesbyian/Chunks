@@ -80,9 +80,13 @@ internal object RemoteCreateSeed {
             operations.add(ClientAddRequest(source, folder, startNow = false)) }
         override suspend fun check() = send(TransferActionKind.RECHECK) { operations.recheck(hash) }
         override suspend fun row() = operations.client.torrent(hash)?.takeIf { it.hash.equals(hash, ignoreCase = true) }
-        override suspend fun start(folder: String) = (send(TransferActionKind.START) {
-            operations.setStarted(hash, true, folder) } as? ClientOperationOutcome.Verified)
-            ?.observed?.takeIf { it.hash.equals(hash, ignoreCase = true) }
+        override suspend fun start(folder: String): ClientTorrent? {
+            val outcome = send(TransferActionKind.START) { operations.setStarted(hash, true, folder) }
+            // A client can accept the start and let the finished job wait for a place in its queue.
+            val row = (outcome as? ClientOperationOutcome.Verified)?.observed
+                ?: (outcome as? ClientOperationOutcome.Pending)?.observed?.takeIf { it.runState == ClientRunState.QUEUED }
+            return row?.takeIf { it.hash.equals(hash, ignoreCase = true) }
+        }
     }
 
     private class FullJob(private val client: FullIdentitySeedPort, private val environment: String?, private val created: TorrentMetainfoBuilder.Created) : Job {

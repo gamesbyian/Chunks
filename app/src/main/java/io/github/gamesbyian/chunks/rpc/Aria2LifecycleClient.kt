@@ -12,6 +12,9 @@ internal class Aria2LifecycleClient(
 
     private val selectable = reviewed.state == Aria2Rpc.State.PAUSED && read.canReadFiles(reviewed)
 
+    /** aria2 has let go of it. It only stays in the list, until it is removed or aria2 restarts. */
+    private val ended = reviewed.state == Aria2Rpc.State.COMPLETE || reviewed.state == Aria2Rpc.State.ERROR
+
     override val waiting = reviewed.state == Aria2Rpc.State.WAITING
     val needsQueueReview = reviewed.state == Aria2Rpc.State.PAUSED &&
         read.snapshot.torrents.any { it.state == Aria2Rpc.State.ACTIVE }
@@ -37,6 +40,7 @@ internal class Aria2LifecycleClient(
 
     override suspend fun session() = ClientSessionInfo(kind, read.snapshot.version, null,
         if (selectable) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES, ClientCapability.REMOVE)
+        else if (ended) setOf(ClientCapability.REMOVE)
         else if (waiting || reviewed.state in setOf(Aria2Rpc.State.ACTIVE, Aria2Rpc.State.PAUSED))
             setOf(ClientCapability.START_STOP) else emptySet(),
         if (selectable) setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL) else emptySet())
@@ -83,8 +87,8 @@ internal class Aria2LifecycleClient(
 
     override suspend fun add(request: ClientAddRequest): Unit = unsupported()
     override suspend fun remove(hash: String, deleteData: Boolean) {
-        if (deleteData || !selectable || hash != reviewed.infoHash) unsupported()
-        read.removePaused(reviewed)
+        if (deleteData || !(selectable || ended) || hash != reviewed.infoHash) unsupported()
+        if (ended) read.removeEnded(reviewed) else read.removePaused(reviewed)
     }
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()

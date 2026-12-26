@@ -14,9 +14,12 @@ internal class BiglyBtLifecycleClient(
         buildSet {
             if (reports.snapshot.permitsRunControl(target)) {
                 add(ClientCapability.START_STOP)
-                if (reports.snapshot.permitsRemoval(target)) add(ClientCapability.REMOVE)
             } else if (reports.snapshot.permitsRestart(target)) add(ClientCapability.START_STOP)
             if (target.notRunning) add(ClientCapability.RECHECK)
+            if (reports.snapshot.permitsRemoval(target)) {
+                add(ClientCapability.REMOVE)
+                add(ClientCapability.REMOVE_WITH_DATA)
+            }
             if (reports.snapshot.permitsRunControl(target)) add(ClientCapability.SET_LOCATION)
             if (reports.snapshot.instance != null) add(ClientCapability.EXPORT_JOB)
             if (reports.snapshot.permitsPriorities(target)) add(ClientCapability.FILE_PRIORITIES)
@@ -121,9 +124,10 @@ internal class BiglyBtLifecycleClient(
     }
     override suspend fun add(request: ClientAddRequest): Unit = unsupported()
     override suspend fun remove(hash: String, deleteData: Boolean) {
-        if (this.hash != hash || deleteData) unsupported()
-        reports.removeStopped(target)
+        if (this.hash != hash) unsupported()
+        reports.removeStopped(target, deleteData)
     }
+    override val payloadInventory: TorrentClient get() = reports.payloadInventory()
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
     override suspend fun recheck(hash: String) {
@@ -165,11 +169,14 @@ internal fun BiglyBtRpc.Snapshot.permitsRestart(target: BiglyBtRpc.Job): Boolean
 internal fun BiglyBtRpc.Snapshot.settled(target: BiglyBtRpc.Job): Boolean =
     settledRunControl(target) || settledSelection(target) || settledSequential(target) || permitsRestart(target)
 
-/** This job alone is fully identified. BiglyBT keeps deciding about the others, and may start one that waits. */
-private fun BiglyBtRpc.Snapshot.identified(target: BiglyBtRpc.Job): Boolean =
+private fun BiglyBtRpc.Snapshot.registered(target: BiglyBtRpc.Job): Boolean =
     instance != null && jobs.any { it === target } && target.forced == false && target.catalogIdentity?.v1 != null &&
         target.registeredAt != null && target.reportedDirectory != null && (target.selectedBytes ?: 0) > 0 &&
-        target.selectedCompletedBytes != null && target.lifecycleState in setOf(ClientRunState.STOPPED,
+        target.selectedCompletedBytes != null
+
+/** This job alone is fully identified. BiglyBT keeps deciding about the others, and may start one that waits. */
+private fun BiglyBtRpc.Snapshot.identified(target: BiglyBtRpc.Job): Boolean =
+    registered(target) && target.lifecycleState in setOf(ClientRunState.STOPPED,
             ClientRunState.DOWNLOADING, ClientRunState.SEEDING, ClientRunState.QUEUED)
 
 /** A partial selection is allowed; its selected files must still be incomplete. */
@@ -238,6 +245,5 @@ private fun BiglyBtRpc.Snapshot.settledRoster(target: BiglyBtRpc.Job,
                 (job === target && (job.lifecycleState == running || running == ClientRunState.SEEDING && job.readySeed)))
     }
 
-internal fun BiglyBtRpc.Snapshot.permitsRemoval(target: BiglyBtRpc.Job) =
-    (permitsLifecycle(target) || identified(target)) && target.lifecycleState == ClientRunState.STOPPED &&
-        target.selectedBytes == target.totalBytes
+/** Any job that is not running, also one with skipped files or one that an error stopped. */
+internal fun BiglyBtRpc.Snapshot.permitsRemoval(target: BiglyBtRpc.Job) = target.notRunning && registered(target)

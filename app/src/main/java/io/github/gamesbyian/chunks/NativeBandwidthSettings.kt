@@ -93,7 +93,8 @@ internal fun RTorrentBandwidthSettingsEntry(
                 NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE, timed = saved) {
                     remote.nativeBandwidth()?.let(BandwidthReading::Configured)
                 }
-                RTorrentDailyLimitsSettings(label, remember(remote) { io.github.gamesbyian.chunks.rpc.RTorrentDailyLimitsEditor(remote) }) {
+                RTorrentDailyLimitsSettings(label, remember(remote) { io.github.gamesbyian.chunks.rpc.RTorrentDailyLimitsEditor(remote) },
+                    boundIdentity.value) {
                     latestIdentity.value == boundIdentity
                 }
                 ForegroundTrafficPanel(adapter, "rTorrent", { latestIdentity.value == boundIdentity }, remote::throttleCounters)

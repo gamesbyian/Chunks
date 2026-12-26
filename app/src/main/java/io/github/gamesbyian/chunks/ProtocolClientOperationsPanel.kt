@@ -877,8 +877,7 @@ internal fun ProtocolClientOperationsPanel(
                     style = MaterialTheme.typography.bodySmall)
             }
             if (operations.client.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT) {
-                Text("Remove only this stopped BiglyBT registration. All other transfers must be stopped. " +
-                    "Chunks requests no data deletion and cannot verify remote files or the client's own removal rules.")
+                Text("BiglyBT removes only this stopped job. Chunks cannot verify remote files or BiglyBT's own removal rules.")
             }
             val reviewedFolder = removal.directory
             if (ClientCapability.REMOVE_WITH_DATA in caps && reviewedFolder != null) Row(

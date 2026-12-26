@@ -28,11 +28,16 @@ internal object ClientCannot {
     private fun alternative(name: String) = Answer("Alternative speed limits",
         "$name has one download and one upload limit. A limit for a chosen time in Chunks does the same.")
 
+    private fun browse(name: String) = Answer("Browse its folders",
+        "$name lists no folders. When you add a job, choose a folder its jobs already use, or type one.")
+
     fun of(kind: RemoteBackendKind): List<Answer> = when (kind) {
         RemoteBackendKind.TRANSMISSION -> listOf(
+            browse("Transmission"),
             Answer("Ban one peer", "Transmission takes only a whole blocklist."),
             Answer("Timeouts, request sizes and piece order", "Transmission chooses these itself, except sequential download of one transfer."))
-        RemoteBackendKind.QBITTORRENT -> listOf(portTest)
+        RemoteBackendKind.QBITTORRENT -> listOf(
+            Answer("Browse its folders before version 5", "Only qBittorrent 5 and newer lists its folders."), portTest)
         RemoteBackendKind.DELUGE -> listOf(
             Answer("Ban one peer", "Deluge takes only a whole blocklist, through its Blocklist plugin."),
             Answer("Web seeds", "Deluge does not list or change them, but it uses the ones in a torrent."),
@@ -49,6 +54,8 @@ internal object ClientCannot {
             Answer("Remove a tracker", "rTorrent can only turn one off. Details can do that."),
             portTest)
         RemoteBackendKind.ARIA2 -> listOf(
+            browse("aria2"),
+            Answer("Delete a job's files", "aria2 removes a job from its list and always keeps the files."),
             Answer("Incoming port, DHT and disk cache", "aria2 reads these only when it starts. It accepts a change while running, but does not apply it."),
             Answer("Ban peers or use a blocklist", "aria2 has neither."),
             Answer("Ask trackers again or check files again", "aria2 has no such request for a running download."),
@@ -57,6 +64,7 @@ internal object ClientCannot {
             alternative("aria2"),
             portTest)
         RemoteBackendKind.BIGLYBT -> listOf(
+            browse("BiglyBT's web interface"),
             Answer("Peer limits, peer exchange, DHT and local discovery", "BiglyBT's web interface accepts a change but does not apply it."),
             Answer("Disk cache, timeouts and request sizes", "BiglyBT's web interface does not offer these."),
             Answer("Speed, ratio and idle limits for one transfer", "BiglyBT's web interface accepts them but does not apply them exactly."),

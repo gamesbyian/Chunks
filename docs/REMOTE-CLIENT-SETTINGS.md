@@ -143,7 +143,7 @@ rTorrent's own address filter is not offered for bans. On 0.9.8, `ipv4_filter.ad
 **Deluge and rTorrent schedules (O037; 2026-12-23).** Both use the client's own scheduler, on the server's clock, with Chunks closed.
 
 - **Deluge** has it as the bundled Scheduler plugin (`DelugeWeekSchedule`, `DelugeScheduleSettings`). Speed & bandwidth shows whether the plugin is on, what applies this hour, and the week by day. Each reviewed change is one `core.enable_plugin`, `core.disable_plugin` or single-key `scheduler.set_config` with readback: turn it on or off, set chosen days and whole hours to Normal, Slow or Stopped, and set the slow download or upload limit. The review says that stopped hours pause every transfer and that turning the plugin on applies a timetable saved earlier. A Deluge without the plugin shows nothing. The slow-hours active-transfer counts are shown, not edited. On a real Deluge 2.2.0 a stopped timetable paused the session, a slow one resumed it, a stale review was refused and the plugin was turned off again (`DelugeWeekScheduleInteropTest`, `DelugeScheduleSettingsTest`).
-- **rTorrent** has no timetable setting, but its scheduler can change the global limits at two times each day (`RTorrentDailyLimits`, `RTorrentDailyLimitsSettings`). One reviewed request sets two named `schedule2` tasks and a private record of them, and the record is what Chunks reads back. rTorrent keeps all three in memory only, so a restart clears them together. If only part of the request is accepted, the result is reported as not confirmed. Chunks cannot see schedules in `rtorrent.rc`, it offers no day selection, and after a daylight-saving change the times need applying again. A real rTorrent 0.9.8 changed its own limits at the scheduled minute and the tasks were then removed (`RTorrentDisposableClientSettingsTest`, `RTorrentDailyLimitsSettingsTest`).
+- **rTorrent** has no timetable setting, but its scheduler can change the global limits at two times each day (`RTorrentDailyLimits`, `RTorrentDailyLimitsSettings`). One reviewed request sets two named `schedule2` tasks and a private record of them, and the record is what Chunks reads back. rTorrent keeps all three in memory only, so a restart clears them together. Chunks remembers the last confirmed limits for the account and then offers **Set them again…**, which opens the same review (`RTorrentDailyLimitsMemory`). It never sets them by itself. If only part of the request is accepted, the result is reported as not confirmed. Chunks cannot see schedules in `rtorrent.rc`, it offers no day selection because `schedule2` refuses a start with a day (rTorrent 0.9.8 answers `Could not parse interval` to `1:10:00:00` and `Mon 10:00:00`), and after a daylight-saving change the times need applying again. A real rTorrent 0.9.8 changed its own limits at the scheduled minute and the tasks were then removed (`RTorrentDisposableClientSettingsTest`, `RTorrentDailyLimitsSettingsTest`).
 
 Neither has been run on installed Android.
 
@@ -537,6 +537,7 @@ Each client's settings end with **What … cannot do**. `ClientCannot` is the on
 
 | Client | Not possible | How it was found |
 | --- | --- | --- |
+| Transmission, aria2, BiglyBT, qBittorrent before 5 | Browse folders | No method lists a folder. A new folder is made by the client when the job is added |
 | Transmission | Ban one peer; timeouts, request sizes and piece order | No such RPC method or session key |
 | qBittorrent | Port test from the internet | No such Web API method |
 | Deluge | Ban one peer; list or change web seeds; disk cache | No core method; libtorrent 2 ignores the cache settings |
@@ -546,6 +547,8 @@ Each client's settings end with **What … cannot do**. `ClientCannot` is the on
 | aria2 1.37.0 | Port, DHT, disk cache | `changeGlobalOption` answers OK and `getGlobalOption` or behaviour stays the same: startup only |
 | aria2 1.37.0 | Bans, blocklist, announce, recheck, alternative limits | No such option or method |
 | aria2 1.37.0 | Copy a job or its files elsewhere | `tellStatus` has no private flag, and private torrents may not be handed on |
+| aria2 1.37.0 | Delete a job's files | `forceRemove` and `removeDownloadResult` only change the list |
+| Transmission, Deluge, aria2, BiglyBT | Give out the original .torrent | No export method. Snapshots say so per transfer and keep the names, hashes and a public magnet |
 | BiglyBT 4.2.0.0 | See the XMWebUI section above | Accepted without effect, or no field in XMWebUI |
 
 rTorrent, qBittorrent, aria2 and BiglyBT have no port test of their own. Chunks connects to their reported port from this device, which is an outside test whenever the device is on another network.

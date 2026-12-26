@@ -78,7 +78,9 @@ internal fun createSeedTargets(context: Context, server: MutableState<RTorrentRe
     }
     val generation = RemoteCredentialLock.capture()
     val typed = profiles.mapNotNull { profile ->
-        val operations = profile.operations ?: return@mapNotNull null
+        // BiglyBT adds, checks and starts one job through its Add client. aria2 cannot check files in place without starting.
+        val operations = profile.operations ?: profile.addOnly?.takeIf { profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT }
+            ?: return@mapNotNull null
         val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return@mapNotNull null
         RemoteSeedTarget(profile.id, profile.label, admitted(scope), { RemoteCredentialLock.current(generation) && visible(scope) }, operations) { created ->
             profile.host?.let { host -> createdPeerSource(operations().client, created, profile.label, host) }
