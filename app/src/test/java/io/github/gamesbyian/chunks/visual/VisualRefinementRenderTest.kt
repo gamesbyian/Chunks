@@ -144,4 +144,17 @@ class VisualRefinementRenderTest {
 
     @Test fun addAndFilesDark() { addAndFiles(AppTheme.DARK); save("add-files-dark") }
     @Test fun addAndFilesLight() { addAndFiles(AppTheme.LIGHT); save("add-files-light") }
+
+    @Test fun welcomeAndConnectionsDark() {
+        screen(AppTheme.DARK) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                CompactChunksHeader()
+                NoTransfersWelcome(onAdd = {}, onConnections = {})
+                ConnectionRosterCard(ConnectionRosterEntry("one", "Seedbox", true, null, false, null), false, {}, {})
+                ConnectionRosterCard(ConnectionRosterEntry("two", "Home server", false, null, true, null), false, {}, {})
+                ConnectionRosterCard(ConnectionRosterEntry("three", "Archive box", false, null, false, null), false, {}, {})
+            }
+        }
+        save("welcome-connections")
+    }
 }

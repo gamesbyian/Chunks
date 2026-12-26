@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/characters/blue-folder/flat.svg by tools/generate_icon_vectors.cjs (sha256 dbd2752c55826287); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="200" android:viewportHeight="200">
+  <path android:pathData="M20 73 Q20 56 38 58 L84 64 Q95 66 99 77 Q103 88 113 89 L141 92 Q157 94 157 112 V144 Q157 165 138 163 L38 151 Q20 148 20 130 Z" android:fillColor="#FF05BCFF"/>
+  <path android:pathData="M56 109 A6 6 0 1 1 68 109 A6 6 0 1 1 56 109 Z" android:fillColor="#FF0B0F17"/>
+  <path android:pathData="M115 115 A6 6 0 1 1 127 115 A6 6 0 1 1 115 115 Z" android:fillColor="#FF0B0F17"/>
+  <path android:pathData="M70 127 Q85 150 109 130" android:strokeColor="#FF0B0F17" android:strokeWidth="9" android:strokeLineCap="round"/>
+</vector>

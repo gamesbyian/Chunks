@@ -2446,6 +2446,7 @@ internal fun CombinedTransfersScreen(
             result.transfers.isEmpty() && !CombinedViewPreferences.narrowingActive(query) && !sessionView.narrowing) {
             item(key = "combined-first-local-intake") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EmptyListArt()
                     Text("Transfers on this device",
                         style = MaterialTheme.typography.titleMedium)
                     Text(localOnlyEmptyInventoryMessage(
@@ -2454,7 +2455,7 @@ internal fun CombinedTransfersScreen(
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = onAddToLocal,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Review a new torrent on this device")
+                        GlyphLabel(R.drawable.chunks_glyph_add, "Review a new torrent on this device")
                     }
                 }
             }

@@ -16,6 +16,8 @@ const root = path.resolve(__dirname, "..");
 // Add entries here, then regenerate.
 const mono = source => ({ source: "docs/design/svg/" + source, mono: true });
 const ICONS = {
+  // Friendly character art for Welcome and genuinely empty lists only.
+  chunks_art_folder: { source: "docs/design/svg/characters/blue-folder/flat.svg", size: 200 },
   chunks_glyph_remove: mono("icons/transfers/remove-transfer.svg"),
   chunks_glyph_archive: mono("icons/files/archive-zip.svg"),
   chunks_glyph_transfers: mono("icons/navigation/transfers.svg"),
@@ -94,9 +96,9 @@ const ellipsePath = (cx, cy, rx, ry) =>
 const circlePath = a => ellipsePath(+a.cx, +a.cy, +a.r, +a.r);
 
 const NEAR_BLACK = "#FF0B0F17", OFF_WHITE = "#FFF8FAFC";
-function build(svg, source, onDark, single) {
+function build(svg, source, onDark, single, size) {
   const view = (svg.match(/viewBox="([^"]+)"/) || [])[1];
-  if (view !== "0 0 64 64") throw new Error(source + ": expected viewBox 0 0 64 64");
+  if (view !== `0 0 ${size} ${size}`) throw new Error(`${source}: expected viewBox 0 0 ${size} ${size}`);
   if (/<(linearGradient|radialGradient|filter|use|text|image|mask|clipPath)\b/.test(svg))
     throw new Error(source + ": unsupported element");
   const group = attrs((svg.match(/<g\b([^>]*)>/) || ["", ""])[1]);
@@ -128,15 +130,15 @@ function build(svg, source, onDark, single) {
   return `<?xml version="1.0" encoding="utf-8"?>\n` +
     `<!-- GENERATED from ${source}${onDark ? " (on-dark outline)" : single ? " (single ink)" : ""} by tools/generate_icon_vectors.cjs (sha256 ${hash}); edit the SVG, then regenerate. -->\n` +
     `<vector xmlns:android="http://schemas.android.com/apk/res/android"\n` +
-    `    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">\n` +
+    `    android:width="24dp" android:height="24dp" android:viewportWidth="${size}" android:viewportHeight="${size}">\n` +
     out.join("\n") + `\n</vector>\n`;
 }
 
 const check = process.argv.includes("--check");
 let stale = 0;
 for (const [name, entry] of Object.entries(ICONS)) {
-  const { source, onDark = false, mono: single = false } = typeof entry === "string" ? { source: entry } : entry;
-  const xml = build(fs.readFileSync(path.join(root, source), "utf8"), source, onDark, single);
+  const { source, onDark = false, mono: single = false, size = 64 } = typeof entry === "string" ? { source: entry } : entry;
+  const xml = build(fs.readFileSync(path.join(root, source), "utf8"), source, onDark, single, size);
   const target = path.join(root, "app/src/main/res/drawable", name + ".xml");
   const current = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : null;
   if (current === xml) continue;

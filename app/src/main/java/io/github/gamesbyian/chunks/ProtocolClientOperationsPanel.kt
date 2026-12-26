@@ -991,8 +991,16 @@ internal fun ProtocolPriorityRows(files: List<ClientFile>, draft: Map<Int, Clien
     RemoteFilePagerControls(page, rows.size, { requested = page.number - 1 }, { requested = page.number + 1 })
     for (file in rows.subList(page.firstIndex, page.endExclusive)) {
         if (fixed) {
-            Text(file.path + " · " + priorityLabel(file.priority) +
-                if (progress) " · ${file.completedBytes} of ${file.sizeBytes} bytes" else "")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FileTypeMark(file.path)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(file.path + " · " + priorityLabel(file.priority) +
+                        if (progress) " · ${file.completedBytes} of ${file.sizeBytes} bytes" else "")
+                    val done = file.completedBytes
+                    if (progress && done != null && file.sizeBytes > 0) FileProgressLine(done.toFloat() / file.sizeBytes,
+                        file.priority != ClientFilePriority.SKIP, Modifier.fillMaxWidth())
+                }
+            }
             continue
         }
         val chosen = draft[file.index] ?: file.priority
@@ -1010,7 +1018,8 @@ internal fun ProtocolPriorityRows(files: List<ClientFile>, draft: Map<Int, Clien
             }
         ) {
             val before = if (changesOnly) priorityLabel(file.priority) + " → " else ""
-            Text(display + " · " + before + priorityLabel(chosen))
+            FileTypeMark(file.path)
+            Text(display + " · " + before + priorityLabel(chosen), Modifier.weight(1f).padding(start = 8.dp))
         }
     }
 }

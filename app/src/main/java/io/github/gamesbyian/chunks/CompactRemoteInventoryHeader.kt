@@ -114,9 +114,9 @@ internal fun observedAgeText(ageMillis: Long): String {
 @Composable
 internal fun CompactChunksHeader() {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Chunks", style = MaterialTheme.typography.titleLarge,
+        Text("Chunks", style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier.semantics { heading() })
-        Text(".", style = MaterialTheme.typography.titleLarge, color = ChunksColors.Pink)
+        Text(".", style = MaterialTheme.typography.headlineMedium, color = ChunksColors.Pink)
     }
 }
