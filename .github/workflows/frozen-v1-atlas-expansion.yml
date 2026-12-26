@@ -1,0 +1,359 @@
+name: Frozen v1 native atlas Create and local fixture reviews
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - ".github/workflows/frozen-v1-atlas-expansion.yml"
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: chunks-frozen-atlas-expansion
+  cancel-in-progress: true
+jobs:
+  capture:
+    if: github.repository == 'gamesbyian/Chunks' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/v1-candidate-atlas-819e0b8' && github.event.pull_request.base.sha == '819e0b8f54d8985210d3d2be68af9ae61d534864'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [create, local]
+    env:
+      ATLAS_LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 819e0b8f54d8985210d3d2be68af9ae61d534864
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: chunks-v1-candidate-819e0b8
+          run-id: 51907996560
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify frozen APK without rebuilding
+        run: |
+          (cd candidate && sha256sum -c CHUNKS-BUILD-SHA256.txt)
+          test "$(head -1 candidate/SOURCE-COMMIT-AND-TREE.txt)" = "$(git rev-parse HEAD)"
+          echo 'c3fe069255cd604e5340b43eec156fe4b726a51edaf2a924ec1076fe7cf665dc  candidate/chunks-debug.apk' | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/chunks-atlas-expanded"
+          cp candidate/{CHUNKS-BUILD-SHA256.txt,SOURCE-COMMIT-AND-TREE.txt} "$RUNNER_TEMP/chunks-atlas-expanded/"
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+          bash tools/install_android35_image_retry.sh
+      - name: Stage bounded read-only visual navigation helper
+        run: |
+          cat > "$RUNNER_TEMP/atlas_expand.py" <<'PY'
+          import subprocess, time, re, json, hashlib, os, pathlib, xml.etree.ElementTree as ET
+          import struct, sys
+          def png_size(data):
+              if data[:8] != b'\x89PNG\r\n\x1a\n' or data[12:16] != b'IHDR': raise ValueError('Invalid screenshot PNG')
+              return struct.unpack('>II',data[16:24])
+          if '--self-test' in sys.argv:
+              assert png_size(b'\x89PNG\r\n\x1a\n'+struct.pack('>I',13)+b'IHDR'+struct.pack('>II',1080,2400)) == (1080,2400)
+              sys.exit(0)
+          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"chunks-atlas-expanded"
+          out.mkdir(exist_ok=True)
+          pkg="io.github.gamesbyian.chunks"
+          records=[]
+          sys.path.insert(0,str(pathlib.Path.cwd()/"tools"))
+          from native_atlas_launcher_anr import close_point
+          launcher_recovered=False
+          def adb(*args):
+              return subprocess.check_output(["adb",*args],timeout=45)
+          def shell(*args):
+              return adb("shell",*args)
+          def tree():
+              global launcher_recovered
+              for i in range(4):
+                  try:
+                      shell("rm","-f","/sdcard/chunks-atlas-ui.xml")
+                      shell("uiautomator","dump","--compressed","/sdcard/chunks-atlas-ui.xml")
+                      raw=adb("exec-out","cat","/sdcard/chunks-atlas-ui.xml")
+                      point=close_point(raw.decode("utf-8"))
+                      if point is not None and not launcher_recovered:
+                          launcher_recovered=True
+                          (out/"external-pixel-launcher-anr.xml").write_bytes(raw)
+                          shell("input","tap",str(point[0]),str(point[1]))
+                          time.sleep(2)
+                          shell("am","start","-W","-n",pkg+"/.MainActivity")
+                          continue
+                      return ET.fromstring(raw)
+                  except (subprocess.SubprocessError,ET.ParseError):
+                      if i==3: raise
+                      time.sleep(1)
+              raise RuntimeError('UI hierarchy unavailable after bounded recovery')
+          def labels(node):
+              return list(dict.fromkeys(v for key in ("text","content-desc") for v in [node.get(key,""),*node.get(key,"").splitlines()] if v))
+          def bounds(node):
+              v=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
+              return v if len(v)==4 else [0,0,0,0]
+          def tap(label, scroll=0, footer=False):
+              for attempt in range(scroll+1):
+                  root=tree()
+                  found=[n for n in root.iter("node") if label in labels(n) and n.get("enabled")=="true"]
+                  if footer: found.sort(key=lambda n:bounds(n)[3],reverse=True)
+                  for n in found:
+                      x1,y1,x2,y2=bounds(n)
+                      if x2-x1>0 and y2-y1>0:
+                          shell("input","tap",str((x1+x2)//2),str((y1+y2)//2))
+                          time.sleep(1.2)
+                          return True
+                  if attempt<scroll: swipe()
+              return False
+          def swipe(up=True):
+              shell("input","swipe","540","1850" if up else "650","540","550" if up else "1900","450")
+              time.sleep(.7)
+          def fresh_options():
+              shell("am","force-stop",pkg)
+              shell("am","start","-W","-n",pkg+"/.MainActivity")
+              time.sleep(2)
+              if not tap("Options",footer=True): raise RuntimeError("Options footer unavailable")
+              root=tree()
+              if not any("Search options" in labels(n) for n in root.iter("node")):
+                  shell("input","keyevent","4")
+                  time.sleep(.6)
+                  tap("Options",footer=True)
+              for _ in range(3): swipe(False)
+          def capture(name,expected=None,external=False):
+              time.sleep(.5)
+              root=tree()
+              texts=sorted(set(x for n in root.iter("node") for x in labels(n) if x))
+              if expected and not any(expected.lower() in x.lower() for x in texts):
+                  records.append({"id":name,"status":"missing expected visible text","expected":expected,"observed":texts})
+                  return False
+              allowed={pkg} if not external else {"com.google.android.documentsui","com.android.documentsui"}
+              if not any(n.get("package") in allowed for n in root.iter("node")):
+                  records.append({"id":name,"status":"not Chunks foreground"})
+                  return False
+              data=adb("exec-out","screencap","-p")
+              path=out/(name+".png")
+              path.write_bytes(data)
+              ET.ElementTree(root).write(out/(name+".xml"),encoding="utf-8")
+              w,h=png_size(data)
+              records.append({"id":name,"status":"captured","image":path.name,"width":w,"height":h,"sha256":hashlib.sha256(data).hexdigest(),"capture_method":"adb full viewport (Android picker)" if external else "adb full viewport", "density_dpi":420,"font_scale":1.0,"texts":texts})
+              return True
+          def attempt(name,fn):
+              print("ATLAS_TARGET:",name,flush=True)
+              try: fn()
+              except Exception as e:
+                  records.append({"id":name,"status":"capture error","detail":str(e)[:300]})
+                  try: ET.ElementTree(tree()).write(out/(name+"-navigation-miss.xml"),encoding="utf-8")
+                  except Exception: pass
+              finally:
+                  (out/"capture-results.json").write_text(json.dumps(records,indent=2))
+                  print("ATLAS_PROGRESS:",sum(r["status"]=="captured" for r in records),flush=True)
+          def category(name,title):
+              fresh_options()
+              if not tap(title,scroll=5): raise RuntimeError("Category not found: "+title)
+              capture(name,title)
+              swipe()
+              capture(name+"-scroll")
+          def search_route(name,query,entry,child=None):
+              fresh_options()
+              if not tap("Search options"): raise RuntimeError("search unavailable")
+              shell("input","text",query.replace(" ","%s"))
+              time.sleep(1)
+              shell("input","keyevent","4")
+              time.sleep(.5)
+              if not tap(entry,scroll=4): raise RuntimeError("Search entry not found: "+entry)
+              capture(name,entry)
+              if child:
+                  if not tap(child,scroll=5): raise RuntimeError("Child not found: "+child)
+                  capture(name+"-expanded")
+              else:
+                  swipe()
+                  capture(name+"-scroll")
+          def require_tap(label,scroll=0,footer=False):
+              if not tap(label,scroll,footer): raise RuntimeError("Not reached: "+label)
+          def open_cat(title):
+              fresh_options()
+              require_tap(title,5)
+          def open_route(query,label):
+              fresh_options()
+              require_tap("Search options")
+              shell("input","text",query.replace(" ","%s"))
+              time.sleep(.7); shell("input","keyevent","4"); time.sleep(.5)
+              require_tap(label,5)
+          def appearance():
+              open_cat("Appearance & accessibility")
+              require_tap("Artwork size and display…",5)
+              capture("artwork-size-controls")
+              swipe(); capture("artwork-size-controls-scroll")
+          def colour():
+              open_cat("Appearance & accessibility")
+              require_tap("Local colour: Cyan · Change",4)
+              capture("client-colour-picker")
+          def theme():
+              open_cat("Appearance & accessibility")
+              require_tap("Light")
+              capture("light-appearance","App theme")
+              require_tap("Dark")
+          def preferences():
+              open_cat("About Chunks")
+              require_tap("Compare with defaults",4)
+              capture("device-preferences-compare")
+              swipe(); capture("device-preferences-compare-scroll")
+          def export():
+              open_cat("About Chunks")
+              require_tap("Export a settings file",5)
+              capture("settings-export-review")
+              if tap("Review settings file",4):
+                  capture("settings-export-contents")
+                  if tap("Save file",4):
+                      capture("settings-android-save-picker",external=True)
+                      shell("input","keyevent","4")
+          def restore_settings():
+              open_cat("About Chunks")
+              require_tap("Import a settings file",5)
+              capture("settings-import")
+              if tap("Open settings file",4):
+                  capture("settings-android-open-picker",external=True)
+                  shell("input","keyevent","4")
+          def rule():
+              open_route("seeding rules","Seeding rules")
+              require_tap("New rule",2)
+              capture("new-seeding-rule")
+              swipe(); capture("new-seeding-rule-scroll")
+          def queue():
+              open_route("queue activity","Queue activity")
+              require_tap("Check queue activity",5)
+              time.sleep(2); capture("queue-actual-review")
+          def recovery():
+              shell("am","force-stop",pkg);shell("am","start","-W","-n",pkg+"/.MainActivity");time.sleep(2)
+              require_tap("Connections",footer=True)
+              require_tap("More offline tools",7)
+              capture("connections-offline-tools")
+              require_tap("Make a recovery file…",8)
+              capture("recovery-make-empty","recovery file")
+              require_tap("Restore from a recovery file…",4)
+              capture("recovery-restore","recovery file")
+          def client_form():
+              shell("am","force-stop",pkg);shell("am","start","-W","-n",pkg+"/.MainActivity");time.sleep(2)
+              require_tap("Connections",footer=True);require_tap("+ Add connection",4)
+              capture("connection-form","Client type")
+              swipe(); capture("connection-form-scroll")
+          def tall():
+              # Native tall emulator only; normal viewport specimens already preserved.
+              shell("wm","size","1080x4200")
+              try:
+                  open_cat("Artwork & metadata")
+                  capture("artwork-controls-tall")
+              finally: shell("wm","size","1080x2400")
+          def create_fixture():
+              # Synthetic local payload only, never use owner files, real accounts or external trackers.
+              fixture=out/"atlas-demo-payload.txt"
+              fixture.write_bytes((b"Chunks visual QA fixture\n"*131072))
+              shell("mkdir","-p","/sdcard/Download")
+              adb("push",str(fixture),"/sdcard/Download/atlas-demo-payload.txt")
+              open_route("create a torrent","Create a torrent")
+              require_tap("Choose a file",2)
+              capture("create-open-picker",external=True)
+              if not tap("atlas-demo-payload.txt",3):
+                  if tap("Show roots") or tap("Open navigation drawer"):
+                      require_tap("Downloads",3)
+                  require_tap("atlas-demo-payload.txt",4)
+              time.sleep(2)
+              capture("create-file-review")
+              require_tap("BitTorrent v1",8)
+              capture("create-v1-format","Torrent format")
+              require_tap("BitTorrent v2 only",4)
+              capture("create-v2-format","Torrent format")
+              require_tap("BitTorrent v1 + v2 (hybrid)",4)
+              capture("create-hybrid-format","Torrent format")
+              require_tap("Create torrent",6)
+              time.sleep(3)
+              capture("create-hybrid-result","Torrent created")
+              if tap("Seed a copy on this device",8):
+                  capture("create-seed-copy-review")
+              # Stop before any live seeding, external publication, tracker or browser sharing.
+          def generate_torrent(name,tag):
+              def ben(v):
+                  if isinstance(v,bytes): return str(len(v)).encode()+b":"+v
+                  if isinstance(v,int): return b"i"+str(v).encode()+b"e"
+                  if isinstance(v,dict): return b"d"+b"".join(ben(k)+ben(v[k]) for k in sorted(v))+b"e"
+                  raise TypeError(v)
+              size=16384
+              payload=bytes([tag])*size*96
+              info={b"name":name.encode(),b"length":len(payload),b"piece length":size,b"pieces":b"".join(hashlib.sha1(payload[i:i+size]).digest() for i in range(0,len(payload),size))}
+              path=out/(name+".torrent")
+              path.write_bytes(ben({b"info":info}))
+              shell("mkdir","-p","/sdcard/Download")
+              adb("push",str(path),"/sdcard/Download/"+path.name)
+              return path.name
+          def local_review():
+              name="Atlas-Local-Piece-Fixture.bin"
+              filename=generate_torrent(name,42)
+              shell("am","start","-W","-n",pkg+"/.MainActivity");time.sleep(2)
+              require_tap("+ Add",footer=True)
+              capture("local-add-entry")
+              require_tap("Open .torrent",5)
+              capture("local-torrent-picker",external=True)
+              if not tap(filename,1):
+                  require_tap("Show roots")
+                  require_tap("Downloads",3)
+                  require_tap(filename,4)
+              time.sleep(2)
+              capture("local-document-review")
+              for i in range(5):
+                  root=tree()
+                  nodes=[n for n in root.iter("node") if "Start when added" in labels(n)]
+                  if nodes:break
+                  swipe()
+              else: raise RuntimeError("Stopped Add review not visible")
+              checked=[n for n in nodes if n.get("checkable")=="true"]
+              if not checked: raise RuntimeError("Stopped state not exposed by hierarchy")
+              if any(n.get("checked")=="true" for n in checked): require_tap("Start when added")
+              root=tree()
+              if not any("Start when added" in labels(n) and n.get("checkable")=="true" and n.get("checked")=="false" for n in root.iter("node")):
+                  raise RuntimeError("Could not prove stopped selection")
+              capture("local-add-stopped-review")
+              if not tap("Add transfer",5):
+                  if not tap("Add torrent",2): raise RuntimeError("Reviewed stopped Add action not found")
+              time.sleep(3)
+              capture("local-add-result")
+              require_tap("Transfers",footer=True)
+              if not tap(name,5): require_tap("Details",3)
+              capture("local-detail-fixture")
+              if not tap("Review verified piece map…",8):
+                  if tap("Show technical details",4): require_tap("Review verified piece map…",8)
+                  else: raise RuntimeError("Piece map review not found")
+              time.sleep(2)
+              capture("local-piece-map","Piece order")
+              swipe();capture("local-piece-map-grid")
+          assert shell("getprop","ro.kernel.qemu").strip()==b"1"
+          shell("wm","size","1080x2400");shell("wm","density","420")
+          shell("settings","put","system","font_scale","1.0")
+          adb("install","-r","candidate/chunks-debug.apk")
+          shell("cmd","connectivity","airplane-mode","enable")
+          shell("svc","wifi","disable");shell("svc","data","disable")
+          assert shell("settings","get","global","airplane_mode_on").strip()==b"1"
+          if os.environ["ATLAS_LANE"]=="create": attempt("create-fixture",create_fixture)
+          else: attempt("local-piece-map-fixture",local_review)
+          (out/"capture-results.json").write_text(json.dumps(records,indent=2))
+          print("CHUNKS_FIXTURE_ATLAS:",sum(r["status"]=="captured" for r in records),"captures")
+          if not any(r["status"]=="captured" for r in records): raise SystemExit(1)
+          PY
+          python3 -m py_compile "$RUNNER_TEMP/atlas_expand.py"
+          python3 "$RUNNER_TEMP/atlas_expand.py" --self-test
+      - name: Capture actual installed app settings and workflow entry screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: python3 "$RUNNER_TEMP/atlas_expand.py"
+      - name: Publish native evidence even when navigation misses a target
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunks-v1-native-atlas-fixture-${{ matrix.lane }}-819e0b8
+          path: ${{ runner.temp }}/chunks-atlas-expanded
+          if-no-files-found: error
+          retention-days: 30
