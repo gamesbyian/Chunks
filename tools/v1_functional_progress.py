@@ -9,7 +9,8 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTER = "docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md"
+REGISTER = "docs/audits/V1-COMPLETION-REGISTER.md"
+LEGACY_REGISTER = "docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md"
 START = "<!-- v1-functional-score:start -->"
 END = "<!-- v1-functional-score:end -->"
 EXPECTED = {f"O{i:03d}" for i in range(1, 226) if i != 3}
@@ -20,8 +21,12 @@ EXCLUDED = {"O123", "O124", "O125", "O126", "O127", "O192", "O193",
 def read_register(ref: str | None) -> str:
     if ref is None:
         return (ROOT / REGISTER).read_text(encoding="utf-8")
-    return subprocess.check_output(["git", "show", f"{ref}:{REGISTER}"],
-                                   cwd=ROOT, text=True, encoding="utf-8")
+    for path in (REGISTER, LEGACY_REGISTER):
+        result = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=ROOT,
+                                text=True, encoding="utf-8", capture_output=True)
+        if result.returncode == 0 and START in result.stdout:
+            return result.stdout
+    raise ValueError(f"No functional register at {ref}")
 
 
 def parse_register(document: str) -> dict[str, tuple[int, int, str]]:

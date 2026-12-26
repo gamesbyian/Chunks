@@ -1,3 +1,7 @@
+# Chunks documentation index
+
+**Start:** [AGENTS](../AGENTS.md) → [active work queue](WORK-QUEUE.md) → [development handoff](DEVELOPMENT-HANDOFF.md) as needed. The [canonical outcome register](audits/V1-COMPLETION-REGISTER.md) owns functional status and scoring. Historical plans and evidence are reference material, not active assignments.
+
 **Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is binding within the unified Android product completion gate. Its functional and accessibility gates apply to the eligible screens it covers.
 
 **2026-12-07 adopted protocol and client capabilities:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Preserve established-client correctness; all adopted capabilities belong to the same goal and capability qualification applies to each. The [work queue](WORK-QUEUE.md) sets execution order.
@@ -6,9 +10,9 @@
 
 **Current shared implementation direction:** [Existing-owner convergence](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) maps the affected gate IDs to concrete existing production owners. No separate refactor campaign or scope change.
 
-**Current outcome status:** [work queue](WORK-QUEUE.md) and [December 22 exact-variant register reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals). Older dated status descriptions are historical; product contracts remain binding.
+**Current outcome status:** [work queue](WORK-QUEUE.md) and [December 22 exact-variant register reconciliation](audits/V1-COMPLETION-REGISTER.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals). Older dated status descriptions are historical; product contracts remain binding.
 
-> **Settings architecture (2026-11-15):** [Declarative settings registry and page composition](SETTINGS-REGISTRY.md) defines stable reusable setting IDs, canonical owning stores, typed bindings and page assembly. Real per-field editors, typed settings and search/recovery paths exist. Remaining canonical descriptors/bindings, reciprocal placement and aggregate nonsecret portability are O087/O096/O098/O121/O150; see the [December 22 reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals).
+> **Settings architecture (2026-11-15):** [Declarative settings registry and page composition](SETTINGS-REGISTRY.md) defines stable reusable setting IDs, canonical owning stores, typed bindings and page assembly. Real per-field editors, typed settings and search/recovery paths exist. Remaining canonical descriptors/bindings, reciprocal placement and aggregate nonsecret portability are O087/O096/O098/O121/O150; see the [December 22 reconciliation](audits/V1-COMPLETION-REGISTER.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals).
 
 > **Current UI naming rule (2026-11-15):** [User-facing client terminology and included source count](design/CLIENT-TERMINOLOGY-AND-INCLUDED-SCOPE.md) replaces *environment* on UI surfaces and mandates a correctly computed **N clients included** summary (not misleading *sources excluded*), preserving internal stable environment IDs.
 
@@ -38,7 +42,7 @@
 
 **Native engine capabilities:** [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) governs adopted capability behavior.
 
-**Unified closure inventory:** [one outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md).
+**Unified closure inventory:** [one outcome register](audits/V1-COMPLETION-REGISTER.md).
 
 **Start work:** [AGENTS](../AGENTS.md) → the applicable [work package](WORK-QUEUE.md#dependency-first-completion-dispatch) and relevant product contracts. This is a task lookup, not a reading list.
 
