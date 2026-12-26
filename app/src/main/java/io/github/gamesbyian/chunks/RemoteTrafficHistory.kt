@@ -15,10 +15,13 @@ internal object RemoteTrafficHistory {
     const val MAX_SAMPLES = 1_600
     const val KEEP_MS = 35L * 24 * 60 * 60_000
 
-    data class Sample(val atMillis: Long, val downloaded: Long, val uploaded: Long, val scope: ClientTrafficTotals.Scope)
+    /** [downloaded] is null for a client that does not report it. [run] changes when the client is known to have restarted. */
+    data class Sample(val atMillis: Long, val downloaded: Long?, val uploaded: Long, val scope: ClientTrafficTotals.Scope,
+        val run: Int = 0)
 
     data class Report(
-        val downloaded: Long,
+        /** Null when the client does not report received bytes. Never estimated from progress. */
+        val downloaded: Long?,
         val uploaded: Long,
         /** Time inside the period covered by two consecutive samples of one counter run. */
         val coveredMillis: Long,
@@ -37,12 +40,15 @@ internal object RemoteTrafficHistory {
         var resets = 0
         samples.filter { it.atMillis in from..now }.sortedBy { it.atMillis }.zipWithNext().forEach { (a, b) ->
             if (b.atMillis <= a.atMillis) return@forEach
-            if (a.scope != b.scope || b.downloaded < a.downloaded || b.uploaded < a.uploaded) { resets++; return@forEach }
-            down += b.downloaded - a.downloaded
+            val received = if (a.downloaded == null || b.downloaded == null) null else b.downloaded - a.downloaded
+            if (a.scope != b.scope || a.run != b.run || (a.downloaded == null) != (b.downloaded == null) ||
+                received != null && received < 0 || b.uploaded < a.uploaded) { resets++; return@forEach }
+            down += received ?: 0
             up += b.uploaded - a.uploaded
             covered += b.atMillis - a.atMillis
         }
-        return Report(down, up, covered, periodMillis, resets, samples.lastOrNull()?.scope)
+        val last = samples.lastOrNull()
+        return Report(down.takeUnless { last != null && last.downloaded == null }, up, covered, periodMillis, resets, last?.scope)
     }
 
     fun describe(label: String, r: Report): String {
@@ -61,7 +67,8 @@ internal object RemoteTrafficHistory {
         val session = r.scope == ClientTrafficTotals.Scope.SESSION
         val lower = if (session) "at least " else ""
         val note = if (session) " This client's counters restart with it, so a restart between checks can hide some traffic." else ""
-        return "$label: $lower${bytes(r.downloaded)} downloaded, $lower${bytes(r.uploaded)} uploaded.$coverage$restarts$note"
+        val received = r.downloaded?.let { "$lower${bytes(it)} downloaded, " }.orEmpty()
+        return "$label: $received$lower${bytes(r.uploaded)} uploaded.$coverage$restarts$note"
     }
 
     private fun bytes(n: Long): String = when {
@@ -91,29 +98,31 @@ internal object RemoteTrafficHistory {
         }
 
         /**
-         * Adds a sample for a client that reports bytes only per job. What each job gained since the previous check in the
-         * same run is added to a running count, so a job that leaves the list takes nothing away. Another run starts at zero.
+         * Adds a sample for a client that reports only what each job sent. What each job gained since its last count in the
+         * same run is added to a running count, so a job that leaves the list takes nothing away. A job's first count is only
+         * its starting point: it can include earlier runs. Another run starts at zero.
          */
         fun addJobs(profileId: String, binding: String, atMillis: Long, read: ClientJobTraffic): Boolean = synchronized(LOCK) {
             val stored = read(profileId)?.takeIf { it.first == binding }?.second.orEmpty()
             val last = stored.lastOrNull()
             if (last != null && atMillis <= last.atMillis) return@synchronized false
             val before = if (last == null) null else jobs(profileId)?.takeIf { it.run == read.run }
-            fun gained(count: (ClientJobTraffic.Bytes) -> Long) = before?.let { old ->
-                read.jobs.entries.sumOf { (id, now) -> (count(now) - (old.jobs[id]?.let(count) ?: 0)).coerceAtLeast(0) }
-            }
-            val sample = Sample(atMillis, gained { it.downloaded }?.plus(last!!.downloaded) ?: 0,
-                gained { it.uploaded }?.plus(last!!.uploaded) ?: 0, ClientTrafficTotals.Scope.SESSION)
+            val sent = before?.let { old -> read.uploaded.entries.sumOf { (id, now) ->
+                val start = old.uploaded[id]
+                if (now == null || start == null) 0L else (now - start).coerceAtLeast(0)
+            } }
+            val sample = if (last != null && sent != null) Sample(atMillis, null, last.uploaded + sent, last.scope, last.run)
+                else Sample(atMillis, null, 0, ClientTrafficTotals.Scope.SESSION, if (last == null) 0 else last.run + 1)
+            // A paused job keeps its last count, so it goes on from there when it runs again.
+            val counts = read.copy(uploaded = read.uploaded.mapValues { (id, now) -> now ?: before?.uploaded?.get(id) })
             val kept = stored.filter { it.atMillis >= atMillis - KEEP_MS }
-            write(profileId, binding, (kept + sample).takeLast(MAX_SAMPLES), read)
+            write(profileId, binding, (kept + sample).takeLast(MAX_SAMPLES), counts)
         }
 
         private fun jobs(profileId: String): ClientJobTraffic? = try {
-            prefs.getString(profileId, null)?.let { JSONObject(it) }?.optJSONObject("j")?.let { o ->
+            prefs.getString(profileId, null)?.let { JSONObject(it) }?.optJSONObject("u")?.let { o ->
                 val rows = o.getJSONObject("t")
-                ClientJobTraffic(o.getString("r"), rows.keys().asSequence().associateWith { id ->
-                    rows.getJSONArray(id).let { ClientJobTraffic.Bytes(it.getLong(0), it.getLong(1)) }
-                })
+                ClientJobTraffic(o.getString("r"), rows.keys().asSequence().associateWith { rows.getLong(it) })
             }
         } catch (_: Exception) { null }
 
@@ -131,22 +140,25 @@ internal object RemoteTrafficHistory {
         }
 
         private fun read(profileId: String): Pair<String, List<Sample>>? = try {
-            prefs.getString(profileId, null)?.let { JSONObject(it) }?.let { o ->
+            // "j" marks an older per-job history, which counted progress as downloaded bytes. It is not shown or continued.
+            prefs.getString(profileId, null)?.let { JSONObject(it) }?.takeUnless { it.has("j") }?.let { o ->
                 val rows = o.getJSONArray("s")
                 o.getString("b") to (0 until rows.length()).map { i ->
                     val row = rows.getJSONArray(i)
-                    Sample(row.getLong(0), row.getLong(1), row.getLong(2), ClientTrafficTotals.Scope.valueOf(row.getString(3)))
+                    Sample(row.getLong(0), if (row.isNull(1)) null else row.getLong(1), row.getLong(2),
+                        ClientTrafficTotals.Scope.valueOf(row.getString(3)), row.optInt(4))
                 }
             }
         } catch (_: Exception) { null }
 
         private fun write(profileId: String, binding: String, samples: List<Sample>, jobs: ClientJobTraffic? = null): Boolean = try {
             val rows = JSONArray().apply {
-                samples.forEach { put(JSONArray().put(it.atMillis).put(it.downloaded).put(it.uploaded).put(it.scope.name)) }
+                samples.forEach { put(JSONArray().put(it.atMillis).put(it.downloaded ?: JSONObject.NULL).put(it.uploaded)
+                    .put(it.scope.name).put(it.run)) }
             }
             val record = JSONObject().put("b", binding).put("s", rows)
-            if (jobs != null) record.put("j", JSONObject().put("r", jobs.run).put("t", JSONObject().apply {
-                jobs.jobs.forEach { (id, bytes) -> put(id, JSONArray().put(bytes.downloaded).put(bytes.uploaded)) }
+            if (jobs != null) record.put("u", JSONObject().put("r", jobs.run).put("t", JSONObject().apply {
+                jobs.uploaded.forEach { (id, sent) -> if (sent != null) put(id, sent) }
             }))
             prefs.edit().putString(profileId, record.toString()).commit()
         } catch (_: RuntimeException) { false }

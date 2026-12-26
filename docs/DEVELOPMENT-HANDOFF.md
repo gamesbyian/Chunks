@@ -25,7 +25,7 @@ Checked in source and recorded as met: split nested extraction (O053), byte chec
 
 ### Done in [#3965](https://github.com/gamesbyian/Chunks/pull/3965)
 
-1. BiglyBT deletes files with a stopped job and checks and starts an uploaded seed. Finished and failed aria2 jobs can be removed, and aria2 traffic history counts per job (O007, O080, O160).
+1. BiglyBT deletes files with a stopped job and checks and starts an uploaded seed. Finished and failed aria2 jobs can be removed, and aria2 traffic history counts per job (O007, O080, O160; corrected in [#3967](https://github.com/gamesbyian/Chunks/pull/3967)).
 2. The LAN tracker has a separately reviewed outside invitation, and browser sharing accepts one named STUN service (O107, O108).
 3. Chunks notices when a restarted rTorrent forgot its daily limits (O037). The screen of client limits also lists folder browsing and file deletion (O004).
 4. The owner's December 25 geometry: shapes named after the option, neutral tracks, square piece-map cells and a lasting arrangement for each transfer.
@@ -37,6 +37,11 @@ Checked in source and recorded as met: split nested extraction (O053), byte chec
 2. A magnet in aria2 no longer takes the controls of every other aria2 job away. Its payload can be stopped, limited and removed like any job, and a paused magnet can be removed. Clearing the finished magnet record in aria2 no longer makes the whole list unreadable (O185).
 3. The list of client limits no longer says that BiglyBT cannot rename one file (O004).
 4. O090, O187, O188 and O191 are closed by the [owner decision](DECISIONS.md#d-v1-conditional-scope-and-trust-20261223).
+
+### Corrected in [#3967](https://github.com/gamesbyian/Chunks/pull/3967)
+
+1. aria2 traffic history counted progress as downloaded bytes, so files already on disk looked like traffic. aria2 does not report received bytes, so its history now shows uploads only and says so. Uploads count from a job's last known count in the same aria2 run, so a resumed, re-added or restarted job no longer brings an earlier run's uploads in (O080). `Aria2TrafficInteropTest` shows each case on a real aria2 1.37.0.
+2. The Move from Local to Transmission works. The earlier test failure came from its loopback addresses: Transmission never dials 127.0.0.0/8. The same test passes with `tools/interop/separate_transmission.sh`, and a new test shows registration and separate retirement without any download (O013). No app code changed for this.
 
 ### What is left
 

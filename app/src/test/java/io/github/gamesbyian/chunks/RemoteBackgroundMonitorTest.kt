@@ -156,26 +156,44 @@ class RemoteBackgroundMonitorTest {
         val binding = CompletionHandoff.clientBinding(profile)
         var clock = 1_000_000_000L
         val hour = 3_600_000L
-        fun check(run: String, vararg jobs: Pair<String, Pair<Long, Long>>) = runBlocking {
+        fun check(run: String, vararg jobs: Pair<String, Long?>) = runBlocking {
             clock += hour
-            client.jobs = io.github.gamesbyian.chunks.rpc.ClientJobTraffic(run, jobs.associate { (id, n) ->
-                id to io.github.gamesbyian.chunks.rpc.ClientJobTraffic.Bytes(n.first, n.second) })
+            client.jobs = io.github.gamesbyian.chunks.rpc.ClientJobTraffic(run, jobs.toMap())
             RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { client }, locked = { locked },
                 shown = { unread }, notify = { notices += it }, now = { clock })
         }
+        fun day() = RemoteTrafficHistory.report(history.samples(profile.id, binding), clock, 24 * hour)
         assertTrue(store.set(profile.id, binding) && store.setTraffic(profile.id, true))
-        check("one", "a" to (500L to 50L), "b" to (100L to 10L))
-        // What was there before the first check is not traffic. A new job is, and one that leaves takes nothing away.
-        check("one", "a" to (700L to 90L), "c" to (30L to 0L))
-        check("one", "c" to (20L to 5L))
-        val before = RemoteTrafficHistory.report(history.samples(profile.id, binding), clock, 24 * hour)
-        assertEquals(listOf(230L, 45L, 2 * hour), listOf(before.downloaded, before.uploaded, before.coveredMillis))
+        check("one", "a" to 50L, "b" to 10L)
+        // A count found for the first time can come from an earlier run. A job that leaves takes nothing away.
+        check("one", "a" to 90L, "c" to 400L)
+        assertEquals(40L, day().uploaded)
+        check("one", "c" to 405L, "d" to null)
+        // A paused job has no count. It goes on from its last one; one never seen running starts where it is found.
+        check("one", "c" to null, "d" to 7_000L)
+        check("one", "c" to 415L, "d" to 7_001L)
+        val before = day()
+        assertEquals(listOf(56L, 4 * hour), listOf(before.uploaded, before.coveredMillis))
         assertEquals(0, before.resets)
+        assertNull("the client does not report received bytes", before.downloaded)
+        assertFalse("downloaded" in RemoteTrafficHistory.describe("Day", before))
         // Another run of the client: its numbers say nothing about the earlier ones.
-        check("two", "c" to (900L to 900L))
-        check("two", "c" to (1_000L to 901L))
-        val day = RemoteTrafficHistory.report(history.samples(profile.id, binding), clock, 24 * hour)
-        assertEquals(listOf(330L, 46L, 1L), listOf(day.downloaded, day.uploaded, day.resets.toLong()))
+        check("two", "c" to 900L)
+        check("two", "c" to 901L)
+        assertEquals(listOf(57L, 1L, 5 * hour), listOf(day().uploaded, day().resets.toLong(), day().coveredMillis))
+        // A restart is a gap even when nothing had been counted yet.
+        assertTrue(store.setTraffic(profile.id, false) && store.setTraffic(profile.id, true))
+        check("three", "c" to 5L)
+        check("four", "c" to 5L)
+        assertEquals(listOf(0L, 1L, 0L), listOf(day().uploaded, day().resets.toLong(), day().coveredMillis))
+        // An older per-job history counted progress as downloaded bytes, so it is not shown or continued.
+        val prefs = context.getSharedPreferences("chunks_remote_traffic_history_v1", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString(profile.id, """{"b":"$binding","s":[[${clock - hour},0,0,"SESSION"],[$clock,900,5,"SESSION"]],""" +
+            """"j":{"r":"four","t":{"c":[900,5]}}}""").commit()
+        assertTrue(history.samples(profile.id, binding).isEmpty())
+        check("four", "c" to 9L)
+        check("four", "c" to 11L)
+        assertEquals(listOf<Long?>(null, 2L, hour), day().let { listOf(it.downloaded, it.uploaded, it.coveredMillis) })
         assertTrue(store.setTraffic(profile.id, false))
         assertTrue(history.samples(profile.id, binding).isEmpty())
     }

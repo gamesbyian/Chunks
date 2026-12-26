@@ -1437,7 +1437,11 @@ internal class Aria2Rpc(
         RegistrationRead(before, inventory.snapshot, linked = inventory.parents.values.toSet())
     }
 
-    /** What each torrent job received and sent in this run. aria2 has no total, and its run number is not kept or shown. */
+    /**
+     * What each torrent job has sent. aria2 has no total, and its run number is not kept or shown. It reports no received
+     * bytes at all: completedLength is progress, which also grows when aria2 checks files that were already there.
+     * uploadLength continues from the job's control file, but reads 0 until aria2 loads that when the job runs.
+     */
     suspend fun jobTraffic(): ClientJobTraffic = withTimeout(40_000) {
         verifyEndpoint()
         val session = sessionId()
@@ -1445,7 +1449,9 @@ internal class Aria2Rpc(
         if (sessionId() != session) throw IOException("aria2 restarted during the read")
         val run = MessageDigest.getInstance("SHA-256").digest("traffic:$session".encodeToByteArray())
             .joinToString("") { "%02x".format(it) }
-        ClientJobTraffic(run, rows.associate { it.gid to ClientJobTraffic.Bytes(it.completedBytes, it.uploadedBytes) })
+        ClientJobTraffic(run, rows.associate { row ->
+            row.gid to row.uploadedBytes.takeUnless { row.state == State.PAUSED || row.state == State.WAITING }
+        })
     }
 
     suspend fun reviewQueue(): QueueReview = withTimeout(40_000) {
