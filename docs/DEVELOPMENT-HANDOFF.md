@@ -2,11 +2,11 @@
 
 Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/V1-COMPLETION-REGISTER.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
 
-## Current state — December 26: functional development is complete, final qualification has not started
+## Current state — December 26: functional development complete; visual refinement authorized
 
 **Progress:** see the [canonical functional scoring projection](audits/V1-COMPLETION-REGISTER.md#functional-completion-measurement-active-baseline-2026-12-22). Check live main for newer work.
 
-**Owner direction:** software-only functional development ends here. Phone testing, the visual atlas, broad qualification and any release start only when the owner says so. Fix defects those stages find. Do not reopen finished features or start speculative ones.
+**Owner direction:** software-only functional development is complete; do not reopen finished features or start speculative ones. The functional test candidate is frozen at `819e0b8f54d8985210d3d2be68af9ae61d534864` and preliminary visual atlas acquisition was authorized and performed. The owner now authorizes active visual refinement, explicitly replacing the chronological progress-bar appearance. Start from the [visual refinement implementation handoff](design/V1-VISUAL-REFINEMENT-HANDOFF-2026-12-26.md) and [updated progress contract](TRANSFER-PROGRESS-CHUNKS.md). Preserve baseline artifacts; later exact-build atlas refresh and acceptance are separate. Physical testing, broad qualification and release remain subject to their existing owner steps; no publication during visual work.
 
 ### Done in [#3964](https://github.com/gamesbyian/Chunks/pull/3964)
 
@@ -45,16 +45,16 @@ Checked in source and recorded as met: split nested extraction (O053), byte chec
 
 ### What is left
 
-No adopted requirement has a known software gap. What remains needs a phone, another network, time, a person or a release decision:
+No adopted functional requirement has a known software gap. The owner has authorized the software-only visual refinements linked above. The following final acceptance items remain separately open:
 
 | Obligation | Gates | What it needs | Where the procedure is |
 | --- | --- | --- | --- |
-| Test candidate | O127 | The owner's word, then one run of the manual build on `main`. | [Steps](RELEASE-ACCEPTANCE.md#making-the-test-candidate) |
+| Test candidate | O127 | Frozen functional baseline built; later successor must be frozen and qualified after visual work. Signing/publication remain separate. | [Steps](RELEASE-ACCEPTANCE.md#making-the-test-candidate) |
 | Phone: storage, lock, background, real networks, pickers | O126 | The candidate, the owner's phone and USB permission. | [Phone runbook](PHYSICAL-HANDSET-ACCEPTANCE.md#remaining-cases-for-v1) |
 | Outside networks | O107, O108, O078 | A second network with a forwarded port, and a computer browser outside the home network. | Same runbook |
 | Long trials | O126 | Phone left unplugged for hours, and a night with background checks. | Same runbook |
 | Accessibility with a person | O126, O200 | TalkBack audio, a hardware keyboard, 200% text. | Same runbook |
-| Appearance | none scored | The candidate and the owner's review. | [Atlas plan](VISUAL-SPECIMEN-ATLAS-PLAN.md) |
+| Appearance | none scored | Implement the asset-led refinement above; capture successor exact-build atlas and obtain owner review. | [Atlas plan](VISUAL-SPECIMEN-ATLAS-PLAN.md) |
 | Real clients with the installed app | O125, O192, O193 | One frozen commit and the supported client versions. | [Release checklist](RELEASE-ACCEPTANCE.md) |
 | Security of the shipped files | O123, O124, O225 | Inventory, advisories and native libraries read from the candidate itself. | [Security](SECURITY.md#third-party-dependency-and-vendored-code-assurance) |
 | Licenses and publication | O201, O127 | Final license choice, notices, and the owner's approval of a release. | [Licensing](LICENSING-AND-ATTRIBUTION.md) |
