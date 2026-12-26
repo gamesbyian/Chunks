@@ -49,7 +49,7 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
             val byPiece = file.pieceRanges != null
             if (large && checked == null && (byPiece || file.ranges != null) && !reading && !failed && allowed()) {
                 if (byPiece) Text("Read whole pieces on demand from this seekable folder, including shared bytes in adjacent files. " +
-                    "Only bytes matching the torrent’s v1 piece hashes reach the preview. Up to 128 MiB is read with up to 8 MiB cached in memory. " +
+                    "Only bytes matching the torrent’s piece hashes reach the preview. Up to 128 MiB is read with up to 8 MiB cached in memory. " +
                     "Your provider may download more. This does not verify the whole file.")
                 else Text("For seekable folders, read only the blocks needed for media details and a preview frame. " +
                     "Each 256 KiB block is compared with the verified file. Chunks reads up to 128 MiB and keeps up to 1 MiB of blocks in memory. The provider may download more.")
