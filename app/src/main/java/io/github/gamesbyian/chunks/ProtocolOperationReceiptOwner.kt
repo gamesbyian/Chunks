@@ -210,8 +210,10 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         val store = journal ?: return false
         val restored = try {
             val rows = store.load()
-            require(rows.size <= capacity && entries.isEmpty())
-            val seen = mutableSetOf<Key>()
+            // A command that began before the journal was attached keeps its receipt beside the restored ones.
+            // The same key in both would lose one of them, so that stays blocked.
+            require(rows.size + entries.size <= capacity)
+            val seen = entries.keys.toMutableSet()
             rows.map { item ->
                 val kind = ProtocolOperationKind.valueOf(item.kind)
                 val key = Key(item.profileId, item.hash)

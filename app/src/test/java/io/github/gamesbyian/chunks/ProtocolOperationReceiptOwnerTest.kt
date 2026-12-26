@@ -390,6 +390,28 @@ class ProtocolOperationReceiptOwnerTest {
         assertTrue(journal.stored.isEmpty())
     }
 
+    @Test fun aCommandBeforeTheJournalIsAttachedDoesNotBlockEveryLaterCommand() {
+        val saved = ProtocolOperationReceiptOwner.Persisted(key.profileId, key.hash, "REMOVE", "UNKNOWN")
+        val journal = MemoryJournal(listOf(saved))
+        val owner = ProtocolOperationReceiptOwner()
+        val early = requireNotNull(owner.begin(sameHashOther, "g", ProtocolOperationKind.STOP))
+        assertTrue(owner.possibleWrite(early))
+        owner.complete(early, ClientOperationOutcome.Uncertain(sameHashOther.hash, "lost"))
+        owner.attach(journal)
+        assertFalse(owner.restoreBlocked)
+        assertTrue(owner.blocksWrite(key))
+        assertTrue(owner.blocksWrite(sameHashOther))
+        assertEquals(setOf(key.profileId, sameHashOther.profileId), journal.stored.map { it.profileId }.toSet())
+        // The same transfer in both would lose one receipt, so nothing is restored or rewritten.
+        val clash = ProtocolOperationReceiptOwner()
+        requireNotNull(clash.begin(key, "g", ProtocolOperationKind.STOP))
+        val kept = MemoryJournal(listOf(saved))
+        clash.attach(kept)
+        assertTrue(clash.restoreBlocked)
+        assertEquals(listOf(saved), kept.stored)
+        assertEquals(0, kept.saves)
+    }
+
     @Test fun invalidOrDuplicateRowsAndOverflowNeverPublishOrRewriteAPrefix() {
         val valid = ProtocolOperationReceiptOwner.Persisted(key.profileId, key.hash, "REMOVE", "UNKNOWN")
         for (bad in listOf(valid, valid.copy(kind = "START"), valid.copy(hash = "not-a-hash"),
