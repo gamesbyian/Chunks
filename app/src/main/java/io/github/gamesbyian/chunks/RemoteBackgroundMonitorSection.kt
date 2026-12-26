@@ -284,10 +284,10 @@ private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: 
         }
     }
     Text("Saved on this device from this client's own " + (if (overhead) "total traffic counters, which include protocol " +
-        "overhead," else if (perJob) "count for each torrent job" else "payload counters") + " at each background check, for up to 35 days. " +
-        "Other clients are never added in. Turning this off deletes it." + (if (perJob) " Files that aria2 found already " +
-        "there and checked count as downloaded." else ""), style = MaterialTheme.typography.bodySmall)
+        "overhead," else if (perJob) "count of what each torrent job sent" else "payload counters") + " at each background check, for up to 35 days. " +
+        "Other clients are never added in. Turning this off deletes it." + (if (perJob) " aria2 does not report how much it " +
+        "received, so no download amount is shown. What a job sent before the first check that found it running is not counted." else ""), style = MaterialTheme.typography.bodySmall)
     lines?.forEach { (line, report) -> Text(line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues {
-        bytes("Counted downloaded", report.downloaded); bytes("Counted uploaded", report.uploaded)
+        report.downloaded?.let { bytes("Counted downloaded", it) }; bytes("Counted uploaded", report.uploaded)
     }) }
 }

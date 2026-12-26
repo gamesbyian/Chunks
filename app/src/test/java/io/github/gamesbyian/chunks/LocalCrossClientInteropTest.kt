@@ -50,6 +50,11 @@ import org.libtorrent4j.TorrentBuilder
  *
  * Skipped per backend unless CHUNKS_INTEROP_<BACKEND>_URL/_PASS and
  * CHUNKS_INTEROP_TRACKER are set (tools/interop/start_local_clients.sh).
+ * Transmission never dials a 127.0.0.0/8 peer, so its Local → remote download
+ * needs separate addresses: tools/interop/separate_transmission.sh, which sets
+ * CHUNKS_INTEROP_LOCAL_ADDRESS. Registration and source retirement do not need
+ * a peer and have their own test.
+ *
  * Prints no endpoint, credential, path or name. Plain JVM (real org.json),
  * so the engine's JVM no-follow read probe applies as in LocalTorrentEngineTest.
  */
@@ -91,7 +96,8 @@ class LocalCrossClientInteropTest {
 
     private fun device(name: String, existingPlace: File? = null): Device {
         val engine = LocalTorrentEngine(LocalEngineConfig(
-            listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true
+            listenInterfaces = System.getenv("CHUNKS_INTEROP_LOCAL_ADDRESS").orEmpty().ifEmpty { "127.0.0.1" } + ":0",
+            allowMultipleConnectionsPerIp = true
         )).also { it.start(); engines += it }
         val place = existingPlace ?: temp.newFolder(name).canonicalFile
         val fence = LocalScreenObservationRevision()
@@ -113,6 +119,72 @@ class LocalCrossClientInteropTest {
     }
 
     private fun stage(kind: RemoteBackendKind, text: String) = println("CHUNKS_LOCAL_INTEROP: ${kind.name} $text")
+
+    /** O013: the Move itself. No tracker, peer or payload takes part, so nothing here waits for a download. */
+    @Test fun transmissionRegistersTheJobAndOnlyASeparateStepRetiresTheLocalOne(): Unit = runBlocking {
+        val kind = RemoteBackendKind.TRANSMISSION
+        val payloadDir = env(kind, "PAYLOAD_DIR")
+        assumeTrue("Real ${kind.name} client not configured",
+            env(kind, "URL").isNotBlank() && env(kind, "PASS").isNotBlank() && File(payloadDir).isDirectory)
+        val remote = remote(kind)
+        val remoteOps = ClientOperations(remote, 60, 500)
+        for (start in listOf(false, true)) {
+            val local = device("local-$start")
+            val name = "chunks-local-move-" + System.nanoTime().toString(36)
+            val files = linkedMapOf("one.bin" to ByteArray(260_000), "two/three.bin" to ByteArray(70_001))
+            files.values.forEach(SecureRandom()::nextBytes)
+            val root = File(local.place, name)
+            for ((path, bytes) in files) File(root, path).apply { parentFile.mkdirs(); writeBytes(bytes) }
+            val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+                .generate().entry().bencode()
+            val hash = ClientAddSource.TorrentFile(torrent).infoHash
+            fun sourceFilesKept() {
+                assertEquals(files.keys, root.walkTopDown().filter { it.isFile }.map { it.relativeTo(root).path }.toSet())
+                for ((path, bytes) in files) assertArrayEquals(bytes, File(root, path).readBytes())
+            }
+            try {
+                val added = local.ops.add(ClientAddRequest(ClientAddSource.TorrentFile(torrent), null, startNow = false))
+                assertTrue("$added", added is ClientOperationOutcome.Verified)
+                local.observe()
+                assertNull(remote.torrent(hash))
+                val move = ClientJobTransfer(local.ops, local.client, remoteOps, remote, "local", "remote")
+
+                // Registration: the exact job, in the chosen folder and run state, with none of the payload.
+                val directory = File(payloadDir).canonicalPath
+                val copied = move.copy(hash, directory, startOnTarget = start)
+                assertTrue("$copied", copied is ClientJobTransfer.CopyResult.Copied)
+                copied as ClientJobTransfer.CopyResult.Copied
+                assertTrue(copied.viaMetainfo)
+                val registered = requireNotNull(remote.torrent(hash))
+                assertEquals(hash, registered.hash.lowercase())
+                assertEquals(name, registered.name)
+                assertEquals(directory, File(requireNotNull(registered.downloadDirectory)).canonicalPath)
+                assertEquals(files.values.sumOf { it.size.toLong() }, registered.totalBytes)
+                assertEquals(files.entries.map { "$name/${it.key}" to it.value.size.toLong() }.toSet(),
+                    remote.files(hash).map { it.path to it.sizeBytes }.toSet())
+                assertEquals(if (start) ClientRunState.DOWNLOADING else ClientRunState.STOPPED, registered.runState)
+                assertEquals("no payload was handed over", 0L, registered.completedBytes)
+                stage(kind, "registered start=$start remote_bytes=0")
+
+                // Copy retires nothing, and only this Copy's own receipt can.
+                assertNotNull("Copy alone keeps the Local job", local.client.torrent(hash))
+                sourceFilesKept()
+                val other = ClientJobTransfer(local.ops, local.client, remoteOps, remote, "local", "remote")
+                assertTrue(other.retireSource(hash, copied) is ClientOperationOutcome.Refused)
+                assertNotNull(local.client.torrent(hash))
+
+                val retired = move.retireSource(hash, copied)
+                assertTrue("$retired", retired is ClientOperationOutcome.Verified)
+                assertNull(local.client.torrent(hash))
+                sourceFilesKept()
+                assertEquals("the remote job stays, still without payload", 0L, remote.torrent(hash)?.completedBytes)
+                stage(kind, "Local job retired start=$start source_files=kept")
+            } finally {
+                runCatching { remoteOps.remove(hash, deleteData = true) }
+                File(payloadDir, name).deleteRecursively()
+            }
+        }
+    }
 
     private fun journey(kind: RemoteBackendKind): Unit = runBlocking {
         val tracker = System.getenv("CHUNKS_INTEROP_TRACKER").orEmpty()

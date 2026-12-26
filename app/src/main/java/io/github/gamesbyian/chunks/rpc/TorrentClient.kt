@@ -58,7 +58,7 @@ internal interface TorrentClient {
 
     /** O080: the client's own cumulative payload counters, or null when it reports none. Read-only. */
     suspend fun trafficTotals(): ClientTrafficTotals? = null
-    /** Byte counts per job, for a client that keeps no total of its own (aria2). */
+    /** Sent bytes per job, for a client that keeps no total of its own (aria2). */
     suspend fun jobTraffic(): ClientJobTraffic? = null
 
     /**
@@ -815,12 +815,11 @@ data class ClientTrafficTotals(val downloadedBytes: Long, val uploadedBytes: Lon
 }
 
 /**
- * Bytes of each job in one read, by the client's own job number. [run] names one run of the client: the numbers and counts
- * of another run are not comparable.
+ * What each job has sent in one read, by the client's own job number. A count can include earlier runs, so only its growth
+ * is traffic; null while the job is not running and has no count. [run] names one run of the client: the numbers and counts
+ * of another run are not comparable. Received bytes are not here because such a client does not report them.
  */
-internal data class ClientJobTraffic(val run: String, val jobs: Map<String, Bytes>) {
-    data class Bytes(val downloaded: Long, val uploaded: Long)
-}
+internal data class ClientJobTraffic(val run: String, val uploaded: Map<String, Long?>)
 
 /** [port] only when the client names the exact port it had tested. */
 internal data class ClientPortTest(val open: Boolean, val port: Int?)
