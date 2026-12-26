@@ -67,3 +67,7 @@ All apply regardless of cosmetic readiness:
 - [ ] Manual release-signing workflow succeeds with a persistent authorized key and pinned certificate; signature, package/version, artifact hash, repeatable provenance, changelog and immutable release assets verified.
 - [ ] Critical failed/missing gates: **HOLD**, assign a concrete repro and source-exact owner. A capability-limited operation may be explicitly scoped out only if product contract allows a safe visible refusal, and owner accepts the release boundary.
 - [ ] Publish one final release PR/issue receipt linked from the [evidence index](QUALITY-LEDGER.md), recording accepted, pending, blocked, deferred and physical-owner-acceptance items separately; do not replace evidence with this checklist's unchecked boxes.
+
+## Subsequent owner-directed UX acceptance
+
+- [ ] [Activity Strip](UX.md#owner-approved-activity-strip-2026-12-26): verify truthful artwork activity and terminal outcomes, idle collapse, concurrent status expansion, privacy and accessible non-obstructive layout. Implementation held for consolidated owner feedback; this remains a pre-release acceptance item, not a new scoring denominator.
