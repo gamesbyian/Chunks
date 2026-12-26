@@ -33,9 +33,9 @@ internal class RegisteredClientFiles private constructor(
             }
         }
 
-        /** Null while aria2 lists a magnet and its payload as two jobs, or when it does not say where the files are. */
+        /** Null for a magnet without metadata or a payload whose files were not reviewed yet, or when it does not say where the files are. */
         fun aria2(read: Aria2Rpc.RegistrationRead, hash: String): RegisteredClientFiles? {
-            val row = read.snapshot.torrents.singleOrNull { it.infoHash == hash }?.takeIf(read::canReadFiles) ?: return null
+            val row = read.snapshot.torrents.singleOrNull { it.infoHash == hash }?.takeIf { !read.awaitsReview(it) && read.canReadFiles(it) } ?: return null
             // aria2 numbers files from one, and its own file changes use the same numbers.
             return RegisteredClientFiles({ read.files(row).mapIndexed { i, file ->
                 ClientFile(i + 1, file.path, file.sizeBytes, file.completedBytes,

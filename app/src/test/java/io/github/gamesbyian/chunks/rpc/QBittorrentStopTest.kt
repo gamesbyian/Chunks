@@ -613,10 +613,10 @@ class QBittorrentStopTest {
             assertEquals(expected.receiptHash, outcome.hash)
             if (scenario == "late") {
                 val v2 = requireNotNull(id.v2)
-                assertTrue(client.reportedMembership(v2, metadataStop = true))
+                assertTrue(client.reportedMembership(v2, lookup = true))
                 assertTrue(runCatching { client.reportedMembership(v2) }.exceptionOrNull() is IOException)
                 val otherPair = io.github.gamesbyian.chunks.model.TorrentIdentity("c".repeat(40), v2)
-                assertTrue(runCatching { client.reportedMembership(otherPair.encode(), metadataStop = true) }.exceptionOrNull() is IOException)
+                assertTrue(runCatching { client.reportedMembership(otherPair.encode(), lookup = true) }.exceptionOrNull() is IOException)
             }
             if (lookup) assertEquals(0, exports)
             when (scenario) {
@@ -626,6 +626,52 @@ class QBittorrentStopTest {
                 else -> assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
             }
             assertEquals(scenario, if (scenario in setOf("ok", "metadata", "late", "lost", "replaced", "queue", "waiting")) 1 else 0, writes)
+        }
+    }
+
+    /** O130: a stopped magnet without metadata starts once, and the metadata may complete a hybrid's identity right after. */
+    @Test fun aStoppedMagnetStartsOnlyWhileItIsStillStoppedWithoutMetadata() = runBlocking {
+        val v2 = "a".repeat(64)
+        val id = io.github.gamesbyian.chunks.model.TorrentIdentity(null, v2)
+        val expected = QBittorrentReportedIdentity(v2.take(40), id, 42L, "/jobs")
+        for (scenario in listOf("ok", "hybrid", "running", "arrived", "full", "lost", "revoked")) {
+            var writes = 0
+            val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok("v5.1.0")
+                        "app/preferences" -> ok("""{"queueing_enabled":${scenario == "full"},
+                            "max_active_downloads":0,"max_active_uploads":0,"max_active_torrents":0}""")
+                        "torrents/info" -> {
+                            val known = scenario == "hybrid" && writes > 0
+                            ok(JSONArray().put(JSONObject().put("hash", expected.locator)
+                                .put("infohash_v1", if (known) "b".repeat(40) else "").put("infohash_v2", v2)
+                                .put("added_on", 42).put("save_path", "/jobs")
+                                .put("state", if (known) "downloading" else if (writes > 0 || scenario == "running") "metaDL" else "stoppedDL")
+                                .put("total_size", if (known) 16 else -1).put("size", 0).put("completed", 0).put("downloaded", 0)
+                                .put("has_metadata", known || scenario == "arrived")).toString())
+                        }
+                        "torrents/start" -> {
+                            assertEquals("hashes=${expected.locator}", requireNotNull(call.body).decodeToString())
+                            writes++
+                            if (scenario == "lost") throw IOException("lost")
+                            ok("")
+                        }
+                        else -> error("Unexpected request ${call.url.path}")
+                    }
+                })
+            val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                if (scenario == "revoked") throw ClientRefusedException("revoked")
+            }) { client.setReportedStarted(expected, start = true, metadataOnly = true) }
+            when (scenario) {
+                "ok", "hybrid" -> assertTrue("$scenario $outcome", outcome is ClientOperationOutcome.Verified)
+                "lost" -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
+                else -> assertTrue("$scenario $outcome", outcome is ClientOperationOutcome.Refused)
+            }
+            assertEquals(scenario, if (scenario in setOf("ok", "hybrid", "lost")) 1 else 0, writes)
         }
     }
 }

@@ -225,7 +225,7 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
-    @Test fun catalogRecoversOnlyStableReciprocalPayloadsWithoutCommandAuthority() = runBlocking {
+    @Test fun catalogRecoversOnlyStableReciprocalPayloadsAndOffersAnUnreviewedOneOnlyForRemoval() = runBlocking {
         val parentId = "c123000000000001"
         for (scenario in listOf("stable", "missing", "orphan", "chain", "hash", "replacement", "restart", "ordinary")) {
             val child = job(gid, "paused", true).put("following", parentId).put("totalLength", "0")
@@ -259,7 +259,8 @@ class Aria2ReadOnlyRpcTest {
             when (scenario) {
                 "stable" -> {
                     val (snapshot, authority) = result.getOrThrow()
-                    assertNull(authority)
+                    assertTrue(authority.awaitsReview(authority.snapshot.torrents.single()))
+                    assertEquals(setOf(ClientCapability.REMOVE), authority.operations(hash).client.session().capabilities)
                     assertEquals(1, snapshot.nonTorrentCount)
                     val payload = snapshot.torrents.single()
                     assertEquals(gid, payload.gid)
@@ -269,7 +270,12 @@ class Aria2ReadOnlyRpcTest {
                     assertEquals(0L, payload.completedBytes)
                     assertEquals(4, fixture.statsReads)
                 }
-                "ordinary" -> assertNotNull(result.getOrThrow().registration)
+                // A cleared magnet record leaves its payload as an ordinary job.
+                "orphan", "ordinary" -> {
+                    val read = result.getOrThrow().registration
+                    assertFalse(read.awaitsReview(read.snapshot.torrents.single()))
+                    assertTrue(ClientCapability.START_STOP in read.operations(hash).client.session().capabilities)
+                }
                 else -> assertTrue(scenario, result.exceptionOrNull() is IOException)
             }
             assertTrue(fixture.writes.isEmpty())
@@ -290,8 +296,7 @@ class Aria2ReadOnlyRpcTest {
             fixture.options = JSONObject().put("max-overall-download-limit", "0").put("max-overall-upload-limit", "0")
             fixture.jobOptions = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "0").put("bt-max-peers", "55")
             val catalog = Aria2Rpc(endpoint, secret, fixture.wire).inspectForCatalog()
-            assertNull(catalog.registration)
-            val caps = requireNotNull(catalog.ruleCaps)
+            val caps = catalog.ruleCaps
             val row = caps.snapshot.torrents.single()
             assertEquals("$parentId:$gid", caps.registration(row))
             val before = caps.transferLimits(row)
@@ -356,7 +361,8 @@ class Aria2ReadOnlyRpcTest {
                 else -> assertTrue(report is Aria2Rpc.MetadataUnavailable)
             }
             assertFalse(report.toString().contains(hash) || report.toString().contains(parentId))
-            assertTrue(runCatching { rpc.inspectForLifecycle() }.exceptionOrNull() is Aria2Rpc.MetadataUnavailable)
+            // A consistent pair never takes the other jobs' controls away. A payload of an unfinished magnet is not one.
+            assertEquals(scenario, scenario == "paused", runCatching { rpc.inspectForLifecycle() }.isSuccess)
             assertTrue(fixture.writes.isEmpty())
         }
     }
@@ -564,8 +570,8 @@ class Aria2ReadOnlyRpcTest {
             if (case == "ok") {
                 assertTrue(result is ClientOperationOutcome.Verified)
                 val (snapshot, grant, caps) = rpc.inspectForCatalog()
-                assertNull(caps)
-                assertNull(grant)
+                assertEquals(setOf(ClientCapability.REMOVE), grant.operations(hash).client.session().capabilities)
+                assertTrue(caps.snapshot === snapshot)
                 assertTrue(snapshot.torrents.single().metadataPending)
                 assertTrue(ops.add(request) is ClientOperationOutcome.Refused)
             } else assertFalse(case, result is ClientOperationOutcome.Verified)

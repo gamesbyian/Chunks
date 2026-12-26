@@ -633,8 +633,8 @@ class FeedAutoIntakeTest {
         port.ready = true
         assertEquals(3, check(client, port))
         assertEquals(listOf("1:${hash(1)}:${v2[1]}", v2[2], fileIdentity.storedIdentity()), port.added.map { it.first.key })
-        // Files start as the rule asks. A magnet's files are unknown, so it stays stopped.
-        assertEquals(listOf(false, false, true), port.added.map { it.second })
+        // Files and magnets start as the rule asks.
+        assertEquals(listOf(true, true, true), port.added.map { it.second })
         assertArrayEquals(hybridFile, port.added.last().first.document)
         assertEquals(port.added.map { it.first.key }.toSet(), port.labels.keys)
         assertTrue(client.adds.isEmpty())

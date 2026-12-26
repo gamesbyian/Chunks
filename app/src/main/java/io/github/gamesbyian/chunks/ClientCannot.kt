@@ -71,7 +71,7 @@ internal object ClientCannot {
             Answer("Ban one peer", "BiglyBT's web interface takes only a whole blocklist."),
             Answer("Remove a tracker or change web seeds", "BiglyBT's web interface can only add trackers."),
             Answer("Add a job with some files skipped", "BiglyBT's web interface takes no file choices with a new job. Skip files in its Details before it starts."),
-            Answer("Rename one file", "BiglyBT's web interface renames the whole folder instead, so Chunks does not ask it to."),
+            Answer("Rename a folder inside a transfer", "BiglyBT's web interface renames only the folder of the whole transfer and single files."),
             alternative("BiglyBT's web interface"),
             portTest)
     }

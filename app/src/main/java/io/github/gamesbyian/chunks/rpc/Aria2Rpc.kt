@@ -71,7 +71,9 @@ internal class Aria2Rpc(
         /** One-based in the full native waiting list, including paused non-BitTorrent jobs. */
         val waitingPosition: Int? = null,
         val ruleHosts: List<String>? = null,
-        val metadataPending: Boolean = false
+        val metadataPending: Boolean = false,
+        /** The magnet job this payload came from. aria2 keeps naming it after that finished record was cleared. */
+        val magnetGid: String? = null
     ) {
         override fun toString() = "aria2 torrent (redacted)"
     }
@@ -154,8 +156,8 @@ internal class Aria2Rpc(
 
     data class Catalog(
         val snapshot: Snapshot,
-        val registration: RegistrationRead?,
-        val ruleCaps: RuleCaps?
+        val registration: RegistrationRead,
+        val ruleCaps: RuleCaps
     )
 
     /** A linked inventory never escapes as a general command or receipt capability. */
@@ -173,9 +175,8 @@ internal class Aria2Rpc(
             fresh
         }
         if (sessionId() != process) throw IOException("aria2 restarted during inventory")
-        val registration = if (ordinary) RegistrationRead(process, catalog.snapshot) else null
-        val caps = if (catalog.snapshot.torrents.any { it.metadataPending }) null else
-            RuleCaps(registration ?: RegistrationRead(process, catalog.snapshot, catalog.parents), catalog.parents)
+        val registration = RegistrationRead(process, catalog.snapshot, linked = catalog.parents.values.toSet())
+        val caps = RuleCaps(if (ordinary) registration else RegistrationRead(process, catalog.snapshot, catalog.parents), catalog.parents)
         Catalog(catalog.snapshot, registration, caps)
     }
 
@@ -218,8 +219,11 @@ internal class Aria2Rpc(
         } + stopped.mapNotNull(Job::torrent)
         if (torrents.map(Torrent::infoHash).toSet().size != torrents.size)
             throw IOException("The aria2 inventory contains ambiguous BitTorrent identities")
-        val parents = stopped.filter { it.payload != null }.associateBy(Job::gid)
-        val children = rows.filter { it.parent != null }
+        // Clearing the finished magnet or removing its payload leaves the other one listed alone, as any other job.
+        val listed = rows.associateBy(Job::gid)
+        val parents = stopped.filter { it.payload != null && listed[it.payload].let { row -> row != null && row.state != State.REMOVED } }
+            .associateBy(Job::gid)
+        val children = rows.filter { it.parent != null && it.parent in listed }
         if (parents.size != children.size || children.any { child ->
                 val parent = parents[child.parent]
                 parent == null || parent.payload != child.gid || parent.metadataHash != child.torrent?.infoHash
@@ -231,8 +235,13 @@ internal class Aria2Rpc(
 
     /** Ephemeral capability bound to one challenged daemon process and one exact inventory. */
     inner class RegistrationRead internal constructor(
-        private val session: String, val snapshot: Snapshot, private val policyParents: Map<String, String>? = null
+        private val session: String, val snapshot: Snapshot, private val policyParents: Map<String, String>? = null,
+        private val linked: Set<String> = emptySet()
     ) {
+        /** A magnet, or its payload before the first Start: its own review comes first, so here it can only be removed. */
+        fun awaitsReview(row: Torrent) = row.metadataPending ||
+            row.gid in linked && row.state == State.PAUSED && row.completedBytes == 0L
+
         private val limitsBinding = Any()
         internal val rpc get() = this@Aria2Rpc
 
@@ -246,7 +255,10 @@ internal class Aria2Rpc(
         }
 
         suspend fun reviewQueue(): QueueReview = this@Aria2Rpc.reviewQueue()
-        suspend fun freshInventory(): Snapshot = this@Aria2Rpc.inspect()
+        suspend fun freshInventory(): Snapshot = withTimeout(40_000) {
+            verifyEndpoint()
+            readInventory(allowHandoff = true).snapshot
+        }
         val queueScope get() = this@Aria2Rpc.queueScope
         suspend fun moveInWaitingQueue(review: QueueReview, row: Aria2WaitingQueue.Row, move: Aria2QueueMove) =
             this@Aria2Rpc.moveInWaitingQueue(review, row, move)
@@ -340,12 +352,13 @@ internal class Aria2Rpc(
         suspend fun transferLimits(row: Torrent, linked: HeldSelection? = null): Aria2TransferLimits = bound(row) {
             require(row.state == State.ACTIVE || row.state == State.PAUSED ||
                 (row.state == State.WAITING && row.waitingPosition != null))
+            require(!row.metadataPending)
             verifyReviewedTorrent(row)
             fun changed(): Nothing = throw IOException("Refresh this aria2 transfer")
             suspend fun confirmed(): Snapshot {
-                if (policyParents == null) return linked?.confirm() ?: inventory()
+                if (policyParents == null) return linked?.confirm() ?: readInventory(allowHandoff = true).snapshot
                 val fresh = readInventory(allowHandoff = true)
-                if (fresh.parents != policyParents || fresh.snapshot.torrents.any { it.metadataPending } ||
+                if (fresh.parents != policyParents ||
                     fresh.snapshot.torrents.singleOrNull { it.gid == row.gid }?.stableRegistration() != row.stableRegistration())
                     changed()
                 return fresh.snapshot
@@ -373,10 +386,7 @@ internal class Aria2Rpc(
             }
             if (torrent(status, row.gid, state).ruleHosts != row.ruleHosts) changed()
             if (linked != null && !linked.matchesPayload(row, status)) changed()
-            if (linked == null) {
-                val parent = policyParents?.entries?.singleOrNull { it.value == row.gid }?.key
-                if (status.has("followedBy") || status.opt("following") != parent) changed()
-            }
+            if (linked == null && (status.has("followedBy") || status.opt("following") != row.magnetGid)) changed()
             if (state != row.state || status.exactCounter("totalLength") != (row.totalBytes ?: 0L)) changed()
             if (checkWeb && !hasWantedWebSeed(status)) before.withoutWebSeeds() else before
         }
@@ -533,7 +543,7 @@ internal class Aria2Rpc(
         // A paused job can be unregistered without touching its payload. Keep the
         // whole waiting roster and every identified active registration in view.
         private suspend fun activeRegistrations(): Set<Torrent> {
-            val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
+            val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys, allowHandoff = true)
                 .map { it.torrent?.stableRegistration() ?: throw IOException("An active aria2 job has no verified identity") }
             if (active.map(Torrent::gid).toSet().size != active.size ||
                 active.map(Torrent::infoHash).toSet().size != active.size)
@@ -554,6 +564,14 @@ internal class Aria2Rpc(
             return queue
         }
 
+        private suspend fun stateNow(row: Torrent): State? {
+            if (!row.metadataPending) return selectedStatus(row, keys).first
+            val status = result(Method.STATUS, row.gid, keys) as? JSONObject ?: return null
+            return State.entries.firstOrNull { it.wire == status.opt("status") }?.takeIf {
+                status.opt("gid") == row.gid && status.opt("infoHash") == row.infoHash && !status.has("followedBy") &&
+                    status.optJSONObject("bittorrent")?.has("info") == false }
+        }
+
         suspend fun removePaused(row: Torrent) = withTimeout(40_000L) {
             val active = snapshot.torrents.filter { it.state == State.ACTIVE }.map { it.stableRegistration() }.toSet()
             val before = try {
@@ -562,8 +580,9 @@ internal class Aria2Rpc(
                     throw ClientRefusedException("Review this paused transfer again")
                 verifyEndpoint()
                 val queue = removalRoster(active)
-                if (queue.rows.getOrNull((row.waitingPosition ?: 0) - 1)?.torrent != row.copy(waitingPosition = null) ||
-                    selectedStatus(row, keys).first != State.PAUSED || sessionId() != session)
+                val place = queue.rows.getOrNull((row.waitingPosition ?: 0) - 1)
+                if (place?.gid != row.gid || !row.metadataPending && place.torrent != row.copy(waitingPosition = null) ||
+                    stateNow(row) != State.PAUSED || sessionId() != session)
                     throw ClientRefusedException("Refresh the paused queue before removing this transfer")
                 queue
             } catch (cancel: CancellationException) {
@@ -590,7 +609,7 @@ internal class Aria2Rpc(
                     currentCoroutineContext()[ClientOperationWriteBoundary] == null)
                     throw ClientRefusedException("Review this finished transfer again")
                 verifyEndpoint()
-                if (selectedStatus(row, keys).first != row.state || sessionId() != session)
+                if (stateNow(row) != row.state || sessionId() != session)
                     throw ClientRefusedException("Refresh this transfer before removing it")
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -1030,8 +1049,20 @@ internal class Aria2Rpc(
         override suspend fun files(hash: String): List<ClientFile> = readRegistration(hash).second
             ?: throw IOException("Review the submitted aria2 registration")
 
+        /** The magnet, or the payload aria2 lists in its place as soon as the metadata is here. */
+        private suspend fun startedMagnet(sent: Submitted): ClientTorrent? {
+            checkProcess()
+            val now = readInventory(allowHandoff = true)
+            checkProcess()
+            val row = now.snapshot.torrents.singleOrNull { it.infoHash == sent.hash } ?: return null
+            if (row.reportedDirectory != sent.directory || row.gid != sent.gid && now.parents[sent.gid] != row.gid)
+                throw IOException("The aria2 registration changed")
+            return row.asClientTorrent()
+        }
+
         private suspend fun readRegistration(hash: String, requireIdle: Boolean = false): Pair<ClientTorrent?, List<ClientFile>?> =
             withTimeout(40_000) {
+            submitted?.takeIf { it.hash == hash && it.name == null && it.startRequested }?.let { return@withTimeout startedMagnet(it) to null }
             val inventory = current()
             if (requireIdle && (inventory.nonTorrentCount != 0 || inventory.torrents.any {
                     it.state == State.ACTIVE || it.state == State.WAITING
@@ -1197,7 +1228,7 @@ internal class Aria2Rpc(
             MetadataReview(row, if (running) null else metadataTrackers(row)).takeIf { it.confirm() == expected }
         }
 
-        fun canResolve(hash: String) = submitted?.let { it.hash == hash && it.name == null && !it.used.get() } == true
+        fun canResolve(hash: String) = submitted?.let { it.hash == hash && it.name == null && !it.used.get() && !it.startRequested } == true
 
         /** One explicit continuation of this Add. Never unpause the linked payload or a restored GID. */
         suspend fun resolveMetadata(hash: String): ClientOperationOutcome {
@@ -1342,11 +1373,36 @@ internal class Aria2Rpc(
 
         private fun unsupported(): Nothing = throw ClientRefusedException("Use a paused v1 magnet or document in an absolute aria2 folder")
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
-        override fun startsAfterStoppedAdd(source: ClientAddSource) = source is ClientAddSource.TorrentFile
+        override fun startsAfterStoppedAdd(source: ClientAddSource) = true
 
         /** Starts only the job this Add registered and confirmed. aria2 runs it, or lets it wait behind its own limit. */
+        private fun canStartMagnet(sent: Submitted) = sent.name == null && !sent.startRequested && !sent.used.get()
+
+        /**
+         * The requested Start of the magnet this Add registered: aria2 fetches its metadata and goes on with all its files.
+         * The magnet was added to stop before its files, so that is switched off, read back, and only then is it resumed.
+         */
+        private suspend fun startMagnet(sent: Submitted) {
+            checkProcess()
+            val rows = readInventory(allowHandoff = true).snapshot.torrents
+            checkProcess()
+            if (rows.none { it.gid == sent.gid && it.infoHash == sent.hash && it.metadataPending && it.state == State.PAUSED })
+                throw ClientRefusedException("The aria2 registration changed")
+            if (rows.any { it.state == State.WAITING }) throw ClientRefusedException("Other aria2 jobs are waiting")
+            RemoteWriteOwnerFence.check()
+            checkOwner()
+            sent.startRequested = true
+            if (result(Method.CHANGE_OPTION, sent.gid, JSONObject().put(PAUSE_METADATA, "false")) != "OK" ||
+                (result(Method.JOB_OPTIONS, sent.gid) as? JSONObject)?.opt(PAUSE_METADATA) != "false")
+                throw IOException("aria2 did not confirm metadata settings")
+            checkProcess()
+            RemoteWriteOwnerFence.check()
+            if (result(Method.RESUME, sent.gid) != sent.gid) throw IOException("Unconfirmed Start")
+        }
+
         override suspend fun setStarted(hash: String, started: Boolean) {
             val sent = submitted?.takeIf { it.hash == hash && it.name != null && !it.startRequested }
+            if (started) submitted?.takeIf(::canStartMagnet)?.takeIf { it.hash == hash }?.let { return startMagnet(it) }
             if (!started || sent == null) unsupported()
             checkProcess()
             // Paused magnets beside it have no part in this.
@@ -1376,9 +1432,9 @@ internal class Aria2Rpc(
     suspend fun inspectForLifecycle(): RegistrationRead = withTimeout(40_000) {
         verifyEndpoint()
         val before = sessionId()
-        val inventory = inventory()
+        val inventory = readInventory(allowHandoff = true)
         if (sessionId() != before) throw IOException("aria2 restarted during inventory")
-        RegistrationRead(before, inventory)
+        RegistrationRead(before, inventory.snapshot, linked = inventory.parents.values.toSet())
     }
 
     /** What each torrent job received and sent in this run. aria2 has no total, and its run number is not kept or shown. */
@@ -1678,7 +1734,8 @@ internal class Aria2Rpc(
         if (completed > 0 && (total == null || completed > total)) throw IOException("Invalid aria2 completed bytes")
         return Torrent(gid, hash, name, directory, state, seeder, total, completed, row.exactCounter("uploadLength"),
             row.exactCounter("downloadSpeed"), row.exactCounter("uploadSpeed"),
-            ruleHosts = ReportedRuleHosts.aria(row.optJSONObject("bittorrent")?.optJSONArray("announceList")))
+            ruleHosts = ReportedRuleHosts.aria(row.optJSONObject("bittorrent")?.optJSONArray("announceList")),
+            magnetGid = row.opt("following") as? String)
     }
 
     data class PeerActivity(val connected: Int, val seeds: Int, val incoming: Int,
@@ -1772,7 +1829,8 @@ internal class Aria2Rpc(
     }
 
     internal companion object {
-        private val magnetOptions = mapOf("pause-metadata" to "true", "bt-load-saved-metadata" to "false",
+        private const val PAUSE_METADATA = "pause-metadata"
+        private val magnetOptions = mapOf(PAUSE_METADATA to "true", "bt-load-saved-metadata" to "false",
             "bt-save-metadata" to "false", "rpc-save-upload-metadata" to "false", "bt-metadata-only" to "false")
 
         fun magnetRefusal(source: ClientAddSource.Magnet): String? {

@@ -449,10 +449,11 @@ class FullIdentityJobInteropTest {
             val states = store.journal().associate { it.hash to (it.state.wire to it.labelled) }
             assertEquals(setOf(fileId, pure, both).associate { it.storedIdentity() to ("added" to true) }, states)
             assertEquals(ClientRunState.DOWNLOADING, requireNotNull(a.fullJob(fileId)).runState)
-            assertFalse(requireNotNull(a.fullJob(pure)).runState.started == true)
-            assertFalse(requireNotNull(a.fullJob(both)).runState.started == true)
+            // The rule's approved Start also covers a magnet: qBittorrent looks up its metadata and goes on by itself.
+            assertEquals(ClientRunState.METADATA, requireNotNull(a.reportedMagnet(pure)).runState)
+            assertEquals(ClientRunState.METADATA, requireNotNull(a.reportedMagnet(both)).runState)
             assertEquals(0, check())
-            println("CHUNKS_FULL_FEED: file=started magnets=stopped labels=true once=true")
+            println("CHUNKS_FULL_FEED: file=started magnets=started labels=true once=true")
         } finally {
             withContext(RemoteWriteOwnerFence { true }) {
                 for (id in listOf(fileId, pure, both)) a.fullJob(id)?.let { a.removeFullJob(it) {} }

@@ -371,7 +371,6 @@ internal fun ProtocolAddScreen(
         else runCatching { ClientHashes.requireDirectory(folder) }.isSuccess
     // The one engine-neutral capability descriptor decides what this form offers.
     val capabilities = UniversalAddClientCapabilities.protocol(session)
-        .copy(stoppedOnly = pausedAria && source is ClientAddSource.Magnet)
     val biglyDocument = remember(source, pausedBigly) {
         if (pausedBigly && source is ClientAddSource.TorrentFile) BiglyBtAddPlan.document(source) else null
     }
@@ -719,9 +718,9 @@ internal fun ProtocolAddScreen(
                 "This confirms the requested topics and folder only. If metadata arrives, check trackers and files in qBittorrent before starting. " +
                 "Chunks sends the displayed path explicitly with automatic management off.")
             if (pausedAria && source is ClientAddSource.Magnet) Text(
-                "Register this magnet paused. aria2 receives the full link including trackers and may retain it. " +
-                    "Fetch metadata separately after registration or in aria2. Review Files in Details before starting a new payload. " +
-                    "A linked payload has separate controls. Other jobs may become read-only until the metadata record is cleared in aria2.",
+                "aria2 receives the full link including trackers and may retain it. With Start off, the magnet stays paused: fetch its " +
+                    "metadata afterwards and review Files in Details before starting. With Start on, aria2 fetches the metadata once the " +
+                    "magnet is confirmed paused, then downloads every file.",
                 style = MaterialTheme.typography.bodySmall)
             else if (pausedAria) Text("aria2 accepts a v1 .torrent of up to ${Aria2Rpc.MAX_FILES} files here. Start is sent once the job " +
                 "is confirmed paused. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +

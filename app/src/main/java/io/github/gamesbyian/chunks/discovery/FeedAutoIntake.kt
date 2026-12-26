@@ -489,8 +489,8 @@ internal object FeedAutoIntake {
 
     /** What a client's own Add cannot do. Items outside it are skipped, never sent in another form. */
     data class Limits(
-        /** Magnets are registered stopped even when a rule starts its files, and no category is set. */
-        val magnetsStopped: Boolean = false,
+        /** No category or label can be set. */
+        val noLabel: Boolean = false,
         val documentsOnly: Boolean = false
     )
 
@@ -783,8 +783,7 @@ internal object FeedAutoIntake {
                 val folder = rule.localDownloads && definition != null && definition.files.isNotEmpty()
                 if (folder && (!rule.localFiles || !rule.localFolders)) continue
                 val key = recordKey(rule.feedId, hash)
-                // A v2 or hybrid magnet is always held stopped, as in Add: its files are not known yet.
-                val start = !folder && full?.magnet == null && !(ops.limits.magnetsStopped && source is ClientAddSource.Magnet) && rule.start && gate.autoStartAllowed &&
+                val start = !folder && rule.start && gate.autoStartAllowed &&
                     (!rule.localDownloads || source !is ClientAddSource.TorrentFile || (rule.localFiles && rule.localFileStart))
                 val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
                 if (!selected() || !store.begin(record)) {

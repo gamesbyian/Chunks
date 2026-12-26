@@ -2,11 +2,11 @@
 
 Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/V1-COMPLETION-REGISTER.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
 
-## Current restart — December 26, after the six priorities of December 25
+## Current state — December 26: functional development is complete, final qualification has not started
 
 **Progress:** see the [canonical functional scoring projection](audits/V1-COMPLETION-REGISTER.md#functional-completion-measurement-active-baseline-2026-12-22). Check live main for newer work.
 
-**Owner direction:** one Claude agent owns remaining product development and integration, and keeps the register and this handoff accurate with each merge. Finish adopted v1 behavior. Do not start a reliability campaign, an atlas, a physical test campaign or speculative extensions. Prefer production changes and proportionate targeted checks.
+**Owner direction:** software-only functional development ends here. Phone testing, the visual atlas, broad qualification and any release start only when the owner says so. Fix defects those stages find. Do not reopen finished features or start speculative ones.
 
 ### Done in [#3964](https://github.com/gamesbyian/Chunks/pull/3964)
 
@@ -31,21 +31,39 @@ Checked in source and recorded as met: split nested extraction (O053), byte chec
 4. The owner's December 25 geometry: shapes named after the option, neutral tracks, square piece-map cells and a lasting arrangement for each transfer.
 5. O008, O145, O184 and O209 were compared with source and recorded as met, with the client limits in their rows.
 
-### Next
+### Done in [#3966](https://github.com/gamesbyian/Chunks/pull/3966)
 
-No adopted requirement has a known source gap. Four conditional rows stay at 1/4 until something outside this repository exists. Each needs an owner step first:
+1. An approved Start now covers aria2 magnets in Add and in feed rules, and v2 or hybrid magnets in qBittorrent feed rules. A stopped v2 or hybrid magnet can be started from its details (O027, O130).
+2. A magnet in aria2 no longer takes the controls of every other aria2 job away. Its payload can be stopped, limited and removed like any job, and a paused magnet can be removed. Clearing the finished magnet record in aria2 no longer makes the whole list unreadable (O185).
+3. The list of client limits no longer says that BiglyBT cannot rename one file (O004).
+4. O090, O187, O188 and O191 are closed by the [owner decision](DECISIONS.md#d-v1-conditional-scope-and-trust-20261223).
 
-| Gate | Blocker | Smallest owner action | What will show it is met |
+### What is left
+
+No adopted requirement has a known software gap. What remains needs a phone, another network, time, a person or a release decision:
+
+| Obligation | Gates | What it needs | Where the procedure is |
 | --- | --- | --- | --- |
-| O090 | No approved, supported hosting provider API with its own limited permission. | Choose the provider, confirm that its terms allow this use, and approve a read-only grant. | An adapter test against the provider's contract, then one live read-only account check. |
-| O187 | BitComet publishes no authenticated API for other apps. | Obtain the official API or token procedure, or decline the row. | `BitComet` client tests against a real authorized instance. |
-| O188 | µTorrent Classic needs the vendor's permission and Windows. | Obtain permission and supply an authorized Windows machine, or decline the row. | The typed-client contract tests against that instance. |
-| O191 | Vuze, µTorrent Web and KTorrent have no supported interface or hosting rights on record. | Name one maintained client with an authorized interface, or decline the row. | The typed-client contract tests against that client. |
+| Test candidate | O127 | The owner's word, then one run of the manual build on `main`. | [Steps](RELEASE-ACCEPTANCE.md#making-the-test-candidate) |
+| Phone: storage, lock, background, real networks, pickers | O126 | The candidate, the owner's phone and USB permission. | [Phone runbook](PHYSICAL-HANDSET-ACCEPTANCE.md#remaining-cases-for-v1) |
+| Outside networks | O107, O108, O078 | A second network with a forwarded port, and a computer browser outside the home network. | Same runbook |
+| Long trials | O126 | Phone left unplugged for hours, and a night with background checks. | Same runbook |
+| Accessibility with a person | O126, O200 | TalkBack audio, a hardware keyboard, 200% text. | Same runbook |
+| Appearance | none scored | The candidate and the owner's review. | [Atlas plan](VISUAL-SPECIMEN-ATLAS-PLAN.md) |
+| Real clients with the installed app | O125, O192, O193 | One frozen commit and the supported client versions. | [Release checklist](RELEASE-ACCEPTANCE.md) |
+| Security of the shipped files | O123, O124, O225 | Inventory, advisories and native libraries read from the candidate itself. | [Security](SECURITY.md#third-party-dependency-and-vendored-code-assurance) |
+| Licenses and publication | O201, O127 | Final license choice, notices, and the owner's approval of a release. | [Licensing](LICENSING-AND-ATTRIBUTION.md) |
 
-### Deferred by owner
+### Conditional reference, not work
 
-Physical phone testing, visual atlas generation and long trials remain deferred while software development continues. Preserve specific device/API/Keystore/picker/permission/background cases in the QA handoff. O059, O090, O107/O108/O109 and appropriate O145 portions need external permission/provider/public host; O187/O188/O191 and other assurance/conditional decisions need their actual recorded prerequisites. Do not inflate software work to fill an external dependency, or close release obligations on the strength of functional credit. When no further source work remains, report concrete unresolved gate IDs, exact blocker, minimum owner action and which tests will demonstrate closure.
+These are outside v1. Take one up only if its condition comes true:
 
+| Gate | Condition |
+| --- | --- |
+| O090 | A hosting provider offers a supported service API with its own limited permission. Until then Chunks shows read-only status. |
+| O187 | BitComet publishes an official API or permission for other apps. |
+| O188 | µTorrent Classic gets an authorized interface and test machine. |
+| O191 | Vuze, µTorrent Web, KTorrent or another client gets a maintained, authorized interface and a lawful fixture. |
 
 ## Verification and closeout
 

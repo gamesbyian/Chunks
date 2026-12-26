@@ -379,7 +379,7 @@ These requests bind to the exact registration, not to the whole queue, so other 
 - Add works beside running jobs too. The other registrations must stay the same. Chunks always adds stopped and confirms the job and its files first. If Start was chosen, one further request starts that exact registration. Feed rules and copied jobs use the same path.
 - A finished stopped job can be removed with its files kept.
 - **Copy files to this device** works for a finished public job that BiglyBT is running, when it reports a fixed port. BiglyBT can keep a finished job waiting in its queue; Chunks then says so. `BiglyBtPeerCopyInteropTest` proves the copy, and adds, starts, stops and removes a second job while the first keeps seeding.
-- aria2 also starts an added `.torrent` after confirming it paused. A magnet there stays stopped, because its files are chosen after its metadata arrives. If other aria2 jobs are waiting, the new one stays stopped and Chunks says so.
+- aria2 also starts an added `.torrent` after confirming it paused. A magnet starts too: aria2 fetches its metadata and goes on with every file. With Start off, its files are chosen after the metadata arrives. If other aria2 jobs are waiting, the new one stays stopped and Chunks says so.
 
 XMWebUI accepted global and per-job peer counts, PEX, DHT, an incomplete folder, and per-job
 ratio, idle, speed and priority requests without applying them, so none are offered.
