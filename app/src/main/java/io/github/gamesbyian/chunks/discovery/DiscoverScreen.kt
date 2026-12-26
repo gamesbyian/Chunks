@@ -29,7 +29,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import io.github.gamesbyian.chunks.ChunksSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -427,7 +427,7 @@ internal fun DiscoverScreen(
                     value = enabled, enabled = gate != null && !changingEnabled, role = Role.Switch, onValueChange = ::setEnabled
                 ).testTag("chunks.discover.enabled"), verticalAlignment = Alignment.CenterVertically) {
                     Text("Enable Discovery", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                    Switch(checked = enabled, onCheckedChange = null)
+                    ChunksSwitch(checked = enabled, onCheckedChange = null)
                 }
                 Text(if (enabled)
                     "Refresh or search manually, or enable background checks below. Choosing a result opens Add for review."
@@ -810,7 +810,7 @@ internal fun DiscoverScreen(
                     value = hideSeen, role = Role.Switch, onValueChange = { hideSeen = it }
                 ), verticalAlignment = Alignment.CenterVertically) {
                     Text("Hide items already reviewed", Modifier.weight(1f))
-                    Switch(checked = hideSeen, onCheckedChange = null)
+                    ChunksSwitch(checked = hideSeen, onCheckedChange = null)
                 }
                 if (canFilterMatches) WatchMatchFilter(matchesOnly) { matchesOnly = it }
                 val hidden = allRows.size - shownRows.size
@@ -897,7 +897,7 @@ private fun BackgroundChecksSection(
         ).testTag("chunks.discover.watch"), verticalAlignment = Alignment.CenterVertically) {
             Text(if (settings.searches.isEmpty()) "Check my feeds in the background" else "Check my feeds and saved searches in the background",
                 Modifier.weight(1f))
-            Switch(checked = settings.enabled, onCheckedChange = null)
+            ChunksSwitch(checked = settings.enabled, onCheckedChange = null)
         }
         Text("Chunks asks Android to check your chosen feeds and scheduled searches when a network is available. Android " +
             "decides the exact time and may delay checks to save battery; after the device restarts, checks resume once " +
@@ -1098,7 +1098,7 @@ private fun FeedsSection(
                                 role = Role.Switch, onValueChange = { onWatchSource(sub, it) })
                                 .testTag("chunks.discover.watch_source"), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Include ${sub.label} in background checks", Modifier.weight(1f))
-                                Switch(checked = watched, onCheckedChange = null)
+                                ChunksSwitch(checked = watched, onCheckedChange = null)
                             }
                             if (enabled && watched) SourceAlertFilter(sub, state as? FeedRefreshState.Updated, clock, watch.alertFilters[sub.id], savedFilters,
                                 !watchSourceChanging && sub.id !in signInUpdating) { onAlertFilter(sub, it) }
@@ -1398,7 +1398,7 @@ private fun WatchMatchFilter(checked: Boolean, onChange: (Boolean) -> Unit) {
         value = checked, role = Role.Switch, onValueChange = onChange
     ), verticalAlignment = Alignment.CenterVertically) {
         Text("Only matches from background checks", Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = null)
+        ChunksSwitch(checked = checked, onCheckedChange = null)
     }
     if (checked) Text("Matches stay with each feed’s latest results until the next refresh or app restart.",
         style = MaterialTheme.typography.bodySmall)

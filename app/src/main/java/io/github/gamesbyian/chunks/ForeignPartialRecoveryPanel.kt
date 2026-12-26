@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,7 +57,7 @@ internal fun ForeignPartialRecoveryPanel(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Reuse these partial files", Modifier.weight(1f))
-                Switch(checked = useRecovery, onCheckedChange = null, enabled = enabled)
+                ChunksSwitch(checked = useRecovery, onCheckedChange = null, enabled = enabled)
             }
             Text("When you add, Chunks renames them to the torrent's file names and then checks every " +
                 "piece. Only pieces that pass are kept and the rest download again. Nothing is deleted, " +

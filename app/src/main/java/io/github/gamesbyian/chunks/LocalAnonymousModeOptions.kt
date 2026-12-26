@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -90,7 +89,7 @@ internal fun LocalAnonymousModeOptions(portFactory: (Context) -> LocalAnonymousM
                     }
                 }), verticalAlignment = Alignment.CenterVertically) {
                 Text("Use anonymous mode", Modifier.weight(1f).padding(end = 8.dp))
-                Switch(checked = current, onCheckedChange = null, enabled = !busy)
+                ChunksSwitch(checked = current, onCheckedChange = null, enabled = !busy)
             }
             Text(localAnonymousModeStatus(current, engine), style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("$ANONYMOUS_MODE_TAG.status"))

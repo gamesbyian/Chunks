@@ -22,7 +22,7 @@ import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
+import io.github.gamesbyian.chunks.ChunksSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -251,7 +251,7 @@ internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> U
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = null)
+        ChunksSwitch(checked = checked, onCheckedChange = null)
     }
 }
 

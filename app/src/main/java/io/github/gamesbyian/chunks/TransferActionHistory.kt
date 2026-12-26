@@ -10,7 +10,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -131,7 +130,7 @@ internal fun TransferActionHistoryOptions(modifier: Modifier = Modifier) {
                 store.setEnabled(next)
             } }), verticalAlignment = Alignment.CenterVertically) {
             Text("Record commands", Modifier.weight(1f))
-            Switch(checked = on == true, onCheckedChange = null, enabled = on != null && !busy)
+            ChunksSwitch(checked = on == true, onCheckedChange = null, enabled = on != null && !busy)
         }
         if (actions.isEmpty()) Text("No commands recorded.", style = MaterialTheme.typography.bodyMedium)
         else ActionHistoryReview(actions, reviewing) { reviewing = it }

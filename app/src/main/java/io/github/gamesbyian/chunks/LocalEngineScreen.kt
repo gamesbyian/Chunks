@@ -35,7 +35,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
@@ -3325,7 +3324,7 @@ internal fun LocalEngineScreen(
                 dhtError?.let { SelectableMessage(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error) }
             }
-            Switch(checked = dht, enabled = !dhtSaving, onCheckedChange = null)
+            ChunksSwitch(checked = dht, enabled = !dhtSaving, onCheckedChange = null)
         }
         // Clipboard suggestions can only fill an empty foreground Add draft.
         // The durable preference is configured here in Options, not on each Add.
@@ -3918,7 +3917,7 @@ internal fun LocalEngineScreen(
                     }), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Show client colours", modifier = Modifier.weight(1f))
-                Switch(checked = showEnvironmentColours, onCheckedChange = null)
+                ChunksSwitch(checked = showEnvironmentColours, onCheckedChange = null)
             }
             colourPreferenceNotice?.let {
                 SelectableMessage(it, color = MaterialTheme.colorScheme.error,
