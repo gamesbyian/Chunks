@@ -83,12 +83,15 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) 
         message = openNotificationSettings(context, channel)
     }
 
+SettingsCard {
     Text(if (current.appEnabled) "Android allows notifications from Chunks." else "Notifications are disabled in Android settings.")
     OutlinedButton(onClick = { openAndroid() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text("Open Android notification settings")
+        GlyphLabel(R.drawable.chunks_glyph_settings, "Open Android notification settings")
     }
+}
     NoticeCategories(current.appEnabled, current.importance, ::openAndroid)
 
+SettingsCard {
     Text("Discovery", style = MaterialTheme.typography.titleSmall)
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = current.watch.notifyNewItems,
         enabled = !saving, role = Role.Switch, onValueChange = { enabled ->
@@ -119,8 +122,9 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) 
         }
     }
     if (onDiscover != null) OutlinedButton(onClick = onDiscover, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Manage feed checks in Discover")
+        GlyphLabel(R.drawable.chunks_glyph_search, "Manage feed checks in Discover")
     }
+}
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
 
@@ -128,11 +132,13 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) 
 @Composable
 private fun NoticeCategories(appEnabled: Boolean, importance: Map<NoticeCategory, Int>, open: (String) -> Unit) {
     NoticeCategory.entries.forEach { category ->
+        SettingsCard {
         Text(category.label, style = MaterialTheme.typography.titleSmall)
         Text(category.about + " " + channelStatus(appEnabled, importance[category]), style = MaterialTheme.typography.bodySmall)
         if (importance[category] != null) OutlinedButton(onClick = { open(category.channel) },
             modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.options.notice.${category.name}")) {
             Text("Change ${category.label}")
+        }
         }
     }
 }

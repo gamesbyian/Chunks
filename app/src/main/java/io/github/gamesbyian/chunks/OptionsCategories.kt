@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,6 +88,57 @@ internal fun OptionsCategoryCard(category: OptionsCategory, onClick: () -> Unit)
             ChunksGlyph(R.drawable.chunks_glyph_chevron, 16.dp)
         }
     }
+}
+
+/** The open category's heading: its own disc and glyph, so a nested page still belongs to its card. */
+@Composable
+internal fun OptionsCategoryTitle(category: OptionsCategory, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).background(category.disc, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(category.icon), contentDescription = null,
+                tint = OptionsDiscInk, modifier = Modifier.size(26.dp))
+        }
+        DisplayTextScale {
+            Text(category.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f).semantics { heading() })
+        }
+    }
+}
+
+/**
+ * The already large display face grows to half again its size, so one long word such as
+ * "accessibility" still fits a narrow phone unbroken when body text is doubled.
+ */
+@Composable
+internal fun DisplayTextScale(content: @Composable () -> Unit) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+        androidx.compose.ui.unit.Density(density.density, density.fontScale.coerceAtMost(1.5f)), content = content)
+}
+
+/**
+ * One setting or tool with its explanation and actions, set apart from the next. A section that
+ * currently shows nothing draws no card, so callers need not know which options are available.
+ * [raised] is for one record inside another card.
+ */
+@Composable
+internal fun SettingsCard(modifier: Modifier = Modifier, raised: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().background(if (raised) ChunksColors.SurfaceRaised else ChunksColors.Surface, RoundedCornerShape(18.dp))
+        .layout { measurable, constraints ->
+            val inset = 14.dp.roundToPx()
+            val body = measurable.measure(constraints.offset(horizontal = -2 * inset))
+            if (body.height == 0) layout(constraints.minWidth, 0) { body.place(0, 0) }
+            else layout(body.width + 2 * inset, body.height + 2 * inset) { body.place(inset, inset) }
+        }, verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+}
+
+/** The same path, with the file or folder's own name in bold. */
+internal fun boldLeaf(path: String, suffix: String = "") = androidx.compose.ui.text.buildAnnotatedString {
+    append(path)
+    addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold),
+        path.trimEnd('/').lastIndexOf('/') + 1, path.length)
+    append(suffix)
 }
 
 /** Keep long-lived reviews composed while another category/search hides their presentation. */

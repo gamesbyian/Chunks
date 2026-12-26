@@ -311,6 +311,10 @@ internal fun combinedReportedRowState(row: UnifiedTransferObservation, fresh: Bo
         null -> "State unknown"
     }
 
+/** The badge explains its red: "Error" leads, and the reported state stays beside it. */
+internal fun combinedRowPill(row: UnifiedTransferObservation, fresh: Boolean): String =
+    combinedReportedRowState(row, fresh).let { if (row.hasError) "Error · $it" else it }
+
 /** Text summary of one row; unknown facts are said as unknown, never as zero. */
 internal fun combinedRowFacts(row: UnifiedTransferObservation, fresh: Boolean = false): String = listOf(
     combinedReportedRowState(row, fresh),
@@ -443,7 +447,9 @@ internal fun CombinedTransferRow(
                 // the spoken name, Details and Connections.
                 Text(environmentToggleName(row.key.environment, visibleEnvironmentLabel ?: environmentLabel),
                     style = MaterialTheme.typography.labelSmall,
-                    color = labelColour, fontWeight = FontWeight.Bold, maxLines = 1,
+                    color = labelColour, fontWeight = FontWeight.Bold,
+                    // Enlarged text wraps rather than losing the end of the client's name.
+                    maxLines = if (density.fontScale >= 1.3f) 2 else 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = 6.dp))
                 if (onToggleExpanded == null) Text("Details", style = MaterialTheme.typography.labelSmall,
@@ -459,7 +465,7 @@ internal fun CombinedTransferRow(
             // A time estimate needs a live, complete source; last-known facts never get one.
             val fresh = source?.canClaimCompleteLiveInventory == true
             val status: @Composable () -> Unit = {
-                StatusPill(combinedReportedRowState(row, fresh), combinedStatusTone(row))
+                StatusPill(combinedRowPill(row, fresh), combinedStatusTone(row))
                 Text(row.progressPpm?.let { "${it / 10_000}%" } ?: "Progress unknown",
                     style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
                     modifier = Modifier.exactValues { percent("Progress", row.progressPpm) })

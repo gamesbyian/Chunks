@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
 import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.engine.deviceCommand
@@ -290,7 +291,7 @@ internal fun LocalConnectionPresetOptions(
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = choice?.first == preset,
                     enabled = choice != null && !busy, role = Role.RadioButton, onClick = { choose(preset) })
                     .testTag("$CONNECTION_TAG.${preset.name.lowercase()}"), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = choice?.first == preset, onClick = null)
+                    RadioButton(selected = choice?.first == preset, onClick = null, modifier = Modifier.padding(end = 10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(preset.label + " · " + LocalConnectionTuning.describe(preset.limits), style = MaterialTheme.typography.bodyMedium)
                         Text(preset.reason, style = MaterialTheme.typography.bodySmall)

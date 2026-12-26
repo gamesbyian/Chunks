@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -166,7 +167,7 @@ private fun StandingScope(covered: LocalArchiveRule?, choose: (LocalArchiveRule?
     (listOf(null, first) + scopes).distinct().forEach { option ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(covered == option, role = Role.RadioButton) { choose(option) },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(covered == option, onClick = null)
+            RadioButton(covered == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(scopeTitle(option))
         }
     }

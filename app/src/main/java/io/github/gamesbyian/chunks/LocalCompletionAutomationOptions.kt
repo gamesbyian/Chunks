@@ -41,20 +41,21 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         Text("Download rules and their activity are hidden by the device transfer privacy setting.")
         return
     }
+SettingsCard {
     Text("Choose a running device download in Transfers to preview a completion or error rule.")
     openTransfers?.let {
         OutlinedButton(onClick = it, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Choose a download for a new rule")
+            GlyphLabel(R.drawable.chunks_glyph_add, "Choose a download for a new rule")
         }
     }
-    StandingDownloadNoticeOptions(context)
-    MediaCompletionHandoffSection(deviceOnly = true)
-    MediaCompletionHandoffSection()
-    StandingFolderDeliverySection()
-    RemoteStandingCopySection()
-    DurableNoticeList(context)
-    WeeklyReviewOptions()
-    Text("Session rules can each post once during the current app process. History shows recent anonymous results.")
+}
+    SettingsCard { StandingDownloadNoticeOptions(context) }
+    SettingsCard { MediaCompletionHandoffSection(deviceOnly = true) }
+    SettingsCard { MediaCompletionHandoffSection() }
+    SettingsCard { StandingFolderDeliverySection() }
+    SettingsCard { RemoteStandingCopySection() }
+    SettingsCard { DurableNoticeList(context) }
+    SettingsCard { WeeklyReviewOptions() }
     val entries by LocalCompletionNotices.watches.centre.collectAsState()
     val active = entries.filter { it.outcome == LocalCompletionWatches.Outcome.WATCHING }
     val revision by LocalCompletionNotices.historyRevision.collectAsState()
@@ -72,8 +73,9 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         reading = false
     }
 
-    LocalCompletionTemplatePicker()
+    SettingsCard {
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    Text("Session rules can each post once during the current app process. History shows recent anonymous results.")
     if (active.isEmpty()) Text("No active session rules.")
     interruptions.firstOrNull()?.let { last ->
         Text("Earlier session · ${dates.format(Date(last.at))}")
@@ -98,6 +100,8 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
             modifier = Modifier.heightIn(min = 48.dp)
         ) { Text("Turn off rule ${rule.id}") }
     }
+    LocalCompletionTemplatePicker()
+    }
     val reviewed = ruleReview
     val reviewedActive = reviewed != null && active.any { it.id == reviewed.id }
     LaunchedEffect(reviewed, reviewedActive) {
@@ -110,7 +114,6 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         }) { ruleReview = null }
     }
 
-    Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     val host = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val policy = TransferPrivacyPolicyStore.revision
@@ -121,6 +124,8 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     val receipts = history
     var filter by remember(policy, foreground) { mutableStateOf(CompletionHistoryFilter.ALL) }
     val shown = receipts.orEmpty().filter(filter::accepts)
+    SettingsCard {
+    Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     if (!reading && !receipts.isNullOrEmpty()) {
         HistoryFilterChoices(filter, !busy && !clearing) { filter = it }
         if (filter == CompletionHistoryFilter.UNCERTAIN && shown.isNotEmpty()) {
@@ -156,6 +161,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     }
     if (!reading && receipts != null && shown.isNotEmpty()) {
         CopyCompletionHistory(receipts, shown, revision, clearing)
+    }
     }
     val offer = reviewing
     if (offer != null && receipts?.contains(offer) == true && LocalCompletionNotices.pendingHandoff(offer)) {

@@ -1,8 +1,10 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -11,9 +13,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TorrentIdentity
@@ -169,8 +173,13 @@ internal object CarryJobRules {
 internal fun CarryRulesChoice(enabled: Boolean, preview: (suspend () -> CarryJobRules.Rules?)? = null) {
     val context = LocalContext.current.applicationContext
     var on by remember { mutableStateOf(CarryJobRules.chosen(context)) }
-    FilterChip(on, { on = !on; CarryJobRules.choose(context, on) }, enabled = enabled,
-        label = { Text("Carry speed and seeding rules") }, modifier = Modifier.heightIn(min = 48.dp).testTag(CARRY_RULES_TAG))
+    // The same rocker row as the other "carry" choice, rather than an outlined chip beside filled actions.
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(CARRY_RULES_TAG)
+        .toggleable(on, enabled = enabled, role = Role.Switch) { on = it; CarryJobRules.choose(context, it) },
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("Carry speed and seeding rules", Modifier.weight(1f))
+        ChunksSwitch(identity = "Carry speed and seeding rules", checked = on, onCheckedChange = null, enabled = enabled)
+    }
     if (!on) return
     Text("After a copy is confirmed, it gets the speed limits and seeding rule of the original. A rule the other client cannot " +
         "hold exactly is named and left out. The original keeps its own.", style = MaterialTheme.typography.bodySmall)

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -254,7 +255,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(action === option, enabled = !busy, role = Role.RadioButton) { if (action !== option) { key = ""; address = ""; label = ""; action = option } },
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(action === option, onClick = null)
+                        RadioButton(action === option, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(option.title)
                     }
                 }
@@ -283,7 +284,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(profile === option, enabled = !busy, role = Role.RadioButton) { profile = option },
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(profile === option, onClick = null)
+                        RadioButton(profile === option, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(option.label)
                     }
                 }
@@ -323,7 +324,7 @@ private fun HandoffEvent(errors: Boolean, onlyFailedChecks: Boolean, enabled: Bo
     for (option in listOf(false, true)) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .selectable(errors == option, enabled = enabled, role = Role.RadioButton) { choose(option) },
         verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(errors == option, onClick = null, enabled = enabled)
+        RadioButton(errors == option, onClick = null, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
         Text(if (!option) "A transfer completes" else if (!onlyFailedChecks) "A transfer stops with an error"
             else "A file check fails (the only error rTorrent lists)")
     }
@@ -352,7 +353,7 @@ private fun HandoffConditions(chosen: LocalCompletionWatches.Rule?, enabled: Boo
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .selectable(chosen == option, enabled = enabled, role = Role.RadioButton) { choose(option) },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(chosen == option, onClick = null)
+            RadioButton(chosen == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(option?.conditionText() ?: "Always")
         }
     }

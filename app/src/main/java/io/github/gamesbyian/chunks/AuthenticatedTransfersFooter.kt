@@ -50,6 +50,8 @@ internal fun footerDestinationForRoute(section: String, origin: String? = null):
  * The parent owns the actual Transfers/Add/Connections/Options callbacks; this UI
  * cannot change a server or torrent. All destinations occupy one stable row
  * at 320dp and 200% font scale; labels stay whole on one line and never disappear.
+ * Tabs are equal while every label fits an equal tab. Enlarged text shares the row by label
+ * length instead, so the short names give their spare room to the long ones.
  * The parent measures this bar outside its scrollable content.
  */
 @Composable
@@ -70,30 +72,38 @@ internal fun AuthenticatedTransfersFooter(
     activeDestination: FooterDestination = FooterDestination.TRANSFERS
 ) {
     Surface(color = ChunksColors.Surface) {
-        // One size for every tab: the reader's own size, or the largest at which the longest name
-        // still fits its tab on one line. Glyphs keep growing with the text setting.
+        // One size for every tab: the reader's own size, or the largest at which every name still
+        // fits on one line. Selection never changes a width.
         val base = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold)
         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
         val density = androidx.compose.ui.platform.LocalDensity.current
         androidx.compose.foundation.layout.BoxWithConstraints {
         val tabs = if (onConnections != null) 4 else 3
-        val room = (maxWidth - 8.dp - 4.dp * (tabs - 1)) / tabs - 6.dp
-        val needed = with(density) { measurer.measure("Connections", base, maxLines = 1, softWrap = false).size.width.toDp() }
-        val label = 11.sp * (room / needed).coerceIn(.5f, 1f)
+        val row = maxWidth - 8.dp - 4.dp * (tabs - 1)
+        val names = if (onConnections != null) listOf("Transfers", "Add", "Connections", "Options")
+            else listOf("Transfers", "Add", "Options")
+        val widths = with(density) { names.map {
+            measurer.measure(it, base, maxLines = 1, softWrap = false).size.width.toDp() + 1.dp } }
+        fun tab(width: androidx.compose.ui.unit.Dp, scale: Float) = maxOf(width * scale + 4.dp, 48.dp)
+        val equal = widths.all { it + 4.dp <= row / tabs }
+        var scale = 1f
+        while (!equal && scale > .5f && widths.fold(0.dp) { sum, it -> sum + tab(it, scale) } > row) scale -= .02f
+        val label = 11.sp * scale
+        val shares = widths.map { if (equal) 1f else tab(it, scale).value }
         androidx.compose.runtime.CompositionLocalProvider(LocalFooterLabelSize provides label) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            FooterTransfers(onTransfers, Modifier.weight(1f), environmentLabel,
+            FooterTransfers(onTransfers, Modifier.weight(shares[0]), environmentLabel,
                 FourItemPadding, compact = true, isCurrent = activeDestination == FooterDestination.TRANSFERS)
-            FooterAdd(onAdd, Modifier.weight(1f), environmentLabel, addDescription,
+            FooterAdd(onAdd, Modifier.weight(shares[1]), environmentLabel, addDescription,
                 FourItemPadding, compact = true, isCurrent = activeDestination == FooterDestination.ADD)
             if (onConnections != null) {
-                FooterConnections(onConnections, Modifier.weight(1f), FourItemPadding, compact = true,
+                FooterConnections(onConnections, Modifier.weight(shares[2]), FourItemPadding, compact = true,
                     isCurrent = activeDestination == FooterDestination.CONNECTIONS)
             }
-            FooterOptions(optionsOpen, onOptions, Modifier.weight(1f), environmentLabel,
+            FooterOptions(optionsOpen, onOptions, Modifier.weight(shares.last()), environmentLabel,
                 FourItemPadding, compact = true, isCurrent = activeDestination == FooterDestination.OPTIONS)
         }
         }

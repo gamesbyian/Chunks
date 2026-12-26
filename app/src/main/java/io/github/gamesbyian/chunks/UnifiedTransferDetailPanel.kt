@@ -133,7 +133,7 @@ internal fun UnifiedTransferDetailPanel(
                         })
             }
             if (copyOwner != null && transfer.privateRecordKey != null && transfer.metadataPending != true) TransferPinControl(transfer, copyOwner)
-            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp),
+            Surface(color = ChunksColors.Surface, contentColor = ChunksColors.Text, shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
                     SelectableDetailText(copyOwner, transfer) { TransferDetailFacts(transfer) }
@@ -153,11 +153,12 @@ internal fun UnifiedTransferDetailPanel(
             similar?.invoke(transfer)
         }
         if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)
+SettingsCard {
         Text("Observation: " + detail.readState.explanation,
             style = MaterialTheme.typography.bodyMedium)
         // Ordinary actions two across (shared ResponsiveActionGroup); environment tools follow.
         if (!hidden && (onReviewStartStop != null || onOpenOwningList != null || onRefreshOwningList != null))
-            ResponsiveActionGroup(maxColumns = 2) { cell ->
+            DetailActions(listOfNotNull(onReviewStartStop, onOpenOwningList, onRefreshOwningList).size) { cell ->
                 if (onReviewStartStop != null) {
                     // Start/Stop uses the already-owned review and exact-account mutation
                     // gates on the Transfers screen. This button only selects the job.
@@ -166,16 +167,17 @@ internal fun UnifiedTransferDetailPanel(
                             contentDescription = "Review Start or Stop for " +
                                 "${detail.observation?.displayName ?: "this transfer"} on $environmentLabel"
                         }) {
-                        Text("Review Start / Stop", textAlign = TextAlign.Center)
+                        GlyphLabel(R.drawable.chunks_glyph_play, "Review Start / Stop")
                     }
                 }
                 if (onOpenOwningList != null) OutlinedButton(onClick = onOpenOwningList, modifier = cell) {
-                    Text("Open " + environmentLabel + " transfers", textAlign = TextAlign.Center)
+                    GlyphLabel(R.drawable.chunks_glyph_transfers, "Open " + environmentLabel + " transfers")
                 }
                 if (onRefreshOwningList != null) OutlinedButton(onClick = onRefreshOwningList, modifier = cell) {
                     GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh " + environmentLabel)
                 }
             }
+}
         // A file list those controls read for this exact job also informs its media type (on device only).
         if (!hidden && exactServerOperations != null) io.github.gamesbyian.chunks.media.ProvideDetailFileEvidence(
             detail.observation?.key, detail.observation?.originalName, exactServerOperations)
@@ -200,7 +202,7 @@ internal fun UnifiedTransferDetailPanel(
                     style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (!hidden && onInspectStall != null) {
+        if (!hidden && onInspectStall != null) SettingsCard {
             Text("Why is this transfer inactive?", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
             Text("Read-only check of this exact transfer on its signed-in remote client. " +
@@ -216,7 +218,7 @@ internal fun UnifiedTransferDetailPanel(
                     stateDescription = if (stallCheckInProgress) "In progress" else "Ready, read only"
                 }
             ) {
-                Text(if (stallCheckInProgress) "Inspecting exact transfer…" else "Inspect transfer state")
+                GlyphLabel(R.drawable.chunks_glyph_scan, if (stallCheckInProgress) "Inspecting exact transfer…" else "Inspect transfer state")
             }
             Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -261,10 +263,10 @@ internal fun UnifiedTransferDetailPanel(
                         stateDescription = if (technicalDetailsOpen.value) "Expanded" else "Collapsed"
                     }
             ) {
-                Text(if (technicalDetailsOpen.value) "Hide technical details" else "Show technical details")
+                GlyphLabel(R.drawable.chunks_glyph_info, if (technicalDetailsOpen.value) "Hide technical details" else "Show technical details")
             }
         }
-        if (!hidden && technicalDetailsOpen.value) {
+        if (!hidden && technicalDetailsOpen.value) SettingsCard {
             SelectableDetailText(copyOwner, detail.key) {
                 val label = if (detail.key.environment == EnvironmentSnapshots.LOCAL) "Local transfer ID" else "Exact infohash"
                 Text("$label: ${detail.key.displayedClientId}", style = MaterialTheme.typography.bodySmall)
@@ -306,7 +308,7 @@ internal fun UnifiedTransferDetailPanel(
                         stateDescription = if (capabilityCheckInProgress) "In progress" else "Ready, read only"
                     }
                 ) {
-                    Text(if (capabilityCheckInProgress) "Checking capabilities…"
+                    GlyphLabel(R.drawable.chunks_glyph_scan, if (capabilityCheckInProgress) "Checking capabilities…"
                         else "Check client capabilities")
                 }
             }
@@ -325,7 +327,7 @@ internal fun UnifiedTransferDetailPanel(
                 if (visibleCapabilities.isNotEmpty()) SelectableDetailText(copyOwner, visibleCapabilities) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         visibleCapabilities.forEach { operation ->
-                            Text(operation.operation.label + ": " + operation.explanation,
+                            Text(detailFact(operation.operation.label + ": ", operation.explanation, strongLabel = true),
                                 style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -407,12 +409,20 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
 
 /** One fact in the same words as before: quiet label, strong value. */
 @Composable
-private fun detailFact(label: String, value: String) = androidx.compose.ui.text.buildAnnotatedString {
+private fun detailFact(label: String, value: String, strongLabel: Boolean = false) = androidx.compose.ui.text.buildAnnotatedString {
+    val quiet = androidx.compose.ui.text.SpanStyle(color = ChunksColors.TextSecondary)
+    val strong = androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
     append(label)
-    addStyle(androidx.compose.ui.text.SpanStyle(color = ChunksColors.TextSecondary), 0, label.length)
+    addStyle(if (strongLabel) strong else quiet, 0, label.length)
     append(value)
-    addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), label.length, length)
+    addStyle(if (strongLabel) quiet else strong, label.length, length)
 }
+
+/** Two across, or the whole row for a single action whose label names a client. */
+@Composable
+private fun DetailActions(count: Int, content: @Composable (Modifier) -> Unit) =
+    if (count > 1) ResponsiveActionGroup(maxColumns = 2, content = content)
+    else content(Modifier.fillMaxWidth().heightIn(min = 48.dp))
 
 /**
  * User-facing state is derived only from the same exact-environment observation

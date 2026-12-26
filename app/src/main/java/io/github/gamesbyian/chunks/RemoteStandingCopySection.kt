@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -150,7 +151,7 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
     sources.forEach { option ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(from === option, role = Role.RadioButton) { from = option; password = "" },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(from === option, onClick = null)
+            RadioButton(from === option, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(option.title)
         }
     }

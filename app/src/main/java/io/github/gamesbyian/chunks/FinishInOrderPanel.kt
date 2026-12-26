@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -92,7 +93,7 @@ internal fun FinishInOrderReview(
                     .selectable(selected = mode == choice, role = Role.RadioButton,
                         enabled = !busy, onClick = { mode = choice }),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = mode == choice, onClick = null)
+                    RadioButton(selected = mode == choice, onClick = null, modifier = Modifier.padding(end = 10.dp))
                     Text(label, style = MaterialTheme.typography.bodyMedium)
                 }
             }

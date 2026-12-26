@@ -100,7 +100,7 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                     }
                 }
             }
-        }) { Text(if (open) "Hide 7z archive review" else "Review 7z archive volumes…") }
+        }) { GlyphLabel(R.drawable.chunks_glyph_archive, if (open) "Hide 7z archive review" else "Review 7z archive volumes…") }
         val current = review
         if (!open) return@Column
         if (current == null) {
@@ -128,7 +128,7 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                 Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
             }
             OutlinedButton(onClick = { clipboard.copy(candidate.path) },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy archive name") }
+                modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_copy, "Copy archive name") }
         } else Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
         val volumes = "${candidate.files.size} verified volume" + if (candidate.files.size == 1) "" else "s"
         // Large sets skip the in-memory header check; the isolated contents check decodes the whole archive.
@@ -151,7 +151,7 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                     busy = false
                 }
             }
-        }) { Text(if (busy) "Checking the 7z headers…" else "Check 7z headers") }
+        }) { GlyphLabel(R.drawable.chunks_glyph_scan, if (busy) "Checking the 7z headers…" else "Check 7z headers") }
         val status = when (headers) {
             SevenZipVolumeReview.Header.CHECKED -> "Both header checksums match. Entry contents and passwords remain unverified."
             SevenZipVolumeReview.Header.INCOMPLETE -> "The recorded header needs bytes beyond the listed volumes."

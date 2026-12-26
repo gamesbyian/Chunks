@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
 import android.content.Context
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,7 +50,7 @@ internal fun TimedSwitchChoice(selected: Long?, limit: Boolean = false, onSelect
     options.forEach { (millis, label) ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected == millis, role = Role.RadioButton) { onSelect(millis) },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected == millis, onClick = null)
+            RadioButton(selected == millis, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(if (millis == null) label else if (limit) "For $label, then the earlier limit" else "For $label, then switch back")
         }
     }

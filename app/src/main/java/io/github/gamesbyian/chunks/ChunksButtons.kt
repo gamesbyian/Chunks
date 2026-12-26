@@ -45,7 +45,11 @@ internal fun OutlinedButton(
     border: BorderStroke? = if (colors == secondaryButtonColors()) null else ButtonDefaults.outlinedButtonBorder(enabled),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding, content: @Composable RowScope.() -> Unit
 ) = androidx.compose.material3.OutlinedButton(onClick, modifier, enabled, shape, colors, border = border,
-    contentPadding = contentPadding, content = content)
+    contentPadding = contentPadding) {
+    // A label that wraps at large text stays centred in its button.
+    androidx.compose.material3.ProvideTextStyle(androidx.compose.ui.text.TextStyle(
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center)) { content() }
+}
 
 /** Tonal action in the Chunks shape. */
 @Composable

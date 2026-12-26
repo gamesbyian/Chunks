@@ -88,7 +88,7 @@ internal fun OriginalTorrentHandlingChoice(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // The row owns the click and semantics; the radio is visual only.
-                RadioButton(selected = choice == selected, onClick = null, enabled = available)
+                RadioButton(selected = choice == selected, onClick = null, enabled = available, modifier = Modifier.padding(end = 10.dp))
                 val (icon, tint) = when (choice) {
                     OriginalTorrentHandling.KEEP -> R.drawable.chunks_glyph_document to ChunksColors.Cyan
                     OriginalTorrentHandling.ARCHIVE -> R.drawable.chunks_glyph_archive to ChunksColors.Green

@@ -249,7 +249,12 @@ internal fun LocalZipReviewResults(review: LocalZipReview, isCurrent: () -> Bool
                     if (preflight != null && preflight.status != ZipPreflightStatus.BLOCKED) {
                         Text("Contents preview: " + preflight.fileCount + " files")
                         preflight.previewSourceNames.forEach { name ->
-                            Text(name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                ChunksGlyph(R.drawable.chunks_glyph_file, 20.dp, ChunksColors.TextSecondary)
+                                Text(boldLeaf(name), style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         val hiddenPaths = preflight.names.size - preflight.previewSourceNames.size
                         if (hiddenPaths > 0) {

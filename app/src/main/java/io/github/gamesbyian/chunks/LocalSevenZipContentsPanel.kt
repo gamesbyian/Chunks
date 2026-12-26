@@ -47,7 +47,7 @@ internal fun LocalSevenZipContentsPanel(
     val allToSave = result?.takeIf { reviewingAll && memberToSave == null }
     if (!open) {
         OutlinedButton(onClick = { if (owner.current()) open = true },
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review 7z contents check") }
+            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_scan, "Review 7z contents check") }
     } else {
         if (allToSave != null || memberToSave != null) {
             val bytes = memberToSave?.size ?: allToSave.orEmpty().sumOf { it.size }
@@ -115,7 +115,7 @@ internal fun LocalSevenZipContentsPanel(
                     }
                 }
             }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(when {
+                GlyphLabel(R.drawable.chunks_glyph_archive, when {
                     allToSave != null -> "Save all verified files"
                     memberToSave == null -> "Verify archive contents"
                     else -> "Save verified archive file"
@@ -162,7 +162,7 @@ internal fun LocalSevenZipContentsPanel(
             publication = null
             allSaved = null
             reviewingAll = true
-        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review save of all ${verified.size} files") }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_save, "Review save of all ${verified.size} files") }
     }
     allSaved?.let {
         SelectableInformation(clipboard) {
@@ -171,14 +171,11 @@ internal fun LocalSevenZipContentsPanel(
     }
     var shown by remember(verified) { mutableIntStateOf(ARCHIVE_FILES_SHOWN) }
     verified.take(shown).forEach { member ->
-        SelectableInformation(clipboard) {
-            Text("Verified ${member.path} · ${member.size} bytes\nSHA-256 ${member.sha256}",
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        }
+        ArchiveMemberCard(member.path, member.size, member.sha256, clipboard) {
         OutlinedButton(
             onClick = { if (result === verified && owner.current()) clipboard.copy(member.sha256) },
             modifier = Modifier.heightIn(min = 48.dp)
-        ) { Text(if (verified.size == 1) "Copy verified SHA-256" else "Copy SHA-256 for " + member.path) }
+        ) { GlyphLabel(R.drawable.chunks_glyph_copy, if (verified.size == 1) "Copy verified SHA-256" else "Copy SHA-256 for " + member.path) }
         if (reviewedMember == null && !reviewingAll && attempt == null) {
             if (OwnedMediaStoreDocumentPublication.zipMemberMime(LocalSevenZipDownloadsPublication.requestedName(member.path)) != null) {
                 OutlinedButton(onClick = {
@@ -187,9 +184,10 @@ internal fun LocalSevenZipContentsPanel(
                     publication = null
                     reviewedMember = member
                 }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (verified.size == 1) "Review save to Downloads" else "Review save for " + member.path)
+                    GlyphLabel(R.drawable.chunks_glyph_save, if (verified.size == 1) "Review save to Downloads" else "Review save for " + member.path)
                 }
             } else Text("This verified file type is unavailable for saving to Downloads.")
+        }
         }
     }
     MoreArchiveFiles(shown, verified.size) { shown += ARCHIVE_FILES_SHOWN }

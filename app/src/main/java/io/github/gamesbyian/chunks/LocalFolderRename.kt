@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -187,17 +189,19 @@ internal fun LocalFolderRename(infoHash: String, owner: LocalFolderOwner?, engin
 }
 
 @Composable
-private fun FolderChoices(review: LocalFolderRenamePlan.Review, chosen: LocalFolderRenamePlan.Choice?, enabled: Boolean,
+internal fun FolderChoices(review: LocalFolderRenamePlan.Review, chosen: LocalFolderRenamePlan.Choice?, enabled: Boolean,
                           choose: (LocalFolderRenamePlan.Choice) -> Unit) {
     Text("Choose a folder whose files are all complete. It must hold only this transfer's files.",
         style = MaterialTheme.typography.bodySmall)
     review.folders.forEachIndexed { index, folder ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .selectable(selected = chosen == folder, enabled = enabled, role = Role.RadioButton) { choose(folder) }
-            .testTag("$TAG.folder.$index")) {
-            RadioButton(selected = chosen == folder, onClick = null)
-            Text(folder.path + if (folder.files.size == 1) " · 1 file" else " · ${folder.files.size} files",
-                style = MaterialTheme.typography.bodySmall)
+            .testTag("$TAG.folder.$index"), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            RadioButton(selected = chosen == folder, onClick = null, modifier = Modifier.padding(end = 10.dp))
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.chunks_ic_folder_yellow), null,
+                Modifier.padding(end = 10.dp).size(28.dp))
+            Text(boldLeaf(folder.path, if (folder.files.size == 1) " · 1 file" else " · ${folder.files.size} files"),
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         }
     }
     if (review.total > review.folders.size) Text("Showing ${review.folders.size} of ${review.total} folders.",
@@ -205,7 +209,7 @@ private fun FolderChoices(review: LocalFolderRenamePlan.Review, chosen: LocalFol
 }
 
 @Composable
-private fun FolderName(choice: LocalFolderRenamePlan.Choice, name: String, enabled: Boolean, edit: (String) -> Unit,
+internal fun FolderName(choice: LocalFolderRenamePlan.Choice, name: String, enabled: Boolean, edit: (String) -> Unit,
                        cancel: () -> Unit, rename: () -> Unit) {
     var confirm by remember(choice) { mutableStateOf(false) }
     val problem = LocalFileRenamePlan.nameProblem(name, LocalFileRenamePlan.leaf(choice.path))?.replace("file name", "folder name")
@@ -216,11 +220,7 @@ private fun FolderName(choice: LocalFolderRenamePlan.Choice, name: String, enabl
             modifier = Modifier.heightIn(min = 48.dp)) { Text("$label · $suggested") }
     }
     problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { confirm = true }, enabled = enabled && problem == null,
-            modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.review")) { GlyphLabel(R.drawable.chunks_glyph_rename, "Rename…") }
-        TextButton(onClick = cancel, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
-    }
+    RenameActions(enabled, problem == null, "$TAG.review", { confirm = true }, cancel)
     if (confirm) ReviewableAlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Rename this folder?") },

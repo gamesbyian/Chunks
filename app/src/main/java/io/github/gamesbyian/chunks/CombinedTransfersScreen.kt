@@ -1525,6 +1525,7 @@ internal fun CombinedTransfersScreen(
                                 val history = remember(context) {
                                     io.github.gamesbyian.chunks.engine.LocalFolderHistory { context.noBackupFilesDir }
                                 }
+                                SettingsCard {
                                 LocalFolderHistoryReview(history, owner, localSource)
                                 LocalPendingReattachmentRecovery(owner) {
                                     if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
@@ -1556,6 +1557,7 @@ internal fun CombinedTransfersScreen(
                                     if (LocalEngineHolder.current() !== localSource) null
                                     else history.remove(made) { localSource.removeOriginalFiles(made) }
                                 })
+                                }
                             }
                         }
                     }
@@ -1955,8 +1957,12 @@ internal fun CombinedTransfersScreen(
         }
     }
     Column(Modifier.fillMaxSize()) {
+    val topDocked = returnToTopDocked()
     Box(Modifier.weight(1f)) {
-        LazyColumn(Modifier.fillMaxSize().testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = "Transfers" }.padding(horizontal = 16.dp)
+        LazyColumn(Modifier.fillMaxSize().returnToTopStrip(topDocked) {
+                result.transfers.isNotEmpty() && !firstRunVisible && !checkingFreshLocal && ReturnToTopPolicy.remote(
+                    listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, viewportHeightPx.intValue, true)
+            }.testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = "Transfers" }.padding(horizontal = 16.dp)
                 .onSizeChanged { viewportHeightPx.intValue = it.height },
             state = listState, contentPadding = PaddingValues(bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2673,7 +2679,7 @@ internal fun CombinedTransfersScreen(
                 if (ReturnToTopPolicy.animationsEnabled(context)) listState.animateScrollToItem(0)
                 else listState.scrollToItem(0)
             }
-        }, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp))
+        }, modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked))
     } // scroll viewport
     if (showNavigationFooter) AuthenticatedTransfersFooter(
         optionsOpen = disclosures.showingViewOptions,

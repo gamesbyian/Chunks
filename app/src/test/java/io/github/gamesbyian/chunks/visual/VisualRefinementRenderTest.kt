@@ -95,6 +95,52 @@ class VisualRefinementRenderTest {
         save("details")
     }
 
+    /** The whole Details page, not only its first screen. */
+    @Test @Config(qualifiers = "w412dp-h2800dp-xhdpi")
+    fun detailsWhole() {
+        transfers()
+        val name = "${rows[0].name} on $label"
+        rule.onNodeWithContentDescription(name).performClick()
+        rule.onNodeWithContentDescription("Details for $name").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Show technical details for this transfer").performClick()
+        save("details-whole")
+    }
+
+    /** Folder rename choices, one verified 7z member and a verified ZIP listing, as their panels draw them. */
+    @Test @Config(qualifiers = "w412dp-h1100dp-xxhdpi")
+    fun renameAndArchives() {
+        val file = { index: Int, path: String -> io.github.gamesbyian.chunks.engine.LocalTransferFile(index, path, 1_400_000_000, 1_400_000_000, true) }
+        val season = LocalFolderRenamePlan.Choice("Our Planet/Season 01", listOf(file(0, "Our Planet/Season 01/E01.mkv"),
+            file(1, "Our Planet/Season 01/E02.mkv")), listOf("Use Plex suggestion" to "Season 1"))
+        val extras = LocalFolderRenamePlan.Choice("Our Planet/Extras", listOf(file(2, "Our Planet/Extras/Poster.jpg")), emptyList())
+        val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(
+            io.github.gamesbyian.chunks.model.TorrentIdentity("a".repeat(40), null), "session", "/place")
+        screen {
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsCard {
+                    FolderChoices(LocalFolderRenamePlan.Review(listOf(season, extras), 2, owner), season, true) {}
+                    FolderName(season, "Season 1", true, {}, {}) {}
+                }
+                val clipboard = rememberInformationClipboard("review", sensitive = true) { true }
+                SettingsCard {
+                    ArchiveMemberCard("Extras/Soundtrack.flac", 667_600_000, "4f".repeat(32), clipboard) {
+                        OutlinedButton({}) { GlyphLabel(R.drawable.chunks_glyph_copy, "Copy verified SHA-256") }
+                        OutlinedButton({}) { GlyphLabel(R.drawable.chunks_glyph_save, "Review save to Downloads") }
+                    }
+                }
+                LocalZipReviewResults(LocalZipReview("Posters.zip", 1_200_000,
+                    io.github.gamesbyian.chunks.model.ZipPreflightResult(
+                        io.github.gamesbyian.chunks.model.ZipPreflightStatus.entries.first {
+                            it != io.github.gamesbyian.chunks.model.ZipPreflightStatus.BLOCKED }, emptyList(), 2_400_000, 2,
+                        listOf("Art/Front.jpg", "Art/Back.jpg"), listOf("Art/Front.jpg", "Art/Back.jpg")),
+                    io.github.gamesbyian.chunks.model.ZipPayloadVerification(
+                        io.github.gamesbyian.chunks.model.ZipPayloadStatus.VERIFIED_READ_ONLY, 2, 2_400_000, null)))
+            }
+        }
+        save("rename-archives")
+    }
+
     @Test fun transfersStaleExpanded() {
         transfers(stale = true)
         val name = "${rows[0].name} on $label"

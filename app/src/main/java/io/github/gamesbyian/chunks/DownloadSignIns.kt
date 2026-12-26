@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.padding
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import android.content.Context
 import android.util.Base64
@@ -296,7 +297,7 @@ internal fun DownloadSignInOptions(
                     .selectable(selected = kind == k, enabled = !busy, role = androidx.compose.ui.semantics.Role.RadioButton,
                         onClick = { kind = k }).testTag("$DOWNLOAD_SIGNIN_TAG.kind.${k.name.lowercase()}"),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    androidx.compose.material3.RadioButton(selected = kind == k, onClick = null)
+                    androidx.compose.material3.RadioButton(selected = kind == k, onClick = null, modifier = androidx.compose.ui.Modifier.padding(end = 10.dp))
                     androidx.compose.material3.Text(if (k == DownloadSignIn.Kind.HEADER) "Token header" else "Cookie")
                 }
             }
