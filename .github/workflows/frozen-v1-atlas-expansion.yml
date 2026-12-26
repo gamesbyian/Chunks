@@ -1,0 +1,182 @@
+name: Frozen v1 native atlas expansion
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - ".github/workflows/frozen-v1-atlas-expansion.yml"
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: chunks-frozen-atlas-expansion
+  cancel-in-progress: true
+jobs:
+  capture:
+    if: github.repository == 'gamesbyian/Chunks' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/v1-candidate-atlas-819e0b8' && github.event.pull_request.base.sha == '819e0b8f54d8985210d3d2be68af9ae61d534864'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 819e0b8f54d8985210d3d2be68af9ae61d534864
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: chunks-v1-candidate-819e0b8
+          run-id: 51907996560
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify frozen APK without rebuilding
+        run: |
+          (cd candidate && sha256sum -c CHUNKS-BUILD-SHA256.txt)
+          test "$(head -1 candidate/SOURCE-COMMIT-AND-TREE.txt)" = "$(git rev-parse HEAD)"
+          echo 'c3fe069255cd604e5340b43eec156fe4b726a51edaf2a924ec1076fe7cf665dc  candidate/chunks-debug.apk' | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/chunks-atlas-expanded"
+          cp candidate/{CHUNKS-BUILD-SHA256.txt,SOURCE-COMMIT-AND-TREE.txt} "$RUNNER_TEMP/chunks-atlas-expanded/"
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+          bash tools/install_android35_image_retry.sh
+      - name: Stage bounded read-only visual navigation helper
+        run: |
+          cat > "$RUNNER_TEMP/atlas_expand.py" <<'PY'
+          import subprocess, time, re, json, hashlib, os, pathlib, xml.etree.ElementTree as ET
+          from PIL import Image
+          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"chunks-atlas-expanded"
+          out.mkdir(exist_ok=True)
+          pkg="io.github.gamesbyian.chunks"
+          records=[]
+          def adb(*args):
+              return subprocess.check_output(["adb",*args],timeout=45)
+          def shell(*args):
+              return adb("shell",*args)
+          def tree():
+              shell("uiautomator","dump","--compressed","/sdcard/chunks-atlas-ui.xml")
+              return ET.fromstring(adb("exec-out","cat","/sdcard/chunks-atlas-ui.xml"))
+          def labels(node):
+              return [node.get("text",""),node.get("content-desc","")]
+          def bounds(node):
+              v=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
+              return v if len(v)==4 else [0,0,0,0]
+          def tap(label, scroll=0, footer=False):
+              for attempt in range(scroll+1):
+                  root=tree()
+                  found=[n for n in root.iter("node") if label in labels(n) and n.get("enabled")=="true"]
+                  if footer: found.sort(key=lambda n:bounds(n)[3],reverse=True)
+                  for n in found:
+                      x1,y1,x2,y2=bounds(n)
+                      if x2-x1>0 and y2-y1>0:
+                          shell("input","tap",str((x1+x2)//2),str((y1+y2)//2))
+                          time.sleep(1.2)
+                          return True
+                  if attempt<scroll: swipe()
+              return False
+          def swipe(up=True):
+              shell("input","swipe","540","1850" if up else "650","540","550" if up else "1900","450")
+              time.sleep(.7)
+          def fresh_options():
+              shell("am","force-stop",pkg)
+              shell("am","start","-W","-n",pkg+"/.MainActivity")
+              time.sleep(2)
+              if not tap("Options",footer=True): raise RuntimeError("Options footer unavailable")
+              root=tree()
+              if not any("Search options" in labels(n) for n in root.iter("node")):
+                  shell("input","keyevent","4")
+                  time.sleep(.6)
+                  tap("Options",footer=True)
+              for _ in range(3): swipe(False)
+          def capture(name,expected=None):
+              time.sleep(.5)
+              root=tree()
+              texts=sorted(set(x for n in root.iter("node") for x in labels(n) if x))
+              if expected and not any(expected.lower() in x.lower() for x in texts):
+                  records.append({"id":name,"status":"missing expected visible text","expected":expected,"observed":texts})
+                  return False
+              if not any(n.get("package")==pkg for n in root.iter("node")):
+                  records.append({"id":name,"status":"not Chunks foreground"})
+                  return False
+              data=adb("exec-out","screencap","-p")
+              path=out/(name+".png")
+              path.write_bytes(data)
+              ET.ElementTree(root).write(out/(name+".xml"),encoding="utf-8")
+              with Image.open(path) as im: w,h=im.size
+              records.append({"id":name,"status":"captured","image":path.name,"width":w,"height":h,"sha256":hashlib.sha256(data).hexdigest(),"capture_method":"adb full viewport", "density_dpi":420,"font_scale":1.0,"texts":texts})
+              return True
+          def attempt(name,fn):
+              try: fn()
+              except Exception as e: records.append({"id":name,"status":"capture error","detail":str(e)[:300]})
+          def category(name,title):
+              fresh_options()
+              if not tap(title,scroll=5): raise RuntimeError("Category not found: "+title)
+              capture(name,title)
+              swipe()
+              capture(name+"-scroll")
+          def search_route(name,query,entry,child=None):
+              fresh_options()
+              if not tap("Search options"): raise RuntimeError("search unavailable")
+              shell("input","text",query.replace(" ","%s"))
+              time.sleep(1)
+              shell("input","keyevent","4")
+              time.sleep(.5)
+              if not tap(entry,scroll=4): raise RuntimeError("Search entry not found: "+entry)
+              capture(name,entry)
+              if child:
+                  if not tap(child,scroll=5): raise RuntimeError("Child not found: "+child)
+                  capture(name+"-expanded")
+              else:
+                  swipe()
+                  capture(name+"-scroll")
+          assert shell("getprop","ro.kernel.qemu").strip()==b"1"
+          shell("wm","size","1080x2400"); shell("wm","density","420")
+          shell("settings","put","system","font_scale","1.0")
+          adb("install","-r","candidate/chunks-debug.apk")
+          for name,title in [
+           ("connections-options","Connections"),("downloads-storage","Downloads & storage"),
+           ("seeding-limits","Seeding & limits"),("artwork-metadata","Artwork & metadata"),
+           ("notifications","Notifications"),("automation","Automation"),
+           ("appearance-accessibility","Appearance & accessibility"),("privacy-network","Privacy & network"),
+           ("about","About Chunks")]:
+              attempt(name,lambda n=name,t=title:category(n,t))
+          for name,query,entry,child in [
+           ("device-preferences","device preferences","Device preferences",None),
+           ("seeding-rules","seeding rules","Seeding rules",None),
+           ("queue-activity","queue activity","Queue activity",None),
+           ("speed-limits","speed limits","Speed limits",None),
+           ("create-torrent","create a torrent","Create a torrent",None),
+           ("restore-snapshot","restore from a snapshot","Restore from a snapshot",None),
+           ("discover","discover","Discover",None),
+           ("client-colours","client colours","Client colours",None),
+           ("watched-folder","watched folder","Watched folder",None)]:
+              attempt(name,lambda n=name,q=query,e=entry,c=child:search_route(n,q,e,c))
+          def connection_recovery():
+              shell("am","force-stop",pkg); shell("am","start","-W","-n",pkg+"/.MainActivity"); time.sleep(2)
+              if not tap("Connections",footer=True): raise RuntimeError("Connections unavailable")
+              capture("connections-empty")
+              if tap("Make a recovery file…",scroll=6): capture("recovery-make","recovery file")
+              else: records.append({"id":"recovery-make","status":"not reached"})
+              if tap("Restore from a recovery file…",scroll=3): capture("recovery-restore","recovery file")
+              else: records.append({"id":"recovery-restore","status":"not reached"})
+          attempt("connections-recovery",connection_recovery)
+          (out/"capture-results.json").write_text(json.dumps(records,indent=2))
+          print("CHUNKS_EXPANDED_ATLAS:",sum(r["status"]=="captured" for r in records),"captures;",sum(r["status"]!="captured" for r in records),"unreached or errors")
+          if not any(r["status"]=="captured" for r in records): raise SystemExit(1)
+          PY
+      - name: Capture actual installed app settings and workflow entry screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: python3 "$RUNNER_TEMP/atlas_expand.py"
+      - name: Publish native evidence even when navigation misses a target
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunks-v1-native-atlas-expanded-819e0b8
+          path: ${{ runner.temp }}/chunks-atlas-expanded
+          if-no-files-found: error
+          retention-days: 30
