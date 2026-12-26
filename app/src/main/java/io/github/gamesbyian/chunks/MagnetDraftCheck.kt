@@ -220,7 +220,7 @@ internal fun PasteMagnetButton(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    TextButton(
+    Button(
         onClick = {
             val text = if (localDraft) localClipboardSource(context) else try {
                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
@@ -235,8 +235,10 @@ internal fun PasteMagnetButton(
             else onPaste(text.take(MagnetDraftCheck.MAX_LENGTH + 1))
         },
         enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp)
-    ) { Text("Paste link") }
+        modifier = modifier.heightIn(min = 48.dp),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = ChunksColors.Purple, contentColor = ChunksColors.OnAccent)
+    ) { GlyphLabel(R.drawable.chunks_glyph_paste, "Paste link") }
 }
 
 /**

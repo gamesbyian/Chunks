@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,7 +94,7 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
     }
     if (locked) { Text("Waiting for fresh Local status…"); return }
     OutlinedButton(onClick = { refresh++ }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Refresh file progress")
+        GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh file progress")
     }
     val inventory = review
     if (inventory == null) {

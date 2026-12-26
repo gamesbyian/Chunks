@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,9 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -124,11 +121,9 @@ private const val REVIEW_WAIT_MS = 6_000L
 /** The same two reviews as visible controls in the expanded row, for keyboard and TalkBack. */
 @Composable
 internal fun TransferRowReviewButtons(name: String, onReview: (TransferRowReview) -> Unit) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    WrapRow(Modifier.fillMaxWidth(), lineGap = 8.dp) {
         TransferRowReview.entries.forEach { review ->
-            OutlinedButton(onClick = { onReview(review) }, modifier = Modifier.heightIn(min = 48.dp).semantics {
-                contentDescription = "${review.label} $name. Opens a review first"
-            }) { Text(review.label + "…") }
+            TransferRowReviewTile(review, review.label + "…", name, stacked = false, onReview)
         }
     }
 }
@@ -187,6 +182,16 @@ internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<Str
     }
 }
 
+/** Cyan Move and orange Remove, the same in the swipe and the expanded row. Both only open a review. */
+@Composable
+private fun TransferRowReviewTile(review: TransferRowReview, label: String, name: String, stacked: Boolean,
+                                  onReview: (TransferRowReview) -> Unit) {
+    val move = review == TransferRowReview.MOVE
+    ActionTile(label, if (move) ChunksColors.Cyan else ChunksColors.Orange, onClick = { onReview(review) },
+        modifier = Modifier.semantics { contentDescription = "${review.label} $name. Opens a review first" },
+        icon = if (move) R.drawable.chunks_ic_move else R.drawable.chunks_ic_remove, stacked = stacked)
+}
+
 private const val FLING_PX = 600f
 
 @Composable
@@ -196,9 +201,7 @@ private fun TransferRowSwipeActions(name: String, onWidth: (Int) -> Unit, modifi
         Row(Modifier.fillMaxHeight().onSizeChanged { onWidth(it.width) }.padding(start = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TransferRowReview.entries.forEach { review ->
-                FilledTonalButton(onClick = { onReview(review) }, modifier = Modifier.heightIn(min = 48.dp).semantics {
-                    contentDescription = "${review.label} $name. Opens a review first"
-                }) { Text(review.label) }
+                TransferRowReviewTile(review, review.label, name, stacked = true, onReview)
             }
         }
     }

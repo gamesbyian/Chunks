@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.GlyphLabel
+import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.exactValues
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
@@ -23,11 +25,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import io.github.gamesbyian.chunks.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import io.github.gamesbyian.chunks.ChunksSwitch
 import androidx.compose.material3.Text
@@ -642,7 +644,7 @@ internal fun DiscoverScreen(
                     style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Button(onClick = { search(queryText) }, enabled = !savingSearchIds && queryText.isNotBlank() && selectedIndexers.isNotEmpty(),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search")) { Text("Search") }
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search")) { GlyphLabel(R.drawable.chunks_glyph_search, "Search") }
                     if (activeQuery != null) OutlinedButton(onClick = ::clearSearch, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
                     val typed = DiscoverySavedFilterStore.normalize(queryText)
                     if (typed != null && typed !in savedSearches) OutlinedButton(onClick = { changeSavedSearch(true, typed) },

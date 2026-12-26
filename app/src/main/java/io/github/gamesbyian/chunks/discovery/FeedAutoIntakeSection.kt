@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.GlyphLabel
+import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.LocalTransferConditions
 import io.github.gamesbyian.chunks.DeviceTransferConditions
@@ -16,7 +18,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
@@ -445,7 +447,7 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
     }
     var page by remember(selected, outcome, query) { mutableIntStateOf(0) }
     val button = Modifier.heightIn(min = 48.dp)
-    OutlinedButton(onClick = refresh, modifier = button) { Text("Refresh saved records") }
+    OutlinedButton(onClick = refresh, modifier = button) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh saved records") }
     OutlinedTextField(query, { query = it.take(120) }, label = { Text("Find a feed, client or torrent hash") }, singleLine = true)
     IntakeOutcome.entries.forEach { option ->
         val count = records.count(option::accepts)

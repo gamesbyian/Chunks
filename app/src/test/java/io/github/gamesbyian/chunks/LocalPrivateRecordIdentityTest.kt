@@ -75,7 +75,7 @@ class LocalPrivateRecordIdentityTest {
             val sources = snapshot(row)
             val key = requireNotNull(localTransferKey(row))
             assertEquals(key, sources.single().transfers.single().privateRecordKey)
-            assertTrue(seen.add(ProgressChunkStore.identity(key)))
+            assertTrue(seen.add(key.environment.value + key.storedIdentity()))
             val request = CombinedAliasProjection.requests(sources, scopes).single()
             assertEquals(key, request.key)
             val displayed = CombinedAliasProjection.apply(sources, scopes, mapOf(request to "Verified nickname"))

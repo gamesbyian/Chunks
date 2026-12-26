@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -77,7 +77,7 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
         val packaged = available ?: return@Column
         val editable = !saving && !reviewing
         BackHandler(reviewing && visible) { reviewing = false }
-        ArchiveSwitch("Auto-extract archives", selected.enabled, editable) { save(selected.copy(enabled = it)) }
+        ArchiveSwitch("Auto-extract archives", selected.enabled, editable, R.drawable.chunks_glyph_archive) { save(selected.copy(enabled = it)) }
         ArchiveSwitch("Extract completed archives before torrent finishes", selected.enabled && selected.early,
             editable && selected.enabled) { save(selected.copy(early = it)) }
         ArchiveSwitch("Also extract ZIPs inside other archives", selected.enabled && selected.nested,
@@ -162,10 +162,11 @@ internal fun archiveTimingReport(saved: LocalArchiveAutomaticSettings.Values, wo
 }
 
 @Composable
-internal fun ArchiveSwitch(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+internal fun ArchiveSwitch(label: String, checked: Boolean, enabled: Boolean, @androidx.annotation.DrawableRes icon: Int? = null, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
         value = checked, enabled = enabled, role = Role.Switch, onValueChange = change),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        icon?.let { ChunksGlyph(it, 24.dp, ChunksColors.Green, Modifier.padding(end = 10.dp)) }
         Text(label, Modifier.weight(1f))
         ChunksSwitch(identity = label, checked = checked, onCheckedChange = null, enabled = enabled)
     }

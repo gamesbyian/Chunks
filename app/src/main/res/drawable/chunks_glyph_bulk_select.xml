@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/new-variants/missing-glyph-icons/bulk-select.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 ff940634ed17e025); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+  <path android:pathData="M10 10 H24 A4 4 0 0 1 28 14 V26 A4 4 0 0 1 24 30 H10 A4 4 0 0 1 6 26 V14 A4 4 0 0 1 10 10 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
+  <path android:pathData="M11 20 L16 25 L24 15" android:strokeColor="#FF0B0F17" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M39 10 H53 A4 4 0 0 1 57 14 V26 A4 4 0 0 1 53 30 H39 A4 4 0 0 1 35 26 V14 A4 4 0 0 1 39 10 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
+  <path android:pathData="M40 20 L45 25 L53 15" android:strokeColor="#FF0B0F17" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M10 36 H24 A4 4 0 0 1 28 40 V52 A4 4 0 0 1 24 56 H10 A4 4 0 0 1 6 52 V40 A4 4 0 0 1 10 36 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
+  <path android:pathData="M11 45 L16 50 L24 40" android:strokeColor="#FF0B0F17" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M39 36 H53 A4 4 0 0 1 57 40 V52 A4 4 0 0 1 53 56 H39 A4 4 0 0 1 35 52 V40 A4 4 0 0 1 39 36 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
+</vector>

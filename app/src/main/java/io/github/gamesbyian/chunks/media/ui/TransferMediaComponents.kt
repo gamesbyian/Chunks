@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media.ui
 
+import io.github.gamesbyian.chunks.GlyphLabel
+import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.BorderStroke
@@ -26,11 +28,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
+import io.github.gamesbyian.chunks.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import io.github.gamesbyian.chunks.ChunksSwitch
@@ -1017,7 +1019,7 @@ private fun ManualSearch(state: TransferMediaUiState, onSearch: (MediaKind, Stri
             OutlinedTextField(year, { v -> year = v.filter { it.isDigit() }.take(4) }, label = { Text("Year (optional)") }, singleLine = true,
                 modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             Button(onClick = { onSearch(kind, text, year.toIntOrNull()) }, enabled = text.isNotBlank() && !state.busy,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Search") }
+                modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_search, "Search") }
         }
     }
 }

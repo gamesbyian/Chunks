@@ -531,7 +531,7 @@ class CombinedTwoRealServersInstrumentedTest {
             // footer opens source-first local Add by default, from which A's
             // saved credentials must NOT become an Add permission while B is
             // live. Use the actual local-source field before selecting A.
-            rule.onNodeWithText("+ Add").performClick()
+            rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
             waitFor("source-first Universal Add") { visible("Add a transfer") }
             val preservedDraft = "magnet:?xt=urn:btih:$sharedHash"
             typeInto("Magnet or torrent link", preservedDraft)

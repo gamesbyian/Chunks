@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -151,7 +152,7 @@ class ClipboardPrefillInstrumentedTest {
             }
         }
 
-        rule.onNodeWithText("+ Add").performClick()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         // The connected-server chooser is a separate screen; make the
         // device choice explicit, and retain the original clipboard proof.
         if (rule.onAllNodesWithText("On this device").fetchSemanticsNodes().isNotEmpty())

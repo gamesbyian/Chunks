@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -202,7 +201,7 @@ internal fun CanonicalRemoteFilesControls(
                 if (!loading && permitted) OutlinedButton(
                     onClick = { refreshRevision++ },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Refresh this transfer's file list") }
+                ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh this transfer's file list") }
             }
         }
     }

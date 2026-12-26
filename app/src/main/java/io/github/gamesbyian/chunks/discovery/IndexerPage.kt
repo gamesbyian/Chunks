@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
+import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*

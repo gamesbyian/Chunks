@@ -46,6 +46,7 @@ internal class ChunksPalette(
     val muted: Color,
     val outline: Color,
     val progressEdge: Color,
+    val progressSlot: Color,
     val text: Color,
     val textSecondary: Color,
     val onAccent: Color
@@ -68,6 +69,7 @@ internal val ChunksDarkPalette = ChunksPalette(
     muted = Color(0xFF2E3647),
     outline = Color(0xFF4A5468),
     progressEdge = Color(0xFF7A8599),
+    progressSlot = Color(0xFF343D4E),
     text = Color(0xFFF8FAFC),
     textSecondary = Color(0xFFB8C0CF),
     onAccent = Color(0xFF0B0F17)
@@ -91,6 +93,7 @@ internal val ChunksLightPalette = ChunksPalette(
     muted = Color(0xFFDDE2EC),
     outline = Color(0xFF6F7A8F),
     progressEdge = Color(0xFF667085),
+    progressSlot = Color(0xFFC6CEDC),
     text = Color(0xFF0F1420),
     textSecondary = Color(0xFF434C5E),
     onAccent = Color(0xFFFFFFFF)
@@ -122,6 +125,10 @@ internal object ChunksColors {
      * of a bar must stay perceivable (WCAG 1.4.11) so the whole length reads.
      */
     val ProgressEdge: Color get() = palette.progressEdge
+    /** Dark (or light) bed that holds the progress chunks. */
+    val ProgressTrack: Color get() = palette.trough
+    /** A chunk that is not complete yet. */
+    val ProgressSlot: Color get() = palette.progressSlot
     val Text: Color get() = palette.text
     /** At least 6.6:1 on every surface in both palettes: AA everywhere. */
     val TextSecondary: Color get() = palette.textSecondary
@@ -164,6 +171,13 @@ private val ChunksTypography = Typography().let { base ->
         labelLarge = base.labelLarge.copy(fontWeight = FontWeight.Bold)
     )
 }
+
+/**
+ * Transfer names are often long release names, so they use the readable sans.
+ * The display face stays for short section headings.
+ */
+internal val TransferTitleStyle = Typography().titleMedium.copy(
+    fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = 0.sp)
 
 private val ChunksShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),

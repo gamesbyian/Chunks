@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/new-variants/missing-glyph-icons/preview-snapshot.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 e3d7102fce71d1cc); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+  <path android:pathData="M16 8 H48 A5 5 0 0 1 53 13 V51 A5 5 0 0 1 48 56 H16 A5 5 0 0 1 11 51 V13 A5 5 0 0 1 16 8 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
+  <path android:pathData="M20 21 H43 M20 29 H35" android:strokeColor="#FF0B0F17" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M29 41 A10 10 0 1 1 49 41 A10 10 0 1 1 29 41 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
+  <path android:pathData="M46 48 L55 57" android:strokeColor="#FF0B0F17" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</vector>

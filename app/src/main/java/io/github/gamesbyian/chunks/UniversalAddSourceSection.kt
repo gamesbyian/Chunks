@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -92,12 +91,13 @@ internal fun UniversalAddSourceSection(
         // A stable label: reading is a disabled state with its own description, so the
         // one Open .torrent action never disappears while a document is read.
         ActionTile(UniversalAddSourceText.OPEN_TORRENT,
-            ChunksColors.Green, onClick = onOpenTorrent,
+            ChunksColors.Cyan, onClick = onOpenTorrent,
             enabled = enabled && !readingTorrent,
             modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.ADD_OPEN_TORRENT)
                 .semantics { if (readingTorrent) stateDescription = "Reading torrent" },
-            icon = R.drawable.chunks_ic_add_torrent, stacked = false)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            icon = R.drawable.chunks_ic_folder_yellow, stacked = false)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PasteMagnetButton(localDraft = localDraft, enabled = enabled, onPaste = onPaste, onNothingToPaste = onNothingToPaste)
             QrAddSourceButton(
                 enabled = enabled && !readingTorrent && !linkFetching,
@@ -109,7 +109,7 @@ internal fun UniversalAddSourceSection(
             if (onDiscover != null) OutlinedButton(onClick = onDiscover,
                 enabled = enabled && !readingTorrent && !linkFetching,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.add.discover")) {
-                Text("Discover torrents")
+                GlyphLabel(R.drawable.chunks_glyph_search, "Discover torrents")
             }
         }
         if (localDraft && onBrowserDefinition != null && (browserInput || text.isBlank())) {

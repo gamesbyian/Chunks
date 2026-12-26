@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.GlyphLabel
+import io.github.gamesbyian.chunks.R
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
+import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -318,7 +320,7 @@ internal fun SnapshotRestorePreviewPanel(
                 enabled = !reading && !remoteBatchBusy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
-                Text(if (expanded) "Close ${target.noun} restore comparison"
+                GlyphLabel(R.drawable.chunks_glyph_preview, if (expanded) "Close ${target.noun} restore comparison"
                     else "Compare saved snapshot with ${target.noun}")
             }
             if (expanded) {
@@ -430,7 +432,7 @@ internal fun SnapshotRestorePreviewPanel(
                         OutlinedButton(onClick = { chooseRemotePlace = true },
                             enabled = !remoteDefinitionBusy && !remoteBatchBusy && !reading,
                             modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Choose restore folder")
+                            GlyphLabel(R.drawable.chunks_glyph_folder, "Choose restore folder")
                         }
                         if (remoteSelectedPlace != null) OutlinedButton(onClick = {
                             remoteSelectedPlace = null

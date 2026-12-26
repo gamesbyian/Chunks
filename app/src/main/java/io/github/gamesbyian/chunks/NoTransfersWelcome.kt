@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EmptyListArt()
         Text("Welcome to Chunks", style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.testTag(ChunksSemantics.WELCOME_HEADING).semantics { heading() })
         Text("Start a download on this device, or connect a remote BitTorrent client. " +
@@ -33,18 +34,26 @@ internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?)
             style = MaterialTheme.typography.bodyMedium)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)
+            Button(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.WELCOME_ADD)) {
-                Text("Add a torrent")
+                GlyphLabel(R.drawable.chunks_glyph_add, "Add a torrent")
             }
-            if (onConnections != null) TextButton(onClick = onConnections,
+            if (onConnections != null) OutlinedButton(onClick = onConnections,
                 modifier = Modifier.heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.WELCOME_CONNECTIONS)) {
-                Text("Connections")
+                GlyphLabel(R.drawable.chunks_glyph_connections, "Connections")
             }
         }
         io.github.gamesbyian.chunks.privacy.FirstRunLockOffer()
     }
+}
+
+/** Decorative friendly folder. Yields to the words at large text sizes. */
+@Composable
+internal fun EmptyListArt() {
+    if (androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.5f) androidx.compose.foundation.Image(
+        androidx.compose.ui.res.painterResource(R.drawable.chunks_art_folder), contentDescription = null,
+        modifier = Modifier.size(96.dp))
 }
 
 /**

@@ -1,148 +1,112 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.model.ProgressChunkHistory
-import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 /**
- * Progress consists only of observed chronological growth bands. No imaginary
- * empty slots are rendered. Progress is a normalized counter, NOT torrent
- * piece placement; the native status and exact percentage remain independent.
+ * Reference-style segmented progress (docs/TRANSFER-PROGRESS-CHUNKS.md): a dark track holding a few
+ * large, evenly spaced soft chunks. The chunks divide one known completion fraction for display.
+ * They are not torrent pieces, files, time slices or speeds, and no history is needed or kept.
  *
- * [historyKey] is a stable exact-environment + infohash identity. A null key
- * renders one honest baseline band, e.g. in previews or synthetic tests.
- * Unknown/offline/stale reads must pass [observeFresh] = false: they can display
- * the last known percentage but cannot write history or invent increments.
+ * Completed chunks are filled, the current chunk fills in proportion and later chunks stay neutral.
+ * Pass [fresh] = false for a last-known value: it keeps its exact extent in a subdued colour.
+ * Callers show no bar at all when progress is unknown.
  */
 @Composable
 internal fun ChunkedProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
-    segments: Int = ProgressChunkHistory.MAX_BANDS,
     tone: ChunksTone = ChunksTone.ACTIVE,
     activeColor: Color = tone.progressFill,
-    trackColor: Color = ChunksColors.ProgressEdge,
-    historyKey: String? = null,
-    observeFresh: Boolean = true,
-    observationEpochMillis: Long? = null
+    fresh: Boolean = true,
+    height: Dp = ProgressBarHeight
 ) {
-    require(segments in 1..ProgressChunkHistory.MAX_BANDS)
     val value = safeProgressFraction(progress)
-    val ppm = (value.toDouble() * 1_000_000).roundToInt().coerceIn(0, 1_000_000)
-    val context = LocalContext.current
-    val density = LocalDensity.current
-    var widthPx by remember(historyKey) { mutableIntStateOf(0) }
-    // New independent bands need room for a meaningful straight edge.
-    val minimumPpm = if (widthPx == 0) 3_000 else
-        ceil(3.0 * 1_000_000 / widthPx).toInt().coerceIn(1, 1_000_000)
-    val history = historyKey?.let(ProgressChunkStore::current)
-    val acceptedFresh = observeFresh && (historyKey == null ||
-        !ProgressChunkStore.isOutOfOrder(historyKey, observationEpochMillis))
-    val projection = if (acceptedFresh) (history ?: ProgressChunkHistory())
-        .observe(ppm, minimumPpm)
-    else history?.takeIf { it.totalPpm == ppm }
-        ?: ProgressChunkHistory().observe(ppm, minimumPpm)
-
-    LaunchedEffect(historyKey, ppm, minimumPpm, acceptedFresh, observationEpochMillis) {
-        if (historyKey != null && acceptedFresh) {
-            ProgressChunkStore.observe(context, historyKey, ppm, minimumPpm,
-                observationEpochMillis)
-        }
-    }
-    val minBandPx = with(density) { 4.dp.toPx() }
-    val responsiveCap = if (widthPx == 0) segments
-        else minOf(segments, (widthPx / minBandPx).toInt().coerceAtLeast(1))
-    val visible = coalesceOldest(projection.paintedBands(), responsiveCap)
-    val shape = RoundedCornerShape(3.dp)
+    val fill = if (fresh) activeColor else lerp(activeColor, ChunksColors.ProgressSlot, .4f)
+    val track = ChunksColors.ProgressTrack
+    val slot = ChunksColors.ProgressSlot
+    val edge = ChunksColors.ProgressEdge
     Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(12.dp)
-            .onSizeChanged { if (it.width != widthPx) widthPx = it.width }
-            .semantics(mergeDescendants = true) {
-                progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
-            }
-            .clip(shape)
-            .border(1.dp, trackColor, shape)
+        modifier.fillMaxWidth().height(height).semantics(mergeDescendants = true) {
+            progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
+        }
     ) {
-        // Fill the whole track first. Historical bands cover only known completion.
-        drawRoundRect(color = ChunksColors.Trough, cornerRadius = CornerRadius(size.height * .22f))
-        val completedPx = size.width * value
-        if (completedPx > 0f) drawRoundRect(
-            color = activeColor,
-            size = Size(completedPx, size.height),
-            cornerRadius = CornerRadius(minOf(size.height * .22f, completedPx * .22f))
-        )
-        var start = 0f
-        visible.forEachIndexed { i, delta ->
-            if (delta <= 0) return@forEachIndexed
-            val remaining = (completedPx - start).coerceAtLeast(0f)
-            val bandWidth = if (i == visible.lastIndex) remaining
-                else (size.width * delta / 1_000_000f).coerceIn(0f, remaining)
-            if (bandWidth > 0f) {
-                val rounding = minOf(size.height * .22f, bandWidth * .22f)
-                drawRoundRect(
-                    color = if (i % 2 == 0) activeColor else lerp(activeColor, Color.White, .07f),
-                    topLeft = Offset(start, 0f), size = Size(bandWidth, size.height),
-                    cornerRadius = CornerRadius(rounding)
-                )
-                // Thin overprint rather than an empty gap: completed area stays true.
-                if (i > 0) drawLine(
-                    color = ChunksColors.Trough.copy(alpha = .55f),
-                    start = Offset(start, size.height * .18f),
-                    end = Offset(start, size.height * .82f),
-                    strokeWidth = 1.dp.toPx()
-                )
-                start += bandWidth
+        val line = 1.dp.toPx()
+        val outer = CornerRadius(size.height * .34f)
+        drawRoundRect(track, cornerRadius = outer)
+        drawRoundRect(edge, Offset(line / 2, line / 2), Size(size.width - line, size.height - line),
+            outer, Stroke(line))
+        val inset = 3.dp.toPx()
+        val gap = 2.dp.toPx()
+        val chunkHeight = size.height - inset * 2
+        val count = progressSlotCount(size.width / density)
+        val chunkWidth = (size.width - inset * 2 - gap * (count - 1)) / count
+        if (chunkWidth <= 0f || chunkHeight <= 0f) return@Canvas
+        // End chunks follow the track's curve; inner corners stay soft but tighter.
+        val end = CornerRadius(chunkHeight * .36f)
+        val inner = CornerRadius(chunkHeight * .2f)
+        val shape = Path()
+        repeat(count) { index ->
+            val left = inset + index * (chunkWidth + gap)
+            val start = if (index == 0) end else inner
+            val finish = if (index == count - 1) end else inner
+            shape.rewind()
+            shape.addRoundRect(RoundRect(left, inset, left + chunkWidth, inset + chunkHeight,
+                topLeftCornerRadius = start, topRightCornerRadius = finish,
+                bottomRightCornerRadius = finish, bottomLeftCornerRadius = start))
+            drawPath(shape, slot)
+            val filled = progressSlotFill(value, index, count)
+            if (filled >= 1f) drawPath(shape, fill)
+            else if (filled > 0f) clipPath(shape) {
+                // Nearly complete is still visibly incomplete.
+                drawRect(fill, Offset(left, inset),
+                    Size((chunkWidth * filled).coerceAtMost(chunkWidth - gap), chunkHeight))
             }
         }
     }
+}
+
+internal val ProgressBarHeight: Dp = 18.dp
+
+/** Seven chunks at ordinary card widths; fewer when narrow so each stays substantial. */
+internal fun progressSlotCount(widthDp: Float): Int = when {
+    widthDp >= 150f -> 7
+    widthDp >= 90f -> 5
+    else -> 4
+}
+
+/** Exact share of one chunk covered by [value]; only a whole share counts as a filled chunk. */
+internal fun progressSlotFill(value: Float, index: Int, count: Int): Float {
+    require(count > 0 && index in 0 until count)
+    if (value >= 1f) return 1f
+    val share = (safeProgressFraction(value).toDouble() * count - index).coerceIn(0.0, 1.0).toFloat()
+    // Floating-point rounding must not complete the bar early.
+    return if (index == count - 1) share.coerceAtMost(.999f) else share
 }
 
 /**
- * Fill for a tone on the dark [ChunksColors.Trough]. Every accent already
- * exceeds 6:1; the neutral inactive outline (2.7:1) is too faint to show how
- * much is complete, so waiting/unknown bars use the 11:1 secondary text grey.
+ * Fill for a tone on the dark [ChunksColors.ProgressSlot]. The neutral inactive outline is too
+ * faint to show how much is complete, so waiting/unknown bars use the secondary text grey.
  */
 internal val ChunksTone.progressFill: Color
     get() = if (this == ChunksTone.INACTIVE) ChunksColors.TextSecondary else color
-
-/** Re-render with fewer bands on narrow rows without changing persisted history. */
-internal fun coalesceOldest(bands: List<Int>, maximum: Int): List<Int> {
-    require(maximum in 1..ProgressChunkHistory.MAX_BANDS)
-    if (bands.size <= maximum) return bands
-    val result = bands.toMutableList()
-    while (result.size > maximum) {
-        val oldest = result.removeAt(0)
-        result[0] += oldest
-    }
-    return result
-}
 
 internal fun safeProgressFraction(value: Float): Float =
     if (value.isFinite()) value.coerceIn(0f, 1f) else 0f

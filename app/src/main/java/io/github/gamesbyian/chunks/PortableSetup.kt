@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Checkbox
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -294,10 +293,10 @@ internal fun PortableSetupPanel(
             OutlinedButton(onClick = {
                 exporting = !exporting; importing = false; notice = null; pasted = ""; parsed = null
             }, enabled = !reading && !sharingFile && exportPlan.entries.isNotEmpty(),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.export")) { Text("Export setup") }
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.export")) { GlyphLabel(R.drawable.chunks_glyph_save, "Export setup") }
             OutlinedButton(onClick = {
                 importing = !importing; exporting = false; notice = null; pasted = ""; parsed = null
-            }, enabled = !reading && !sharingFile, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
+            }, enabled = !reading && !sharingFile, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { GlyphLabel(R.drawable.chunks_glyph_restore, "Import setup") }
         }
         if (retained != null && review != null) {
             val remaining = retained.entries.count { it !in saved }

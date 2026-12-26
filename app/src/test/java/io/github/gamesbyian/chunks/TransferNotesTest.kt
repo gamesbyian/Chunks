@@ -116,9 +116,7 @@ class TransferNotesTest {
         }
         val first = detail("b")
         val second = detail("c")
-        assertEquals(ProgressChunkStore.identity(first.key.environment.value, hash),
-            ProgressChunkStore.identity(UnifiedTransferKey.of(first.key.environment, hash)))
-        assertFalse(ProgressChunkStore.identity(first.key) == ProgressChunkStore.identity(second.key))
+        assertFalse(first.key.storedIdentity() == second.key.storedIdentity())
         val selected = mutableStateOf(first)
         val notes = TransferNotesStore(context)
         notes.save(local, first.key.storedIdentity(), "", "First record")

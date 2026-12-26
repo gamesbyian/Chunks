@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -139,6 +138,6 @@ internal fun QueuePolicyOptions(current: () -> Boolean) {
             }
         }
     }
-    if (pending == null) OutlinedButton({ refresh() }, touch, enabled = !busy) { Text("Refresh priority and thresholds") }
+    if (pending == null) OutlinedButton({ refresh() }, touch, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh priority and thresholds") }
     if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

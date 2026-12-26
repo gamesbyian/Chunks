@@ -34,14 +34,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -501,7 +499,7 @@ internal fun ConnectionScreen(
                                 remoteDefaultNotice = null
                             },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) { Text("Choose default download folder") }
+                        ) { GlyphLabel(R.drawable.chunks_glyph_folder, "Choose default download folder") }
                         if (savedDefaultFolder != null) {
                             TextButton(
                                 onClick = {
@@ -618,7 +616,7 @@ internal fun ConnectionScreen(
                                         contentDescription =
                                             "Rename saved " + profile.label + " on " + profile.address
                                     }) {
-                                Text("Rename")
+                                GlyphLabel(R.drawable.chunks_glyph_rename, "Rename")
                             }
                             OutlinedButton(onClick = {
                                 pendingForget = profile.id
@@ -746,7 +744,7 @@ internal fun ConnectionScreen(
                                 renameDraft = profile.label
                                 renameNotice = null
                             }, enabled = !loading && !renameBusy,
-                                modifier = cell.heightIn(min = 48.dp)) { Text("Rename") }
+                                modifier = cell.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_rename, "Rename") }
                             OutlinedButton(onClick = { pendingForget = profile.id },
                                 enabled = !loading && !renameBusy,
                                 modifier = cell.heightIn(min = 48.dp)) { Text("Forget") }
@@ -1525,7 +1523,6 @@ internal fun TransfersScreen(
                 onLifecycleSettled = onLifecycleSettled,
                 progressEnvironmentId = io.github.gamesbyian.chunks.model.EnvironmentSnapshots
                     .serverIdOfAliasScope(aliasScope)?.value,
-                progressObservedAt = progressObservedAt,
                 transfer = transfer, expanded = selectedHash == transfer.hash,
                 snapshotRevision = snapshotRevision,
                 otherTransferDownloading = RemoteQueueActivityContext.otherTransferReportsDownloading(
@@ -1593,7 +1590,6 @@ internal fun TransferCard(
     onAliasSave: (String?) -> Boolean,
     onLifecycleSettled: () -> Unit,
     progressEnvironmentId: String?,
-    progressObservedAt: Long?,
     transfer: RemoteTransfer, expanded: Boolean,
     snapshotRevision: Long,
     otherTransferDownloading: Boolean,
@@ -1631,7 +1627,7 @@ internal fun TransferCard(
                         height = if (detailsOpen) 132.dp else 112.dp, maxWidth = artMaxWidth)
                     Column(Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text(alias ?: transfer.name, style = MaterialTheme.typography.titleMedium,
+                Text(alias ?: transfer.name, style = TransferTitleStyle,
                     // Collapsed rows stay compact, but full names are available
                     // to TalkBack and when the user expands this exact card.
                     modifier = Modifier.fillMaxWidth().semantics {
@@ -1642,11 +1638,7 @@ internal fun TransferCard(
             if (transfer.metadataPending != true && transfer.sizeBytes > 0) ChunkedProgressBar(
                 progress = transfer.fractionComplete,
                 modifier = Modifier.fillMaxWidth().testTag("remote-card-progress"),
-                historyKey = progressEnvironmentId?.let {
-                    ProgressChunkStore.identity(it, transfer.hash)
-                },
-                observeFresh = !stale,
-                observationEpochMillis = progressObservedAt,
+                fresh = !stale,
                 tone = when {
                     transfer.fractionComplete >= 1f -> ChunksTone.COMPLETE
                     !transfer.started -> ChunksTone.PAUSED
@@ -1670,20 +1662,20 @@ internal fun TransferCard(
                 val status = RemoteStatusLabel.of(transfer, stale)
                 StatusPill(status.label, status.tone)
             }
-            val conciseRates = buildList {
-                transfer.downBytesPerSecond?.let { add("↓ " + Units.bytes(it) + "/s") }
-                transfer.upBytesPerSecond?.let { add("↑ " + Units.bytes(it) + "/s") }
-                transfer.ratioThousandths?.takeIf { it >= 0 }?.let { ratio ->
-                    add("Ratio " + String.format(java.util.Locale.US, "%.2f",
-                        ratio.toDouble() / 1_000.0))
+            val timeLeft = if (transfer.started && !stale && transfer.metadataPending != true)
+                Units.timeLeft(transfer.sizeBytes - transfer.completedBytes, transfer.downBytesPerSecond) else null
+            val ratio = transfer.ratioThousandths?.takeIf { it >= 0 }
+            val hasRates = transfer.downBytesPerSecond != null || transfer.upBytesPerSecond != null || ratio != null
+            val rates: @Composable (Modifier) -> Unit = { rateModifier ->
+                Column(rateModifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // Rates from an out-of-date snapshot are not live.
+                    if (stale && hasRates) Text("Last read", style = MaterialTheme.typography.labelMedium,
+                        color = ChunksColors.TextSecondary)
+                    TransferMetrics(transfer.downBytesPerSecond, transfer.upBytesPerSecond,
+                        ratioThousandths = ratio, fresh = !stale)
+                    // Last, as on this device and Combined rows: rates first, then the estimate.
+                    timeLeft?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
-                // Last, as on this device and Combined rows: rates first, then the estimate.
-                if (transfer.started && !stale && transfer.metadataPending != true)
-                    Units.timeLeft(transfer.sizeBytes - transfer.completedBytes,
-                        transfer.downBytesPerSecond)?.let { add(it) }
-            }.joinToString(" · ").let { facts ->
-                // Rates from an out-of-date snapshot are not live.
-                if (stale && facts.isNotEmpty()) "Last read: $facts" else facts
             }
             // Thin collapsed cards: at ordinary text sizes the disclosure shares
             // the rates line instead of adding a full-width row to every card.
@@ -1698,15 +1690,13 @@ internal fun TransferCard(
             }
             if (inlineDisclosure) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (!detailsOpen) conciseRates else "", style = MaterialTheme.typography.bodySmall,
-                        modifier = exactRates.weight(1f))
+                    if (detailsOpen) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    else rates(exactRates.weight(1f))
                     androidx.compose.material3.TextButton(onClick = { detailsOpen = !detailsOpen },
                         modifier = disclosureModifier) { Text(disclosureLabel) }
                 }
             } else {
-                if (!detailsOpen && conciseRates.isNotBlank()) {
-                    Text(conciseRates, style = MaterialTheme.typography.bodySmall, modifier = exactRates)
-                }
+                if (!detailsOpen && hasRates) rates(exactRates)
                 OutlinedButton(
                     onClick = { detailsOpen = !detailsOpen },
                     modifier = disclosureModifier.fillMaxWidth()

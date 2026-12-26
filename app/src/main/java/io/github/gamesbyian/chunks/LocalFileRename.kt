@@ -11,7 +11,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -275,7 +274,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag(TAG)) {
         OutlinedButton(onClick = { begin() }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.begin")) {
-            Text("Rename a file on this device…")
+            GlyphLabel(R.drawable.chunks_glyph_rename, "Rename a file on this device…")
         }
         review?.let { reviewed ->
             Text("Choose a complete file. Only its name changes; it stays in the same folder.",
@@ -319,7 +318,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                 problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { confirm = true }, enabled = !busy && problem == null,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.review")) { Text("Rename…") }
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.review")) { GlyphLabel(R.drawable.chunks_glyph_rename, "Rename…") }
                     TextButton(onClick = { review = null; chosen = null }, enabled = !busy,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                 }

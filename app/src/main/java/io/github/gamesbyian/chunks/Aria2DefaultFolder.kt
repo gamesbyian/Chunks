@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -103,7 +101,7 @@ internal fun Aria2DefaultFolder(label: String, owner: Aria2Rpc.RegistrationRead,
                     }
                 }
                 else -> OutlinedButton(onClick = { message = ""; draft = shown.path },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Change default folder") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_folder, "Change default folder") }
             }
         }
         if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })

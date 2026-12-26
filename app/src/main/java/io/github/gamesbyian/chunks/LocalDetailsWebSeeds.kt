@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,7 +90,7 @@ internal fun LocalDetailsWebSeeds(
         }
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH)
-        ) { Text("Refresh web seeds") }
+        ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh web seeds") }
         val lines = localWebSeedLines(current)
         if (current == null || current.seeds.isEmpty() || current.tokens.size != current.seeds.size) {
             for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall)

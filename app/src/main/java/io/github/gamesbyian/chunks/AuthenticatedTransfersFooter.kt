@@ -1,25 +1,18 @@
 package io.github.gamesbyian.chunks
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -110,44 +103,21 @@ internal val FooterButtonShape = RoundedCornerShape(16.dp)
 
 private val FourItemPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 1.dp, vertical = 6.dp)
 
-/** Decorative strokes, not extra accessible labels or external icon dependencies. */
-private enum class FooterGlyphType { TRANSFERS, ADD, CONNECTIONS, OPTIONS }
-
+/** One tab's glyph and label. The current tab is bolder and coloured; the outline and semantics also mark it. */
 @Composable
-private fun FooterGlyph(kind: FooterGlyphType) {
-    val ink = LocalContentColor.current
-    Canvas(Modifier.size(14.dp)) {
-        val unit = size.width / 14f
-        fun line(x1: Float, y1: Float, x2: Float, y2: Float) {
-            drawLine(ink, Offset(x1 * unit, y1 * unit), Offset(x2 * unit, y2 * unit),
-                strokeWidth = 1.6f * unit, cap = StrokeCap.Round)
-        }
-        when (kind) {
-            FooterGlyphType.TRANSFERS -> {
-                line(2f, 3f, 12f, 3f)
-                line(2f, 7f, 12f, 7f)
-                line(2f, 11f, 12f, 11f)
-            }
-            FooterGlyphType.ADD -> {
-                line(7f, 2f, 7f, 12f)
-                line(2f, 7f, 12f, 7f)
-            }
-            FooterGlyphType.CONNECTIONS -> {
-                drawCircle(ink, radius = 2f * unit, center = Offset(3f * unit, 3f * unit))
-                drawCircle(ink, radius = 2f * unit, center = Offset(11f * unit, 11f * unit))
-                line(5f, 5f, 9f, 9f)
-            }
-            FooterGlyphType.OPTIONS -> {
-                line(2f, 3f, 12f, 3f)
-                line(2f, 7f, 12f, 7f)
-                line(2f, 11f, 12f, 11f)
-                drawCircle(ink, radius = 1.7f * unit, center = Offset(8f * unit, 3f * unit))
-                drawCircle(ink, radius = 1.7f * unit, center = Offset(5f * unit, 7f * unit))
-                drawCircle(ink, radius = 1.7f * unit, center = Offset(9f * unit, 11f * unit))
-            }
-        }
+private fun FooterTab(@androidx.annotation.DrawableRes icon: Int, label: String, isCurrent: Boolean, compact: Boolean) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        ChunksGlyph(icon, 22.dp)
+        Text(label, fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+            fontSize = if (compact) 11.sp else 14.sp, lineHeight = if (compact) 14.sp else 18.sp,
+            maxLines = 3, textAlign = TextAlign.Center, overflow = TextOverflow.Clip)
     }
 }
+
+/** Unselected tabs are quiet; the selected one carries the brand purple. */
+@Composable
+private fun footerTabColors(isCurrent: Boolean) = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+    contentColor = if (isCurrent) ChunksColors.PurpleLight else ChunksColors.TextSecondary)
 
 @Composable
 private fun FooterTransfers(
@@ -156,18 +126,13 @@ private fun FooterTransfers(
     compact: Boolean = false,
     isCurrent: Boolean = false
 ) {
-    OutlinedButton(onClick = onClick, shape = FooterButtonShape, contentPadding = contentPadding, modifier = modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = onClick, shape = FooterButtonShape, colors = footerTabColors(isCurrent), contentPadding = contentPadding, modifier = modifier.heightIn(min = 48.dp)
         .testTag(ChunksSemantics.FOOTER_TRANSFERS)
         .currentDestination(isCurrent)
         .then(if (environmentLabel == null) Modifier else Modifier.semantics {
             contentDescription = "Show transfers on $environmentLabel"
         })) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            FooterGlyph(FooterGlyphType.TRANSFERS)
-            Text("Transfers", fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                fontSize = if (compact) 11.sp else 14.sp,
-                maxLines = 3, textAlign = TextAlign.Center, overflow = TextOverflow.Clip)
-        }
+        FooterTab(R.drawable.chunks_glyph_transfers, "Transfers", isCurrent, compact)
     }
 }
 
@@ -178,19 +143,12 @@ private fun FooterAdd(
     compact: Boolean = false,
     isCurrent: Boolean = false
 ) {
-    val spoken = description ?: environmentLabel?.let { "Add torrent on $it" }
+    val spoken = description ?: environmentLabel?.let { "Add torrent on $it" } ?: "Add torrent"
     Button(onClick = onClick, shape = FooterButtonShape, contentPadding = contentPadding, modifier = modifier.heightIn(min = 48.dp)
         .testTag(ChunksSemantics.FOOTER_ADD)
         .currentDestination(isCurrent)
-        .then(if (spoken == null) Modifier else Modifier.semantics {
-            contentDescription = spoken
-        })) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            FooterGlyph(FooterGlyphType.ADD)
-            Text("+ Add", fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                fontSize = if (compact) 11.sp else 14.sp,
-                maxLines = 3, textAlign = TextAlign.Center, overflow = TextOverflow.Clip)
-        }
+        .semantics { contentDescription = spoken }) {
+        FooterTab(R.drawable.chunks_glyph_add, "Add", isCurrent, compact)
     }
 }
 
@@ -199,17 +157,12 @@ private fun FooterConnections(onClick: () -> Unit, modifier: Modifier,
     contentPadding: androidx.compose.foundation.layout.PaddingValues = androidx.compose.material3.ButtonDefaults.ContentPadding,
     compact: Boolean = false,
     isCurrent: Boolean = false) {
-    OutlinedButton(onClick = onClick, shape = FooterButtonShape, contentPadding = contentPadding,
+    OutlinedButton(onClick = onClick, shape = FooterButtonShape, colors = footerTabColors(isCurrent), contentPadding = contentPadding,
         modifier = modifier.heightIn(min = 48.dp)
         .testTag(ChunksSemantics.FOOTER_CONNECTIONS)
         .currentDestination(isCurrent)
         .semantics { contentDescription = "Connections" }) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            FooterGlyph(FooterGlyphType.CONNECTIONS)
-            Text("Connections", fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                fontSize = if (compact) 11.sp else 14.sp,
-                maxLines = 3, textAlign = TextAlign.Center, overflow = TextOverflow.Clip)
-        }
+        FooterTab(R.drawable.chunks_glyph_connections, "Connections", isCurrent, compact)
     }
 }
 
@@ -222,6 +175,7 @@ private fun FooterOptions(
 ) {
     OutlinedButton(
         shape = FooterButtonShape,
+        colors = footerTabColors(isCurrent),
         contentPadding = contentPadding,
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp)
@@ -233,11 +187,6 @@ private fun FooterOptions(
                 if (open != null) stateDescription = if (open) "Expanded" else "Collapsed"
             }
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            FooterGlyph(FooterGlyphType.OPTIONS)
-            Text("Options", fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                fontSize = if (compact) 11.sp else 14.sp,
-                maxLines = 3, textAlign = TextAlign.Center, overflow = TextOverflow.Clip)
-        }
+        FooterTab(R.drawable.chunks_glyph_settings, "Options", isCurrent, compact)
     }
 }

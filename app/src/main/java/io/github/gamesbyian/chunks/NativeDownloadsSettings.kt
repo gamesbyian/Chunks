@@ -5,9 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -223,7 +221,7 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
             }
         }
         OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh download settings") }
+            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh download settings") }
     }
 }
 

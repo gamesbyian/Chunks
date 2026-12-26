@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -120,7 +119,7 @@ private fun SlowQueueOptions(current: () -> Boolean, onChange: () -> Unit) {
     if (!confirming) OutlinedButton({
         busy = true
         scope.launch { read() }
-    }, touch, enabled = !busy) { Text("Refresh saved slow transfer policy") }
+    }, touch, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh saved slow transfer policy") }
     if (result.isNotEmpty()) Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import android.content.Context
@@ -257,7 +258,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                     rule.onAllNodesWithTag(ChunksSemantics.FOOTER_ADD).fetchSemanticsNodes().isNotEmpty()
                 }
                 stage("local-open")
-                click("+ Add")
+                rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
                 rule.waitUntil(30_000) { visible("Saves to: Downloads/Chunks Downloads") }
                 click("Change download location")
                 click("Chunks app folder")
@@ -270,7 +271,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 rule.waitUntil(30_000) {
                     rule.onAllNodesWithTag(OptionsCategory.CONNECTIONS.tag).fetchSemanticsNodes().isNotEmpty()
                 }
-                click("+ Add")
+                rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
                 rule.waitUntil(30_000) { visible("Saves to: Chunks app folder") }
                 rule.onNodeWithText("For this Add only. Saving a local default is a separate action.").assertExists()
                 rule.onNodeWithText("Optional local download subfolder").assertTextContains(folder)
@@ -514,7 +515,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 rule.waitUntil(30_000) { visible("This device") }
                 stage("local-details-verified")
                 stage("local-open")
-                click("+ Add")
+                rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
                 rule.waitUntil(30_000) { visible("Saves to: Downloads/Chunks Downloads") }
                 stage("before-recreate")
                 scenario.recreate()

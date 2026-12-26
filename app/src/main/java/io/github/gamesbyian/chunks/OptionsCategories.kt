@@ -17,7 +17,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -35,52 +34,54 @@ import androidx.compose.ui.unit.dp
 
 /** Navigation taxonomy only. Preferences remain in their existing single stores. */
 internal enum class OptionsCategory(
-    val title: String, val summary: String, val fill: Color, val icon: Int,
+    val title: String, val summary: String, val fill: Color, val disc: Color, val icon: Int,
     private val synonyms: String
 ) {
-    CONNECTIONS("Connections", "Remote clients, Smart Connect, saved profiles", Color(0xFF653184),
-        R.drawable.chunks_ic_server, "clients clients connection connections server remote account login endpoint profile password authentication"),
-    DOWNLOADS("Downloads & storage", "Save to, archive extraction and snapshot recovery", Color(0xFF765A00),
-        R.drawable.chunks_ic_folder, "files place folder storage save path directory downloads discover rss feed zip extract snapshot restore collection original torrent archive keep delete source"),
-    SEEDING("Seeding & limits", "Ratio rules, seeding time and speed limits", Color(0xFF006C80),
-        R.drawable.chunks_ic_play, "automation seed ratio rules bandwidth throttle upload tracker priority"),
-    ARTWORK("Artwork & metadata", "Automatic identification, posters and providers", Color(0xFF376E0C),
-        R.drawable.chunks_ic_file_video_on_dark, "media intelligence cover image lookup consent provider tmdb cache"),
-    NOTIFICATIONS("Notifications", "Android notification permissions and channels", Color(0xFF8C2664),
-        R.drawable.chunks_ic_options_notifications, "alerts completion background channel category permission sound silent error"),
-    AUTOMATION("Automation", "Completion rules and recent rule activity", Color(0xFF454B74),
-        R.drawable.chunks_ic_options_notifications, "automation when then completion notify rule history dry run"),
-    APPEARANCE("Appearance & accessibility", "Client colours, artwork size and display", Color(0xFF81500E),
-        R.drawable.chunks_ic_options_appearance, "theme font motion larger touch targets colour color palette density widget display"),
-    PRIVACY("Privacy & network", "Access protection, DHT and clipboard preferences", Color(0xFF006F70),
-        R.drawable.chunks_ic_options_privacy, "lock biometric authentication wifi wi-fi network permissions dht peers clipboard copied prefill"),
-    ABOUT("About Chunks", "Version, help, diagnostics and advanced tools", Color(0xFF63358E),
-        R.drawable.chunks_ic_options_info, "help about version licenses credits integrations create export backup health report magnet session statistics counters disk peers overhead");
+    CONNECTIONS("Connections", "Remote clients, Smart Connect, saved profiles", Color(0xFF653184), Color(0xFFC79BFF),
+        R.drawable.chunks_glyph_connections, "clients clients connection connections server remote account login endpoint profile password authentication"),
+    DOWNLOADS("Downloads & storage", "Save to, archive extraction and snapshot recovery", Color(0xFF765A00), Color(0xFFFFD93D),
+        R.drawable.chunks_glyph_storage, "files place folder storage save path directory downloads discover rss feed zip extract snapshot restore collection original torrent archive keep delete source"),
+    SEEDING("Seeding & limits", "Ratio rules, seeding time and speed limits", Color(0xFF006C80), Color(0xFF4FE0FF),
+        R.drawable.chunks_glyph_speed, "automation seed ratio rules bandwidth throttle upload tracker priority"),
+    ARTWORK("Artwork & metadata", "Automatic identification, posters and providers", Color(0xFF376E0C), Color(0xFFA8EE5C),
+        R.drawable.chunks_glyph_video, "media intelligence cover image lookup consent provider tmdb cache"),
+    NOTIFICATIONS("Notifications", "Android notification permissions and channels", Color(0xFF8C2664), Color(0xFFFF8AD8),
+        R.drawable.chunks_glyph_broadcast, "alerts completion background channel category permission sound silent error"),
+    AUTOMATION("Automation", "Completion rules and recent rule activity", Color(0xFF454B74), Color(0xFFB4BEFF),
+        R.drawable.chunks_glyph_manage, "automation when then completion notify rule history dry run"),
+    APPEARANCE("Appearance & accessibility", "Client colours, artwork size and display", Color(0xFF81500E), Color(0xFFFFB366),
+        R.drawable.chunks_glyph_settings, "theme font motion larger touch targets colour color palette density widget display"),
+    PRIVACY("Privacy & network", "Access protection, DHT and clipboard preferences", Color(0xFF006F70), Color(0xFF5CE6CF),
+        R.drawable.chunks_glyph_privacy, "lock biometric authentication wifi wi-fi network permissions dht peers clipboard copied prefill"),
+    ABOUT("About Chunks", "Version, help, diagnostics and advanced tools", Color(0xFF63358E), Color(0xFFE0A6FF),
+        R.drawable.chunks_glyph_info, "help about version licenses credits integrations create export backup health report magnet session statistics counters disk peers overhead");
 
     val tag: String get() = "chunks.options.category.${name.lowercase(java.util.Locale.ROOT)}"
     fun matches(query: String): Boolean = optionsWordsMatch(title, summary + " " + synonyms, query)
 }
+
+/** Near-black in both themes: every disc is a bright tint of its card. */
+private val OptionsDiscInk = Color(0xFF0B0F17)
 
 @Composable
 internal fun OptionsCategoryCard(category: OptionsCategory, onClick: () -> Unit) {
     Card(onClick = onClick, shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = category.fill, contentColor = Color.White),
         modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).testTag(category.tag)) {
-        Row(Modifier.fillMaxWidth().padding(14.dp),
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp).background(Color.White.copy(alpha = 0.8f), CircleShape),
+            Box(Modifier.size(48.dp).background(category.disc, CircleShape),
                 contentAlignment = Alignment.Center) {
                 Icon(painterResource(category.icon), contentDescription = null,
-                    tint = Color.Unspecified, modifier = Modifier.size(28.dp))
+                    tint = OptionsDiscInk, modifier = Modifier.size(28.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(category.title, style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold)
                 Text(category.summary, style = MaterialTheme.typography.bodySmall)
             }
-            Text("›", style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.clearAndSetSemantics { })
+            ChunksGlyph(R.drawable.chunks_glyph_chevron, 16.dp)
         }
     }
 }

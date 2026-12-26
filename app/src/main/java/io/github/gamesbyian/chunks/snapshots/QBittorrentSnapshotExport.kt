@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.GlyphLabel
+import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,7 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedButton
+import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -87,7 +89,7 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                 } finally { busy = false }
             }
         }
-        OutlinedButton(enabled = !busy, onClick = { choose(false) }) { Text("Choose v1 transfers for snapshot") }
+        OutlinedButton(enabled = !busy, onClick = { choose(false) }) { GlyphLabel(R.drawable.chunks_glyph_browse_file, "Choose v1 transfers for snapshot") }
         OutlinedButton(enabled = !busy, onClick = { choose(true) }) { Text("Choose v2 and hybrid transfers") }
     } else {
         if (list.isNotEmpty()) SnapshotSelection(list, chosen, !busy, parts = true) {

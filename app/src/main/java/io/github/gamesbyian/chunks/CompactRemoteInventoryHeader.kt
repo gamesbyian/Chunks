@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -115,9 +114,9 @@ internal fun observedAgeText(ageMillis: Long): String {
 @Composable
 internal fun CompactChunksHeader() {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Chunks", style = MaterialTheme.typography.titleLarge,
+        Text("Chunks", style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier.semantics { heading() })
-        Text(".", style = MaterialTheme.typography.titleLarge, color = ChunksColors.Pink)
+        Text(".", style = MaterialTheme.typography.headlineMedium, color = ChunksColors.Pink)
     }
 }

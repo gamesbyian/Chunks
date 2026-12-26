@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -238,7 +237,7 @@ private fun PeerTuningEditor() {
     if (pending == null) OutlinedButton({
         busy = true
         scope.launch { refresh() }
-    }, touch, enabled = !busy) { Text("Refresh peer settings") }
+    }, touch, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh peer settings") }
     if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 

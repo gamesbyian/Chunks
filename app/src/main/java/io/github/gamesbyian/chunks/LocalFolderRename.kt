@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -174,7 +173,7 @@ internal fun LocalFolderRename(infoHash: String, owner: LocalFolderOwner?, engin
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag(TAG)) {
         OutlinedButton(onClick = ::begin, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.begin")) {
-            Text("Rename a folder on this device…")
+            GlyphLabel(R.drawable.chunks_glyph_rename, "Rename a folder on this device…")
         }
         review?.let { reviewed -> FolderChoices(reviewed, chosen?.first, !busy) { choose(reviewed, it) } }
         chosen?.let { (choice, source) ->
@@ -219,7 +218,7 @@ private fun FolderName(choice: LocalFolderRenamePlan.Choice, name: String, enabl
     problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { confirm = true }, enabled = enabled && problem == null,
-            modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.review")) { Text("Rename…") }
+            modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.review")) { GlyphLabel(R.drawable.chunks_glyph_rename, "Rename…") }
         TextButton(onClick = cancel, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
     }
     if (confirm) ReviewableAlertDialog(

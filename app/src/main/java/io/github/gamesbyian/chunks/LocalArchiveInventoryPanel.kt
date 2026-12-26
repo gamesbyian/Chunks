@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -213,6 +212,6 @@ internal fun LocalArchiveInventoryPanel(
             }
         }
         OutlinedButton(onClick = ::read, enabled = !busy && !inspecting,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Refresh RAR volume review") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh RAR volume review") }
     }
 }

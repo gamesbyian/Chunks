@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -80,7 +79,7 @@ internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accou
             facts = null
             loading = true
             revision++
-        }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh seeding limits") }
+        }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh seeding limits") }
         val current = facts ?: return@Column
         protocolSeedingLines(clientLabel, current).forEach { (warning, text) ->
             Text(text, style = MaterialTheme.typography.bodySmall,

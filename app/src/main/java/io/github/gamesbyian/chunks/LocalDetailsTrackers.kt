@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -153,7 +152,7 @@ internal fun LocalDetailsTrackers(
         }
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REFRESH)
-        ) { Text("Refresh tracker list") }
+        ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh tracker list") }
         OutlinedButton(
             onClick = { request(true) },
             enabled = !locked && any && expected?.started != false,

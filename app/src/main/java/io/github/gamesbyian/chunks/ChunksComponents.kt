@@ -18,7 +18,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +29,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 
 /**
@@ -38,18 +50,35 @@ import androidx.compose.ui.unit.dp
  * transfer state. Always paired with a text label; colour is never the only
  * signal.
  */
-internal enum class ChunksTone(val color: Color) {
+internal enum class ChunksTone {
     /** Downloading, fetching metadata, checking. */
-    ACTIVE(ChunksColors.Cyan),
+    ACTIVE,
     /** Stopped or paused by the user. */
-    PAUSED(ChunksColors.Yellow),
+    PAUSED,
     /** Complete and sharing. */
-    COMPLETE(ChunksColors.Green),
+    COMPLETE,
     /** An engine or tracker error the user should look at. */
-    ERROR(ChunksColors.Red),
+    ERROR,
     /** Waiting, unknown or not applicable. */
-    INACTIVE(ChunksColors.Outline)
+    INACTIVE;
+
+    /** Read on each use, so a tone follows the applied theme. */
+    val color: Color get() = when (this) {
+        ACTIVE -> ChunksColors.Cyan
+        PAUSED -> ChunksColors.Yellow
+        COMPLETE -> ChunksColors.Green
+        ERROR -> ChunksColors.Red
+        INACTIVE -> ChunksColors.Outline
+    }
 }
+
+/** One single-ink library glyph in the surrounding content colour; decorative, its label or owner is spoken. */
+@Composable
+internal fun ChunksGlyph(
+    @DrawableRes icon: Int, size: androidx.compose.ui.unit.Dp = 24.dp,
+    tint: Color = androidx.compose.material3.LocalContentColor.current, modifier: Modifier = Modifier
+) = androidx.compose.material3.Icon(painterResource(icon), contentDescription = null, tint = tint,
+    modifier = modifier.size(size))
 
 /** Compact rounded status label: accent fill with near-black text. */
 @Composable
@@ -57,12 +86,113 @@ internal fun StatusPill(label: String, tone: ChunksTone, modifier: Modifier = Mo
     Text(
         label,
         modifier = modifier
-            .background(tone.color, RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 3.dp),
+            .background(if (tone == ChunksTone.INACTIVE) ChunksColors.Muted else tone.color, RoundedCornerShape(8.dp))
+            .padding(horizontal = 9.dp, vertical = 2.dp),
         color = if (tone == ChunksTone.INACTIVE) ChunksColors.Text else ChunksColors.OnAccent,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.Bold
     )
+}
+
+/** One wrapping pass over item sizes: which line each item is on, line heights and total size. */
+private class WrapLines(widths: List<Int>, heights: List<Int>, maxWidth: Int, space: Int, val between: Int) {
+    val lineOf = IntArray(widths.size)
+    val lineHeights = mutableListOf<Int>()
+    var width = 0
+        private set
+
+    init {
+        var used = 0
+        widths.forEachIndexed { index, item ->
+            if (index == 0 || used + space + item > maxWidth) {
+                lineHeights += 0
+                used = item
+            } else used += space + item
+            lineOf[index] = lineHeights.lastIndex
+            lineHeights[lineHeights.lastIndex] = maxOf(lineHeights.last(), heights[index])
+            width = maxOf(width, used)
+        }
+    }
+
+    val height: Int get() = lineHeights.sum() + between * (lineHeights.size - 1).coerceAtLeast(0)
+}
+
+/**
+ * Wrapping row, centred per line. Its intrinsic height is exactly its measured height, which
+ * FlowRow does not promise, so rows sized by IntrinsicSize.Min (the environment accent bar)
+ * never clip what follows.
+ */
+@Composable
+internal fun WrapRow(modifier: Modifier = Modifier, gap: Dp = 8.dp, lineGap: Dp = 2.dp,
+                     content: @Composable () -> Unit) {
+    Layout(content, modifier, remember(gap, lineGap) {
+        object : MeasurePolicy {
+            override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+                val space = gap.roundToPx()
+                val items = measurables.map { it.measure(Constraints(maxWidth = constraints.maxWidth)) }
+                val lines = WrapLines(items.map { it.width }, items.map { it.height }, constraints.maxWidth, space,
+                    lineGap.roundToPx())
+                return layout(constraints.constrainWidth(lines.width), constraints.constrainHeight(lines.height)) {
+                    var x = 0
+                    var y = 0
+                    items.forEachIndexed { index, item ->
+                        val line = lines.lineOf[index]
+                        if (index > 0 && line != lines.lineOf[index - 1]) {
+                            y += lines.lineHeights[line - 1] + lines.between
+                            x = 0
+                        }
+                        item.placeRelative(x, y + (lines.lineHeights[line] - item.height) / 2)
+                        x += item.width + space
+                    }
+                }
+            }
+
+            override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
+                val widths = measurables.map { it.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(width) }
+                return WrapLines(widths, measurables.mapIndexed { index, item -> item.minIntrinsicHeight(widths[index]) },
+                    width, gap.roundToPx(), lineGap.roundToPx()).height
+            }
+
+            override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
+                minIntrinsicHeight(measurables, width)
+        }
+    })
+}
+
+/** Rates, ratio and peers as one wrapping line: cyan down, pink up, neutral extras. */
+@Composable
+internal fun TransferMetrics(
+    down: Long?, up: Long?, modifier: Modifier = Modifier,
+    ratioThousandths: Long? = null, peers: Int? = null,
+    /** Say so when a value is missing; false leaves it out. */
+    showUnreported: Boolean = false,
+    /** Last-known rates keep their words but lose the live colours. */
+    fresh: Boolean = true
+) {
+    WrapRow(modifier, gap = 12.dp) {
+        val quiet = ChunksColors.TextSecondary
+        val rate: (Long?) -> String? = { value ->
+            value?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s" }
+                ?: "not reported".takeIf { showUnreported }
+        }
+        rate(down)?.let { TransferMetric(R.drawable.chunks_glyph_rate_down, "Download", it,
+            if (fresh && down != null) ChunksColors.Cyan else quiet) }
+        rate(up)?.let { TransferMetric(R.drawable.chunks_glyph_rate_up, "Upload", it,
+            if (fresh && up != null) ChunksColors.Pink else quiet) }
+        if (ratioThousandths != null || showUnreported) Text("Ratio " + (ratioThousandths?.let {
+            String.format(java.util.Locale.US, "%.2f", it / 1_000.0) } ?: "not reported"),
+            style = MaterialTheme.typography.bodySmall, color = quiet)
+        peers?.let { TransferMetric(R.drawable.chunks_glyph_peers, "Connected peers", it.toString(), quiet) }
+    }
+}
+
+@Composable
+private fun TransferMetric(@DrawableRes icon: Int, name: String, value: String, tint: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        ChunksGlyph(icon, 15.dp, tint)
+        Text(value, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+            modifier = Modifier.semantics { contentDescription = "$name $value" })
+    }
 }
 
 /**
@@ -112,9 +242,21 @@ private fun TileLabel(label: String) {
         textAlign = TextAlign.Center)
 }
 
-/** Decorative on-dark file-type icon chosen from the file extension only. */
+/** Decorative file-type icon chosen from the file extension only, outlined for the applied theme. */
 @DrawableRes
-internal fun fileTypeIcon(path: String): Int =
+internal fun fileTypeIcon(path: String): Int {
+    val onDark = fileTypeIconOnDark(path)
+    return if (ChunksColors.palette !== ChunksLightPalette) onDark else when (onDark) {
+        R.drawable.chunks_ic_file_video_on_dark -> R.drawable.chunks_ic_file_video
+        R.drawable.chunks_ic_file_audio_on_dark -> R.drawable.chunks_ic_file_audio
+        R.drawable.chunks_ic_file_image_on_dark -> R.drawable.chunks_ic_file_image
+        R.drawable.chunks_ic_file_archive_on_dark -> R.drawable.chunks_ic_archive
+        else -> R.drawable.chunks_ic_document
+    }
+}
+
+@DrawableRes
+private fun fileTypeIconOnDark(path: String): Int =
     when (path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) {
         "mkv", "mp4", "avi", "mov", "webm", "m4v", "ts", "wmv" -> R.drawable.chunks_ic_file_video_on_dark
         "mp3", "flac", "ogg", "opus", "m4a", "m4b", "wav", "aac" -> R.drawable.chunks_ic_file_audio_on_dark
@@ -150,14 +292,13 @@ internal fun FileProgressLine(fraction: Float, wanted: Boolean, modifier: Modifi
 internal fun ChunksBanner(title: String, message: String, tone: ChunksTone, modifier: Modifier = Modifier) {
     val (icon, accent) = when (tone) {
         ChunksTone.ERROR -> R.drawable.chunks_ic_error to ChunksColors.Red
-        // A good outcome must not wear the warning icon; the title carries it.
-        ChunksTone.COMPLETE -> null to ChunksColors.Green
+        ChunksTone.COMPLETE -> R.drawable.chunks_ic_completed to ChunksColors.Green
         else -> R.drawable.chunks_ic_warning to ChunksColors.Yellow
     }
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ChunksColors.Surface)
             .border(2.dp, accent, RoundedCornerShape(16.dp)).padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (icon != null) Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(32.dp))
+        Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(32.dp))
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, color = accent, fontWeight = FontWeight.ExtraBold,
                 style = MaterialTheme.typography.titleSmall)
@@ -270,7 +411,7 @@ internal fun AccentCardOutlinedButton(
     content: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.RowScope.() -> Unit
 ) {
     val ink = androidx.compose.material3.LocalContentColor.current
-    androidx.compose.material3.OutlinedButton(
+    OutlinedButton(
         onClick = onClick, enabled = enabled, modifier = modifier,
         colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
             contentColor = ink, disabledContentColor = ink.copy(alpha = 0.6f)),

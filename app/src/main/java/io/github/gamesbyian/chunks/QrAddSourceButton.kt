@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -113,7 +112,7 @@ internal fun QrAddSourceButton(
 
     TextButton(enabled = enabled, onClick = { open = true },
         modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_QR)) {
-        Text(if (publicQr != null) "Read ${publicQr.label} QR code" else "Use a QR code")
+        GlyphLabel(R.drawable.chunks_glyph_scan, if (publicQr != null) "Read ${publicQr.label} QR code" else "Use a QR code")
     }
     if (!open) return
     val link = result as? QrAddSource.Link

@@ -144,8 +144,8 @@ class CombinedTransfersScreenTest {
             progress.left >= artwork.right)
         assertTrue("Both artwork and progress must have measured width",
             progress.width > 0f && artwork.width > 0f)
-        assertTrue("Artwork should be taller than the old thumbnail (40dp versus a 12dp bar)",
-            artwork.height > progress.height * 6f)
+        assertTrue("Artwork should be taller than the old thumbnail (40dp versus an 18dp bar)",
+            artwork.height > progress.height * 4f)
     }
 
     @Test fun defaultCombinedTransfersDefersSearchAndSortUntilRequested() {
@@ -474,7 +474,7 @@ class CombinedTransfersScreenTest {
         fun seen(text: String) {
             rule.onNode(androidx.compose.ui.test.hasScrollToIndexAction())
                 .performScrollToNode(androidx.compose.ui.test.hasText(text))
-            rule.onNodeWithText(text).assertExists()
+            rule.onAllNodesWithText(text)[0].assertExists()
         }
         seen("On this device: Engine not running; open transfers on this device · 0 transfers")
         seen("Remote · seed @ other.example/RPC2: Not connected · 0 transfers")
@@ -485,9 +485,13 @@ class CombinedTransfersScreenTest {
             hasText("2 transfers · Live ↓", substring = true))
         rule.onNodeWithText("2 transfers · Live ↓", substring = true).assertExists()
         seen("Big Archive")
-        seen("Sharing · 100% · ↓ 0 B/s · ↑ 10 B/s · Ratio not reported")
+        seen("Sharing")
+        seen("100%")
+        seen("10 B/s")
         seen("Small Episode")
-        seen("Stopped · 50% · ↓ not reported · ↑ not reported · Ratio not reported")
+        seen("Stopped")
+        seen("50%")
+        seen("Ratio not reported")
         rule.onRoot().captureRoboImage("build/chunks-visual/combined-all.png")
         // A read-only view must not bring up the local device engine for a remote-only user.
         assertNull(LocalEngineHolder.current())

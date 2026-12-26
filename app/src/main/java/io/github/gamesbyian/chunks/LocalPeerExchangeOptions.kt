@@ -3,8 +3,6 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -85,7 +83,7 @@ internal fun LocalPeerExchangeOptions(modifier: Modifier) {
         if (!confirming) OutlinedButton({
             busy = true
             scope.launch { refresh() }
-        }, touch, enabled = !busy) { Text("Refresh peer exchange settings") }
+        }, touch, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh peer exchange settings") }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }

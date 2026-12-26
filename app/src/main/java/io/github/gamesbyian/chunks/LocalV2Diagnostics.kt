@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -77,7 +76,7 @@ internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engin
         report == null -> "Could not verify this v2 registration. Refresh Transfers and try again."
         else -> "Local engine sample. No tracker or peer was contacted for this check."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    OutlinedButton({ request++ }, touch, enabled = !reading) { Text("Refresh v2 diagnostics") }
+    OutlinedButton({ request++ }, touch, enabled = !reading) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh v2 diagnostics") }
     report?.let { sample ->
         key(sample) { LocalPieceMapPanel(sample.row, engine) }
         if (owner != null) LocalCompletionNoticePanel(sample.row, owner.current()) {

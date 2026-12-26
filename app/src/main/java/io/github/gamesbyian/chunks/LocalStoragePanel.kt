@@ -11,7 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -24,7 +28,6 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -215,44 +218,26 @@ private fun LocalStorageReadings(
         else null
     }
 
+    val total = snapshot.totalBytes
+    val free = snapshot.availableBytes
+    StorageOverviewCard(total, free, snapshot.occupiedFraction)
+    if (snapshot.status == DeviceSpaceStatus.LOW_WARNING_ACTIVE) ChunksBanner("Low storage space",
+        "This device is running low on space. Free some space before adding large downloads.", ChunksTone.PAUSED)
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Local device storage", fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleLarge)
-            Text("Internal device storage includes other apps. The selected folder may be on a different volume.")
-            val total = snapshot.totalBytes
-            val free = snapshot.availableBytes
-            if (total != null && free != null) {
-                // Numeric values stay in the readable sans at 200% (UX visual-language target).
-                Text(Units.bytes(free) + " free of " + Units.bytes(total),
-                    modifier = Modifier.exactValues { bytes("Free", free); bytes("Total", total); bytes("Occupied", total - free) },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold)
-                val occupied = snapshot.occupiedFraction
-                if (occupied != null) {
-                    StorageCapacityBar(occupied, Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        StorageLegend(ChunksColors.Blue, "Occupied", Units.bytes(total - free))
-                        StorageLegend(ChunksColors.Green, "Free", Units.bytes(free))
-                    }
-                    Text("Space used or reserved by this device, including other apps. This isn't just Chunks downloads.",
-                        style = MaterialTheme.typography.bodySmall)
-                }
-            } else {
-                Text("Couldn't check this device's storage capacity.")
-            }
             when (snapshot.status) {
-                DeviceSpaceStatus.LOW_WARNING_ACTIVE ->
-                    Text("This device is running low on space. Free some space before adding large downloads.",
-                        color = MaterialTheme.colorScheme.error)
+                DeviceSpaceStatus.LOW_WARNING_ACTIVE -> Unit
                 DeviceSpaceStatus.NO_WARNING_DETECTED ->
                     Text("Android isn't reporting low storage right now.")
                 DeviceSpaceStatus.UNKNOWN ->
                     Text("Couldn't check Android's low-storage warning.")
             }
-            Text("Chunks' download folder on this device",
-                fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Image(painterResource(R.drawable.chunks_ic_folder_yellow), contentDescription = null,
+                    modifier = Modifier.size(28.dp))
+                Text("Chunks' download folder on this device", style = MaterialTheme.typography.titleSmall)
+            }
             Text(if (volume == null) "Selected volume capacity unavailable"
                 else "Selected volume · ${Units.bytes(volume.available)} available of ${Units.bytes(volume.total)}",
                 modifier = Modifier.exactValues { bytes("Available", volume?.available); bytes("Volume", volume?.total) })
@@ -263,6 +248,7 @@ private fun LocalStorageReadings(
                 else -> {
                     Text(Units.bytes(usage.logicalBytes) + " in " + usage.regularFiles +
                         (if (usage.regularFiles == 1) " file" else " files"),
+                        style = TransferTitleStyle,
                         modifier = Modifier.exactValues { bytes("Folder size", usage.logicalBytes) })
                     if (!usage.complete) {
                         Text("Some files couldn't be counted, so this total may be incomplete.",
@@ -362,14 +348,14 @@ private fun LocalStorageReadings(
                     StorageWarning.SEVENTY ->
                         Text("Heads up: download-folder logical sizes reached 70% of the advisory limit.")
                     StorageWarning.EIGHTY_FIVE ->
-                        Text("Warning: download-folder logical sizes reached 85% of the advisory limit.",
-                            color = MaterialTheme.colorScheme.error)
+                        ChunksBanner("Folder limit", "Warning: download-folder logical sizes reached 85% of the advisory limit.",
+                            ChunksTone.PAUSED)
                     StorageWarning.NINETY_FIVE ->
-                        Text("Warning: download-folder logical sizes reached 95% of the advisory limit.",
-                            color = MaterialTheme.colorScheme.error)
+                        ChunksBanner("Folder limit", "Warning: download-folder logical sizes reached 95% of the advisory limit.",
+                            ChunksTone.PAUSED)
                     StorageWarning.OVER_CAP ->
-                        Text("Your download folder has reached its warning limit. Chunks hasn't stopped or deleted anything.",
-                            color = MaterialTheme.colorScheme.error)
+                        ChunksBanner("Folder limit", "Your download folder has reached its warning limit. Chunks hasn't stopped or deleted anything.",
+                            ChunksTone.PAUSED)
                     StorageWarning.UNKNOWN ->
                         Text("Limit status unknown: a full download-folder scan is required. No precise usage percentage is available.")
                 }
@@ -398,7 +384,7 @@ private fun LocalStorageReadings(
                 refresh()
             },
                 modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Refresh local space")
+                GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh local space")
             }
             BackHandler(storageReviewOpen) { storageReviewOpen = false }
             if (storageReviewOpen) {
@@ -465,27 +451,60 @@ private fun storageReadingReport(
     logicalHeadroom?.let { add("Logical headroom within the advisory limit · $it bytes") }
 }.joinToString("\n")
 
-/** Chunky two-part volume bar (occupied vs free) in the design sheet's style. */
+/** The focal card stays bright yellow with dark ink in both themes, like artwork. */
+private val StorageInk get() = ChunksDarkPalette
+
+/** Yellow capacity summary: what is free, the real occupied/free split and its legend. No invented categories. */
+@Composable
+private fun StorageOverviewCard(total: Long?, free: Long?, occupied: Float?) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = StorageInk.yellow, contentColor = StorageInk.onAccent)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ChunksGlyph(R.drawable.chunks_glyph_storage, 40.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("Local device storage", style = MaterialTheme.typography.titleLarge)
+                    // Numeric values stay in the readable sans at 200% (UX visual-language target).
+                    if (total != null && free != null) Text(Units.bytes(free) + " free of " + Units.bytes(total),
+                        modifier = Modifier.exactValues { bytes("Free", free); bytes("Total", total); bytes("Occupied", total - free) },
+                        style = MaterialTheme.typography.titleSmall)
+                }
+            }
+            if (total == null || free == null) Text("Couldn't check this device's storage capacity.")
+            else if (occupied != null) {
+                StorageCapacityBar(occupied, Modifier.fillMaxWidth())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StorageLegend(StorageInk.blue, "Occupied", Units.bytes(total - free))
+                    StorageLegend(StorageInk.progressSlot, "Free", Units.bytes(free))
+                }
+            }
+            Text("Space used or reserved by this device, including other apps. This isn't just Chunks downloads, " +
+                "and the selected folder may be on a different volume.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Two-part volume bar (occupied and free) on the card's ink, in the design sheet's style. */
 @Composable
 private fun StorageCapacityBar(occupied: Float, modifier: Modifier = Modifier) {
     val value = safeProgressFraction(occupied)
     Row(modifier.semantics(mergeDescendants = true) {
             progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
         }
-        .clip(RoundedCornerShape(12.dp)).background(ChunksColors.Trough)
-        .border(2.dp, ChunksColors.Muted, RoundedCornerShape(12.dp)).padding(4.dp),
+        .clip(RoundedCornerShape(12.dp)).background(StorageInk.onAccent).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (value > 0f) Box(Modifier.weight(value).height(22.dp)
-            .clip(RoundedCornerShape(8.dp)).background(ChunksColors.Blue))
-        if (value < 1f) Box(Modifier.weight(1f - value).height(22.dp)
-            .clip(RoundedCornerShape(8.dp)).background(ChunksColors.Green))
+        if (value > 0f) Box(Modifier.weight(value).height(26.dp)
+            .clip(RoundedCornerShape(8.dp)).background(StorageInk.blue))
+        if (value < 1f) Box(Modifier.weight(1f - value).height(26.dp)
+            .clip(RoundedCornerShape(8.dp)).background(StorageInk.progressSlot))
     }
 }
 
 @Composable
 private fun StorageLegend(color: androidx.compose.ui.graphics.Color, label: String, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(12.dp).clip(RoundedCornerShape(6.dp)).background(color))
+        Box(Modifier.size(14.dp).clip(RoundedCornerShape(5.dp)).background(color)
+            .border(2.dp, StorageInk.onAccent, RoundedCornerShape(5.dp)))
         Column {
             Text(label, style = MaterialTheme.typography.labelLarge)
             Text(value, style = MaterialTheme.typography.bodySmall)

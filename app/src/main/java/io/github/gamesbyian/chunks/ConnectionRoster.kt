@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -63,21 +64,26 @@ internal fun ConnectionRosterCard(entry: ConnectionRosterEntry, loading: Boolean
     Card(Modifier.fillMaxWidth().testTag("connection-profile-" + entry.id),
         colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(entry.name, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ChunksGlyph(R.drawable.chunks_glyph_connections, 24.dp,
+                    if (entry.connected) ChunksColors.Green else ChunksColors.TextSecondary)
+                Text(entry.name, style = TransferTitleStyle, modifier = Modifier.weight(1f))
+            }
             protocolAccountReference(entry.id)?.let { Text("rTorrent · Account $it", style = MaterialTheme.typography.bodySmall) }
             entry.disambiguation?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-            Text(if (entry.connected) "Connected" + (if (entry.profile == null) " · login not remembered" else "")
+            StatusPill(if (entry.connected) "Connected" + (if (entry.profile == null) " · login not remembered" else "")
                 else if (entry.needsAttention) "Needs attention · connection unverified"
-                else "Disconnected · saved profile", style = MaterialTheme.typography.bodySmall)
+                else "Disconnected · saved profile",
+                if (entry.connected) ChunksTone.COMPLETE else if (entry.needsAttention) ChunksTone.PAUSED else ChunksTone.INACTIVE)
             ResponsiveActionGroup(maxColumns = 2) { cell ->
-                OutlinedButton(onClick = onPrimary, enabled = !loading, modifier = cell
+                Button(onClick = onPrimary, enabled = !loading, modifier = cell
                     .then(if (entry.connected) Modifier.testTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS) else Modifier)
                     .semantics {
                     contentDescription = (if (entry.connected) "View transfers on " else "Connect to ") + entry.name + (entry.disambiguation?.let { ", $it" } ?: "")
                 }) { Text(if (entry.connected) "View transfers" else "Connect") }
                 OutlinedButton(onClick = onManage, modifier = cell.semantics {
                     contentDescription = "Manage " + entry.name + (entry.disambiguation?.let { ", $it" } ?: "")
-                }) { Text("Manage") }
+                }) { GlyphLabel(R.drawable.chunks_glyph_settings, "Manage") }
             }
             if (entry.connected && onSettings != null) OutlinedButton(onClick = onSettings,
                 enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {

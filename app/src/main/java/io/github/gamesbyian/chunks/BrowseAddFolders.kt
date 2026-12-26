@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -66,7 +65,7 @@ private fun BrowseAddFolderList(
     }
     val path = target
     if (path == null) {
-        OutlinedButton(onClick = { open(start) }, modifier = touch) { Text("Browse folders") }
+        OutlinedButton(onClick = { open(start) }, modifier = touch) { GlyphLabel(R.drawable.chunks_glyph_folder, "Browse folders") }
         return
     }
     if (!live()) return

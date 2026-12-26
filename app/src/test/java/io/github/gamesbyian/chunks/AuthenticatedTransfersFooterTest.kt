@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
@@ -229,7 +230,7 @@ class AuthenticatedTransfersFooterTest {
             }
         }
         rule.onAllNodesWithText("Transfers").assertCountEquals(1)
-        rule.onAllNodesWithText("+ Add").assertCountEquals(1)
+        rule.onAllNodesWithTag(ChunksSemantics.FOOTER_ADD).assertCountEquals(1)
         rule.onAllNodesWithText("Options").assertCountEquals(1)
         ime = false
         rule.waitForIdle()
@@ -255,7 +256,7 @@ class AuthenticatedTransfersFooterTest {
                 .build())
         }
         rule.waitForIdle()
-        rule.onAllNodesWithText("+ Add").assertCountEquals(1)
+        rule.onAllNodesWithTag(ChunksSemantics.FOOTER_ADD).assertCountEquals(1)
         rule.runOnIdle {
             ViewCompat.dispatchApplyWindowInsets(requireNotNull(view).rootView,
                 WindowInsetsCompat.Builder()
@@ -264,7 +265,7 @@ class AuthenticatedTransfersFooterTest {
                     .build())
         }
         rule.waitForIdle()
-        rule.onAllNodesWithText("+ Add").assertCountEquals(1)
+        rule.onAllNodesWithTag(ChunksSemantics.FOOTER_ADD).assertCountEquals(1)
     }
 
     @Test fun activeDestinationMovesIndependentlyOfPurpleAddEmphasis() {

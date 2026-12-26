@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,7 +28,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -54,6 +52,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.TransferRowDensity
 import io.github.gamesbyian.chunks.model.TransferRowPresentation
@@ -88,7 +87,6 @@ import io.github.gamesbyian.chunks.model.TransferDetailReadState
 import io.github.gamesbyian.chunks.model.describe
 import io.github.gamesbyian.chunks.model.toLifecycleReply
 import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.contentDescription
@@ -339,8 +337,7 @@ internal fun combinedCompactRowFacts(row: UnifiedTransferObservation, fresh: Boo
     } ?: "Ratio not reported"
 ).joinToString(" · ")
 
-private fun Modifier.exactRowFacts(row: UnifiedTransferObservation): Modifier = exactValues {
-    percent("Progress", row.progressPpm)
+private fun Modifier.exactRowRates(row: UnifiedTransferObservation): Modifier = exactValues {
     rate("Download", row.downloadBytesPerSecond)
     rate("Upload", row.uploadBytesPerSecond)
     ratio("Ratio", row.ratioThousandths?.toLong())
@@ -446,8 +443,7 @@ internal fun CombinedTransferRow(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(compactTransferTitle(row.displayName), style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                Text(compactTransferTitle(row.displayName), style = TransferTitleStyle, fontSize = 15.sp, lineHeight = 19.sp,
                     maxLines = 2,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).semantics {
@@ -462,20 +458,26 @@ internal fun CombinedTransferRow(
                     }) { Text("Details", style = MaterialTheme.typography.labelMedium) }
             }
             // A time estimate needs a live, complete source; last-known facts never get one.
-            Text(combinedCompactRowFacts(row, fresh = source?.canClaimCompleteLiveInventory == true),
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactRowFacts(row))
-            CombinedExpertRowFields(row, presentation.fields)
+            val fresh = source?.canClaimCompleteLiveInventory == true
+            WrapRow {
+                StatusPill(combinedReportedRowState(row, fresh), combinedStatusTone(row))
+                Text(row.progressPpm?.let { "${it / 10_000}%" } ?: "Progress unknown",
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.exactValues { percent("Progress", row.progressPpm) })
+            }
             row.progressPpm?.let { ppm ->
                 ChunkedProgressBar(
                     progress = ppm / 1_000_000f,
                     modifier = Modifier.fillMaxWidth().testTag("combined-card-progress"),
-                    historyKey = row.privateRecordKey?.let(ProgressChunkStore::identity),
-                    observeFresh = source?.canClaimCompleteLiveInventory == true,
-                    observationEpochMillis = source?.observedAtEpochMillis,
+                    fresh = fresh,
                     // Same colour meaning as the local device and rTorrent cards: green complete, paused stopped.
                     tone = combinedProgressTone(row)
                 )
             }
+            TransferMetrics(row.downloadBytesPerSecond, row.uploadBytesPerSecond,
+                Modifier.exactRowRates(row), ratioThousandths = row.ratioThousandths?.toLong(),
+                showUnreported = true, fresh = fresh)
+            CombinedExpertRowFields(row, presentation.fields)
             combinedRowFreshnessLabel(source)?.let { warning ->
                 Text(warning, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -790,6 +792,14 @@ internal fun combinedProgressTone(row: UnifiedTransferObservation): ChunksTone =
     (row.progressPpm ?: 0) >= 1_000_000 -> ChunksTone.COMPLETE
     row.started == false -> ChunksTone.PAUSED
     else -> ChunksTone.ACTIVE
+}
+
+/** Status colour: running state first, so a stopped complete transfer reads as stopped. */
+internal fun combinedStatusTone(row: UnifiedTransferObservation): ChunksTone = when {
+    row.hasError -> ChunksTone.ERROR
+    row.started == null || row.localQueueWait != null -> ChunksTone.INACTIVE
+    row.started == false -> ChunksTone.PAUSED
+    else -> combinedProgressTone(row)
 }
 
 /**
