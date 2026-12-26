@@ -139,12 +139,16 @@ internal object NativeSettingSearch {
     }
 }
 
+/** What an Options search named, so that the client it opens shows that setting. Never saved, and only a search text. */
+internal val LocalRequestedClientSetting = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<String?>> { mutableStateOf(null) }
+
 /** Search the sections of one client that are loaded now, and go to the section that edits a match. */
 @Composable
 internal fun NativeSettingSearchField(readings: Map<Client, Map<String, Long>>, current: () -> Boolean, show: (NativeSettingSearch.Match) -> Unit) {
-    var query by remember { mutableStateOf("") }
+    val requested = LocalRequestedClientSetting.current
+    var query by remember { mutableStateOf(requested.value.orEmpty()) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(query, { if (current()) query = it.take(80) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        OutlinedTextField(query, { if (current()) { query = it.take(80); requested.value = null } }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             label = { Text("Find a setting on this client") })
         if (query.isBlank()) return@Column
         val found = NativeSettingSearch.find(readings, query)

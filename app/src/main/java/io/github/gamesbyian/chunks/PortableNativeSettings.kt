@@ -237,6 +237,32 @@ internal object PortableNativeSettings {
 
     fun accepts(client: Client, key: String, value: Long): Boolean = fields(client)[key]?.valid?.invoke(value) == true
 
+    /** Reported for comparison. No client setting stands behind them. */
+    private val reportedOnly = setOf(Client.BIGLYBT to "peer-limit-global", Client.BIGLYBT to "peer-limit-per-torrent") +
+        listOf(Client.RTORRENT_BANDWIDTH, Client.TRANSMISSION_BANDWIDTH, Client.QBITTORRENT_BANDWIDTH, Client.DELUGE_BANDWIDTH)
+            .flatMap { listOf(it to "native-step", it to "alternate-zero-unlimited") }
+
+    /** O150: how this setting is chosen, from the same definition that validates and shows its value. */
+    fun control(client: Client, key: String): SettingControl {
+        if (client to key in reportedOnly) return SettingControl.REPORTED
+        // DHT and the other discovery switches are named here without a value that a saved report may carry.
+        val field = fields(client)[key] ?: return SettingControl.SWITCH
+        val shape = if (advancedClients.none { it == client }) null else advanced(client).single { it.key == key }.shape
+        if (shape is AdvancedSetting.Number) return SettingControl.TEXT
+        if (key == "days") return SettingControl.CHOICE
+        val values = (-1L..MAX_NAMED_VALUES).filter(field.valid)
+        return when {
+            shape is AdvancedSetting.Choice -> SettingControl.CHOICE
+            values.size !in 2 until MAX_NAMED_VALUES.toInt() -> SettingControl.TEXT
+            values == listOf(0L, 1L) && values.map(field.display) in switchWords -> SettingControl.SWITCH
+            else -> SettingControl.CHOICE
+        }
+    }
+
+    private const val MAX_NAMED_VALUES = 8L
+    private val switchWords = listOf(listOf("Off", "On"), listOf("Inactive", "Active"))
+    private val advancedClients = listOf(Client.TRANSMISSION_ADVANCED, Client.QBITTORRENT_ADVANCED, Client.DELUGE_ADVANCED, Client.RTORRENT_ADVANCED)
+
     fun display(client: Client, key: String, value: Long): String = fields(client).getValue(key).display(value)
 
     fun reviewLabel(client: Client, key: String, value: Long): String {

@@ -934,6 +934,7 @@ internal fun LocalEngineScreen(
         optionsReturnQueryState, optionsIndexScrollState
     )
     var localOptionsSearch by optionsNavigation.search
+    val requestedClientSetting = LocalRequestedClientSetting.current
     val optionsCategory by optionsNavigation.category
     var optionsLaunchError by optionsNavigation.launchError
     var showBatchTools by rememberSaveable { mutableStateOf(false) }
@@ -3152,7 +3153,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
                     LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
                     LocalOptionsShortcut.CONNECTIONS -> onConnections?.invoke()
-                    LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> (onRemoteClientSettings ?: onConnections)?.invoke()
+                    LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> {
+                        requestedClientSetting.value = ClientSettings.destination(localOptionsSearch)
+                        (onRemoteClientSettings ?: onConnections)?.invoke()
+                    }
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
                     LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
@@ -3241,7 +3245,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.originalFilesRequester.bringIntoView() }
                 }
             }
-            if (onSavedClientSettings != null) SavedClientSettingsResults(savedSettingsResults, onSavedClientSettings)
+            if (onSavedClientSettings != null) SavedClientSettingsResults(savedSettingsResults) { profileId ->
+                requestedClientSetting.value = ClientSettings.destination(localOptionsSearch)
+                onSavedClientSettings(profileId)
+            }
         }
         // Search is a filtered destination view: unrelated settings and their
         // duplicate headings must not remain below matching shortcut cards.

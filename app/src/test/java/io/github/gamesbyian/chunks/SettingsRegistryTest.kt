@@ -83,4 +83,27 @@ class SettingsRegistryTest {
             limit.value(mapOf(PortableNativeSettings.Client.DELUGE_QUEUE to mapOf("downloads" to 3L))))
         assertEquals(null, limit.value(mapOf(limit.section to mapOf("downloads" to -40L))))
     }
+
+    /** O121/O150: a remote setting names the control and owner that its editor really has. */
+    @Test fun clientSettingsNameTheirRealControlAndScope() {
+        fun setting(id: String) = requireNotNull(SettingsRegistry.definition("client.$id")) { id }
+        assertEquals(SettingControl.SWITCH, setting("qbittorrentQueue.queueing").control)
+        assertEquals(SettingControl.TEXT, setting("qbittorrentQueue.downloads").control)
+        assertEquals(SettingControl.SWITCH, setting("transmissionNetwork.dht").control)
+        assertEquals(SettingControl.CHOICE, setting("transmissionSchedule.days").control)
+        assertEquals(SettingControl.CHOICE, setting("aria2.fileAllocation").control)
+        assertEquals(SettingControl.TEXT, setting("aria2.split").control)
+        assertEquals(SettingControl.CHOICE, setting("biglybt.encryption").control)
+        assertEquals(SettingControl.REPORTED, setting("biglybt.peerLimitGlobal").control)
+        assertEquals(SettingControl.CHOICE, setting("transmissionTransfer.bandwidthPriority").control)
+        val clients = SettingsRegistry.clientSettings
+        assertTrue(clients.filter { it.section.wire.endsWith("-transfer") }.all { it.descriptor.scope == SettingScope.TRANSFER })
+        assertTrue(clients.filterNot { it.section.wire.endsWith("-transfer") }.all { it.descriptor.scope == SettingScope.CLIENT })
+        // A choice or switch accepts only values with a name of their own.
+        for (it in clients.filter { it.descriptor.control == SettingControl.SWITCH && it.describe(1) != null }) {
+            assertTrue(it.descriptor.id, it.describe(0) != it.describe(1) && !it.accepts(2) && !it.accepts(-1))
+        }
+        assertEquals("max_active_downloads", ClientSettings.destination(" max_active_downloads "))
+        assertEquals("a client's name is not one of its settings", null, ClientSettings.destination("my seedbox"))
+    }
 }
