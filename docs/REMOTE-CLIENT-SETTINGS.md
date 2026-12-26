@@ -560,6 +560,12 @@ nothing. A setting the client did not report is not listed. Options search takes
 the same native names to **Remote client settings**. aria2 and BiglyBT show all
 their settings in one list and have no search field.
 
+### Putting settings back to the client's defaults (O134)
+
+**Compare with defaults** is in **Transfer native settings** of each section. It lists only the settings that differ from a new installation of that client. **Review default…** opens the ordinary editor for one setting, with its own review and check. Nothing changes together or without that review.
+
+`ClientSettingDefaults` holds the values. They were read from new profiles of Transmission 4.0.5, qBittorrent 4.6.3 and 5.1.4 (equal in both), Deluge 2.1.2, rTorrent 0.9.8, aria2 1.37.0 and BiglyBT 4.2.0.0. Memory, open file and random port values follow the computer, so they are left out. A package or a server image can start with other values, and the screen says so. Deluge disk settings have no comparison, because its new profile reports none that Chunks reads.
+
 ### Moving several settings sections together
 
 In Client settings for Transmission, qBittorrent, Deluge or rTorrent,
