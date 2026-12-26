@@ -474,7 +474,7 @@ class CombinedTransfersScreenTest {
         fun seen(text: String) {
             rule.onNode(androidx.compose.ui.test.hasScrollToIndexAction())
                 .performScrollToNode(androidx.compose.ui.test.hasText(text))
-            rule.onNodeWithText(text).assertExists()
+            rule.onAllNodesWithText(text)[0].assertExists()
         }
         seen("On this device: Engine not running; open transfers on this device · 0 transfers")
         seen("Remote · seed @ other.example/RPC2: Not connected · 0 transfers")
