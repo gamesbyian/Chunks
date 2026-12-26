@@ -73,6 +73,19 @@ class ForeignPartialAddPlanTest {
         assertEquals(before, dest.walk().map { it.relativeTo(dest).path }.sorted().toList())
     }
 
+    @Test fun aPartsFileOfThisTorrentIsNamedAndNeverTouched() {
+        val bytes = torrent()
+        val hash = requireNotNull(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes).identity.v1)
+        val dest = destWith()
+        File(dest, ".${"0".repeat(40)}.parts").writeBytes(ByteArray(9))
+        assertNull("another torrent's file says nothing here", ForeignPartialAddPlan.offer(bytes, dest))
+        val parts = File(dest, ".$hash.parts").apply { writeBytes(data.copyOf(1_000)) }
+        val offer = requireNotNull(ForeignPartialAddPlan.offer(bytes, dest))
+        assertTrue(offer.partFile && offer.hasAnything && offer.reusable.isEmpty())
+        assertEquals(ForeignPartialAddPlan.Adoption.NotRequested, ForeignPartialAddPlan.adoptReviewed(bytes, dest, offer))
+        assertArrayEquals(data.copyOf(1_000), parts.readBytes())
+    }
+
     @Test fun nothingRecognisableMeansNoOfferAndNoRequestMeansNoRename() {
         val t = torrent()
         val dest = destWith("unrelated.txt" to ByteArray(3))

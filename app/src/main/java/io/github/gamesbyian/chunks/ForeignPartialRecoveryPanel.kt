@@ -193,6 +193,8 @@ private fun foreignPartialOfferLines(offer: ForeignPartialAddPlan.Offer): List<S
     if (offer.untouchedAuxiliary > 0) add(offer.untouchedAuxiliary.toString() +
         (if (offer.untouchedAuxiliary == 1) " control or fragment file is" else " control or fragment files are") +
         " not supported and will be left untouched.")
+    if (offer.partFile) add("This folder also holds a .parts file for this torrent, with loose pieces of files that an app skipped. " +
+        "Chunks does not import it. Pieces that are only there may be downloaded again.")
     if (offer.linkedFiles > 0) add(offer.linkedFiles.toString() +
         (if (offer.linkedFiles == 1) " partial file shares" else " partial files share") +
         " its data with another file name and will be left untouched, so that file cannot change.")
