@@ -86,6 +86,65 @@ class BiglyBtQueueRpcTest {
         assertEquals(listOf(65L, 67L, 66L), client.reviewQueue().roster.rows.map { it.id })
     }
 
+    @Test fun aFinishedJobGetsNewNamesAndANewFolderWithoutTouchingWhatIsThere() = runBlocking {
+        val hash = "a".repeat(40)
+        val fixture = Fixture().apply {
+            seeds = true; filled = true; titleA = "Show"; taken = setOf("Taken", "taken.mkv")
+            folders = mapOf('A' to "/fixture/payload/Show", 'B' to "/fixture/b", 'C' to "/fixture/c")
+            names[1] = "Season 1/file1.mkv"
+        }
+        val rpc = fixture.client()
+        suspend fun view() = rpc.transfers().let { requireNotNull(BiglyBtLifecycleClient(rpc.Reports(it), it.jobs.first()).folders()) }
+        suspend fun rename(name: String, index: Int? = null): ClientOperationOutcome {
+            val view = view()
+            val files = view.files(hash)
+            val from = if (index == null) files.first().path.substringBefore('/') else files[index].path
+            return ClientOperations(view, 2, 0).rename(hash, files, listOf(ClientRename.named(index, from, name)))
+        }
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            assertEquals(listOf("Show/file0", "Show/Season 1/file1.mkv"), view().files(hash).map { it.path })
+            assertEquals("/fixture/payload", view().torrent(hash)?.downloadDirectory)
+            // Only the folder of the whole job can be renamed, not the ones inside it.
+            assertEquals(listOf("Show"), io.github.gamesbyian.chunks.RemoteFileRename.choices(view().files(hash), "", innerFolders = false)
+                .filter { it.index == null }.map { it.path })
+            assertTrue(rename("Season 1 Episode 1.mkv", 1) is ClientOperationOutcome.Verified)
+            assertEquals("Season 1/Season 1 Episode 1.mkv", fixture.names[1])
+            assertTrue(rename("taken.mkv", 0) is ClientOperationOutcome.Refused)
+            assertTrue(rename("New Show") is ClientOperationOutcome.Verified)
+            assertEquals("/fixture/payload/New Show", fixture.folders['A'])
+            assertTrue(rename("Taken") is ClientOperationOutcome.Refused)
+            assertEquals("the title is put back", "New Show", fixture.titleA)
+            assertEquals("/fixture/payload/New Show", fixture.folders['A'])
+            val moved = ClientOperations(view(), 2, 0).setLocation(hash, "/fixture/library", moveData = true)
+            assertTrue("$moved", moved is ClientOperationOutcome.Pending && "new folder" in moved.reason)
+            assertEquals("/fixture/library/New Show", fixture.folders['A'])
+            fixture.folders += 'B' to "/fixture/library/New Show"
+            val before = fixture.writes.size
+            assertTrue("another job uses these files", rename("Other") is ClientOperationOutcome.Refused)
+            // XMWebUI would clear the limits in the same edit.
+            fixture.folders += 'B' to "/fixture/b"
+            fixture.upCap = 5
+            assertTrue(rename("x.mkv", 0) is ClientOperationOutcome.Refused)
+            assertEquals(before, fixture.writes.size)
+        }
+    }
+
+    /** BiglyBT drops the bytes of a one-file job for whatever already has its name in the new folder. */
+    @Test fun aJobOfOneFileIsNeverMoved() = runBlocking {
+        val hash = "a".repeat(40)
+        val fixture = Fixture().apply { bands.removeAt(1); wanted.removeAt(1); seeds = true }
+        val rpc = fixture.client()
+        val snapshot = rpc.transfers()
+        val job = snapshot.jobs.first().copy(totalBytes = 100, selectedBytes = 100, selectedCompletedBytes = 100)
+        val changed = snapshot.copy(jobs = listOf(job) + snapshot.jobs.drop(1))
+        val view = requireNotNull(BiglyBtLifecycleClient(rpc.Reports(changed), job).folders())
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            assertTrue(requireNotNull(view.moveFilesProblem(hash)).contains("lose the file"))
+            try { view.setLocation(hash, "/fixture/new", moveData = true); fail("Moved") } catch (_: ClientRefusedException) { }
+            assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
     @Test fun aSelectionMovesOneVerifiedStepAtATimeFromOneReview() = runBlocking {
         val fixture = Fixture()
         val client = fixture.client()
@@ -500,7 +559,7 @@ class BiglyBtQueueRpcTest {
                     assertTrue(snapshot.jobs.all { it.queuePosition == null })
                     val job = snapshot.jobs.first()
                     val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
-                    val expected = setOf(ClientCapability.START_STOP, ClientCapability.EXPORT_JOB) +
+                    val expected = setOf(ClientCapability.START_STOP, ClientCapability.EXPORT_JOB, ClientCapability.SET_LOCATION) +
                         (if (start) setOf(ClientCapability.REMOVE) else emptySet()) +
                         (if (start && seed == 'B') setOf(ClientCapability.FILE_PRIORITIES) else emptySet())
                     // Files are checked only while the job is not running.
@@ -677,8 +736,8 @@ class BiglyBtQueueRpcTest {
                 val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), target)
                 val session = client.session()
                 assertEquals(if (start) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES,
-                    ClientCapability.REMOVE, ClientCapability.RECHECK, ClientCapability.EXPORT_JOB)
-                    else setOf(ClientCapability.START_STOP, ClientCapability.EXPORT_JOB), session.capabilities)
+                    ClientCapability.REMOVE, ClientCapability.RECHECK, ClientCapability.EXPORT_JOB, ClientCapability.SET_LOCATION)
+                    else setOf(ClientCapability.START_STOP, ClientCapability.EXPORT_JOB, ClientCapability.SET_LOCATION), session.capabilities)
                 assertTrue(ClientFilePriority.SKIP in session.filePriorities)
                 if (!start) assertTrue(!snapshot.permitsLifecycle(snapshot.jobs.last()))
                 val result = ClientOperations(client, readbackDelayMillis = 0).setStarted(hash, start)
@@ -1119,6 +1178,11 @@ class BiglyBtQueueRpcTest {
         val wanted = mutableListOf(true, true)
         var ignoreSelection = false
         var completed = 0
+        /** Names that something else on the server already has: BiglyBT refuses one and may still answer success. */
+        var taken = emptySet<String>()
+        var titleA = "Synthetic A"
+        val names = mutableListOf("file0", "file1")
+        var filled = false
 
         fun client() = BiglyBtRpc(RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "ephemeral"),
             TransmissionReadOnlyRpc.Wire { request ->
@@ -1206,10 +1270,11 @@ class BiglyBtQueueRpcTest {
                                 .put("priorities", JSONArray().put(0))
                         } else if (ids != null && args.getJSONArray("fields").toString().contains("fileStats")) {
                             rows.single().put("files", JSONArray(bands.indices.map {
-                                JSONObject().put("name", "file$it").put("length", 50).put("bytesCompleted", if (it == 1) completed else 0)
+                                JSONObject().put("name", names.getOrElse(it) { _ -> "file$it" }).put("length", if (bands.size == 1) 100 else 50)
+                                    .put("bytesCompleted", if (filled) 50 else if (it == 1) completed else 0)
                             })).put("fileStats", JSONArray(bands.map {
                                 JSONObject().put("priority", it)
-                            }.mapIndexed { index, stat -> stat.put("bytesCompleted", if (index == 1) completed else 0) }.mapIndexed { index, stat -> stat.put("wanted", wanted[index]) }))
+                            }.mapIndexed { index, stat -> stat.put("bytesCompleted", if (filled) 50 else if (index == 1) completed else 0) }.mapIndexed { index, stat -> stat.put("wanted", wanted[index]) }))
                                 .put("wanted", JSONArray(wanted)).put("priorities", JSONArray(bands))
                         }
                         rows.firstOrNull { it.getLong("id") == 66L }?.let(alterSibling)
@@ -1244,6 +1309,11 @@ class BiglyBtQueueRpcTest {
                             assertEquals(2, args.length())
                             if (!ignoreSelection) sequential = args.getBoolean("sequential")
                         }
+                        args.optJSONArray("files")?.getJSONObject(0)?.let { change ->
+                            assertEquals(2, args.length())
+                            if (change.getString("name") !in taken) names[change.getInt("index")] =
+                                names[change.getInt("index")].substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" } + change.getString("name")
+                        }
                         fun indices(key: String) = args.optJSONArray(key)?.let { list ->
                             List(list.length()) { list.getInt(it) } } ?: emptyList()
                         if (!ignoreSelection) {
@@ -1254,6 +1324,21 @@ class BiglyBtQueueRpcTest {
                             indices(key).forEach { bands[it] = level }
                         }
                         if (lostAcknowledgement) throw IOException("Lost priority reply")
+                        reply(tag, JSONObject())
+                    }
+                    method == "torrent-rename-path" -> {
+                        assertEquals("[65]", args.getJSONArray("ids").toString())
+                        writes += method to 65L
+                        titleA = args.getString("name")
+                        if (titleA in taken) return@Wire TransmissionReadOnlyRpc.Response(200, emptyMap(),
+                            JSONObject().put("tag", tag).put("result", "error: target already exists").toString())
+                        folders = folders + ('A' to folders.getValue('A').substringBeforeLast('/') + "/" + titleA)
+                        reply(tag, JSONObject())
+                    }
+                    method == "torrent-set-location" -> {
+                        assertEquals("[65]", args.getJSONArray("ids").toString())
+                        writes += method to if (args.getBoolean("move")) 1L else 0L
+                        folders = folders + ('A' to args.getString("location"))
                         reply(tag, JSONObject())
                     }
                     method == "torrent-remove" -> {
@@ -1298,7 +1383,7 @@ class BiglyBtQueueRpcTest {
             })
             put("hashString", letter.toString().repeat(40))
             put("id", letter.code)
-            put("name", "Synthetic $letter")
+            put("name", if (letter == 'A') titleA else "Synthetic $letter")
             put("metadataPercentComplete", if (firstActive && letter == 'A') 0.0 else 1.0)
             put("status", if (firstActive && letter == 'A') 4 else 0)
             put("downloadDir", folders[letter] ?: "/fixture/payload")

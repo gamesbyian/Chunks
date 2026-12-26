@@ -798,6 +798,38 @@ internal class BiglyBtRpc(
             }
         }
 
+        /** The same registration under whatever name and folder it has now, in a fresh inventory, or null when it is gone. */
+        suspend fun current(row: Job): Pair<Reports, Job>? = withContext(Dispatchers.IO) {
+            exact(row)
+            val fresh = transfers(authenticate())
+            if (fresh.instance == null || fresh.instance != snapshot.instance) throw IOException("Changed BiglyBT session")
+            val now = fresh.jobs.singleOrNull { it.nativeId == row.nativeId } ?: return@withContext null
+            if (now.catalogIdentity != row.catalogIdentity || now.registeredAt != row.registeredAt || now.totalBytes != row.totalBytes)
+                throw IOException("Changed BiglyBT registration")
+            Reports(fresh) to now
+        }
+
+        /** The files of another job, read once, to compare its paths with a job that is about to be renamed. */
+        suspend fun paths(row: Job): List<ClientFile> = withContext(Dispatchers.IO) {
+            fileFacts(authenticate(), exact(row), FILES_TAG).mapIndexed { index, fact ->
+                ClientFile(index, fact.path, fact.sizeBytes, fact.completedBytes,
+                    if (fact.wanted) ClientFilePriority.NORMAL else ClientFilePriority.SKIP)
+            }
+        }
+
+        /** BiglyBT answers "success" even when it refused, for example because a file already has [name]. */
+        suspend fun renameFile(row: Job, index: Int, name: String) = ask(row, "torrent-set", 49L, JSONObject()
+            // XMWebUI clears both limits of a transfer in the same edit.
+            .put("files", JSONArray().put(JSONObject().put("index", index).put("name", name)))) { it.bothRateLimitsOff }
+
+        /** Renames the job and its folder. Never for a job of one file: BiglyBT would drop its bytes for a file with that name. */
+        suspend fun renameFolder(row: Job, name: String) =
+            ask(row, "torrent-rename-path", 50L, JSONObject().put("path", row.name).put("name", name)) { true }
+
+        /** [folder] holds the files directly, except for a job of one file. The same exception applies to moving. */
+        suspend fun setFolder(row: Job, folder: String, move: Boolean) =
+            ask(row, "torrent-set-location", 51L, JSONObject().put("location", folder).put("move", move)) { move || it.notRunning }
+
         /** The fixed port peers reach BiglyBT on, or null when it picks another one at each start. */
         suspend fun peerPort(): Long? = withContext(Dispatchers.IO) {
             val session = authenticate()

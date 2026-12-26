@@ -2,10 +2,9 @@ package io.github.gamesbyian.chunks.rpc
 
 internal class BiglyBtAddPlan private constructor(
     val name: String, val size: Long, val parent: String, val reportedFolder: String,
-    val files: List<TorrentMetainfoFile>
+    val files: List<TorrentMetainfoFile>, private val root: String
 ) {
     fun overlaps(directory: String): Boolean {
-        val root = "$parent/$name"
         return directory.equals(root, true) || directory.startsWith("$root/", true)
     }
 
@@ -46,9 +45,11 @@ internal class BiglyBtAddPlan private constructor(
                 files.distinctBy { placeKey(it.path) }.size != files.size ||
                 reportBytes(files) > TransmissionReadOnlyRpc.MAX_BODY) return null
             return { folder ->
-                if (folder == null || !usableFolder(folder)) null
-                else BiglyBtAddPlan(preview.name, preview.sizeBytes, folder,
-                    if (multi) "$folder/${preview.name}" else folder, files)
+                if (folder == null || !usableFolder(folder)) null else {
+                    // BiglyBT adds no second folder inside one that already has the job's name.
+                    val root = if (multi && folder.substringAfterLast('/') == preview.name) folder else "$folder/${preview.name}"
+                    BiglyBtAddPlan(preview.name, preview.sizeBytes, folder, if (multi) root else folder, files, root)
+                }
             }
         }
     }

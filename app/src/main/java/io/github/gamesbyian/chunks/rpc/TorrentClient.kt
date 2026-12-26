@@ -258,6 +258,12 @@ internal interface TorrentClient {
     /** O103: this client renames a transfer's files and folders on its own disk. See [ClientOperations.rename]. */
     val renamesFiles: Boolean get() = false
 
+    /** False when only a file, or the folder that holds the whole transfer, can get a new name. */
+    val renamesInnerFolders: Boolean get() = true
+
+    /** Why this client cannot move this transfer's files safely, or null when it can. Read-only. */
+    suspend fun moveFilesProblem(hash: String): String? = null
+
     /** Why this exact client cannot rename safely, or null when it can. Read-only. */
     suspend fun renameProblem(): String? = "This client does not rename files"
 

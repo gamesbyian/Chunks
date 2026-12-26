@@ -58,6 +58,11 @@ class RegisteredClientFilesTest {
         val folded = define("x", listOf("é.mkv" to 1L, "e\u0301.mkv" to 1L))
         assertNull("two names that one server may keep as one", BiglyBtAddPlan.review(folded, "/data"))
         assertNull(BiglyBtAddPlan.review(define("x", listOf("a\"b" to 1L)), "/data"))
+        val show = define("Show", listOf("a.mkv" to 1L, "b.mkv" to 1L))
+        // BiglyBT adds no second folder inside one that already has the job's name.
+        assertEquals("/data/Show", BiglyBtAddPlan.review(show, "/data/Show")?.reportedFolder)
+        assertEquals("/data/show/Show", BiglyBtAddPlan.review(show, "/data/show")?.reportedFolder)
+        assertTrue(requireNotNull(BiglyBtAddPlan.review(show, "/data/Show")).overlaps("/data/Show/Extras"))
         val huge = define("Huge $tag", listOf("a.bin" to 16384L * 90_000, "b.bin" to 1L))
         assumeTrue("Needs real aria2 and BiglyBT", env("ARIA2_URL").isNotBlank() && env("BIGLYBT_URL").isNotBlank())
         val aria = Aria2Rpc(env("ARIA2_URL"), env("ARIA2_SECRET"))
@@ -78,6 +83,60 @@ class RegisteredClientFilesTest {
         val refused = asOwner { ClientOperations(aria.AddClient("a") { true }).add(ClientAddRequest(huge, null, false)) }
         assertTrue("$refused", refused is ClientOperationOutcome.Refused && "rpc-max-request-size" in refused.reason)
         println("CHUNKS_NATIVE_ADD: unicode=true files=1200 metainfo=${sources[2].sizeBytes} clients=aria2,biglybt")
+    }
+
+    /** O103: names and folders of a finished job on BiglyBT's own disk, which this test can read. */
+    @Test fun realBiglyBtRenamesAndMovesAFinishedJobAndLeavesOtherFilesAlone() = runBlocking {
+        assumeTrue("Needs a real BiglyBT on this disk", env("BIGLYBT_URL").isNotBlank())
+        val bigly = BiglyBtRpc(RemoteCredentials(env("BIGLYBT_URL"), env("BIGLYBT_USER"), env("BIGLYBT_PASS")))
+        val base = java.io.File(requireNotNull(bigly.AddClient(null) { true }.session().defaultDownloadDirectory))
+        assumeTrue("BiglyBT writes elsewhere", base.isDirectory && base.canWrite())
+        val tag = "chunks-names-" + System.nanoTime()
+        val root = java.io.File(base, "$tag-folder").apply { mkdirs() }
+        val bytes = listOf(ByteArray(20_000) { (it * 7).toByte() }, ByteArray(30_000) { (it * 13).toByte() })
+        fun b(text: String) = "${text.toByteArray().size}:$text"
+        val whole = bytes[0] + bytes[1]
+        val pieces = (whole.indices step 16384).map { MessageDigest.getInstance("SHA-1").digest(whole.copyOfRange(it, minOf(it + 16384, whole.size))) }
+            .reduce { a, c -> a + c }
+        val source = ClientAddSource.TorrentFile(("d4:infod5:filesld6:lengthi20000e4:pathl5:a.mkveed6:lengthi30000e4:pathl3:sub5:b.binee" +
+            "e4:name" + b(tag) + "12:piece lengthi16384e6:pieces${pieces.size}:").toByteArray() + pieces + "ee".toByteArray())
+        val hash = source.infoHash
+        suspend fun client() = bigly.transfers().let { BiglyBtLifecycleClient(bigly.Reports(it), it.jobs.single { job -> job.catalogIdentity?.v1 == hash }) }
+        suspend fun rename(name: String, index: Int?): ClientOperationOutcome {
+            val view = requireNotNull(client().folders())
+            val files = view.files(hash)
+            return asOwner { ClientOperations(view, 20, 250).rename(hash, files,
+                listOf(ClientRename.named(index, if (index == null) files[0].path.substringBefore('/') else files[index].path, name))) }
+        }
+        try {
+            val into = bigly.AddClient(null) { true }
+            val added = asOwner { ClientOperations(into, 20, 250).add(ClientAddRequest(source, root.path, false)) }
+            assertTrue("$added", added is ClientOperationOutcome.Verified)
+            java.io.File(root, "$tag/sub").mkdirs()
+            java.io.File(root, "$tag/a.mkv").writeBytes(bytes[0]); java.io.File(root, "$tag/sub/b.bin").writeBytes(bytes[1])
+            asOwner { client().recheck(hash) }
+            for (i in 0 until 40) { if (requireNotNull(client().folders()).files(hash).all { it.completedBytes == it.sizeBytes }) break; Thread.sleep(250) }
+            java.io.File(root, "$tag/taken.mkv").writeText("keep")
+            val taken = rename("taken.mkv", 0)
+            assertTrue("$taken", taken is ClientOperationOutcome.Refused)
+            val file = rename("Movie (2020).mkv", 0)
+            assertTrue("$file", file is ClientOperationOutcome.Verified)
+            java.io.File(root, "Other/sub").mkdirs(); java.io.File(root, "Other/sub/b.bin").writeText("keep")
+            val folder = rename("Other", null)
+            assertTrue("$folder", folder is ClientOperationOutcome.Refused)
+            assertEquals("the title is put back", tag, bigly.transfers().jobs.single { it.catalogIdentity?.v1 == hash }.name)
+            val named = rename("New name", null)
+            assertTrue("$named", named is ClientOperationOutcome.Verified)
+            val moved = asOwner { ClientOperations(requireNotNull(client().folders()), 20, 250).setLocation(hash, root.path + "/library", moveData = true) }
+            assertTrue("$moved", moved is ClientOperationOutcome.Pending && "new folder" in moved.reason)
+            assertTrue(java.io.File(root, "library/New name/Movie (2020).mkv").readBytes().contentEquals(bytes[0]))
+            assertTrue(java.io.File(root, "library/New name/sub/b.bin").readBytes().contentEquals(bytes[1]))
+            assertEquals("keep", java.io.File(root, "Other/sub/b.bin").readText())
+            println("CHUNKS_BIGLYBT_NAMES: file=true folder=true move=true occupied_refused=true title_restored=true")
+        } finally {
+            runCatching { asOwner { client().remove(hash, deleteData = false) } }
+            root.deleteRecursively()
+        }
     }
 
     @Test fun oneSearchFindsAndChangesFilesInRealAria2AndBiglyBtJobs() = runBlocking {

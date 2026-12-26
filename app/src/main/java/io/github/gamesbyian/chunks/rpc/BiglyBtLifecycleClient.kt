@@ -17,6 +17,7 @@ internal class BiglyBtLifecycleClient(
                 if (reports.snapshot.permitsRemoval(target)) add(ClientCapability.REMOVE)
             } else if (reports.snapshot.permitsRestart(target)) add(ClientCapability.START_STOP)
             if (target.notRunning) add(ClientCapability.RECHECK)
+            if (reports.snapshot.permitsRunControl(target)) add(ClientCapability.SET_LOCATION)
             if (reports.snapshot.instance != null) add(ClientCapability.EXPORT_JOB)
             if (reports.snapshot.permitsPriorities(target)) add(ClientCapability.FILE_PRIORITIES)
         }, buildSet {
@@ -41,6 +42,10 @@ internal class BiglyBtLifecycleClient(
     }
 
     @Volatile private var rechecked = false
+
+    /** Names and folders of this job laid out like other clients report them. Null when they cannot be changed now. */
+    fun folders(): BiglyBtFolderView? =
+        if (reports.snapshot.permitsRunControl(target)) BiglyBtFolderView(this, reports, target) else null
 
     override val supportsAnnounce get() = true
     override suspend fun reannounce(hash: String) {

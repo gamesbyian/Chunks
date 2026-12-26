@@ -777,10 +777,13 @@ internal fun ProtocolClientOperationsPanel(
                 }),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Apply ${changed.size} priority change" + if (changed.size == 1) "" else "s") }
-            if (!selectingText) RemoteFileRenameEditor(operations.client, shown, clientLabel, enabled,
-                RemoteRenameUndo.offer(sourceClientId, hash, shown)) { changes ->
+            val bigly = operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+            val folders = remember(operations) { bigly?.folders() }
+            val named = remember(shown, folders) { folders?.laidOut(shown) ?: shown }
+            if (!selectingText) RemoteFileRenameEditor(folders ?: operations.client, named, clientLabel, enabled,
+                RemoteRenameUndo.offer(sourceClientId, hash, named)) { changes ->
                 run("Rename", ProtocolOperationKind.RENAME_FILES) {
-                    operations.rename(hash, shown, changes).also { result ->
+                    (folders?.let(::ClientOperations) ?: operations).rename(hash, named, changes).also { result ->
                         if (result is ClientOperationOutcome.Verified) RemoteRenameUndo.confirmed(sourceClientId, hash, changes)
                     }
                 }
@@ -841,11 +844,14 @@ internal fun ProtocolClientOperationsPanel(
                     })
             }
         }
-        if (!moveOnly && relocating) ChangeFolderForm(operations.client, hash, clientLabel, !busy, enabled) { dir, moveFiles ->
+        val placed = remember(operations) {
+            (operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient)?.folders()?.let(::ClientOperations) ?: operations
+        }
+        if (!moveOnly && relocating) ChangeFolderForm(placed.client, hash, clientLabel, !busy, enabled) { dir, moveFiles ->
             relocating = false
             run(if (moveFiles) "Move files to the new folder" else "Change folder",
                 if (moveFiles) ProtocolOperationKind.MOVE_FILES else ProtocolOperationKind.SET_LOCATION) {
-                operations.setLocation(hash, dir, moveFiles)
+                placed.setLocation(hash, dir, moveFiles)
             }
         }
         if (!moveOnly) ClientFileCheckPanel(fileCheck, operations.client, hash, clientLabel, ClientCapability.RECHECK in caps, enabled,
@@ -1303,9 +1309,12 @@ internal fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: 
     val alwaysMoves = client.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT
     var moveFiles by remember(client, hash) { mutableStateOf(alwaysMoves) }
     var currentFolder by remember(client, hash) { mutableStateOf<String?>(null) }
+    var stays by remember(client, hash) { mutableStateOf<String?>(null) }
     // The exact job's own reported folder, read when the form opens.
     LaunchedEffect(client, hash) {
         currentFolder = try { client.torrent(hash)?.downloadDirectory }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+        stays = try { client.moveFilesProblem(hash) }
             catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
     }
     val target = relocateTo.trim()
@@ -1318,7 +1327,8 @@ internal fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: 
         label = { Text("New absolute folder on $clientLabel") }, enabled = editable,
         isError = target.isNotEmpty() && !valid,
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_FOLDER))
-    if (!alwaysMoves) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+    stays?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    if (!alwaysMoves && stays == null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
         value = moveFiles, enabled = editable, role = Role.Checkbox, onValueChange = { moveFiles = it })
         .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_MOVE_FILES),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

@@ -368,7 +368,9 @@ The editor also offers the following settings when XMWebUI reports them.
 - Details lists real tracker addresses and web seeds. XMWebUI reports DHT, local discovery and web seeds as trackers too; those are left out. A tracker can be added while the transfer has no limit of its own, because XMWebUI clears both limits in the same edit. XMWebUI cannot remove one.
 - Details can check the tracker results, and the slow-download diagnosis reads them with the connected peers, checking state and free space. XMWebUI always says a tracker was announced to and has no failure field. A tracker therefore counts as failing only when BiglyBT asked it for a running job and it neither works nor gave a peer count.
 - The client settings show the IP filter: `blocklist-enabled`, `blocklist-url` and `blocklist-size`. BiglyBT downloads a new address at once; `blocklist-update` answered without loading it again.
-- `torrent-rename-path` on one file renamed the job's whole folder, so no rename is offered.
+- `torrent-rename-path` ignores its path and renames the whole job with its folder. `torrent-set` with `files: [{index, name}]` renames one file. Both leave an existing file with that name alone, but the second one still answers success, and a refused folder rename leaves the new title behind. Chunks reads the names back and puts the title back.
+- For a job of **one** file, `torrent-rename-path` and `torrent-set-location` with `move` dropped the downloaded bytes when the new name was already taken, and reported success. Chunks never sends either for such a job. It renames the file with `torrent-set` and can only point the stopped job at another folder.
+- A folder that already ends in the job's name gets no second folder inside it on Add.
 
 These requests bind to the exact registration, not to the whole queue, so other jobs may run meanwhile. Only Start after an error needs the others stopped.
 
