@@ -103,6 +103,7 @@ internal object RemoteProtocolObservations {
             reportedSaveFolder = transfer.reportedDirectory.takeIf { it.isNotBlank() },
             checkingExistingData = true.takeIf { transfer.nativeStatus == 2 },
             waitingToDownload = transfer.nativeStatus == 3,
+            waitingToSeed = transfer.nativeStatus == 5,
             completedPayloadBytes = validCompletedBytes(transfer.totalBytes, transfer.completedBytes),
             // leftUntilDone covers wanted files only, so this difference is exact.
             remainingWantedBytes = (transfer.totalBytes - transfer.completedBytes).takeIf { transfer.totalBytes > 0 }
@@ -153,6 +154,7 @@ internal object RemoteProtocolObservations {
             reportedSaveFolder = transfer.reportedSavePath?.takeIf { it.isNotBlank() },
             checkingExistingData = true.takeIf { transfer.state == "checkingDL" || transfer.state == "checkingUP" },
             waitingToDownload = transfer.state == "queuedDL",
+            waitingToSeed = transfer.state == "queuedUP",
             completedPayloadBytes = validCompletedBytes(transfer.selectedSizeBytes, transfer.completedBytes),
             // Both counters cover the selected files.
             remainingWantedBytes = transfer.completedBytes?.let { transfer.selectedSizeBytes - it }
@@ -194,6 +196,7 @@ internal object RemoteProtocolObservations {
                 validCompletedBytes(transfer.totalSizeBytes, transfer.completedBytes)?.let {
                     it < requireNotNull(transfer.totalSizeBytes)
                 } == true,
+            waitingToSeed = transfer.state == "Queued" && transfer.totalSizeBytes?.let { it > 0 && it == transfer.completedBytes } == true,
             completedPayloadBytes = validCompletedBytes(transfer.totalSizeBytes, transfer.completedBytes),
             remainingWantedBytes = transfer.remainingWantedBytes?.takeIf { (transfer.totalSizeBytes ?: 0) > 0 }
         )

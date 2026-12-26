@@ -38,6 +38,7 @@ class RemoteFileRenameEditorTest {
     private fun client(problem: String?) = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TorrentClient::class.java)) { self, method, args ->
         when (method.name) {
             "getRenamesFiles" -> true
+            "getRenamesInnerFolders" -> true
             "renameProblem" -> problem
             "equals" -> args[0] === self
             "hashCode" -> 1

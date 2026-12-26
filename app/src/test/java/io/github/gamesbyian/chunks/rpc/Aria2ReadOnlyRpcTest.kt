@@ -386,7 +386,7 @@ class Aria2ReadOnlyRpcTest {
             "d6:lengthi1e4:pathl${"f$i".length}:f${i}ee" } + "e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee").encodeToByteArray())
         assertNull(Aria2Rpc.addRefusal(document(97)))
         assertNull(Aria2Rpc.addRefusal(document(Aria2Rpc.MAX_FILES)))
-        assertTrue(Aria2Rpc.addRefusal(document(Aria2Rpc.MAX_FILES + 1)).orEmpty().contains("up to 2000 files"))
+        assertTrue(Aria2Rpc.addRefusal(document(Aria2Rpc.MAX_FILES + 1)).orEmpty().contains("up to 5000 files"))
         assertEquals(BiglyBtRpc.MAX_FILES, BiglyBtAddPlan.review(document(BiglyBtRpc.MAX_FILES), "/fixture")?.files?.size)
         assertNull(BiglyBtAddPlan.review(document(BiglyBtRpc.MAX_FILES + 1), "/fixture"))
     }
@@ -639,6 +639,20 @@ class Aria2ReadOnlyRpcTest {
             assertEquals(if (scenario in setOf("held", "fresh", "lost", "linked")) 1 else 0, sends)
             assertTrue(f.writes.isEmpty())
         }
+    }
+
+    /** O010: the limits chosen for a magnet are shown for its payload only as aria2 reports them there. */
+    @Test fun aMagnetsSeedingLimitsAreReadFromItsPayload() {
+        fun options(ratio: String?, minutes: String?, upload: String) = JSONObject().put("max-upload-limit", upload)
+            .apply { ratio?.let { put("seed-ratio", it) }; minutes?.let { put("seed-time", it) } }
+        val magnet = options("1.5", "90", "2048")
+        val kept = Aria2Rpc.HandoffSeeding.read(magnet, options("1.5", "90", "2048"))
+        assertTrue(kept.sameAsMagnet)
+        assertEquals("until ratio 1.5, for up to 90 minutes, upload limit 2048 B/s", kept.text)
+        val lost = Aria2Rpc.HandoffSeeding.read(magnet, options("0.0", null, "0"))
+        assertFalse(lost.sameAsMagnet)
+        assertEquals("no ratio limit", lost.text)
+        assertEquals("aria2 reports no seeding limit", Aria2Rpc.HandoffSeeding.read(magnet, options(null, null, "0")).text)
     }
 
     @Test fun magnetLimitRequiresTheSameLinkedPayloadThroughReadback() = runBlocking {

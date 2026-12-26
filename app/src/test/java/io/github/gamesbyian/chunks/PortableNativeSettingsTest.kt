@@ -8,6 +8,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PortableNativeSettingsTest {
+    @Test fun everyDefaultIsAValueItsOwnSectionAcceptsAndOnlyRealDifferencesShow() {
+        val sections = PortableNativeSettings.Client.entries.filter { ClientSettingDefaults.values(it) != null }
+        for (kind in listOf("rTorrent", "Transmission", "qBittorrent", "Deluge")) {
+            assertTrue(requireNotNull(PortableBandwidthSettings.client(kind)) in sections)
+            assertTrue(requireNotNull(PortableNativeSettings.advancedSection(kind)) in sections)
+        }
+        for (section in sections) {
+            val defaults = requireNotNull(ClientSettingDefaults.values(section))
+            assertEquals(defaults, PortableNativeSettings.parse(section, PortableNativeSettings.export(section, defaults)))
+            assertEquals(emptyList<String>(), PortableNativeSettings.compareDefaults(section, defaults, defaults))
+        }
+        val queue = PortableNativeSettings.Client.DELUGE_QUEUE
+        assertEquals(1,
+            PortableNativeSettings.compareDefaults(queue, mapOf("downloads" to 7L, "seeds" to 5L),
+                requireNotNull(ClientSettingDefaults.values(queue))).size)
+        // One transfer follows its client, so it has no default of its own here.
+        assertNull(ClientSettingDefaults.values(PortableNativeSettings.Client.ARIA2_TRANSFER))
+    }
+
     @Test fun rtorrentJobLimitsAreSeparateFromDaemonDefaults() {
         val client = PortableNativeSettings.Client.RTORRENT_TRANSFER
         val values = mapOf("d.peers_min" to 0L, "d.uploads_max" to 17L, "d.downloads_min" to 4L)

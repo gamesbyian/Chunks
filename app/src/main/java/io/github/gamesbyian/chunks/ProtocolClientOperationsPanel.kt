@@ -112,6 +112,32 @@ internal object ProtocolOperationText {
     }
 }
 
+/** The job's own file paths once read, and the advised destination (target id to "why"). */
+private class RoutingAdvice(val fileNames: List<String>?, val suggestion: Pair<String, String>?)
+
+/** The advised destination for this job, once its own file paths were read and that destination was checked. */
+@Composable
+private fun rememberRoutingAdvice(
+    operations: ClientOperations, hash: String, wanted: Boolean, metadataPending: Boolean, started: Boolean,
+    moveTargets: List<ProtocolMoveTarget>, suggestForFiles: ((List<String>) -> Pair<String, String>?)?, byName: Pair<String, String>?
+): RoutingAdvice {
+    val fileEvidence = io.github.gamesbyian.chunks.media.LocalDetailFileEvidence.current
+    // Retain source evidence for this authenticated job. Destination eligibility
+    // can change while the panel is open, so derive the advice from current inputs.
+    var names by remember(operations, hash, metadataPending) { mutableStateOf<List<String>?>(null) }
+    val inspect = wanted && suggestForFiles != null && !metadataPending
+    LaunchedEffect(operations, hash, metadataPending, inspect) {
+        if (!inspect || names != null) return@LaunchedEffect
+        val read = try { filesOf(operations, hash, fileEvidence).map { it.path } }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+        if (!read.isNullOrEmpty()) names = read
+    }
+    val proposed = if (!wanted || metadataPending) null
+        else names?.let { suggestForFiles?.invoke(it) } ?: if (names == null) byName else null
+    val verified = rememberVerifiedMoveDestination(moveTargets.singleOrNull { it.id == proposed?.first }, started)
+    return RoutingAdvice(names, proposed?.takeIf { verified })
+}
+
 /**
  * Details operations for one exact Transmission / qBittorrent / Deluge
  * transfer. Every command goes through the shared [ClientOperations]
@@ -171,6 +197,7 @@ internal fun ProtocolClientOperationsPanel(
     remoteFolderPicker: RemotePathFolderPicker? = null,
     copyOwner: DetailCopyOwner? = null,
     waitingForDownload: Boolean = false,
+    waitingToSeed: Boolean = false,
     unfinished: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
@@ -210,24 +237,8 @@ internal fun ProtocolClientOperationsPanel(
     var deleteData by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf(false) }
     var files by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<List<ClientFile>?>(null) }
     var showMove by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
-    // Retain source evidence for this authenticated job. Destination eligibility
-    // can change while the panel is open, so derive the advice from current inputs.
-    var routingFileNames by remember(operations, hash, routingMetadataPending) {
-        mutableStateOf<List<String>?>(null)
-    }
-    val inspectRoutingFiles = current && showMove && suggestForFiles != null && routingMetadataPending != true
-    LaunchedEffect(operations, hash, routingMetadataPending, inspectRoutingFiles) {
-        if (!inspectRoutingFiles || routingFileNames != null) return@LaunchedEffect
-        val names = try { filesOf(operations, hash, fileEvidence).map { it.path } }
-            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-        if (!names.isNullOrEmpty()) routingFileNames = names
-    }
-    val proposedMove = if (!current || !showMove || routingMetadataPending == true) null
-        else routingFileNames?.let { suggestForFiles?.invoke(it) }
-            ?: if (routingFileNames == null) suggestedTarget else null
-    val proposedDestination = moveTargets.singleOrNull { it.id == proposedMove?.first }
-    val verifiedMoveDestination = rememberVerifiedMoveDestination(proposedDestination, observedStarted == true)
-    val routingSuggestion = proposedMove?.takeIf { verifiedMoveDestination }
+    val routing = rememberRoutingAdvice(operations, hash, current && showMove, routingMetadataPending == true,
+        observedStarted == true, moveTargets, suggestForFiles, suggestedTarget)
     var copied by remember(operations) { mutableStateOf<VerifiedMoveCopy?>(null) }
     val currentConnections by rememberUpdatedState(moveConnections)
     val currentOwner by rememberUpdatedState(operations.takeIf { current })
@@ -500,7 +511,7 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (!moveOnly) ResponsiveActionGroup(maxColumns = 2) { cell ->
             if (ClientCapability.START_STOP in caps && !reviewAria) {
-                val seedReady = (operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient)?.waitingSeed == true
+                val seedReady = (operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient)?.waitingSeed == true || waitingToSeed
                 val waiting = observedStarted == null && (reviewedStart != null && waitingForDownload || aria?.waiting == true || seedReady)
                 val start = !waiting && observedStarted != true
                 OutlinedButton(
@@ -585,8 +596,8 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (showMove) {
             val copyHash = runCatching { ClientHashes.requireHash(hash) }.getOrNull()
-            JobCopyChoice(operations.client, sourceClientId, clientLabel, moveTargets, routingSuggestion, copyHash, enabled && !busy)
-            JobCopyTargets(moveTargets, routingSuggestion?.first) { target ->
+            JobCopyChoice(operations.client, sourceClientId, clientLabel, moveTargets, routing.suggestion, copyHash, enabled && !busy)
+            JobCopyTargets(moveTargets, routing.suggestion?.first) { target ->
                 val targetKey = copyHash?.let { ProtocolOperationReceiptOwner.Key(target.id, it) }
                 val targetReceipt = targetKey?.let(receiptOwner::receipt)
                 val history = remember(sourceAliasScope, target.aliasScope, copyHash) {
@@ -624,7 +635,7 @@ internal fun ProtocolClientOperationsPanel(
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             val routeRecord = if (history == null) null else withContext(Dispatchers.IO) {
-                                if (!ownerCurrent()) null else history.begin(if (late != null) RoutingHistory.Match.AUTOMATIC else when (routingSuggestion?.first) {
+                                if (!ownerCurrent()) null else history.begin(if (late != null) RoutingHistory.Match.AUTOMATIC else when (routing.suggestion?.first) {
                                     null -> RoutingHistory.Match.MANUAL
                                     target.id -> RoutingHistory.Match.SUGGESTED
                                     else -> RoutingHistory.Match.OVERRIDE
@@ -708,7 +719,7 @@ internal fun ProtocolClientOperationsPanel(
             // Recheck at dispatch as well as in the visible action.
             fun destinationClear(copy: VerifiedMoveCopy) = copyHash != null &&
                 !receiptOwner.blocksWrite(ProtocolOperationReceiptOwner.Key(copy.target.id, copyHash))
-            val evidence = routingFileNames
+            val evidence = routing.fileNames
             if (finishableCopy != null && evidence != null && finishableCopy.receipt.hash == hash &&
                 destinationClear(finishableCopy)) {
                 val owner = captureCopyOwner(finishableCopy.target)
@@ -776,10 +787,13 @@ internal fun ProtocolClientOperationsPanel(
                 }),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Apply ${changed.size} priority change" + if (changed.size == 1) "" else "s") }
-            if (!selectingText) RemoteFileRenameEditor(operations.client, shown, clientLabel, enabled,
-                RemoteRenameUndo.offer(sourceClientId, hash, shown)) { changes ->
+            val bigly = operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+            val folders = remember(operations) { bigly?.folders() }
+            val named = remember(shown, folders) { folders?.laidOut(shown) ?: shown }
+            if (!selectingText) RemoteFileRenameEditor(folders ?: operations.client, named, clientLabel, enabled,
+                RemoteRenameUndo.offer(sourceClientId, hash, named)) { changes ->
                 run("Rename", ProtocolOperationKind.RENAME_FILES) {
-                    operations.rename(hash, shown, changes).also { result ->
+                    (folders?.let(::ClientOperations) ?: operations).rename(hash, named, changes).also { result ->
                         if (result is ClientOperationOutcome.Verified) RemoteRenameUndo.confirmed(sourceClientId, hash, changes)
                     }
                 }
@@ -840,11 +854,14 @@ internal fun ProtocolClientOperationsPanel(
                     })
             }
         }
-        if (!moveOnly && relocating) ChangeFolderForm(operations.client, hash, clientLabel, !busy, enabled) { dir, moveFiles ->
+        val placed = remember(operations) {
+            (operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient)?.folders()?.let(::ClientOperations) ?: operations
+        }
+        if (!moveOnly && relocating) ChangeFolderForm(placed.client, hash, clientLabel, !busy, enabled) { dir, moveFiles ->
             relocating = false
             run(if (moveFiles) "Move files to the new folder" else "Change folder",
                 if (moveFiles) ProtocolOperationKind.MOVE_FILES else ProtocolOperationKind.SET_LOCATION) {
-                operations.setLocation(hash, dir, moveFiles)
+                placed.setLocation(hash, dir, moveFiles)
             }
         }
         if (!moveOnly) ClientFileCheckPanel(fileCheck, operations.client, hash, clientLabel, ClientCapability.RECHECK in caps, enabled,
@@ -1295,14 +1312,19 @@ private fun JobCopyChoice(client: TorrentClient, sourceClientId: String, clientL
 
 /** Change folder: the client's own set-location. The caller sends it and verifies the exact readback. */
 @Composable
-private fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: String, editable: Boolean, enabled: Boolean,
+internal fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: String, editable: Boolean, enabled: Boolean,
                              confirm: (String, Boolean) -> Unit) {
     var relocateTo by remember(client, hash) { mutableStateOf("") }
-    var moveFiles by remember(client, hash) { mutableStateOf(false) }
+    // qBittorrent has no way to point a job at another folder without moving its files.
+    val alwaysMoves = client.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT
+    var moveFiles by remember(client, hash) { mutableStateOf(alwaysMoves) }
     var currentFolder by remember(client, hash) { mutableStateOf<String?>(null) }
+    var stays by remember(client, hash) { mutableStateOf<String?>(null) }
     // The exact job's own reported folder, read when the form opens.
     LaunchedEffect(client, hash) {
         currentFolder = try { client.torrent(hash)?.downloadDirectory }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+        stays = try { client.moveFilesProblem(hash) }
             catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
     }
     val target = relocateTo.trim()
@@ -1315,7 +1337,8 @@ private fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: S
         label = { Text("New absolute folder on $clientLabel") }, enabled = editable,
         isError = target.isNotEmpty() && !valid,
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_FOLDER))
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+    stays?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    if (!alwaysMoves && stays == null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
         value = moveFiles, enabled = editable, role = Role.Checkbox, onValueChange = { moveFiles = it })
         .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_MOVE_FILES),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

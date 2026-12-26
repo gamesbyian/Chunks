@@ -219,6 +219,34 @@ class CompletionHandoffTest {
         assertEquals(2, manager.scans.size)
     }
 
+    /** O174: two v2 jobs whose digests share the 40 digits that a client lists them by are never one record. */
+    @Test fun aV2JobIsRecordedByItsWholeIdentity() {
+        val client = Client()
+        fun v2(tail: String) = "ab".repeat(20) + tail.repeat(24)
+        fun put(tail: String, v1: String? = null) {
+            val identity = io.github.gamesbyian.chunks.model.TorrentIdentity(v1, v2(tail))
+            client.put(1)
+            val row = requireNotNull(client.listed.remove(hash(1)))
+            val locator = "ab".repeat(20)
+            client.listed[locator] = row.copy(hash = locator, reportedBep52 =
+                io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity(locator, identity, 10, "/srv/dl"))
+        }
+        tick(client)
+        put("c")
+        assertEquals(1, tick(client))
+        assertEquals(v2("c"), store.journal().single().hash)
+        assertEquals(0, tick(client))
+        put("d", hash(9))
+        assertEquals("another torrent under the same short name", 1, tick(client))
+        assertEquals(io.github.gamesbyian.chunks.model.TorrentIdentity(hash(9), v2("d")).encode(),
+            CompletionHandoff.Store(context, keys).journal().first().hash)
+        // Records from before this change name such a job by its short name. It is still never sent again.
+        assertTrue(store.begin(CompletionHandoff.Record(CompletionHandoff.recordKey(rule.id, "ab".repeat(20)), rule.id,
+            "ab".repeat(20), State.UNCERTAIN, now)))
+        put("e")
+        assertEquals(0, tick(client))
+    }
+
     @Test fun anAria2InventoryCompletionIsHandedOffOnceAndPendingMetadataIsIgnored() {
         val env = io.github.gamesbyian.chunks.model.EnvironmentId("aria")
         fun obs(n: Int, ppm: Int, started: Boolean = true, pending: Boolean? = null) = io.github.gamesbyian.chunks.model.UnifiedTransferObservation(
@@ -766,10 +794,10 @@ class CompletionHandoffTest {
         assertTrue(store.add(CompletionHandoff.Rule("d", CompletionHandoff.DEVICE, CompletionHandoff.DEVICE, null, "", "", "",
             label = "Music", here = CompletionHandoff.Here.COLLECTION, match = CompletionHandoff.Match("flac")), ""))
         val members = mutableListOf<String>()
-        fun row(n: Int, name: String, done: Boolean) = CompletionHandoff.Runner.DeviceTransfer(hash(n), done, !done, 1, name = name, identity = "id$n")
+        fun row(n: Int, name: String, done: Boolean) = CompletionHandoff.Runner.DeviceTransfer(hash(n), done, !done, 1, name = name, identity = "$n".repeat(64))
         fun tick(done: Boolean) = hereRunner(mutableListOf(), members).tickDevice(listOf(row(1, "Album FLAC", done), row(2, "Album MP3", done)), { true }) { true }
         tick(false); tick(true); tick(true)
-        assertEquals(listOf("Music:id1"), members)
+        assertEquals(listOf("Music:" + "1".repeat(64)), members)
         assertThrows(IllegalArgumentException::class.java) { store.rules().single().copy(match = CompletionHandoff.Match(label = "x")) }
     }
 

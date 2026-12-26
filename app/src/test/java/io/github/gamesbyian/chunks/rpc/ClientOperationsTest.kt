@@ -258,6 +258,21 @@ class ClientOperationsTest {
         assertEquals(1, fake.writes)
     }
 
+    @Test fun aV2NeighbourIsComparedUnderItsCompleteRegistration() = runBlocking {
+        fun neighbour(added: Long, vararg paths: String) = sibling("/d", *paths).let { (row, files) ->
+            row.copy(reportedBep52 = QBittorrentReportedIdentity(otherHash, io.github.gamesbyian.chunks.model.TorrentIdentity(
+                null, otherHash + "0".repeat(24)), added, "/d")) to files
+        }
+        suspend fun outcome(fake: Fake) = ops(fake).removeReviewedPayload(hash, "/d")
+        assertTrue((outcome(sharedFake(neighbour(1, "n/other.bin"))) as ClientOperationOutcome.Pending).registrationAbsent)
+        val shared = sharedFake(neighbour(1, "n/a.bin"))
+        assertEquals(ClientPayloadOverlap.SHARED, (outcome(shared) as ClientOperationOutcome.Refused).reason)
+        val replaced = sharedFake(neighbour(1, "n/other.bin"))
+        replaced.onFiles = { f -> if (f.fileReads == 2) f.siblings = mapOf(neighbour(2, "n/other.bin")) }
+        assertEquals(ClientPayloadOverlap.CHANGED, (outcome(replaced) as ClientOperationOutcome.Refused).reason)
+        assertEquals(0, shared.writes + replaced.writes)
+    }
+
     @Test fun theDeleteReviewNamesWhatIsSharedAndWhatCouldNotBeCompared() = runBlocking {
         val alone = requireNotNull(ClientPayloadOverlap.space(sharedFake(sibling("/elsewhere", "n/a.bin")), hash))
         assertEquals(ClientPayloadOverlap.Space(2, 0, 0, emptyList(), complete = true, free = null), alone)

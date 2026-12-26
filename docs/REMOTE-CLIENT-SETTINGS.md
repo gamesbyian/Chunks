@@ -368,7 +368,9 @@ The editor also offers the following settings when XMWebUI reports them.
 - Details lists real tracker addresses and web seeds. XMWebUI reports DHT, local discovery and web seeds as trackers too; those are left out. A tracker can be added while the transfer has no limit of its own, because XMWebUI clears both limits in the same edit. XMWebUI cannot remove one.
 - Details can check the tracker results, and the slow-download diagnosis reads them with the connected peers, checking state and free space. XMWebUI always says a tracker was announced to and has no failure field. A tracker therefore counts as failing only when BiglyBT asked it for a running job and it neither works nor gave a peer count.
 - The client settings show the IP filter: `blocklist-enabled`, `blocklist-url` and `blocklist-size`. BiglyBT downloads a new address at once; `blocklist-update` answered without loading it again.
-- `torrent-rename-path` on one file renamed the job's whole folder, so no rename is offered.
+- `torrent-rename-path` ignores its path and renames the whole job with its folder. `torrent-set` with `files: [{index, name}]` renames one file. Both leave an existing file with that name alone, but the second one still answers success, and a refused folder rename leaves the new title behind. Chunks reads the names back and puts the title back.
+- For a job of **one** file, `torrent-rename-path` and `torrent-set-location` with `move` dropped the downloaded bytes when the new name was already taken, and reported success. Chunks never sends either for such a job. It renames the file with `torrent-set` and can only point the stopped job at another folder.
+- A folder that already ends in the job's name gets no second folder inside it on Add.
 
 These requests bind to the exact registration, not to the whole queue, so other jobs may run meanwhile. Only Start after an error needs the others stopped.
 
@@ -558,6 +560,12 @@ nothing. A setting the client did not report is not listed. Options search takes
 the same native names to **Remote client settings**. aria2 and BiglyBT show all
 their settings in one list and have no search field.
 
+### Putting settings back to the client's defaults (O134)
+
+**Compare with defaults** is in **Transfer native settings** of each section. It lists only the settings that differ from a new installation of that client. **Review default…** opens the ordinary editor for one setting, with its own review and check. Nothing changes together or without that review.
+
+`ClientSettingDefaults` holds the values. They were read from new profiles of Transmission 4.0.5, qBittorrent 4.6.3 and 5.1.4 (equal in both), Deluge 2.1.2, rTorrent 0.9.8, aria2 1.37.0 and BiglyBT 4.2.0.0. Memory, open file and random port values follow the computer, so they are left out. A package or a server image can start with other values, and the screen says so. Deluge disk settings have no comparison, because its new profile reports none that Chunks reads.
+
 ### Moving several settings sections together
 
 In Client settings for Transmission, qBittorrent, Deluge or rTorrent,
@@ -590,7 +598,7 @@ rTorrent has no download queue, so there is no order to move a transfer in. Its 
 
 - **Review transfer settings** in Details works on a running transfer as well as on a stopped one, on the reviewed Transmission and Deluge versions. It covers the download, upload and peer limits, Transmission's session-limit switch and bandwidth priority, and Deluge's upload slots. Each change is one request, bound to the exact registration and read back.
 - Sequential download and first and last piece priority still need a stopped transfer, because changing them can reorder pieces that are being requested. A review made while a transfer is stopped ends when it starts. A review of a running transfer stays valid when the client queues it or it finishes.
-- With transfers selected in the combined list, **Download limit for each** and **Upload limit for each** set or remove one limit on qBittorrent, Transmission and Deluge transfers. This includes registered v2 and hybrid transfers on qBittorrent 5. qBittorrent 4.6.3 accepts it only for a stopped, unfinished transfer. The other clients' transfers are passed over and named. Transmission stores whole kB/s, so its value is rounded down. The first unconfirmed result ends the batch.
+- With transfers selected in the combined list, **Download limit for each** and **Upload limit for each** set or remove one limit on qBittorrent, Transmission and Deluge transfers. This includes registered v2 and hybrid transfers on qBittorrent 5. On qBittorrent 4.6.3 too the transfer may be running, stopped or finished; only its piece-order switches need a stopped one there. The other clients' transfers are passed over and named. Transmission stores whole kB/s, so its value is rounded down. The first unconfirmed result ends the batch.
 - rTorrent has no speed limit for one transfer, only named throttle groups; its transfer priority above shares bandwidth instead.
 
 ## Turning a tracker off, and checking v2 and hybrid files (O219)

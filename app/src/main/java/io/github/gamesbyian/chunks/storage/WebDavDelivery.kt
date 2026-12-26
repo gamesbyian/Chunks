@@ -25,7 +25,7 @@ import java.util.Locale
 import org.xmlpull.v1.XmlPullParser
 
 /** Exact, temporary credential and collection selection for an independent copy. */
-internal class WebDavPlace private constructor(val collection: URI, val principal: String, internal val authorization: String) {
+internal class WebDavPlace private constructor(val collection: URI, val principal: String, internal val authorization: String) : ServerPlace {
     override fun toString() = "WebDAV place (private)"
 
     val scope: String = sha256((collection.host.lowercase(Locale.ROOT) + "\u0000" +

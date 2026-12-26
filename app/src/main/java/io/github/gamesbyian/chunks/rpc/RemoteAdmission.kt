@@ -30,11 +30,18 @@ internal class RemoteAdmission private constructor(
         val seed get() = key.seed
         val hash get() = key.hash
         val name get() = key.name
+        /** The key its receipts use, and the whole hash to show: a v2 or hybrid job's locator is shortened. */
+        val receiptHash get() = key.registration?.receiptHash ?: hash
+        val shownHash get() = key.registration?.identity?.v2 ?: hash
+        val directory get() = key.directory
         override fun toString() = "Remote job (redacted)"
     }
     data class Key(val hash: String, val name: String, val added: Long, val priority: Long,
         private val place: String, private val staging: String, private val size: Long, private val nativeId: Long? = null,
-        val seed: Boolean = priority == 0L) {
+        val seed: Boolean = priority == 0L,
+        /** Set for a v2 or hybrid qBittorrent job, so every comparison covers its complete registration. */
+        val registration: QBittorrentReportedIdentity? = null) {
+        val directory get() = place
         override fun toString() = "Remote registration (redacted)"
     }
     val active = jobs.filter { it.state == State.ACTIVE || it.state == State.FORCED }
@@ -213,17 +220,18 @@ internal class RemoteAdmission private constructor(
             return RemoteAdmission(owner, generation, limits, true, jobs, jobs.single { it.hash == hash }, stalledMinutes, version)
         }
 
-        /** Strict cohort: known v1 transfers, no competing waiters, no implicit slow-job exceptions. */
+        /** Strict cohort: every transfer under its complete identity, no competing waiters, no implicit slow-job exceptions. */
         fun read(owner: Any, session: Any, hash: String, limits: NativeQueue, countsSlow: Boolean,
             array: JSONArray, version: String? = null): RemoteAdmission {
             require(array.length() <= ReviewedQueueRoster.MAX_ROWS)
+            val full = QBittorrentReportedIdentity.roster(array)
             val downloads = JSONArray()
             for (index in 0 until array.length()) {
                 val row = array.getJSONObject(index)
-                if (row.exactFilePath("state").endsWith("UP")) ReviewedQueueRoster.requireSeedRegistration(row)
+                if (row.exactFilePath("state").endsWith("UP")) ReviewedQueueRoster.requireSeedRegistration(row, full)
                 else downloads.put(row)
             }
-            val order = ReviewedQueueRoster.qBittorrent(owner, downloads)
+            val order = ReviewedQueueRoster.qBittorrent(owner, downloads, full)
             val rows = (0 until array.length()).map { i ->
                 val row = array.getJSONObject(i)
                 val id = row.exactFilePath("hash")
@@ -250,7 +258,7 @@ internal class RemoteAdmission private constructor(
                     setOf(CharCategory.FORMAT, CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR) })
                 val key = Key(id, name, requireNotNull(row.exactFileInteger("added_on")),
                     if (row.exactFilePath("state").endsWith("UP")) 0L else requireNotNull(order.position(id)).toLong(), row.exactFilePath("save_path"),
-                    row.getString("download_path"), size)
+                    row.getString("download_path"), size, registration = full[id])
                 val progress = exactProgressFraction(row.opt("progress"))?.let { "${(it * 100).toInt()}%" } ?: "Unknown progress"
                 fun rate(field: String) = row.exactFileInteger(field)?.takeIf { it >= 0 }?.let { "$it B/s" } ?: "unknown"
                 val ratio = exactWireDecimal(row.opt("ratio"))?.takeIf { it.signum() >= 0 }?.toString() ?: "unknown"

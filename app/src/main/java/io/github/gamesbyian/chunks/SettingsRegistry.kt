@@ -9,7 +9,8 @@ package io.github.gamesbyian.chunks
  * generic renderer until typed domain bindings can preserve the actual effective value.
  */
 internal enum class SettingScope { GLOBAL, CLIENT, TRANSFER }
-internal enum class SettingControl { SWITCH, CHOICE, SLIDER, TEXT, ACTION }
+/** [REPORTED] is shown only: the client does not let it be set. */
+internal enum class SettingControl { SWITCH, CHOICE, SLIDER, TEXT, ACTION, REPORTED }
 
 internal data class SettingDescriptor(
     val id: String,

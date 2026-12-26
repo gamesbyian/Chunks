@@ -10,7 +10,8 @@ class ProtocolOperationReceiptOwnerTest {
         val v2 = "ef".repeat(32)
         for (kind in listOf(ProtocolOperationKind.QBITTORRENT_RECOVERY, ProtocolOperationKind.QBITTORRENT_METADATA_STOP, ProtocolOperationKind.QBITTORRENT_START, ProtocolOperationKind.QBITTORRENT_STOP,
             ProtocolOperationKind.QBITTORRENT_PRIORITY, ProtocolOperationKind.QBITTORRENT_CAP,
-            ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP, ProtocolOperationKind.QBITTORRENT_RENAME))
+            ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP, ProtocolOperationKind.QBITTORRENT_RENAME, ProtocolOperationKind.QBITTORRENT_MOVE,
+            ProtocolOperationKind.QBITTORRENT_PIECE_ORDER))
         for (hash in listOf(v2, "1:${key.hash}:$v2")) {
             val exact = key.copy(profileId = profile, hash = hash)
             val journal = MemoryJournal()
@@ -387,6 +388,28 @@ class ProtocolOperationReceiptOwnerTest {
         assertSame(restored, owner.receipt(key))
         assertTrue(owner.reconcile(restored.ticket, present = false))
         assertTrue(journal.stored.isEmpty())
+    }
+
+    @Test fun aCommandBeforeTheJournalIsAttachedDoesNotBlockEveryLaterCommand() {
+        val saved = ProtocolOperationReceiptOwner.Persisted(key.profileId, key.hash, "REMOVE", "UNKNOWN")
+        val journal = MemoryJournal(listOf(saved))
+        val owner = ProtocolOperationReceiptOwner()
+        val early = requireNotNull(owner.begin(sameHashOther, "g", ProtocolOperationKind.STOP))
+        assertTrue(owner.possibleWrite(early))
+        owner.complete(early, ClientOperationOutcome.Uncertain(sameHashOther.hash, "lost"))
+        owner.attach(journal)
+        assertFalse(owner.restoreBlocked)
+        assertTrue(owner.blocksWrite(key))
+        assertTrue(owner.blocksWrite(sameHashOther))
+        assertEquals(setOf(key.profileId, sameHashOther.profileId), journal.stored.map { it.profileId }.toSet())
+        // The same transfer in both would lose one receipt, so nothing is restored or rewritten.
+        val clash = ProtocolOperationReceiptOwner()
+        requireNotNull(clash.begin(key, "g", ProtocolOperationKind.STOP))
+        val kept = MemoryJournal(listOf(saved))
+        clash.attach(kept)
+        assertTrue(clash.restoreBlocked)
+        assertEquals(listOf(saved), kept.stored)
+        assertEquals(0, kept.saves)
     }
 
     @Test fun invalidOrDuplicateRowsAndOverflowNeverPublishOrRewriteAPrefix() {

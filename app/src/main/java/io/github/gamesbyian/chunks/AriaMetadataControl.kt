@@ -137,6 +137,15 @@ internal fun AriaHeldSelection(
     Text(if (running) "Active payload · ${reviewed.name}" else "Paused payload · ${reviewed.name}")
     Text("Folder · ${reviewed.directory}")
     Text("aria2 GID · ${reviewed.payloadGid}")
+    val seeding by androidx.compose.runtime.produceState<Aria2Rpc.HandoffSeeding?>(null, reviewed) {
+        value = try { reviewed.seeding() } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+    }
+    seeding?.let {
+        Text("Seeding · ${it.text}")
+        Text(if (it.sameAsMagnet) "These are the limits of the magnet, kept by the payload."
+            else "The payload does not have the limits of the magnet. Check them under Transfer limits before you start it.")
+    }
     val factory = remember(reviewed) { { io.github.gamesbyian.chunks.rpc.ClientOperations(reviewed) } }
     ProtocolClientOperationsPanel(hash, profile.label, profile.id, running, ready, profile.identityWitness,
         factory, onChanged = { if (reviewed.stateRequested) refresh() }, isOwnerCurrent = ::current, canReconcile = false)

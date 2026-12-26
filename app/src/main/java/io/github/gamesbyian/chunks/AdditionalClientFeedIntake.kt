@@ -34,12 +34,14 @@ internal object AdditionalClientFeedIntake {
     }
 
     /**
-     * O153: where a saved permission may copy a job on a saved aria2 client. Each set of operations is new and first reads
-     * the running aria2 process, so a removal here can confirm the copy again. BiglyBT is not a Smart Routing destination.
+     * O153: where a saved permission may copy a job on a saved aria2 or BiglyBT client. Each set of operations is new and
+     * first reads the running client process, so a removal here can confirm the copy again.
      */
     fun copyTarget(profile: RememberedRemoteProtocolProfiles.Profile, ownerCurrent: () -> Boolean): ProtocolMoveTarget? {
-        if (profile.backend != RemoteBackendKind.ARIA2 || !RemoteBackgroundMonitor.eligible(profile)) return null
+        if (!serves(profile) || !RemoteBackgroundMonitor.eligible(profile)) return null
         return ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id), ownerCurrent = ownerCurrent) {
+            if (profile.backend == RemoteBackendKind.BIGLYBT)
+                return@ProtocolMoveTarget ClientOperations(BiglyBtRpc(profile.credentials).AddClient(null, ownerCurrent))
             val client = Aria2Rpc(profile.credentials.endpoint, profile.credentials.password).AddClient(profile.id, ownerCurrent)
             var read = false
             ClientOperations(object : TorrentClient by client {

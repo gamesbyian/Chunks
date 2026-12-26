@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LocalIntakeContinuation.opened(intakeToken)
-        io.github.gamesbyian.chunks.exports.SaveFile.reattach(this)
+        io.github.gamesbyian.chunks.exports.SaveFile.reattach(this, savedInstanceState != null)
         // A possible typed remote write that outlived the previous process stays unresolved.
         ProtocolOperationReceipts.install(applicationContext)
         // F01.18: saved download sign-ins, each sent only to its own site when a link is fetched.
@@ -218,6 +218,7 @@ class MainActivity : ComponentActivity() {
                     io.github.gamesbyian.chunks.media.ChunksMedia.get(applicationContext).controller
                 }
                 androidx.compose.runtime.CompositionLocalProvider(
+                    LocalRequestedClientSetting provides androidx.compose.runtime.remember { mutableStateOf<String?>(null) },
                     io.github.gamesbyian.chunks.media.LocalTransferMediaController provides mediaController,
                     // Staging alone is enough: the app opens the Local review for an unconsumed handoff.
                     LocalCopyToDevice provides { magnet, scope ->
@@ -450,6 +451,7 @@ internal fun ChunksApp(
     var inventoryAccount by remember(section) { mutableStateOf<BiglyAccount?>(null) }
     val inventoryOwner = inventoryAccount
     val catalogUi = remember { CatalogNavigationState() }
+    val requestedClientSetting = LocalRequestedClientSetting.current
     // Restored canonical Transfers cannot itself run an authenticated Connect.
     // Delegate exactly one eligible cold-start attempt to existing Connections,
     // preserving its identity/credential epoch, cancel and read-only contracts.
@@ -473,6 +475,9 @@ internal fun ChunksApp(
     var addDestination by retainedAddOwner.addDestination
     val addProtocolTargetId = (addDestination as? UniversalAddRouteTarget.Protocol)?.profileId
     var localSnapshotAddReview by remember { mutableStateOf(false) }
+    LaunchedEffect(section) {
+        if (section != Section.SERVER) requestedClientSetting.value = null
+    }
     LaunchedEffect(section) {
         if (section != Section.ADD_CHOOSE) localSnapshotAddReview = false
         if (section != Section.SERVER) connectionUi.addLogin.abandon()
@@ -1558,14 +1563,19 @@ internal fun ChunksApp(
                         TransferMoveObservations.server(connectedRemote, hash)
                     },
                 lateCopyTargets = if (pane != LocalPane.ADD || routingPolicy?.enabled != true) emptyList() else
-                    combinedProtocolProfiles.filter {
-                        it.operations != null || it.backend == RemoteBackendKind.ARIA2 && it.addOperations != null }.map { profile ->
+                    combinedProtocolProfiles.mapNotNull { profile ->
                         val saved = profilesById(savedProtocolProfiles)[profile.id]
-                        ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness, ownerCurrent = {
+                        val current = {
                             saved != null && saved.lastVerifiedAtMillis == profile.verifiedAtMillis &&
                                 savedProtocolProfiles.firstOrNull { it.id == profile.id } == saved
-                        }, createOperations = requireNotNull(profile.addOperations))
-                    } + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
+                        }
+                        // The same Add that a saved permission uses later, read from BiglyBT as it runs now.
+                        if (profile.backend == RemoteBackendKind.BIGLYBT) saved?.let { AdditionalClientFeedIntake.copyTarget(it, current) }
+                        else profile.addOperations?.let { create ->
+                            ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness,
+                                ownerCurrent = current, createOperations = create)
+                        }
+                    }.distinctBy { it.id } + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
                     else ProtocolMoveTarget(connectedRTorrentId, "rTorrent", connectionWitness = connectedRemote,
                         ownerCurrent = { server === connectedRemote }) {
                         io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(connectedRemote))
@@ -2415,10 +2425,9 @@ internal fun ChunksApp(
                     credentialChanges.submit(scope) { revision ->
                         val deleted = withContext(Dispatchers.IO) {
                             runCatching { protocolProfileRoster.forget(profile.id) }.getOrDefault(false).also { forgotten ->
-                                if (forgotten) CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id)
-                                    ?.let { recentPlaceStore.forgetAccount(it) }
-                                if (forgotten) TransferShortcuts(context)
-                                    .forgetAccount(io.github.gamesbyian.chunks.model.EnvironmentId(profile.id))
+                                if (forgotten) RemoteProfileForget.keepNothing(context,
+                                    CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id),
+                                    io.github.gamesbyian.chunks.model.EnvironmentId(profile.id))
                             }
                         }
                         val remaining = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
@@ -2455,9 +2464,8 @@ internal fun ChunksApp(
                                     RemoteProfileForget.forget(profileRoster, vault, profile).also { forgotten ->
                                         if (forgotten) {
                                             val account = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)
-                                            recentPlaceStore.forgetAccount(account)
-                                            io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(account)
-                                                ?.let { TransferShortcuts(context).forgetAccount(it) }
+                                            RemoteProfileForget.keepNothing(context, account,
+                                                io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(account))
                                         }
                                     }
                                 } catch (_: Exception) { false }
@@ -2490,9 +2498,7 @@ internal fun ChunksApp(
                                         profileRoster.clearAll() else true
                                     safelyCleared && vault.setRememberingEnabled(true)
                                 } else {
-                                    val disabled = vault.setRememberingEnabled(false)
-                                    val cleared = profileRoster.clearAll()
-                                    disabled && cleared
+                                    RemoteProfileForget.all(context, vault, profileRoster, protocolProfileRoster)
                                 }
                             } catch (_: Exception) { false }
                         }
@@ -2505,7 +2511,8 @@ internal fun ChunksApp(
                             if (!credentialChanges.isLatest(revision)) return@submit
                             rememberLogin = refreshed.first
                             savedProfiles = refreshed.second
-                            savedLoginPresent = refreshed.third
+                            savedProtocolProfiles = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
+                            savedLoginPresent = refreshed.third || savedProtocolProfiles.isNotEmpty()
                             connectionUi.credentialNotice = when {
                                 !persisted -> "Could not save the credential remembering preference. Retry this change."
                                 !enabled -> "Login remembering disabled across restarts; saved credentials erased."
@@ -2521,20 +2528,19 @@ internal fun ChunksApp(
                     credentialChanges.submit(scope) { revision ->
                         val cleared = withContext(Dispatchers.IO) {
                             try {
-                                val disabled = vault.setRememberingEnabled(false)
-                                val rosterErased = profileRoster.clearAll()
-                                disabled && rosterErased
+                                RemoteProfileForget.all(context, vault, profileRoster, protocolProfileRoster)
                             } catch (_: Exception) { false }
                         }
                         if (credentialChanges.isLatest(revision)) {
                             val refreshed = withContext(Dispatchers.IO) { profileRoster.list() }
                             if (!credentialChanges.isLatest(revision)) return@submit
                             savedProfiles = refreshed
-                            savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
+                            savedProtocolProfiles = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
+                            savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty() || savedProtocolProfiles.isNotEmpty()
                             if (cleared) {
                                 password = ""
-                                connectionUi.credentialNotice = "Saved login erased. This session's password field was cleared."
-                            } else connectionUi.credentialNotice = "Could not erase saved login. Retry before leaving the app."
+                                connectionUi.credentialNotice = "Every saved login erased. This session's password field was cleared."
+                            } else connectionUi.credentialNotice = "Could not erase every saved login. Retry before leaving the app."
                         }
                     }
                 },
@@ -3310,9 +3316,7 @@ internal fun ChunksApp(
                         credentialChanges.submit(scope) { revision ->
                             val cleared = withContext(Dispatchers.IO) {
                                 try {
-                                    val disabled = vault.setRememberingEnabled(false)
-                                    val rosterErased = profileRoster.clearAll()
-                                    disabled && rosterErased
+                                    RemoteProfileForget.all(context, vault, profileRoster, protocolProfileRoster)
                                 } catch (_: Exception) { false }
                             }
                             // Older queued Forget jobs still erase as requested,
@@ -3322,10 +3326,11 @@ internal fun ChunksApp(
                                 // A newer tap may occur while this IO read is suspended.
                                 if (!credentialChanges.isLatest(revision)) return@submit
                                 savedProfiles = refreshed
-                                savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
+                                savedProtocolProfiles = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
+                                savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty() || savedProtocolProfiles.isNotEmpty()
                                 connectionUi.credentialNotice = if (cleared)
-                                    "Saved login erased. Current connection remains active."
-                                else "Could not erase saved login."
+                                    "Every saved login erased. Current connection remains active."
+                                else "Could not erase every saved login."
                             }
                         }
                     },
@@ -3563,7 +3568,8 @@ private fun configuredRoutingTargets(
 ) =
     buildList {
         add(SmartRoutingTargetChoice(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, "Local"))
-        val eligible = combinedProtocolProfiles.filter { it.addOperations != null && it.backend != RemoteBackendKind.BIGLYBT }
+        val eligible = combinedProtocolProfiles.filter { it.addOperations != null || it.backend == RemoteBackendKind.BIGLYBT }
+            .distinctBy { it.id }
         val roster = savedProfiles.map { it.id } + eligible.map { it.id }
         savedProfiles.forEach {
             add(SmartRoutingTargetChoice(it.id, AddRouting.accountLabel(it.id, it.label, "rTorrent", roster)))

@@ -1125,11 +1125,11 @@ internal class QBittorrentClient(
                 1L + (size - 1L) / checked.pieceLength != pieces) return null
             val only = checked.files.singleOrNull()
             // A pure v2 tail may count toward total_size even for a single payload.
-            // Read-only reports must still corroborate its actual length, path and range.
+            // Its actual length, path and range must still agree.
             val padded = only != null && only.length != size
             if (only != null) {
                 if (only.offset != 0L) return null
-                if (padded && (!observation || expected == null || v1.isNotEmpty() ||
+                if (padded && (expected == null || v1.isNotEmpty() ||
                         size != pieces * checked.pieceLength || size - only.length !in 1L until checked.pieceLength)) return null
                 if (includeSingleFile || padded) {
                     // Incomplete single-file jobs can live in the separate download directory.
@@ -1575,7 +1575,15 @@ internal class QBittorrentClient(
         }
     }
 
-    override suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit): ClientOperationOutcome {
+    override suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit) =
+        removeFull(job, deleteFiles = false, beforeWrite)
+
+    override val deletesFullJobFiles get() = true
+
+    override suspend fun removeFullJobAndFiles(job: FullJob, beforeWrite: () -> Unit) =
+        removeFull(job, deleteFiles = true, beforeWrite)
+
+    private suspend fun removeFull(job: FullJob, deleteFiles: Boolean, beforeWrite: () -> Unit): ClientOperationOutcome {
         val key = job.identity.storedIdentity()
         var sent = false
         return try {
@@ -1583,8 +1591,13 @@ internal class QBittorrentClient(
                 fullJob(job.identity)?.registration != job.registration)
                 return ClientOperationOutcome.Refused(key, "The source job changed; source kept")
             val generation = loginGeneration
+            if (deleteFiles) {
+                val row = reportedTransfer(job.registration as QBittorrentReportedIdentity)
+                    ?: return ClientOperationOutcome.Refused(key, "The source job changed; source kept")
+                ClientPayloadOverlap.refusal(this, row)?.let { return ClientOperationOutcome.Refused(key, it) }
+            }
             RemoteWriteOwnerFence.check()
-            form("torrents/delete", "hashes" to requireNotNull(job.identity.v2).take(40), "deleteFiles" to "false",
+            form("torrents/delete", "hashes" to requireNotNull(job.identity.v2).take(40), "deleteFiles" to "$deleteFiles",
                 reauthenticate = false, beforeWrite = {
                     if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
                     beforeWrite()
@@ -1593,7 +1606,9 @@ internal class QBittorrentClient(
             repeat(4) { attempt ->
                 if (attempt > 0) kotlinx.coroutines.delay(500)
                 if (reportedMagnet(job.identity) == null && generation === loginGeneration)
-                    return ClientOperationOutcome.Verified(key, null)
+                    return if (deleteFiles) ClientOperationOutcome.Pending(key, null,
+                        "Downloaded-file deletion is not independently verified", registrationAbsent = true)
+                    else ClientOperationOutcome.Verified(key, null)
             }
             ClientOperationOutcome.Pending(key, null, "Still registered")
         } catch (cancel: CancellationException) {
@@ -1683,20 +1698,27 @@ internal class QBittorrentClient(
     class SequenceReview(val on: Boolean, val toggle: suspend () -> ClientOperationOutcome)
 
     // The supported versions expose only a toggle. Never replay a lost response.
-    suspend fun reviewV1Sequence(hash: String, firstLast: Boolean = false): SequenceReview? = optionalRead {
+    suspend fun reviewV1Sequence(hash: String, firstLast: Boolean = false): SequenceReview? = reviewSequence(hash, firstLast, null)
+
+    /** The same review for a v2 or hybrid job, kept only while exactly this registration is listed. */
+    suspend fun reviewReportedSequence(expected: QBittorrentReportedIdentity, firstLast: Boolean = false): SequenceReview? =
+        reviewSequence(expected.locator, firstLast, expected)
+
+    private suspend fun reviewSequence(hash: String, firstLast: Boolean, registration: QBittorrentReportedIdentity?): SequenceReview? = optionalRead {
         if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null) return@optionalRead null
         val exact = ClientHashes.requireHash(hash)
+        val key = registration?.receiptHash ?: exact
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
         if (version !in v1TransferSettingsVersions) return@optionalRead null
-        val owner = requireV1Owner(exact, fullRosterVersion = version)
+        val owner = requireV1Owner(exact, fullRosterVersion = version, registration = registration)
         val before = owner.sequence ?: return@optionalRead null
         val used = java.util.concurrent.atomic.AtomicBoolean()
-        suspend fun read() = requireV1Owner(exact, owner, fullRosterVersion = version).sequence
+        suspend fun read() = requireV1Owner(exact, owner, fullRosterVersion = version, registration = registration).sequence
         val conflictingPreference = if (firstLast) before.on else before.edges
         if (conflictingPreference) return@optionalRead null
         val method = if (firstLast) "toggleFirstLastPiecePrio" else "toggleSequentialDownload"
         SequenceReview(if (firstLast) before.edges else before.on) change@{
-            fun refused() = ClientOperationOutcome.Refused(exact, "Check this stopped transfer and its piece preference again")
+            fun refused() = ClientOperationOutcome.Refused(key, "Check this stopped transfer and its piece preference again")
             val context = kotlinx.coroutines.currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
             if (context[RemoteWriteOwnerFence] == null || !used.compareAndSet(false, true)) return@change refused()
@@ -1709,12 +1731,12 @@ internal class QBittorrentClient(
                     sent = true
                 }
                 val expected = if (firstLast) before.copy(edges = !before.edges) else before.copy(on = !before.on)
-                if (read() == expected && read() == expected) ClientOperationOutcome.Verified(exact, null)
-                else ClientOperationOutcome.Pending(exact, null, "Refresh the piece preference before making another change.")
+                if (read() == expected && read() == expected) ClientOperationOutcome.Verified(key, null)
+                else ClientOperationOutcome.Pending(key, null, "Refresh the piece preference before making another change.")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (sent) ClientOperationOutcome.Uncertain(exact, "Check the piece preference without repeating the toggle.")
+                if (sent) ClientOperationOutcome.Uncertain(key, "Check the piece preference without repeating the toggle.")
                 else refused()
             }
         }
@@ -1728,10 +1750,10 @@ internal class QBittorrentClient(
         val generation = loginGeneration
         var owner: V1WriteOwner? = null
         suspend fun read(): Long? {
-            owner = requireV1Owner(exact, owner, fullRosterVersion = version)
+            owner = requireV1Owner(exact, owner, fullRosterVersion = version, anyState = true)
             if (generation !== loginGeneration) return null
             val value = readTransferCap(exact, direction) ?: return null
-            requireV1Owner(exact, owner, fullRosterVersion = version)
+            requireV1Owner(exact, owner, fullRosterVersion = version, anyState = true)
             return value
         }
         capReview(exact, exact, direction, generation, ::read)
@@ -1795,11 +1817,10 @@ internal class QBittorrentClient(
 
     // Changing wanted status can move existing files on some configurations.
     private suspend fun selectionReady(
-        job: QBittorrentReportedIdentity, generation: Any, report: PieceMapIdentity, starting: Boolean = false
+        job: QBittorrentReportedIdentity, generation: Any, report: PieceMapIdentity
     ): Boolean {
         val prefs = ExactRpcJson.objectBody(request("GET", "app/preferences",
             maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
-        if (starting && prefs.opt("queueing_enabled") != false) return false
         if (listOf("use_unwanted_folder", "temp_path_enabled", "incomplete_files_ext", "preallocate_all")
                 .any { prefs.opt(it) != false }) return false
         val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=${job.locator}",
@@ -2080,6 +2101,35 @@ internal class QBittorrentClient(
             !complete && state == ClientRunState.DOWNLOADING)
     }
 
+    /** Every path, range and priority, read twice against the independent definition, inside the registered folder. */
+    private suspend fun runnableReport(expected: QBittorrentReportedIdentity, version: String, generation: Any,
+        document: RunDocument?, start: Boolean, selection: PieceMapIdentity?): PieceMapIdentity? =
+        stableFileReport(expected, version, pinnedGeneration = generation, document = document,
+            allowActiveDocument = true, allowSkipped = !start || selection != null)?.takeIf { report ->
+            (selection == null || report == selection) &&
+                (if (start) report.state in setOf("stoppedDL", "stoppedUP")
+                    else stateOf(report.state) in setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING)) &&
+                report.contentPath?.startsWith(expected.place.trimEnd('/') + "/") == true &&
+                expected.place.split('/').none { it == "." || it == ".." }
+        }
+
+    /** What a plain Start checks, for a Start that goes through a review of a full queue. */
+    suspend fun readyToStart(expected: QBittorrentReportedIdentity, document: RunDocument? = null): Boolean = optionalRead {
+        val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+        val generation = loginGeneration
+        if (version !in fullIdentityVersions || document != null && document.registration != expected) null
+        else runnableReport(expected, version, generation, document, start = true, selection = null)
+    } != null
+
+    /** Whether starting this stopped job could make it wait or take another job's place. Throws when unsure. */
+    private suspend fun queuePressure(locator: String): Boolean {
+        val limits = nativeQueue() ?: throw IOException("Queue limits unavailable")
+        if (limits.queueing == false) return false
+        return QBittorrentQueueActivity.read(ExactRpcJson.arrayBody(request("GET",
+            "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}", maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY,
+            reauthenticate = false))).pressure(locator, limits)
+    }
+
     private suspend fun setReviewedStarted(
         expected: QBittorrentReportedIdentity, start: Boolean, metadataOnly: Boolean,
         document: RunDocument?, selection: PieceMapIdentity?, reviewedGeneration: Any?, completeOnly: Boolean = false
@@ -2110,28 +2160,27 @@ internal class QBittorrentClient(
             suspend fun eligible() = when {
                 metadataOnly -> current() == ClientRunState.METADATA
                 start -> current() == ClientRunState.STOPPED
-                else -> current() in running
+                else -> current().let { it in running || it == ClientRunState.QUEUED && document == null }
             }
-            if (!eligible() || nativeQueue()?.queueing != false) return refused()
+            // A plain Start never takes another job's place: with the queue on, it needs a free one.
+            var full = false
+            suspend fun placeFree(): Boolean = (!start || !queuePressure(expected.locator).also { full = it })
+            fun noPlace() = if (full) ClientOperationOutcome.Refused(key, QUEUE_FULL) else refused()
+            if (!eligible()) return refused()
+            if (!placeFree()) return noPlace()
             RemoteWriteOwnerFence.check()
             if (start || document != null) {
-                // Recheck every path, range and priority twice against the independent definition.
-                val report = stableFileReport(expected, version, pinnedGeneration = generation, document = document,
-                    allowActiveDocument = true, allowSkipped = !start || selection != null)
-                    ?: return refused()
-                if (selection != null && report != selection || completeOnly && report.state != "stoppedUP") return refused()
-                if (start && report.state !in setOf("stoppedDL", "stoppedUP") ||
-                    !start && stateOf(report.state) !in running) return refused()
-                if (report.contentPath?.startsWith(expected.place.trimEnd('/') + "/") != true ||
-                    expected.place.split('/').any { it == "." || it == ".." }) return refused()
+                val report = runnableReport(expected, version, generation, document, start, selection) ?: return refused()
+                if (completeOnly && report.state != "stoppedUP") return refused()
             } else if (!metadataOnly) {
                 val bytes = exportDefinition(expected.locator, generation) ?: return refused()
                 val identity = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes).identity }
                 if (identity != expected.identity) return refused()
             }
-            if (!eligible() || nativeQueue()?.queueing != false) return refused()
+            if (!eligible()) return refused()
+            if (!placeFree()) return noPlace()
             if (metadataOnly && !eligible()) return refused()
-            if (selection != null && !selectionReady(expected, generation, selection, starting = true)) return refused()
+            if (selection != null && !selectionReady(expected, generation, selection)) return refused()
             val method = if (start) "torrents/start" else "torrents/stop"
             form(method, "hashes" to expected.locator, reauthenticate = false) {
                 if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
@@ -2139,8 +2188,10 @@ internal class QBittorrentClient(
                 dispatched = true
             }
             // The WebUI publishes cached state asynchronously. Poll only the observation.
+            var waiting = false
             repeat(8) {
                 val observed = current()
+                waiting = start && observed == ClientRunState.QUEUED
                 if (if (start) observed in running else observed == ClientRunState.STOPPED &&
                     (!metadataOnly || current() == ClientRunState.STOPPED))
                     return if (selection == null || selectionMatches(expected, selection, generation))
@@ -2148,7 +2199,7 @@ internal class QBittorrentClient(
                     else ClientOperationOutcome.Pending(key, null, "Check the running file selection in qBittorrent")
                 if (it < 7) kotlinx.coroutines.delay(500)
             }
-            ClientOperationOutcome.Pending(key, null, "Requested state unconfirmed")
+            ClientOperationOutcome.Pending(key, null, if (waiting) "Waiting in the client's queue" else "Requested state unconfirmed")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -2187,7 +2238,7 @@ internal class QBittorrentClient(
     }
 
     private suspend fun requireV1Owner(hash: String, prior: V1WriteOwner? = null,
-        fullRosterVersion: String? = null): V1WriteOwner {
+        fullRosterVersion: String? = null, registration: QBittorrentReportedIdentity? = null, anyState: Boolean = false): V1WriteOwner {
         val fullRoster = fullRosterVersion != null
         val legacy = fullRosterVersion == LEGACY_TRANSFER_VERSION
         val owner = optionalRead {
@@ -2197,20 +2248,20 @@ internal class QBittorrentClient(
                 generation = loginGeneration
             })
             val rows = if (fullRoster) {
-                QBittorrentReportedIdentity.roster(response)
+                val full = QBittorrentReportedIdentity.roster(response)
                 val match = (0 until response.length()).map { response.getJSONObject(it) }
-                    .singleOrNull { it.opt("hash") == hash && it.opt("infohash_v1") == hash &&
-                        it.opt("infohash_v2") == "" } ?: return@optionalRead null
+                    .singleOrNull { it.opt("hash") == hash && if (registration != null) full[hash] == registration
+                        else it.opt("infohash_v1") == hash && it.opt("infohash_v2") == "" } ?: return@optionalRead null
                 JSONArray().put(match)
             } else response
             if (rows.length() != 1 || generation !== loginGeneration) return@optionalRead null
-            val row = v1PolicyRow(rows, hash) ?: return@optionalRead null
+            val row = (if (registration != null) rows.getJSONObject(0) else v1PolicyRow(rows, hash)) ?: return@optionalRead null
             if (row.opt("hash") != hash || metadataPending(row) != false) return@optionalRead null
             val size = row.exactFileInteger("total_size")?.takeIf { it > 0 } ?: return@optionalRead null
             val added = row.exactFileInteger("added_on")?.takeIf { it > 0 } ?: return@optionalRead null
             val place = (row.opt("save_path") as? String)?.takeIf { it.isNotBlank() } ?: return@optionalRead null
-            // Restrict the older Web API to the verified unforced, paused download state.
-            if (legacy && (row.opt("state") != "pausedDL" || row.opt("force_start") != false))
+            // Restrict the older Web API to the verified unforced, paused download state. A speed limit does not depend on it.
+            if (legacy && !anyState && (row.opt("state") != "pausedDL" || row.opt("force_start") != false))
                 return@optionalRead null
             val stopped = if (legacy) "pausedDL" else "stoppedDL"
             val sequence = if (fullRoster && row.opt("state") == stopped &&
@@ -2224,7 +2275,7 @@ internal class QBittorrentClient(
                     SequenceState(on, edges, left, down, up) else null
             } else null
             V1WriteOwner(generation, added, place, size, sequence)
-        } ?: throw ClientRefusedException("Could not confirm a resolved v1 registration")
+        } ?: throw ClientRefusedException("Could not confirm this registration")
         if (prior != null && (prior.generation !== owner.generation || prior.added != owner.added ||
                 prior.place != owner.place || prior.size != owner.size))
             throw ClientRefusedException("The qBittorrent registration changed")
@@ -2296,14 +2347,14 @@ internal class QBittorrentClient(
         return reportedPrivate(expected.locator, before)?.takeIf { reportedRow(expected) != null && generation === loginGeneration }
     }
 
-    /** The one row still registered as [expected] and past its metadata. */
-    private suspend fun reportedRow(expected: QBittorrentReportedIdentity): JSONObject? {
+    /** The one row still registered as [expected], and past its metadata unless [pending] may be one that waits for it. */
+    private suspend fun reportedRow(expected: QBittorrentReportedIdentity, pending: Boolean = false): JSONObject? {
         val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=${expected.locator}"))
         return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, expected.locator) { it.optString("hash") }
-            ?.takeIf { QBittorrentReportedIdentity.read(it, expected.locator) == expected && metadataPending(it) != true }
+            ?.takeIf { QBittorrentReportedIdentity.read(it, expected.locator) == expected && (pending || metadataPending(it) != true) }
     }
 
-    suspend fun registered(expected: QBittorrentReportedIdentity): Boolean = reportedRow(expected) != null
+    suspend fun registered(expected: QBittorrentReportedIdentity): Boolean = reportedRow(expected, pending = true) != null
 
     /** This registration's own upload limit; null when it is no longer the same job. */
     suspend fun reportedUploadCap(expected: QBittorrentReportedIdentity): Long? {
@@ -2638,6 +2689,8 @@ internal class QBittorrentClient(
          * fixes outside these calls, by its own change list. 5.1.2 and 5.1.4 were compared in source, and 5.1.4 runs.
          */
         val fullIdentityVersions = setOf("v5.1.0", "v5.1.2", "v5.1.4", PIECE_MAP_VERSION)
+        const val QUEUE_FULL = "qBittorrent's queue is full, so starting this could stop or delay another transfer. " +
+            "Start it from its details to choose"
         const val FULL_IDENTITY_VERSIONS_TEXT = "5.1.0, 5.1.2, 5.1.4 or 5.3.1"
         val v1TransferSettingsVersions = fullIdentityVersions + LEGACY_TRANSFER_VERSION
         val pieceMapVersions = fullIdentityVersions

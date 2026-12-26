@@ -19,7 +19,7 @@ internal enum class ProtocolOperationKind(val label: String) {
     ARIA_METADATA_STOP("Pause metadata"), ARIA_METADATA("Fetch metadata"), ARIA_SELECTION("Magnet file selection"),
     QBITTORRENT_CAP("Upload limit"), QBITTORRENT_DOWNLOAD_CAP("Download limit"),
     QBITTORRENT_RECOVERY("Check existing data"), QBITTORRENT_METADATA_STOP("Stop metadata lookup"),
-    QBITTORRENT_RENAME("Rename files"), QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"),
+    QBITTORRENT_RENAME("Rename files"), QBITTORRENT_MOVE("Move files"), QBITTORRENT_PIECE_ORDER("Piece order"), QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"),
     QBITTORRENT_QUEUE_ORDER("Change queue order"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), RENAME_FILES("Rename files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
@@ -27,7 +27,8 @@ internal enum class ProtocolOperationKind(val label: String) {
     RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit"),
     TRANSFER_SEQUENTIAL("Sequential download"), BIGLY_SEQUENTIAL("Sequential download"),
     FIRST_LAST_PRIORITY("First and last piece priority"),
-    FULL_COPY_TARGET("Copy job"), FULL_RETIRE_SOURCE("Finish move"), FULL_REMOVE_JOB("Remove job")
+    FULL_COPY_TARGET("Copy job"), FULL_RETIRE_SOURCE("Finish move"), FULL_REMOVE_JOB("Remove job"),
+    FULL_REMOVE_DATA("Remove and delete files")
 }
 
 internal val ProtocolOperationKind.action: TransferActionKind
@@ -44,14 +45,15 @@ internal val ProtocolOperationKind.action: TransferActionKind
         ProtocolOperationKind.ARIA_SELECTION, ProtocolOperationKind.QBITTORRENT_PRIORITY,
         ProtocolOperationKind.FILE_PRIORITIES, ProtocolOperationKind.FIRST_LAST_PRIORITY -> TransferActionKind.FILE_PRIORITY
         ProtocolOperationKind.SET_LOCATION -> TransferActionKind.LOCATION
-        ProtocolOperationKind.MOVE_FILES -> TransferActionKind.MOVE_FILES
+        ProtocolOperationKind.MOVE_FILES, ProtocolOperationKind.QBITTORRENT_MOVE -> TransferActionKind.MOVE_FILES
         ProtocolOperationKind.RENAME_FILES, ProtocolOperationKind.QBITTORRENT_RENAME -> TransferActionKind.RENAME_FILE
         ProtocolOperationKind.REMOVE, ProtocolOperationKind.FULL_REMOVE_JOB -> TransferActionKind.REMOVE
-        ProtocolOperationKind.REMOVE_DATA -> TransferActionKind.REMOVE_DATA
+        ProtocolOperationKind.REMOVE_DATA, ProtocolOperationKind.FULL_REMOVE_DATA -> TransferActionKind.REMOVE_DATA
         ProtocolOperationKind.COPY_TARGET, ProtocolOperationKind.FULL_COPY_TARGET -> TransferActionKind.COPY_JOB
         ProtocolOperationKind.RETIRE_SOURCE, ProtocolOperationKind.FULL_RETIRE_SOURCE -> TransferActionKind.RETIRE_SOURCE
         ProtocolOperationKind.QUEUE_ORDER, ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER, ProtocolOperationKind.RETURN_TO_QUEUE -> TransferActionKind.QUEUE
-        ProtocolOperationKind.TRANSFER_SEQUENTIAL, ProtocolOperationKind.BIGLY_SEQUENTIAL -> TransferActionKind.OPTION
+        ProtocolOperationKind.TRANSFER_SEQUENTIAL, ProtocolOperationKind.BIGLY_SEQUENTIAL,
+        ProtocolOperationKind.QBITTORRENT_PIECE_ORDER -> TransferActionKind.OPTION
         ProtocolOperationKind.FINISH_IN_ORDER -> TransferActionKind.FINISH_IN_ORDER
         ProtocolOperationKind.SMART_SEEDING -> TransferActionKind.SMART_SEEDING
         ProtocolOperationKind.STALL_RECOVERY -> TransferActionKind.OPTION
@@ -67,6 +69,7 @@ internal val ProtocolOperationKind.reportedQBittorrent: Boolean
         this == ProtocolOperationKind.QBITTORRENT_METADATA_STOP || this == ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP ||
         this == ProtocolOperationKind.QBITTORRENT_CAP || this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
         this == ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER || this == ProtocolOperationKind.QBITTORRENT_RENAME ||
+        this == ProtocolOperationKind.QBITTORRENT_MOVE || this == ProtocolOperationKind.QBITTORRENT_PIECE_ORDER ||
         this == ProtocolOperationKind.QBITTORRENT_START || this == ProtocolOperationKind.QBITTORRENT_STOP
 
 /** One client has one queue, so one unconfirmed move holds back every other one there. */
@@ -76,7 +79,7 @@ private val ProtocolOperationKind.queueOrder: Boolean
 /** Job Copy/Move of a v2 or hybrid job, journaled under its complete identity on either side. */
 internal val ProtocolOperationKind.fullJob: Boolean
     get() = this == ProtocolOperationKind.FULL_COPY_TARGET || this == ProtocolOperationKind.FULL_RETIRE_SOURCE ||
-        this == ProtocolOperationKind.FULL_REMOVE_JOB
+        this == ProtocolOperationKind.FULL_REMOVE_JOB || this == ProtocolOperationKind.FULL_REMOVE_DATA
 
 internal val ProtocolOperationKind.localQueueReadback: Boolean
     get() = this == ProtocolOperationKind.START || this == ProtocolOperationKind.STOP ||
@@ -129,7 +132,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
                 Phase.REGISTRATION_ABSENT -> "Transfer removed. Downloaded-file deletion was requested but could not be independently verified. Check the files on the remote client."
                 Phase.RECONCILED_PRESENT, Phase.RECONCILED_ABSENT -> {
                     val registration = if (phase == Phase.RECONCILED_PRESENT) "still registered" else "not registered"
-                    val payload = if (ticket.kind == ProtocolOperationKind.REMOVE_DATA)
+                    val payload = if (ticket.kind.action == TransferActionKind.REMOVE_DATA)
                         " Downloaded-file deletion is still not independently verified." else ""
                     "$action: read-only check found the transfer $registration. Earlier effects may remain unverified. Nothing was retried.$payload"
                 }
@@ -164,6 +167,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     private fun valid(key: Key, kind: ProtocolOperationKind) = when {
         kind.reportedQBittorrent ->
             remoteId.matches(key.profileId) && key.fullIdentity() != null
+        kind == ProtocolOperationKind.FULL_REMOVE_DATA -> remoteId.matches(key.profileId) && key.fullIdentity() != null
         kind.fullJob -> key.fullIdentity() != null
         v1Hash.matches(key.hash) -> true
         // Only the Local hybrid queue workflow can journal a full-key delete.
@@ -206,8 +210,10 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         val store = journal ?: return false
         val restored = try {
             val rows = store.load()
-            require(rows.size <= capacity && entries.isEmpty())
-            val seen = mutableSetOf<Key>()
+            // A command that began before the journal was attached keeps its receipt beside the restored ones.
+            // The same key in both would lose one of them, so that stays blocked.
+            require(rows.size + entries.size <= capacity)
+            val seen = entries.keys.toMutableSet()
             rows.map { item ->
                 val kind = ProtocolOperationKind.valueOf(item.kind)
                 val key = Key(item.profileId, item.hash)
@@ -317,7 +323,10 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     @Synchronized fun completeAdmissionStep(ticket: Ticket, outcome: ClientOperationOutcome): Boolean {
         val dispatched = entries[ticket.key]?.let { it.ticket === ticket && it.phase == Phase.POSSIBLE_WRITE } == true
         complete(ticket, outcome)
-        return dispatched && outcome is ClientOperationOutcome.Verified && entries[ticket.key] == null
+        // A removal with its files is confirmed by the missing job. Its receipt stays, because no client proves the files gone.
+        val removed = outcome is ClientOperationOutcome.Pending && outcome.registrationAbsent &&
+            ticket.kind == ProtocolOperationKind.REMOVE_DATA && entries[ticket.key]?.phase == Phase.REGISTRATION_ABSENT
+        return dispatched && (outcome is ClientOperationOutcome.Verified && entries[ticket.key] == null || removed)
     }
 
     @Synchronized fun cancel(ticket: Ticket) {

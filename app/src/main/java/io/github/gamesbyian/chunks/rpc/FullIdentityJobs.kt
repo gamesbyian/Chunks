@@ -33,6 +33,16 @@ internal interface FullIdentityJobPort {
 
     /** Removes only the reviewed job, keeping its files. */
     suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit): ClientOperationOutcome
+
+    /** Whether [removeFullJobAndFiles] is offered here. This device deletes files through its own reviewed control. */
+    val deletesFullJobFiles: Boolean get() = false
+
+    /**
+     * Removes only the reviewed job and asks the client to delete its files, once, after proving read-only that no
+     * other job there uses them. A sent request never ends better than Pending: the files themselves are not seen.
+     */
+    suspend fun removeFullJobAndFiles(job: FullJob, beforeWrite: () -> Unit): ClientOperationOutcome =
+        ClientOperationOutcome.Refused(job.identity.storedIdentity(), "This client cannot delete these files from here")
 }
 
 /** What seeding an uploaded v2 or hybrid torrent needs of its client. Each write is one request, never repeated. */

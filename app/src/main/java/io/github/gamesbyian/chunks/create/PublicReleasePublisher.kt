@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
@@ -40,8 +44,18 @@ internal class PublicReleasePublisher(
 
     class Report(val outcome: Outcome, val listing: Result?)
 
+    /** The action history keeps the torrent, the kind of change and the result. It never holds the site, account or token. */
     fun run(action: Action, repo: String, author: String, tag: String, entry: PublicShareManifest, page: Int, token: String,
-            reviewed: PublicReleaseListing.Received? = null,
+            reviewed: PublicReleaseListing.Received? = null, current: () -> Boolean): Report =
+        TransferActionLog.blocking(EnvironmentSnapshots.LOCAL.value, TransferActionKind.RELEASE, entry::recordIdentity,
+            { report: Report -> when (report.outcome) {
+                Outcome.PUBLISHED, Outcome.REVISED, Outcome.WITHDRAWN -> TransferActionResult.VERIFIED
+                Outcome.UNCERTAIN -> TransferActionResult.UNCERTAIN
+                else -> TransferActionResult.REFUSED
+            } }) { send(action, repo, author, tag, entry, page, token, reviewed, current) }
+
+    private fun send(action: Action, repo: String, author: String, tag: String, entry: PublicShareManifest, page: Int, token: String,
+            reviewed: PublicReleaseListing.Received?,
             current: () -> Boolean): Report {
         val uri = PublicReleaseListing.repository(repo)
         if (uri == null || !PublicReleaseListing.segment.matches(author) || !PublicReleaseListing.segment.matches(tag) ||

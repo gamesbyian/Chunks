@@ -237,11 +237,37 @@ internal object PortableNativeSettings {
 
     fun accepts(client: Client, key: String, value: Long): Boolean = fields(client)[key]?.valid?.invoke(value) == true
 
+    /** Reported for comparison. No client setting stands behind them. */
+    private val reportedOnly = setOf(Client.BIGLYBT to "peer-limit-global", Client.BIGLYBT to "peer-limit-per-torrent") +
+        listOf(Client.RTORRENT_BANDWIDTH, Client.TRANSMISSION_BANDWIDTH, Client.QBITTORRENT_BANDWIDTH, Client.DELUGE_BANDWIDTH)
+            .flatMap { listOf(it to "native-step", it to "alternate-zero-unlimited") }
+
+    /** O150: how this setting is chosen, from the same definition that validates and shows its value. */
+    fun control(client: Client, key: String): SettingControl {
+        if (client to key in reportedOnly) return SettingControl.REPORTED
+        // DHT and the other discovery switches are named here without a value that a saved report may carry.
+        val field = fields(client)[key] ?: return SettingControl.SWITCH
+        val shape = if (advancedClients.none { it == client }) null else advanced(client).single { it.key == key }.shape
+        if (shape is AdvancedSetting.Number) return SettingControl.TEXT
+        if (key == "days") return SettingControl.CHOICE
+        val values = (-1L..MAX_NAMED_VALUES).filter(field.valid)
+        return when {
+            shape is AdvancedSetting.Choice -> SettingControl.CHOICE
+            values.size !in 2 until MAX_NAMED_VALUES.toInt() -> SettingControl.TEXT
+            values == listOf(0L, 1L) && values.map(field.display) in switchWords -> SettingControl.SWITCH
+            else -> SettingControl.CHOICE
+        }
+    }
+
+    private const val MAX_NAMED_VALUES = 8L
+    private val switchWords = listOf(listOf("Off", "On"), listOf("Inactive", "Active"))
+    private val advancedClients = listOf(Client.TRANSMISSION_ADVANCED, Client.QBITTORRENT_ADVANCED, Client.DELUGE_ADVANCED, Client.RTORRENT_ADVANCED)
+
     fun display(client: Client, key: String, value: Long): String = fields(client).getValue(key).display(value)
 
-    fun reviewLabel(client: Client, key: String, value: Long): String {
+    fun reviewLabel(client: Client, key: String, value: Long, source: String = "saved"): String {
         val field = fields(client).getValue(key)
-        return "Review saved ${field.label}: ${field.display(value)}"
+        return "Review $source ${field.label}: ${field.display(value)}"
     }
 
     fun capture(limits: Aria2GlobalLimits): Map<String, Long> =
@@ -296,6 +322,14 @@ internal object PortableNativeSettings {
         return values.takeIf { export(client, it) == canonical }
     }
 
+    /** Only settings this client reports now and has a known default for. */
+    fun compareDefaults(client: Client, current: Map<String, Long>, defaults: Map<String, Long>): List<String> =
+        fields(client).mapNotNull { (key, field) ->
+            val live = current[key] ?: return@mapNotNull null
+            val default = defaults[key] ?: return@mapNotNull null
+            if (live == default) null else "${field.label} · Current: ${field.display(live)} · Default: ${field.display(default)}"
+        }
+
     fun compare(client: Client, current: Map<String, Long>, saved: Map<String, Long>): List<String> =
         fields(client).mapNotNull { (key, field) ->
             val live = current[key]
@@ -337,6 +371,7 @@ internal fun PortableNativeSettingsControls(
     val local = rememberSettingsComparison(owner, client.wire)
     var saved by (comparison ?: local)
     var invalid by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
+    val defaults = remember(client) { ClientSettingDefaults.values(client) }
     val comparisonAnchor = remember { BringIntoViewRequester() }
     var revealComparison by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
     val sectionAnchor = remember { BringIntoViewRequester() }
@@ -387,6 +422,13 @@ internal fun PortableNativeSettingsControls(
         OutlinedButton(onClick = { if (authorized()) clipboard.copy(exact) }, modifier = target) {
             Text("Copy native settings snapshot")
         }
+        if (defaults != null) OutlinedButton(onClick = {
+            if (authorized()) {
+                saved = defaults
+                input = ""
+                invalid = false
+            }
+        }, modifier = target) { Text("Compare with defaults") }
         if (grouped != null) OutlinedButton(onClick = {
             if (authorized()) {
                 saved = grouped
@@ -418,7 +460,13 @@ internal fun PortableNativeSettingsControls(
                     if (authorized() && saved === report) comparisonAnchor.bringIntoView()
                 } finally { revealComparison = false }
             }
-            PortableNativeSettings.compare(client, values, report).forEach { Text(it) }
+            val fromDefaults = report == defaults
+            if (fromDefaults) {
+                Text("Defaults of a new ${ClientSettingDefaults.source(client)} installation. A package or server image can come with others.")
+                val different = PortableNativeSettings.compareDefaults(client, values, report)
+                if (different.isEmpty()) Text("Every setting Chunks can compare here has its default.")
+                different.forEach { Text(it) }
+            } else PortableNativeSettings.compare(client, values, report).forEach { Text(it) }
             if ("alternate-active" in report && report["alternate-active"] != values["alternate-active"]) {
                 Text("To restore the speed mode, first match the saved download and upload limits for that mode.")
             }
@@ -432,7 +480,7 @@ internal fun PortableNativeSettingsControls(
                         input = ""
                         onReview(NativeSettingsDraft(key, value))
                     }
-                }, modifier = target) { Text(PortableNativeSettings.reviewLabel(client, key, value)) }
+                }, modifier = target) { Text(PortableNativeSettings.reviewLabel(client, key, value, if (fromDefaults) "default" else "saved")) }
             }
         }
     }

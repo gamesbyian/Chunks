@@ -83,7 +83,9 @@ class QBittorrentStopTest {
 
     @Test fun sequentialToggleIsStoppedExactAndNeverReplayed() = runBlocking {
         val hash = "a".repeat(40)
-        for (firstLast in listOf(false, true)) for (case in listOf("legacy", "legacyRunning", "enable", "disable", "running", "forced", "conflict", "hybrid", "duplicate", "unsupported",
+        // The same journey for a hybrid job, addressed by its shortened v2 hash and bound to its registration.
+        val v2 = "c".repeat(64)
+        for (reported in listOf(false, true)) for (firstLast in listOf(false, true)) for (case in listOf("legacy", "legacyRunning", "enable", "disable", "running", "forced", "conflict", "hybrid", "duplicate", "unsupported",
             "stale", "otherChanged", "replacement", "changedLimit", "lost", "ignored", "late", "journal")) {
             var calls = 0
             var writes = 0
@@ -105,8 +107,8 @@ class QBittorrentStopTest {
                                 !(case == "late" && calls == 4)
                             val setting = (case == "disable") != changed
                             val conflict = case == "conflict" || case == "otherChanged" && calls > 1
-                            val row = JSONObject().put("hash", hash).put("infohash_v1", hash)
-                                .put("infohash_v2", if (case == "hybrid") hash + "b".repeat(24) else "")
+                            val row = JSONObject().put("hash", if (reported) v2.take(40) else hash).put("infohash_v1", hash)
+                                .put("infohash_v2", if (reported) (if (case == "hybrid") v2.dropLast(1) + "d" else v2) else if (case == "hybrid") hash + "b".repeat(24) else "")
                                 .put("added_on", if (case == "replacement" && calls > 1) 43 else 42)
                                 .put("total_size", 32768).put("save_path", "/jobs").put("amount_left", 32768)
                                 .put("state", when (case) {
@@ -121,7 +123,7 @@ class QBittorrentStopTest {
                         }
                         "torrents/toggleSequentialDownload", "torrents/toggleFirstLastPiecePrio" -> {
                             assertEquals(firstLast, call.url.path.endsWith("toggleFirstLastPiecePrio"))
-                            assertEquals("hashes=$hash", requireNotNull(call.body).decodeToString())
+                            assertEquals("hashes=${if (reported) v2.take(40) else hash}", requireNotNull(call.body).decodeToString())
                             writes++
                             if (case == "lost") throw IOException("reply lost")
                             ok("")
@@ -129,14 +131,17 @@ class QBittorrentStopTest {
                         else -> error("Unexpected request")
                     }
                 })
-            assertNull(client.reviewV1Sequence(hash, firstLast))
+            val job = QBittorrentReportedIdentity(v2.take(40), io.github.gamesbyian.chunks.model.TorrentIdentity(hash, v2), 42L, "/jobs")
+            suspend fun load() = if (reported) client.reviewReportedSequence(job, firstLast) else client.reviewV1Sequence(hash, firstLast)
+            assertNull(load())
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
                 if (case == "journal") throw ClientRefusedException("journal")
             }) {
-                val review = client.reviewV1Sequence(hash, firstLast)
+                val review = load()
                 if (case in setOf("legacyRunning", "running", "forced", "conflict", "hybrid", "duplicate", "unsupported")) assertNull(review)
                 else {
                     val result = requireNotNull(review).toggle()
+                    assertEquals(if (reported) job.receiptHash else hash, result.hash)
                     when (case) {
                         "legacy", "enable", "disable" -> assertTrue(result is ClientOperationOutcome.Verified)
                         "ignored", "late" -> assertTrue(result is ClientOperationOutcome.Pending)
@@ -197,18 +202,18 @@ class QBittorrentStopTest {
                 if (scenario == "journal") throw ClientRefusedException("journal")
             }) {
                 val review = client.reviewV1Cap(hash, direction)
-                if (scenario in setOf("running", "missing", "hybrid", "duplicate")) assertNull(review)
+                if (scenario in setOf("missing", "hybrid", "duplicate")) assertNull(review)
                 else {
                     val result = requireNotNull(review).apply(target)
                     when (scenario) {
-                        "legacy", "set", "clear" -> assertTrue(result is ClientOperationOutcome.Verified)
+                        "legacy", "running", "set", "clear" -> assertTrue(result is ClientOperationOutcome.Verified)
                         "ignored" -> assertTrue(result is ClientOperationOutcome.Pending)
                         else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
                     }
                     assertTrue(review.apply(target) is ClientOperationOutcome.Refused)
                 }
             }
-            assertEquals(scenario, if (scenario in setOf("legacy", "set", "clear", "ignored")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("legacy", "running", "set", "clear", "ignored")) 1 else 0, writes)
         }
     }
 
@@ -383,7 +388,7 @@ class QBittorrentStopTest {
                         "app/version" -> ok("v5.3.1")
                         "app/preferences" -> {
                             prefs++
-                            ok("""{"queueing_enabled":${prefs >= 4 && scenario == "queue"},"max_active_downloads":3,
+                            ok("""{"queueing_enabled":${prefs >= 3 && scenario == "queue"},"max_active_downloads":${if (scenario == "queue") 0 else 3},
                                 "max_active_uploads":3,"max_active_torrents":5,"temp_path_enabled":false,
                                 "incomplete_files_ext":false,"preallocate_all":false,"use_unwanted_folder":${scenario == "unwanted"}}""")
                         }
@@ -398,7 +403,8 @@ class QBittorrentStopTest {
                             val completed = if (seed && scenario != "short") 16384 else if (!partial) 0 else if (late && scenario == "late-count") 9000 else 8192
                             val downloaded = if (seed) 16384 else if (partial) 8192 else if (scenario == "started") 1 else 0
                             ok("""[{"hash":"$key",$claims,"added_on":42,"state":"$state","size":16384,
-                                "content_path":"/jobs/$path","download_path":"","completed":$completed,"downloaded":$downloaded}]""")
+                                "content_path":"/jobs/$path","download_path":"","completed":$completed,"downloaded":$downloaded,
+                                "force_start":false,"priority":1,"name":"two"}]""")
                         }
                         "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
                         "torrents/files" -> {
@@ -463,7 +469,7 @@ class QBittorrentStopTest {
         val other = job.copy(identity = io.github.gamesbyian.chunks.model.TorrentIdentity("af".repeat(20), id.v2))
         assertThrows(IllegalArgumentException::class.java) { QBittorrentClient.RunDocument.check(other, bytes) }
         for (offline in listOf(false, true))
-        for (scenario in listOf("ok", "older", "changed", "lost", "skipped", "metadata", "wrong-path", "changed-folder", "queue", "relogin")) {
+        for (scenario in listOf("ok", "older", "changed", "lost", "skipped", "metadata", "wrong-path", "changed-folder", "queue", "queue-full", "waiting", "relogin")) {
             var writes = 0
             var expired = false
             var files = 0
@@ -477,19 +483,23 @@ class QBittorrentStopTest {
                         "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
                             mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
                         "app/version" -> ok(version)
-                        "app/preferences" -> ok("""{"queueing_enabled":${scenario == "queue" && files == 2},
-                            "max_active_downloads":2,"max_active_uploads":3,"max_active_torrents":4}""")
+                        "app/preferences" -> ok("""{"queueing_enabled":${scenario == "waiting" || scenario in setOf("queue", "queue-full") && files == 2},
+                            "max_active_downloads":${if (scenario == "queue-full") 1 else 2},"max_active_uploads":3,"max_active_torrents":4}""")
                         "torrents/info" -> {
                             if (scenario == "relogin" && !expired && call.url.rawQuery != null) {
                                 expired = true
                                 return@Wire QBittorrentReadOnlyRpc.Response(403, "")
                             }
-                            val state = if (writes == 0) "stoppedDL" else "stalledDL"
+                            val state = if (writes == 0) "stoppedDL" else if (scenario == "waiting") "queuedDL" else "stalledDL"
+                            // The whole queue is read without a filter. One other download is running there.
+                            val other = if (call.url.query.orEmpty().startsWith("limit=")) """,{"hash":"${"d".repeat(40)}","state":"downloading",
+                                "force_start":false,"priority":1,"added_on":41,"name":"other"}""" else ""
                             val ready = scenario != "metadata" || files != 1
                             val added = if (scenario == "changed" && files == 2) 43 else 42
                             val path = if (scenario == "changed-folder" && files == 1) "/other" else "/jobs"
                             ok("""[{"hash":"${job.locator}",$claims,"state":"$state","size":32768,
-                                "has_metadata":$ready,"content_path":"$path/sample.bin","added_on":$added}]""")
+                                "has_metadata":$ready,"content_path":"$path/sample.bin","added_on":$added,
+                                "force_start":false,"priority":2,"name":"sample"}$other]""")
                         }
                         "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
                         "torrents/export" -> { exports++; ok("").copy(raw = bytes) }
@@ -519,11 +529,13 @@ class QBittorrentStopTest {
                 assertEquals(0, exports)
             }
             when (scenario) {
-                "ok", "older" -> assertTrue(scenario, outcome is ClientOperationOutcome.Verified)
+                "ok", "older", "queue" -> assertTrue("$scenario $outcome", outcome is ClientOperationOutcome.Verified)
+                "waiting" -> assertEquals("Waiting in the client's queue", (outcome as ClientOperationOutcome.Pending).reason)
+                "queue-full" -> assertEquals(QBittorrentClient.QUEUE_FULL, (outcome as ClientOperationOutcome.Refused).reason)
                 "lost" -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
                 else -> assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
             }
-            assertEquals(scenario, if (scenario in setOf("ok", "older", "lost")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("ok", "older", "lost", "queue", "waiting")) 1 else 0, writes)
         }
     }
 
@@ -534,12 +546,11 @@ class QBittorrentStopTest {
         val bytes = TorrentMetainfoBuilder.buildForShare(request, v2Only = false).torrent
         val id = TorrentMetainfoReader.inspectV2(bytes).identity
         val expected = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
-        for (scenario in listOf("metadata", "arrived", "payload", "forced", "late", "ok", "stale", "lost", "replaced", "folder", "version", "queue", "corrupt", "revoked", "queue-change", "locked")) {
+        for (scenario in listOf("metadata", "arrived", "payload", "forced", "late", "ok", "stale", "lost", "replaced", "folder", "version", "queue", "waiting", "corrupt", "revoked", "locked")) {
             val lookup = scenario in setOf("metadata", "arrived", "payload", "forced", "late")
             var writes = 0
             var boundaries = 0
             var reads = 0
-            var settings = 0
             var exports = 0
             val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
                 QBittorrentReadOnlyRpc.Wire { call ->
@@ -548,7 +559,7 @@ class QBittorrentStopTest {
                         "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
                             mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
                         "app/version" -> ok(if (scenario == "version") "v5.0.0" else "v5.1.0")
-                        "app/preferences" -> ok("""{"queueing_enabled":${scenario == "queue" || ++settings == 2 && scenario == "queue-change"},
+                        "app/preferences" -> ok("""{"queueing_enabled":${scenario == "queue"},
                             "max_active_downloads":2,"max_active_uploads":3,"max_active_torrents":4}""")
                         "torrents/info" -> {
                             reads++
@@ -556,7 +567,7 @@ class QBittorrentStopTest {
                             val row = JSONObject().put("hash", expected.locator).put("infohash_v1", id.v1)
                                 .put("infohash_v2", id.v2).put("added_on", if (replaced) 43 else 42)
                                 .put("save_path", if (scenario == "folder") "/other" else expected.place)
-                                .put("state", if (writes == 0) "stalledDL" else "stoppedDL")
+                                .put("state", if (writes > 0) "stoppedDL" else if (scenario == "waiting") "queuedDL" else "stalledDL")
                             if (lookup) {
                                 row.put("state", when {
                                     writes > 0 -> "stoppedDL"
@@ -589,7 +600,7 @@ class QBittorrentStopTest {
             assertTrue(client.ownsProfile(principal.value))
             assertFalse(client.ownsProfile("a".repeat(64)))
             val outcome = try {
-                withContext(RemoteWriteOwnerFence { scenario != "locked" || settings == 0 } + ClientOperationWriteBoundary {
+                withContext(RemoteWriteOwnerFence { scenario != "locked" || reads == 0 } + ClientOperationWriteBoundary {
                     if (scenario == "revoked") throw ClientRefusedException("revoked")
                     boundaries++
                 }) { client.setReportedStarted(expected, start = false, metadataOnly = lookup) }
@@ -609,11 +620,12 @@ class QBittorrentStopTest {
             }
             if (lookup) assertEquals(0, exports)
             when (scenario) {
-                "metadata", "ok" -> assertTrue(outcome is ClientOperationOutcome.Verified)
+                // A Stop needs no free place, so the client's queue may be on.
+                "metadata", "ok", "queue", "waiting" -> assertTrue(outcome is ClientOperationOutcome.Verified)
                 "late", "lost", "replaced" -> assertTrue(scenario, outcome is ClientOperationOutcome.Uncertain)
                 else -> assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
             }
-            assertEquals(scenario, if (scenario in setOf("ok", "metadata", "late", "lost", "replaced")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("ok", "metadata", "late", "lost", "replaced", "queue", "waiting")) 1 else 0, writes)
         }
     }
 }

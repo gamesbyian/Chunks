@@ -80,19 +80,28 @@ internal class QBittorrentRegisteredView(
     override suspend fun recheck(hash: String) = write(hash) { client.recheck(hash) }
 
     /** Qualified by a fresh read of this exact registration before and after the one request. */
-    suspend fun checkFiles(): ClientOperationOutcome = when (val result = ClientOperations(this).recheck(locator)) {
-        is ClientOperationOutcome.Verified -> result.copy(hash = registration.receiptHash)
-        is ClientOperationOutcome.Pending -> result.copy(hash = registration.receiptHash)
-        is ClientOperationOutcome.Uncertain -> result.copy(hash = registration.receiptHash)
-        is ClientOperationOutcome.Refused -> result.copy(hash = registration.receiptHash)
+    suspend fun checkFiles(): ClientOperationOutcome = ClientOperations(this).recheck(locator).under(registration.receiptHash)
+
+    /**
+     * qBittorrent moves this job's files to [directory]. The folder is part of [registration], so the result is read from
+     * the job with the same complete identity and added time, wherever it is now.
+     */
+    suspend fun moveFiles(directory: String): ClientOperationOutcome {
+        val moving = object : TorrentClient by this {
+            override suspend fun torrent(hash: String): ClientTorrent? {
+                own(hash)
+                return client.torrents().singleOrNull { row -> row.reportedBep52?.let {
+                    it.locator == locator && it.identity == registration.identity && it.addedSeconds == registration.addedSeconds } == true }
+            }
+            override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) =
+                write(hash) { client.setLocation(hash, directory, moveData) }
+        }
+        return ClientOperations(moving).setLocation(locator, directory, moveData = true).under(registration.receiptHash)
     }
+
+    suspend fun reviewSequence(firstLast: Boolean) = client.reviewReportedSequence(registration, firstLast)
 
     /** The shared rename workflow, answered under this job's complete identity. */
     suspend fun renameFiles(reviewed: List<ClientFile>, changes: List<ClientRename>): ClientOperationOutcome =
-        when (val result = ClientOperations(this).rename(locator, reviewed, changes)) {
-            is ClientOperationOutcome.Verified -> result.copy(hash = registration.receiptHash)
-            is ClientOperationOutcome.Pending -> result.copy(hash = registration.receiptHash)
-            is ClientOperationOutcome.Uncertain -> result.copy(hash = registration.receiptHash)
-            is ClientOperationOutcome.Refused -> result.copy(hash = registration.receiptHash)
-        }
+        ClientOperations(this).rename(locator, reviewed, changes).under(registration.receiptHash)
 }

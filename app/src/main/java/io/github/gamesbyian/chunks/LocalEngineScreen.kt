@@ -35,7 +35,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
@@ -934,6 +933,7 @@ internal fun LocalEngineScreen(
         optionsReturnQueryState, optionsIndexScrollState
     )
     var localOptionsSearch by optionsNavigation.search
+    val requestedClientSetting = LocalRequestedClientSetting.current
     val optionsCategory by optionsNavigation.category
     var optionsLaunchError by optionsNavigation.launchError
     var showBatchTools by rememberSaveable { mutableStateOf(false) }
@@ -3152,7 +3152,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
                     LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
                     LocalOptionsShortcut.CONNECTIONS -> onConnections?.invoke()
-                    LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> (onRemoteClientSettings ?: onConnections)?.invoke()
+                    LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> {
+                        requestedClientSetting.value = ClientSettings.destination(localOptionsSearch)
+                        (onRemoteClientSettings ?: onConnections)?.invoke()
+                    }
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
                     LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
@@ -3241,7 +3244,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.originalFilesRequester.bringIntoView() }
                 }
             }
-            if (onSavedClientSettings != null) SavedClientSettingsResults(savedSettingsResults, onSavedClientSettings)
+            if (onSavedClientSettings != null) SavedClientSettingsResults(savedSettingsResults) { profileId ->
+                requestedClientSetting.value = ClientSettings.destination(localOptionsSearch)
+                onSavedClientSettings(profileId)
+            }
         }
         // Search is a filtered destination view: unrelated settings and their
         // duplicate headings must not remain below matching shortcut cards.
@@ -3318,7 +3324,7 @@ internal fun LocalEngineScreen(
                 dhtError?.let { SelectableMessage(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error) }
             }
-            Switch(checked = dht, enabled = !dhtSaving, onCheckedChange = null)
+            ChunksSwitch(checked = dht, enabled = !dhtSaving, onCheckedChange = null)
         }
         // Clipboard suggestions can only fill an empty foreground Add draft.
         // The durable preference is configured here in Options, not on each Add.
@@ -3911,7 +3917,7 @@ internal fun LocalEngineScreen(
                     }), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Show client colours", modifier = Modifier.weight(1f))
-                Switch(checked = showEnvironmentColours, onCheckedChange = null)
+                ChunksSwitch(checked = showEnvironmentColours, onCheckedChange = null)
             }
             colourPreferenceNotice?.let {
                 SelectableMessage(it, color = MaterialTheme.colorScheme.error,

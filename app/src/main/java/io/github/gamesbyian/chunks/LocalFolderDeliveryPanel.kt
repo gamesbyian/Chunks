@@ -223,6 +223,15 @@ private fun KeepPassword(keep: Boolean, change: (Boolean) -> Unit) {
 internal fun DeliveryPassword(value: String, webDav: Boolean = false, change: (String) -> Unit) = SecurePasswordInput(value, change,
     label = if (webDav) "WebDAV password" else "SFTP password", modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.password"))
 
+internal const val DAV_OR_FTPS = "Existing https:// or ftps:// folder ending in /"
+
+/** Shown only for an FTPS address. */
+@Composable
+internal fun FtpsNote(address: String) {
+    if (address.trimStart().startsWith("ftps:", ignoreCase = true)) Text("FTPS needs a certificate Android trusts for this name. Chunks uses port 21 and asks for " +
+        "encryption first; port 990 is encrypted from the start. FTP without encryption is never used.", style = MaterialTheme.typography.bodySmall)
+}
+
 @Composable
 internal fun DeliveryField(label: String, tag: String, value: String, change: (String) -> Unit) =
     OutlinedTextField(value, change, singleLine = true, label = { Text(label) },
@@ -296,7 +305,7 @@ private fun WebDavFolderSetup(transfer: LocalTransferStatus, owner: String) {
     if (!open) {
         val complete = transfer.metadataKnown && transfer.progressPpm == 1_000_000
         OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.webdav")) {
-            Text(if (complete) "Deliver the whole folder over WebDAV…" else "Deliver over WebDAV when finished…")
+            Text(if (complete) "Deliver the whole folder over WebDAV or FTPS…" else "Deliver over WebDAV or FTPS when finished…")
         }
     } else WebDavFolderForm(transfer, owner) { open = false }
 }
@@ -317,13 +326,14 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     var plex by remember { mutableStateOf(false) }
     val roster = remember(owner) { { LocalEngineHolder.current()?.let { LocalFolderDeliveryRunner.plexRoster(it, transfer.infoHash) } } }
     var message by remember { mutableStateOf<String?>(null) }
-    Text("Deliver to WebDAV", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-    Text("When every wanted file is complete, Chunks sends them to a new folder over HTTPS and reads every byte back. It " +
+    Text("Deliver to WebDAV or FTPS", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text("When every wanted file is complete, Chunks sends them to a new folder over an encrypted connection and reads every byte back. It " +
         "replaces nothing there without asking, and continues a large interrupted file where the server allows it. It keeps this transfer and its files here. " +
         "It works while Chunks is open or its transfer notification is showing.", style = MaterialTheme.typography.bodySmall)
-    DeliveryField("Existing HTTPS folder ending in /", "dav_address", address) { address = it.take(2048) }
+    DeliveryField(DAV_OR_FTPS, "dav_address", address) { address = it.take(2048) }
+    FtpsNote(address)
     HomeServiceAccess(address, HomeServices.Use.WEBDAV, enabled = true)
-    DeliveryField("WebDAV account", "dav_user", user) { user = it.take(128) }
+    DeliveryField("Account", "dav_user", user) { user = it.take(128) }
     DeliveryField("New folder name", "dav_folder", folder) { folder = it }
     DeliveryPassword(password, true) { password = it.take(512) }
     DeliveryFiles(files) { files = it }
@@ -342,7 +352,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
             val saved = withContext(Dispatchers.IO) {
                 try { LocalFolderDeliveries.confirm(app, rule, typed, keep) } catch (_: java.io.IOException) { false }
             }
-            if (!saved) message = "Check the HTTPS folder address and sign-in. Nothing was sent."
+            if (!saved) message = "Check the folder address and sign-in. Nothing was sent."
             else if (complete) LocalEngineService.start(app)
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.dav_confirm"),

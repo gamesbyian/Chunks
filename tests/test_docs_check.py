@@ -18,8 +18,8 @@ SPEC.loader.exec_module(mod)
 class DocsCheckTests(unittest.TestCase):
     def test_android_register_matches_every_issue_identity_and_cohort(self):
         audits = SCRIPT.parents[1] / "docs" / "audits"
-        register = (audits / "ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md").read_text(encoding="utf-8")
-        trace = (audits / "ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md").read_text(encoding="utf-8")
+        register = (audits / "V1-COMPLETION-REGISTER.md").read_text(encoding="utf-8")
+        trace = (audits / "V1-REQUIREMENTS-CROSSWALK.md").read_text(encoding="utf-8")
         outcomes = {}
         for row in register.splitlines():
             if not re.match(r"^\| O[0-9]{3} \|", row):

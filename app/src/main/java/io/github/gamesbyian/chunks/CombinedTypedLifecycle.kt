@@ -54,7 +54,7 @@ internal fun typedLifecycleAdapter(
         val slot = aria?.let {
             readOrNull { it.reviewQueue() }?.takeIf(Aria2Admission::startsNow) ?: return@withContext LifecycleReply.HELD
         }
-        if (!full && start && needsQueueChoice(operations, hash)) return@withContext LifecycleReply.HELD
+        if (start && needsQueueChoice(operations, hash)) return@withContext LifecycleReply.HELD
         val kind = when {
             !full -> if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP
             start -> ProtocolOperationKind.QBITTORRENT_START

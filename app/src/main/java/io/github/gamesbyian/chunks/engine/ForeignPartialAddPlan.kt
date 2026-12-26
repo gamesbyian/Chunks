@@ -29,12 +29,14 @@ internal object ForeignPartialAddPlan {
         val registration: LocalFolderOwner? = null,
         val restriction: String? = null,
         val definition: TorrentIdentity? = null,
-        val suffix: String? = null
+        val suffix: String? = null,
+        /** libtorrent's `.<hash>.parts` for this torrent: loose pieces next to files that were skipped. Never imported. */
+        val partFile: Boolean = false
     ) {
         val reusableBytes: Long get() = reusable.sumOf { it.sizeBytes }
         val clients: List<ForeignPartialLayoutScanner.Kind> get() = reusable.map { it.kind }.distinct()
         val hasAnything: Boolean get() =
-            reusable.isNotEmpty() || ambiguousFiles > 0 || untouchedAuxiliary > 0 || linkedFiles > 0
+            reusable.isNotEmpty() || ambiguousFiles > 0 || untouchedAuxiliary > 0 || linkedFiles > 0 || partFile
     }
 
     sealed interface Adoption {
@@ -48,9 +50,18 @@ internal object ForeignPartialAddPlan {
         val identity = try { TorrentMetainfoReader.reviewLocalFile(torrentBytes).identity }
             catch (_: Exception) { return null }
         return ForeignPartialRecovery.declaredPaths(torrentBytes)?.let {
-            offerForPaths(it, folder, suffix)?.copy(definition = identity)
+            val parts = hasPartFile(identity, folder)
+            (offerForPaths(it, folder, suffix) ?: if (!parts) null else canonical(folder)?.let { root ->
+                Offer(root, emptyList(), ambiguousFiles = 0, untouchedAuxiliary = 0, truncated = false, suffix = suffix) })
+                ?.copy(definition = identity, partFile = parts)
         }
     }
+
+    /** qBittorrent, Deluge and other libtorrent apps keep it at the top of the download folder under a 40-digit hash. */
+    private fun hasPartFile(identity: TorrentIdentity, folder: File) =
+        listOfNotNull(identity.v1, identity.v2?.take(40)).any {
+            java.nio.file.Files.isRegularFile(File(folder, ".$it.parts").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        }
 
     /** Same as [offer] for an existing job whose declared paths come from native metadata. */
     fun offerForPaths(declaredPaths: List<String>, folder: File, suffix: String? = null): Offer? {

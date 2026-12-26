@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -157,7 +156,7 @@ internal fun RemoteBackgroundMonitorSection() {
                 },
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(row.label, Modifier.weight(1f))
-                Switch(on, onCheckedChange = null)
+                ChunksSwitch(on, onCheckedChange = null)
             }
             row.entry?.let { entry ->
                 val status = when {
@@ -181,7 +180,7 @@ internal fun RemoteBackgroundMonitorSection() {
                             "turn this off and on again"
                         else "Also run completion handoffs in the background", Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium)
-                    Switch(entry.automation, onCheckedChange = null)
+                    ChunksSwitch(entry.automation, onCheckedChange = null)
                 }
                 if (row.binding != null && row.handsOff && entry.automation)
                     MonitorPhoneConditions(entry, current.readable) { unmetered, charging -> setPhone(row, unmetered, charging) }
@@ -190,7 +189,7 @@ internal fun RemoteBackgroundMonitorSection() {
                         .toggleable(entry.traffic, enabled = current.readable, role = Role.Switch) { setTraffic(row, it) },
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Keep a traffic history from these checks", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Switch(entry.traffic, onCheckedChange = null)
+                        ChunksSwitch(entry.traffic, onCheckedChange = null)
                     }
                     if (entry.traffic) RemoteTrafficSummary(row.id, row.binding, entry.lastAttemptMillis, row.overhead)
                 }
@@ -239,7 +238,7 @@ private fun MonitorAlerts(alerts: RemoteBackgroundMonitor.Alerts, listsErrors: B
                 .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(on, onCheckedChange = null)
+                ChunksSwitch(on, onCheckedChange = null)
             }
         }
     }
@@ -257,7 +256,7 @@ private fun MonitorPhoneConditions(entry: RemoteBackgroundMonitor.Entry, enabled
                 .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(on, onCheckedChange = null)
+                ChunksSwitch(on, onCheckedChange = null)
             }
         }
         if (entry.phone.enabled) Text("This depends on this device and on Android running the check. The client's own " +

@@ -12,7 +12,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -322,7 +321,7 @@ internal fun TransferSeenHistoryOptions() {
             value = on == true, enabled = on != null && !busy, role = Role.Switch,
             onValueChange = { next -> if (next || rows.isEmpty()) turn(next) else erasing = true }), verticalAlignment = Alignment.CenterVertically) {
             Text("Record changes", Modifier.weight(1f))
-            Switch(checked = on == true, onCheckedChange = null, enabled = on != null && !busy)
+            ChunksSwitch(checked = on == true, onCheckedChange = null, enabled = on != null && !busy)
         }
         if (on == true && rows.isEmpty()) Text("No changes recorded.", style = MaterialTheme.typography.bodyMedium)
         SeenHistoryReview(rows, reviewing) { reviewing = it }

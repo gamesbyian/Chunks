@@ -580,6 +580,92 @@ class FeedAutoIntakeTest {
         assertTrue(FeedAutoIntake.retryable(r.BUSY, url))
     }
 
+    @Test fun aClientThatKeepsCompleteIdentitiesTakesV2AndHybridItemsOnceAndOthersLeaveThem() {
+        gate.setAutoStart(true)
+        val v2 = (1..9).map { "%064x".format(it) }
+        fun both(n: Int, title: String = "ubuntu") = FeedEntry("item-$n", title,
+            "magnet:?xt=urn:btih:${hash(n)}&xt=urn:btmh:1220${v2[n]}&dn=x", null, hash(n), null, null, null)
+        fun pure(n: Int) = FeedEntry("item-$n", "ubuntu", "magnet:?xt=urn:btmh:1220${v2[n]}", null, null, null, null, null)
+        val hybridFile = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.buildForShare(
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request("x", listOf(
+                io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("a"), 5) { "hello".byteInputStream() }),
+                pieceLength = 16 * 1024, hybrid = true), v2Only = false).torrent
+        val fileIdentity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(hybridFile).identity
+        val linked = FeedEntry("item-file", "ubuntu", null, "https://feeds.example/x.torrent", fileIdentity.v1, null, null, null)
+
+        class Port : FullIntakePort {
+            var ready: Boolean? = true
+            var outcome: (String) -> io.github.gamesbyian.chunks.rpc.ClientOperationOutcome = {
+                io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Verified(it, null) }
+            val added = mutableListOf<Pair<FullFeedItem, Boolean>>()
+            val jobs = mutableMapOf<io.github.gamesbyian.chunks.model.TorrentIdentity, Boolean>()
+            val labels = mutableMapOf<String, String>()
+            override suspend fun ready() = ready ?: throw IOException("down")
+            override suspend fun add(item: FullFeedItem, folder: String?, start: Boolean, beforeAdd: () -> String?) =
+                beforeAdd()?.let { io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Refused(item.key, it) } ?: run {
+                    added += item to start
+                    jobs[item.identity] = start
+                    outcome(item.key)
+                }
+            override suspend fun observe(identity: io.github.gamesbyian.chunks.model.TorrentIdentity) =
+                jobs[identity]?.let { FeedAutoIntake.ObservedJob(it) }
+            override suspend fun label(identity: io.github.gamesbyian.chunks.model.TorrentIdentity, profileId: String, label: String,
+                                       eligible: () -> Boolean) = true.also { labels[identity.storedIdentity()] = label }
+        }
+        fun check(client: Client, port: Port?) = runBlocking {
+            FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf(filterText) },
+                { _, _, _ -> FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now) }, clock = { now },
+                fetchLink = { _, _ -> io.github.gamesbyian.chunks.TorrentLinkResult.Fetched(hybridFile,
+                    io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(hybridFile), "x") })
+                .tick("client-1", { true }, full = { port }) { ClientOperations(client, 2, 1) }
+        }
+        assertTrue(store.setRule(store.rules().getValue(feed.id).copy(links = true, label = "tv"), feed.id))
+        val client = Client()
+        val port = Port()
+        entries = emptyList()
+        check(client, port)
+        later()
+        entries = listOf(both(1), pure(2), linked, both(3, title = "debian"))
+        // An unreadable client leaves the items for the next check.
+        port.ready = null
+        assertEquals(0, check(client, port))
+        later()
+        port.ready = true
+        assertEquals(3, check(client, port))
+        assertEquals(listOf("1:${hash(1)}:${v2[1]}", v2[2], fileIdentity.storedIdentity()), port.added.map { it.first.key })
+        // Files start as the rule asks. A magnet's files are unknown, so it stays stopped.
+        assertEquals(listOf(false, false, true), port.added.map { it.second })
+        assertArrayEquals(hybridFile, port.added.last().first.document)
+        assertEquals(port.added.map { it.first.key }.toSet(), port.labels.keys)
+        assertTrue(client.adds.isEmpty())
+        store = FeedAutoIntake.Store(context)
+        assertTrue(store.readable())
+        assertEquals(port.added.map { it.first.key }.toSet(), store.journal().map { it.hash }.toSet())
+        assertTrue(store.journal().all { it.state == State.ADDED && it.labelled == true })
+        later()
+        assertEquals(0, check(client, port))
+        // A lost reply is settled only by reading the complete identity.
+        entries = entries + pure(4)
+        port.outcome = { io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Uncertain(it, "lost") }
+        later()
+        assertEquals(1, check(client, port))
+        assertEquals(State.UNCERTAIN, store.journal().single { it.hash == v2[4] }.state)
+        later()
+        assertEquals(0, check(client, port))
+        assertEquals(State.OBSERVED, store.journal().single { it.hash == v2[4] }.state)
+        assertEquals(4, port.added.size)
+        // A client without them leaves such items alone, as does one whose version cannot take them.
+        entries = entries + pure(5)
+        later()
+        assertEquals(0, check(client, null))
+        port.ready = false
+        entries = entries + pure(6)
+        later()
+        assertEquals(0, check(client, port))
+        assertTrue(client.adds.isEmpty())
+        assertEquals(4, port.added.size)
+    }
+
     @Test fun cannotChooseTheSmallerOfTwoContradictoryOnePieceLayouts() {
         val prefix = "d4:infod5:filesld6:lengthi1048576e4:pathl5:x.bineee"
         val suffix = "4:name4:test12:piece lengthi2097152e6:pieces20:01234567890123456789ee"

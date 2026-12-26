@@ -171,7 +171,9 @@ internal object StandingRoutes {
             val first = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, row.name, false, "local",
                 policy.policy.rules.mapNotNull { it.targetEnvironmentId }.distinct().map {
                     SmartRoutingAddSuggestion.Candidate(it, "", live = true, acceptsAdd = true, placeKnown = true) },
-                files.map { it.path }, files.sumOf { it.sizeBytes })
+                files.map { it.path }, files.sumOf { it.sizeBytes },
+                // Preparing the copy refuses a private one, whichever rule was chosen here.
+                privateTorrent = false)
             if (first == null || state.routes.none { it.targetId == first.environmentId && applies(it, policy) && it.covers(magnet) }) {
                 store.drop(magnet.hash)
                 continue

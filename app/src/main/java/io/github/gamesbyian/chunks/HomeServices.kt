@@ -47,13 +47,14 @@ internal object HomeServices {
         } catch (_: ClassCastException) { emptySet() }
     }
 
-    /** `https://host:port`, or null for anything else. */
+    /** `https://host:port` or `ftps://host:port`, or null for anything else. */
     fun origin(address: String): String? = try { origin(URI(address.trim())) } catch (_: Exception) { null }
 
     fun origin(uri: URI): String? {
-        if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null) return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "https" && scheme != "ftps" || uri.rawUserInfo != null) return null
         val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
-        return "https://$host:${if (uri.port == -1) 443 else uri.port}"
+        return "$scheme://$host:${if (uri.port != -1) uri.port else if (scheme == "ftps") 21 else 443}"
     }
 
     private fun digest(origin: String, use: Use) = MessageDigest.getInstance("SHA-256").digest("$use $origin".toByteArray(Charsets.UTF_8))
@@ -126,7 +127,7 @@ internal fun HomeServiceAccess(address: String, use: HomeServices.Use, enabled: 
     if (allowed || offered || HomeServices.count > 0) Column(Modifier.testTag(HOME_SERVICE_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (offered) {
             Text("$origin is on a private network. Chunks does not connect there until you allow it. Allow it only if it is your own server. " +
-                "It still needs HTTPS and a certificate Android trusts. This allows only this address and port, for this purpose.",
+                "It still needs encryption and a certificate Android trusts. This allows only this address and port, for this purpose.",
                 style = MaterialTheme.typography.bodySmall)
             ConnectionNetworkAccess()
             OutlinedButton(onClick = { HomeServices.allow(origin!!, use) }, enabled = enabled, modifier = button) { Text("Allow this private address") }

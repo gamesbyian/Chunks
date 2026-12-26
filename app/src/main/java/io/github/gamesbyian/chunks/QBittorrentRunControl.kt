@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
 internal fun QBittorrentRunControl(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, active: Boolean?,
     refresh: () -> Unit, ownerCurrent: () -> Boolean, documentPicker: QBittorrentDocumentPicker?, stopLookup: Boolean = false,
-    copyOwner: DetailCopyOwner? = null
+    copyOwner: DetailCopyOwner? = null, fileCheck: ClientFileCheckState? = null
 ) {
     val create = profile.operations ?: return
     val owner = ProtocolOperationReceipts.owner
@@ -73,10 +73,25 @@ internal fun QBittorrentRunControl(
             stop -> ProtocolOperationKind.QBITTORRENT_STOP
             else -> ProtocolOperationKind.QBITTORRENT_START
         }
-        Text("${kind.label} on ${profile.label} requires qBittorrent 5.1.0, 5.1.2, 5.1.4 or 5.3.1 with queueing off.")
+        Text("${kind.label} on ${profile.label} requires qBittorrent 5.1.0, 5.1.2, 5.1.4 or 5.3.1. " +
+            if (stop) "With its queue on, a waiting transfer may take the free place."
+            else "If its queue is full, you choose what happens before anything changes.")
         if (stopLookup) Text("Only an active metadata lookup with no payload is eligible. If metadata arrives during Stop, the same job may be paused. Check it in qBittorrent before resuming.")
         else if (stop) Text("Chunks reads the private definition to verify this job. Files are kept.")
         else Text("Chunks reads two private definitions and checks that every file is wanted. Start can allocate files, download and share data on this client.")
+        val operations = remember(profile.identityWitness, registration) { create() }
+        val admission = remember(operations) {
+            (operations.client as? QBittorrentClient)?.takeIf { it.ownsProfile(profile.id) }
+                ?.let { RemoteCapacityDialog(it, profile.id, profile.identityWitness, owner) }
+        }
+        admission?.Host(profile.label, latest())
+        suspend fun run(client: QBittorrentClient, document: QBittorrentClient.RunDocument? = null): ClientOperationOutcome =
+            if (stop || admission == null || operations.session().version !in QBittorrentClient.admissionVersions)
+                client.setReportedStarted(registration, start = !stop, metadataOnly = stopLookup, document = document)
+            else admission.start(registration.locator, operations, registration.receiptHash,
+                ready = { client.readyToStart(registration, document) }) {
+                client.setReportedStarted(registration, start = true, document = document)
+            }
         fun dispatch(kind: ProtocolOperationKind, action: suspend () -> ClientOperationOutcome) {
             if (!latest() || busy) return
             val credentials = RemoteCredentialLock.capture()
@@ -95,7 +110,8 @@ internal fun QBittorrentRunControl(
                     }) { action() }
                     owner.complete(ticket, result)
                     if (current()) {
-                        message = ProtocolOperationText.describe(kind.label, result, profile.label)
+                        message = admission?.confirmed?.takeIf { result is ClientOperationOutcome.Verified && kind == ProtocolOperationKind.QBITTORRENT_START }
+                            ?: ProtocolOperationText.describe(kind.label, result, profile.label)
                         refresh()
                     }
                 } finally {
@@ -106,8 +122,8 @@ internal fun QBittorrentRunControl(
         }
         val enabled = !busy && !owner.blocksWrite(key)
         OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-            val client = create().client as? QBittorrentClient ?: return@OutlinedButton
-            if (client.ownsProfile(profile.id)) dispatch(kind) { client.setReportedStarted(registration, start = !stop, metadataOnly = stopLookup) }
+            val client = operations.client as? QBittorrentClient ?: return@OutlinedButton
+            if (client.ownsProfile(profile.id)) dispatch(kind) { run(client) }
         }) { Text(if (stopLookup) "Check and stop metadata lookup" else "Verify and ${kind.label.lowercase()}") }
         if (stopLookup) return
         if (!stop) ExistingDataCheck(profile, registration, enabled, { latest() }) {
@@ -116,10 +132,8 @@ internal fun QBittorrentRunControl(
                 dispatch(ProtocolOperationKind.QBITTORRENT_RECOVERY) { client.checkExistingData(registration) }
         }
         val matched = if (documentPicker != null) RunWithDocument(documentPicker, registration, stop, enabled, { latest() }) { document ->
-            val client = create().client as? QBittorrentClient
-            if (client?.ownsProfile(profile.id) == true) dispatch(kind) {
-                client.setReportedStarted(registration, start = !stop, document = document)
-            }
+            val client = operations.client as? QBittorrentClient
+            if (client?.ownsProfile(profile.id) == true) dispatch(kind) { run(client, document) }
         } else null
         val selection = matched
         val document = selection?.document
@@ -135,8 +149,8 @@ internal fun QBittorrentRunControl(
             }
         }
         if (!stop) ReportedPriorityControl(profile, registration, enabled, document, ::reviewCurrent, ::dispatch)
-        ReportedTransferDetails(profile, registration, copyOwner, { latest() }, ::dispatch, writable = enabled)
-        val queue = remember(profile.identityWitness, registration) { create().client as? QBittorrentClient }
+        ReportedTransferDetails(profile, registration, copyOwner, { latest() }, ::dispatch, writable = enabled, fileCheck = fileCheck)
+        val queue = (operations.client as? QBittorrentClient)
             ?.takeIf { it.ownsProfile(profile.id) } ?: return
         Text("Queue order needs qBittorrent 4.6.3, 5.1.0, 5.1.4 or 5.3.1 with queueing on. It does not start or stop this job.")
         ReviewedQueueOrderActions(queue, registration.locator, registration.queueOwner.token, enabled, { latest() },
@@ -327,8 +341,8 @@ internal fun V1CapControls(client: QBittorrentClient, hash: String, clientLabel:
 ) {
     if (!client.ownsProfile(profileId)) return
     key(client, hash, profileId, generation) {
-        QBitSequenceControl(client, hash, ownerCurrent, submit, firstLast = false)
-        QBitSequenceControl(client, hash, ownerCurrent, submit, firstLast = true)
+        QBitSequenceControl({ client.reviewV1Sequence(hash, it) }, ownerCurrent, submit, firstLast = false)
+        QBitSequenceControl({ client.reviewV1Sequence(hash, it) }, ownerCurrent, submit, firstLast = true)
         for (direction in QBittorrentClient.CapDirection.entries) {
             TransferCapControl(clientLabel, direction, true, "the full v1 hash and current registration",
                 ownerCurrent, load = { client.reviewV1Cap(hash, direction) }) { change ->
@@ -501,7 +515,7 @@ internal fun RunWithDocument(
 }
 
 @Composable
-private fun QBitSequenceControl(client: QBittorrentClient, hash: String, ownerCurrent: () -> Boolean,
+internal fun QBitSequenceControl(load: suspend (Boolean) -> QBittorrentClient.SequenceReview?, ownerCurrent: () -> Boolean,
     submit: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit, firstLast: Boolean
 ) {
     val preference = if (firstLast) "first and last piece priority" else "sequential download"
@@ -523,7 +537,7 @@ private fun QBitSequenceControl(client: QBittorrentClient, hash: String, ownerCu
             failed = false
             scope.launch {
                 try {
-                    val result = withContext(RemoteWriteOwnerFence(::current)) { client.reviewV1Sequence(hash, firstLast) }
+                    val result = withContext(RemoteWriteOwnerFence(::current)) { load(firstLast) }
                     if (current()) {
                         review = result
                         failed = result == null
@@ -531,7 +545,7 @@ private fun QBitSequenceControl(client: QBittorrentClient, hash: String, ownerCu
                 } finally { reading = false }
             }
         }) { Text(if (reading) "Checking $preference…" else "Review $preference") }
-        if (failed) Text("Check the stopped, incomplete v1 transfer in qBittorrent. Force Start and " +
+        if (failed) Text("Check the stopped, incomplete transfer in qBittorrent. Force Start and " +
             (if (firstLast) "sequential download" else "first and last piece priority") + " must be off.")
     } else {
         SequentialPreferenceForm(PortableNativeSettings.Client.QBITTORRENT_TRANSFER, shown, shown.on,

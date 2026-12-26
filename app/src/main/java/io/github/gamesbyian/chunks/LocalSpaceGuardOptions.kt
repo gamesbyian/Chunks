@@ -11,7 +11,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -124,7 +123,7 @@ internal fun LocalSpaceGuardOptions(
             onValueChange = { save(settings.copy(enabled = it)) }
         ).testTag("chunks.options.space_guard"), verticalAlignment = Alignment.CenterVertically) {
             Text("Pause downloads when storage runs low", Modifier.weight(1f))
-            Switch(checked = settings.enabled, onCheckedChange = null)
+            ChunksSwitch(checked = settings.enabled, onCheckedChange = null)
         }
         Text("While Chunks is running transfers, a download on this device is paused when the storage it saves to has less free space than you choose here. Completed transfers keep sharing, and Chunks never resumes a paused download by itself.",
             style = MaterialTheme.typography.bodySmall)
@@ -216,7 +215,7 @@ private fun LocalStorageLimitSwitch(settings: LocalSpaceGuardPolicy.Settings, re
         value = settings.enforceLimits, enabled = ready, role = Role.Switch, onValueChange = change
     ).testTag("chunks.options.storage_limits"), verticalAlignment = Alignment.CenterVertically) {
         Text("Pause downloads that would pass my storage limits", Modifier.weight(1f))
-        Switch(checked = settings.enforceLimits, onCheckedChange = null)
+        ChunksSwitch(checked = settings.enforceLimits, onCheckedChange = null)
     }
     Text("Uses the folder and combined volume limits saved in Storage. A download on this device is paused when the space " +
         "it still needs would pass a limit. Downloads already running keep their room first, and one you resume stays " +

@@ -94,6 +94,8 @@ data class UnifiedTransferObservation(
     val trackers: TrackerFacts? = null,
     /** True only for an explicit native download queue state. */
     val waitingToDownload: Boolean = false,
+    /** True only for an explicit native seed queue state. */
+    val waitingToSeed: Boolean = false,
     /** Exact completed-byte counter from the inventory, when the client reports one. */
     val completedPayloadBytes: Long? = null,
     /** Local libtorrent counters, independent of verified bytes already on disk. */

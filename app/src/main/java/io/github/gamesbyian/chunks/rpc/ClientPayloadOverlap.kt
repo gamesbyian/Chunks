@@ -25,6 +25,10 @@ internal object ClientPayloadOverlap {
     const val SHARED = "Another transfer in this client uses some of these files. Nothing was deleted"
     const val TOO_MANY = "Too many other transfers share this folder to check their files. Nothing was deleted"
 
+    /** [address] is what the client's file list takes. For a v2 or hybrid job it is shortened, so it is used only between
+     * inventories that hold the same complete registrations, which the roster keys name. */
+    private data class Job(val directory: String, val address: String)
+
     private data class Scan(
         val targetFiles: List<ClientFile> = emptyList(),
         val layouts: Map<String, String> = emptyMap(),
@@ -51,7 +55,7 @@ internal object ClientPayloadOverlap {
             val initial = inventory(client) ?: return UNREADABLE
             // A v2 or hybrid job is listed under its complete registration, never its shortened address.
             val own = key(target)
-            if (initial[own] != reviewed) return CHANGED
+            if (initial[own]?.directory != reviewed) return CHANGED
             val first = scan(client, exact, own, reviewed, initial, touches)
             first.refusal?.let { return it }
 
@@ -84,7 +88,8 @@ internal object ClientPayloadOverlap {
     suspend fun space(client: TorrentClient, hash: String): Space? = try {
         val exact = ClientHashes.requireHash(hash)
         val rows = client.torrents()
-        val target = rows.singleOrNull { it.hash.equals(exact, true) && it.reportedBep52 == null }
+        val registration = (client as? QBittorrentRegisteredView)?.registration
+        val target = rows.singleOrNull { it.hash.equals(exact, true) && it.reportedBep52 == registration }
         val directory = safeDirectory(target?.downloadDirectory)
         if (target == null || directory == null) null else {
             val held = client.files(exact).associate { full(directory, it.path) to (it.completedBytes ?: it.sizeBytes) }
@@ -98,7 +103,7 @@ internal object ClientPayloadOverlap {
             }
             if (near.size > MAX_SIBLINGS) complete = false
             else for (row in near) {
-                val files = if (row.reportedBep52 != null) emptyList() else try { client.files(ClientHashes.requireHash(row.hash)) }
+                val files = try { client.files(ClientHashes.requireHash(row.hash)) }
                     catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
                 if (files.isEmpty()) { complete = false; continue }
                 val same = files.map { full(requireNotNull(safeDirectory(row.downloadDirectory)), it.path) }.filter { it in held }
@@ -115,14 +120,14 @@ internal object ClientPayloadOverlap {
         null
     }
 
-    private suspend fun inventory(client: TorrentClient): Map<String, String>? {
-        val directories = mutableMapOf<String, String>()
+    private suspend fun inventory(client: TorrentClient): Map<String, Job>? {
+        val jobs = mutableMapOf<String, Job>()
         for (row in client.torrents()) {
             val hash = key(row)
             val directory = safeDirectory(row.downloadDirectory) ?: return null
-            if (directories.put(hash, directory) != null) return null
+            if (jobs.put(hash, Job(directory, ClientHashes.requireHash(row.hash))) != null) return null
         }
-        return directories
+        return jobs
     }
 
     private fun key(row: ClientTorrent): String =
@@ -130,22 +135,20 @@ internal object ClientPayloadOverlap {
 
     private suspend fun scan(
         client: TorrentClient, targetHash: String, targetKey: String, targetDirectory: String,
-        directories: Map<String, String>, touches: ((String) -> Boolean)?
+        jobs: Map<String, Job>, touches: ((String) -> Boolean)?
     ): Scan {
         val targetFiles = client.files(targetHash)
         if (layoutSignature(targetFiles) == null) return Scan(refusal = UNREADABLE)
         val selected = targetFiles.map { full(targetDirectory, it.path) }.toSet()
-        val siblings = directories.filter { (hash, directory) ->
+        val siblings = jobs.filter { (hash, job) ->
             hash != targetKey &&
-                (nested(targetDirectory, directory) || nested(directory, targetDirectory))
+                (nested(targetDirectory, job.directory) || nested(job.directory, targetDirectory))
         }
         if (siblings.size > MAX_SIBLINGS) return Scan(refusal = TOO_MANY)
         val layouts = mutableMapOf<String, String>()
-        for ((hash, directory) in siblings) {
-            // Keep disjoint directories usable. Never inspect a possibly shared
-            // sibling as a v1 job using a shortened BEP 52 address.
-            if (hash.startsWith("bep52:")) return Scan(refusal = UNREADABLE)
-            val otherFiles = client.files(hash)
+        for ((hash, job) in siblings) {
+            val (directory, address) = job
+            val otherFiles = client.files(address)
             val layout = layoutSignature(otherFiles) ?: return Scan(refusal = UNREADABLE)
             if (otherFiles.any { row -> full(directory, row.path).let { touches?.invoke(it) ?: (it in selected) } }) return Scan(refusal = SHARED)
             layouts[hash] = layout

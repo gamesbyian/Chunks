@@ -176,6 +176,33 @@ class RecoveryFileTest {
         assertEquals(feed, device.signIns.available().contents.sources)
     }
 
+    @Test fun aLateOrChangedRestoreSavesNothingAndKeepsWhatIsNewer() = runBlocking {
+        val device = Device()
+        assertEquals(RecoverySignIns.Outcome(false, RecoverySignIns.CLOSED), device.signIns.restore(client()) { false })
+        assertEquals(RecoverySignIns.Outcome(false, RecoverySignIns.CLOSED), device.signIns.restore(contents().servers.single()) { false })
+        assertEquals(RecoverySignIns.Outcome(false, RecoverySignIns.CLOSED), device.signIns.restore(contents().sources.first()) { false })
+        assertTrue(device.sources.list().isEmpty())
+
+        // The temporary certificate choice is taken back only while it is still this one's.
+        val account = requireNotNull(ClientAccount.of("https://box.example/transmission/rpc", "alice"))
+        val trust = ClientTrust.pinned(listOf("ab".repeat(32)))
+        val mark = requireNotNull(certificates.saveNew(account, trust))
+        assertNull("an existing choice is never replaced", certificates.saveNew(account, ClientTrust.pinned(listOf("cd".repeat(32)))))
+        assertTrue(certificates.save(account, trust))
+        assertFalse(certificates.removeOwn(account, mark))
+        assertEquals(ClientTrustLookup.Saved(trust), certificates.lookup(account))
+        assertTrue(certificates.remove(account))
+        assertTrue(certificates.removeOwn(account, requireNotNull(certificates.saveNew(account, trust))))
+        assertEquals(ClientTrustLookup.None, certificates.lookup(account))
+
+        // Forget takes exactly the sign-in that was shown.
+        val server = contents().servers.single()
+        assertTrue(device.restored.add(server))
+        assertFalse(device.restored.forget(server.copy(password = "older")))
+        assertEquals(listOf(server), device.restored.list())
+        assertTrue(device.restored.forget(server))
+    }
+
     @Test fun aRestoredFolderSignInIsCheckedOnARealServerAndKeptEncrypted() = runBlocking {
         LocalOpenSsh(temp.newFolder("ssh")).use { ssh ->
             val folder = temp.newFolder("remote")
@@ -187,14 +214,32 @@ class RecoveryFileTest {
             assertFalse(device.signIns.restore(server(folder.path + "/missing")).saved)
             assertEquals(listOf(server(folder.path)), device.restored.list())
             assertFalse(context.getSharedPreferences("chunks_restored_server_sign_ins", 0).all.toString().contains("sftp secret"))
-            assertTrue(device.restored.forget(server(folder.path).route))
+            assertTrue(device.restored.forget(server(folder.path)))
             assertEquals(emptyList<RecoveryFile.Server>(), device.restored.list())
         }
     }
 
+    @Test fun aRestoredWebDavSignInIsCheckedOnARealServer() = runBlocking {
+        val key = System.getenv("CHUNKS_WEBDAV_KEY").orEmpty()
+        assumeTrue("Only with the disposable WebDAV process", key.isNotEmpty())
+        WebDavReadRoutes.server = { io.github.gamesbyian.chunks.storage.WebDavDelivery(
+            { listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))) }, io.github.gamesbyian.chunks.storage.WebDavLoopback()) }
+        try {
+            fun server(folder: String, password: String = key) = RecoveryFile.Server(
+                LocalFolderDeliveries.DavRoute("https://dav.interop.example/$folder", "fixture").encode(), password)
+            val device = Device()
+            assertFalse(device.signIns.restore(server("collection/", "not the password")).saved)
+            assertFalse(device.signIns.restore(server("collection/missing/")).saved)
+            assertTrue(device.signIns.restore(server("collection/")).saved)
+            assertEquals(listOf(server("collection/")), device.restored.list())
+            println("CHUNKS_RECOVERY_FILE: WEBDAV moved=true wrong_password_saved=false")
+        } finally { WebDavReadRoutes.server = { io.github.gamesbyian.chunks.storage.WebDavDelivery() } }
+    }
+
     /** A real client behind HTTPS with a certificate only this person trusts moves to another device, choice included. */
     @Test fun realClientsMoveToAnotherDeviceWithTheirCertificateChoice() = runBlocking {
-        val kinds = listOf(RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE, RemoteBackendKind.RTORRENT)
+        val kinds = listOf(RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE, RemoteBackendKind.RTORRENT,
+            RemoteBackendKind.ARIA2, RemoteBackendKind.BIGLYBT)
             .filter { System.getenv("CHUNKS_INTEROP_${it.name}_URL").orEmpty().isNotEmpty() }
         assumeTrue("Needs disposable clients", kinds.isNotEmpty())
         val keys = File(temp.root, "server.p12")
@@ -208,7 +253,8 @@ class RecoveryFileTest {
             fun env(name: String) = System.getenv("CHUNKS_INTEROP_${kind.name}_$name").orEmpty()
             val upstream = URI(env("URL"))
             relay(store, upstream) { port ->
-                val credentials = RemoteCredentials("https://127.0.0.1:$port${upstream.path}", env("USER"), env("PASS"))
+                val credentials = RemoteCredentials("https://127.0.0.1:$port${upstream.path}", env("USER"),
+                    env(if (kind == RemoteBackendKind.ARIA2) "SECRET" else "PASS"))
                 val account = requireNotNull(ClientAccount.of(credentials.endpoint, credentials.username))
                 val daemon = if (kind == RemoteBackendKind.DELUGE) runBlocking { certificates.save(account, trust); RemoteProtocolConnect.resolveDelugeDaemon(credentials, "") } else null
                 forgetDevice()
@@ -276,5 +322,19 @@ class RecoveryFileTest {
         rule.onNodeWithText("1 of 1 restored.").assertExists()
         assertEquals(listOf("Indexer"), device.sources.list().map { it.label })
         rule.onNodeWithText("Indexer").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test fun aFileOpenedForAScreenThatWasLeftRestoresNothing() {
+        val device = Device()
+        val file = RecoveryFile.Contents(emptyList(), emptyList(), contents().sources)
+        var current = true
+        rule.setContent { Column(Modifier.verticalScroll(rememberScrollState())) {
+            RecoveryReview(file, true, {}, device.signIns) { current } } }
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithText("Indexer").assertExists() }.isSuccess }
+        rule.onNodeWithText("Indexer").performScrollTo().performClick()
+        current = false
+        rule.onNodeWithTag("$RECOVERY_TAG.apply").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertTrue(device.sources.list().isEmpty())
     }
 }

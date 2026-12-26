@@ -43,16 +43,26 @@ internal fun QBittorrentRegistrationPanel(
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
     active: Boolean?, documentPicker: QBittorrentDocumentPicker?, metadataPending: Boolean, lookupActive: Boolean, refresh: () -> Unit,
     copyOwner: DetailCopyOwner? = null, folderPicker: RemotePathFolderPicker? = null,
-    others: List<ProtocolMoveTarget> = emptyList(),
+    others: List<ProtocolMoveTarget> = emptyList(), waiting: Boolean = false,
     ownerCurrent: () -> Boolean
 ) {
+    // Outlives the registration, because moving the files changes it, and the run controls, which a check hides.
+    val fileCheck = remember(profile.identityWitness, registration.identity) { ClientFileCheckState() }
+    val checked = remember(profile.identityWitness, registration) {
+        (profile.operations?.invoke()?.client as? QBittorrentClient)
+            ?.let { io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredView(it, registration) }
+    }
+    if (checked != null) ClientFileCheckPanel(fileCheck, checked, registration.locator, profile.label, canCheck = false,
+        enabled = false, ownerCurrent = ownerCurrent, check = {}, finished = refresh)
+    if (fileCheck.moved) Text("${profile.label} reports the new folder. To make sure every file arrived whole, settle the request " +
+        "below, then use Check downloaded files. Until then, do not remove anything from the old folder.")
     key(profile.identityWitness, registration, metadataPending, lookupActive) {
         Text("qBittorrent reports these hashes.")
         registration.identity.v1?.let { Text("v1 info hash $it") }
         Text("v2 info hash ${registration.identity.v2}")
         Text("API locator ${registration.locator}")
-        QBittorrentRunControl(profile, registration, active.takeUnless { metadataPending }, refresh, ownerCurrent,
-            documentPicker = documentPicker, stopLookup = metadataPending && lookupActive, copyOwner = copyOwner)
+        QBittorrentRunControl(profile, registration, (active ?: true.takeIf { waiting }).takeUnless { metadataPending }, refresh, ownerCurrent,
+            documentPicker = documentPicker, stopLookup = metadataPending && lookupActive, copyOwner = copyOwner, fileCheck = fileCheck)
         ReportedAnnounceControls(profile, registration, active == true, ownerCurrent)
         if (metadataPending) {
             Text("Waiting for metadata. qBittorrent reports the magnet topics only. Fetch metadata and review files in qBittorrent, then refresh.")

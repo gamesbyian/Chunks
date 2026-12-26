@@ -32,6 +32,8 @@ internal fun CombinedSelectedFileSearch(
     protocolProfiles: List<CombinedReadOnlyProtocolProfile>,
     protocolAllowed: Set<EnvironmentId>,
     protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    /** The latest reads of each client, for the ones that address a job only through its own list. */
+    protocolListings: Map<EnvironmentId, CombinedReadOnlyProtocolListing>,
     viewWitness: Any,
     viewStillCurrent: () -> Boolean,
     priorityRun: SelectedFilePriorityRun,
@@ -73,6 +75,7 @@ internal fun CombinedSelectedFileSearch(
         val env = exact.environment
         val profile = protocolProfiles.singleOrNull { it.environment == env }
         val registration = row.qbittorrentRegistration
+        val registered = profile?.takeIf { env in protocolAllowed }?.let { RegisteredClientFiles.of(it, protocolListings[env], exact) }
         val currentSource = sources[env]?.canClaimCompleteLiveInventory == true
         val ownerCheck: () -> Boolean = when {
             env == EnvironmentSnapshots.LOCAL -> {
@@ -123,9 +126,12 @@ internal fun CombinedSelectedFileSearch(
                 profile != null && profile.operations != null && env in protocolAllowed -> {
                     { withContext(Dispatchers.IO) { requireNotNull(profile.operations).invoke().client.searchFiles(exact.infoHash, SelectedFileSearch.MAX_FILES_PER_TRANSFER) } }
                 }
+                registered != null -> {
+                    { withContext(Dispatchers.IO) { registered.read(SelectedFileSearch.MAX_FILES_PER_TRANSFER) } }
+                }
                 else -> null
             }
-        val changeOperations = priorityOperations(env, exact, app, remote, profile,
+        val changeOperations = registered?.operations ?: priorityOperations(env, exact, app, remote, profile,
             verifiedServer = env == serverId && authenticatedExactRemovalRow(exact, server, serverId) != null,
             reported = registration != null && registration.identity == exact.identity)
         SelectedFileSearch.Target(

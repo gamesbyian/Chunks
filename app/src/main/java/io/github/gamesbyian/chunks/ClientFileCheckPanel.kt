@@ -27,12 +27,14 @@ internal class ClientFileCheckState {
     var moved by mutableStateOf(false)
         private set
     var text by mutableStateOf<String?>(null)
+    /** The last request that was followed to its end. A new registration in Details does not follow it again. */
+    internal var followed = 0
 
     fun settled(kind: ProtocolOperationKind, outcome: ClientOperationOutcome) {
         val accepted = outcome is ClientOperationOutcome.Pending && !outcome.registrationAbsent
         when (kind) {
-            ProtocolOperationKind.RECHECK -> if (accepted) { moved = false; request++ }
-            ProtocolOperationKind.MOVE_FILES -> { text = null; moved = accepted }
+            ProtocolOperationKind.RECHECK, ProtocolOperationKind.QBITTORRENT_RECOVERY -> if (accepted) { moved = false; request++ }
+            ProtocolOperationKind.MOVE_FILES, ProtocolOperationKind.QBITTORRENT_MOVE -> { text = null; moved = accepted }
             else -> Unit
         }
     }
@@ -43,7 +45,7 @@ internal class ClientFileCheckState {
 internal fun ClientFileCheckPanel(state: ClientFileCheckState, client: TorrentClient, hash: String, clientLabel: String,
                                   canCheck: Boolean, enabled: Boolean, ownerCurrent: () -> Boolean, check: () -> Unit, finished: () -> Unit) {
     LaunchedEffect(state, state.request) {
-        if (state.request == 0) return@LaunchedEffect
+        if (state.request == state.followed) return@LaunchedEffect
         state.text = "Waiting for $clientLabel to check the files…"
         val result = ClientFileCheck.follow(client, hash, ownerCurrent) { row ->
             val total = row.totalBytes?.takeIf { it > 0 }
@@ -52,6 +54,7 @@ internal fun ClientFileCheckPanel(state: ClientFileCheckState, client: TorrentCl
         }
         if (!ownerCurrent()) return@LaunchedEffect
         state.text = ClientFileCheck.text(result, clientLabel)
+        state.followed = state.request
         finished()
     }
     state.text?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

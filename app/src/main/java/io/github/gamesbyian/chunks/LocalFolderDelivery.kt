@@ -22,6 +22,10 @@ import io.github.gamesbyian.chunks.storage.SafRoute
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavFolderDelivery
+import io.github.gamesbyian.chunks.storage.FtpsClient
+import io.github.gamesbyian.chunks.storage.FtpsFolderDelivery
+import io.github.gamesbyian.chunks.storage.FtpsPlace
+import io.github.gamesbyian.chunks.storage.ServerPlace
 import io.github.gamesbyian.chunks.storage.WebDavPlace
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
@@ -34,7 +38,7 @@ import org.json.JSONObject
 
 /**
  * "Deliver when finished" (O094/O116): one confirmed rule per Local transfer. Once every wanted file is complete,
- * its verified bytes go to one new folder on an SFTP or WebDAV server or in a folder chosen on this device, continue after interruptions and restarts, and are read
+ * its verified bytes go to one new folder on an SFTP, WebDAV or FTPS server or in a folder chosen on this device, continue after interruptions and restarts, and are read
  * back in full. The transfer and its files on this device never change.
  */
 internal object LocalFolderDeliveries {
@@ -72,10 +76,11 @@ internal object LocalFolderDeliveries {
         fun owns(row: LocalTransferStatus) = row.seedingIdentity() == owner && row.addedAtEpochMillis == added
     }
 
-    /** A WebDAV rule's server, saved in [Rule.route] beside SFTP's own `sftp:` addresses. */
+    /** A WebDAV or FTPS rule's server, saved in [Rule.route] beside SFTP's own `sftp:` addresses. The address tells which. */
     data class DavRoute(val folder: String, val user: String) {
         fun encode() = "webdav:" + JSONObject().put("folder", folder).put("user", user)
-        fun place(password: String) = WebDavPlace.review(folder, user, password)
+        val ftps get() = folder.trimStart().startsWith("ftps:")
+        fun place(password: String): ServerPlace? = if (ftps) FtpsPlace.review(folder, user, password) else WebDavPlace.review(folder, user, password)
 
         companion object {
             fun of(route: String): DavRoute? = runCatching {
@@ -86,9 +91,20 @@ internal object LocalFolderDeliveries {
         }
     }
 
-    private val davSessions = HashMap<String, WebDavPlace>()
+    private val davSessions = HashMap<String, ServerPlace>()
     @androidx.annotation.VisibleForTesting
     internal var dav: () -> WebDavDelivery = { WebDavDelivery() }
+    @androidx.annotation.VisibleForTesting
+    internal var ftps: (FtpsPlace) -> FtpsClient = { FtpsClient(it) }
+
+    /** What writes to one folder on a WebDAV or FTPS server. */
+    internal class ServerWriter(val run: (List<SftpFolderDelivery.Member>, SftpFolderDelivery.State, (Long) -> Unit) -> SftpFolderDelivery.State,
+                                val discard: (SftpFolderDelivery.State) -> Unit)
+
+    internal fun writer(place: ServerPlace, folder: String, current: () -> Boolean, record: (SftpFolderDelivery.State) -> Unit) = when (place) {
+        is WebDavPlace -> WebDavFolderDelivery(dav(), place, folder, current, record).let { ServerWriter(it::run, it::discard) }
+        is FtpsPlace -> FtpsFolderDelivery({ ftps(place) }, place.root, folder, current, record).let { ServerWriter(it::run, it::discard) }
+    }
 
     val rules = mutableStateMapOf<String, Rule>()
     /** Bytes settled in the current run, by owner. */
@@ -316,7 +332,7 @@ internal object LocalFolderDeliveries {
         return SftpReadRoutes.place(rule.route)?.let { open(it, password) }?.also { sessions[rule.owner] = it }
     }
 
-    @Synchronized internal fun davSession(context: Context, rule: Rule): WebDavPlace? =
+    @Synchronized internal fun davSession(context: Context, rule: Rule): ServerPlace? =
         davSessions[rule.owner] ?: SavedPassword(context).read(rule.owner, rule.id)?.let { DavRoute.of(rule.route)?.place(it) }
             ?.also { davSessions[rule.owner] = it }
 
@@ -503,8 +519,8 @@ internal object LocalFolderDeliveryRunner {
                 else if (place != null) {
                     val session = requireNotNull(LocalFolderDeliveries.session(app, rule))
                     SftpFolderDelivery({ session.connect(current) }, place.root, rule.folder, current) {}.discard(rule.state)
-                } else WebDavFolderDelivery(LocalFolderDeliveries.dav(), requireNotNull(LocalFolderDeliveries.davSession(app, rule)),
-                    rule.folder, current) {}.discard(rule.state)
+                } else LocalFolderDeliveries.writer(requireNotNull(LocalFolderDeliveries.davSession(app, rule)), rule.folder, current) {}
+                    .discard(rule.state)
                 if (current()) LocalFolderDeliveries.forget(app, owner)
             } catch (failure: Exception) {
                 val reason = (failure as? SftpFolderDelivery.Conflict)?.message ?: LocalFolderDeliveries.NOT_REMOVED
@@ -569,8 +585,7 @@ internal object LocalFolderDeliveryRunner {
             else if (place != null && session != null)
                 SftpFolderDelivery({ session.connect(::current) }, place.root, rule.folder, ::current, record)
                     .run(members, rule.state, progress)
-            else WebDavFolderDelivery(LocalFolderDeliveries.dav(), requireNotNull(davPlace), rule.folder,
-                throttled(), record).run(members, rule.state, progress)
+            else LocalFolderDeliveries.writer(requireNotNull(davPlace), rule.folder, throttled(), record).run(members, rule.state, progress)
             rule = rule.copy(wanted = row.wantedBytes)
             settle(LocalFolderDeliveries.Phase.DONE, "${members.size} files, ${members.sumOf { it.size }} bytes.")
             // This result means every wanted file was delivered, and a saved task may rely on it.

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,7 +57,7 @@ internal fun ForeignPartialRecoveryPanel(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Reuse these partial files", Modifier.weight(1f))
-                Switch(checked = useRecovery, onCheckedChange = null, enabled = enabled)
+                ChunksSwitch(checked = useRecovery, onCheckedChange = null, enabled = enabled)
             }
             Text("When you add, Chunks renames them to the torrent's file names and then checks every " +
                 "piece. Only pieces that pass are kept and the rest download again. Nothing is deleted, " +
@@ -193,6 +192,8 @@ private fun foreignPartialOfferLines(offer: ForeignPartialAddPlan.Offer): List<S
     if (offer.untouchedAuxiliary > 0) add(offer.untouchedAuxiliary.toString() +
         (if (offer.untouchedAuxiliary == 1) " control or fragment file is" else " control or fragment files are") +
         " not supported and will be left untouched.")
+    if (offer.partFile) add("This folder also holds a .parts file for this torrent, with loose pieces of files that an app skipped. " +
+        "Chunks does not import it. Pieces that are only there may be downloaded again.")
     if (offer.linkedFiles > 0) add(offer.linkedFiles.toString() +
         (if (offer.linkedFiles == 1) " partial file shares" else " partial files share") +
         " its data with another file name and will be left untouched, so that file cannot change.")

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -197,6 +196,6 @@ internal fun LocalPolicySwitch(label: String, checked: Boolean, enabled: Boolean
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = update),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 8.dp))
-        Switch(checked, onCheckedChange = null, enabled = enabled)
+        ChunksSwitch(checked, onCheckedChange = null, enabled = enabled)
     }
 }

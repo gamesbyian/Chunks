@@ -36,6 +36,7 @@ import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
@@ -81,7 +82,7 @@ internal enum class RemoteStallAction(val label: String, val runs: Int, val expl
 
     fun offeredBy(client: TorrentClient) = when (this) {
         ANNOUNCE -> client.supportsAnnounce
-        STOP -> client !is QBittorrentReportedClient
+        STOP -> true
         // aria2 does not stop a job in a way that a plain Start retries. rTorrent does after a file check that could not finish.
         RESTART -> client !is QBittorrentReportedClient && client.kind in
             setOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE, TorrentClientKind.RTORRENT,
@@ -100,7 +101,9 @@ internal data class RemoteStallWatch(
     val hash: String, val action: RemoteStallAction,
     val runs: Int = 0, val actedAt: Long = 0, val state: State = State.WATCHING,
     /** The person also allowed this in background checks, which the client's own background automation must allow too. */
-    val background: Boolean = false
+    val background: Boolean = false,
+    /** Both digests of a v2 or hybrid job, whose [hash] is only the short name its client lists it by. */
+    val full: String? = null
 ) {
     enum class State { WATCHING, SENDING, DONE, REFUSED, UNCONFIRMED }
     init {
@@ -197,11 +200,11 @@ internal class RemoteStallStore(context: Context) {
         val revision = MutableStateFlow(0L)
 
         private fun encode(w: RemoteStallWatch) = JSONObject().put("p", w.profileId).put("b", w.binding).put("h", w.hash)
-            .put("a", w.action.name).put("n", w.runs).put("t", w.actedAt).put("s", w.state.name).put("g", w.background)
+            .put("a", w.action.name).put("n", w.runs).put("t", w.actedAt).put("s", w.state.name).put("g", w.background).putOpt("f", w.full)
 
         private fun decode(o: JSONObject) = RemoteStallWatch(o.getString("p"), o.getString("b"), o.getString("h"),
             RemoteStallAction.valueOf(o.getString("a")), o.getInt("n"), o.getLong("t"), RemoteStallWatch.State.valueOf(o.getString("s")),
-            o.optBoolean("g"))
+            o.optBoolean("g"), o.opt("f") as? String)
     }
 }
 
@@ -226,8 +229,7 @@ internal object RemoteStallRecovery {
     private fun stalled(row: ClientTorrent, action: RemoteStallAction): Progress? {
         if (action == RemoteStallAction.RESTART) return if (!row.stoppedByError || row.reportedBep52 != null) null
             else Progress(ClientRunState.ERROR, row.completedBytes, row.totalBytes)
-        // qBittorrent stops a v2 or hybrid job only with its queue off, when a stop frees no place.
-        if (row.reportedBep52 != null && action != RemoteStallAction.ANNOUNCE || (row.downloadBytesPerSecond ?: return null) != 0L) return null
+        if ((row.downloadBytesPerSecond ?: return null) != 0L) return null
         val done = row.completedBytes
         val total = row.totalBytes
         return when (row.runState) {
@@ -267,6 +269,7 @@ internal object RemoteStallRecovery {
             val row = rows[watch.hash]
             // Another account, or a job that is gone or finished: this consent no longer has a subject.
             if (watch.binding != binding || row == null ||
+                watch.full != null && row.reportedBep52?.identity?.storedIdentity() != watch.full ||
                 row.totalBytes?.let { it > 0 && row.completedBytes == it } == true) {
                 seen.remove(key)
                 store.forget(watch)
@@ -377,15 +380,28 @@ internal class RTorrentStallClient(private val remote: RTorrentRemote,
     }
 }
 
-/** One v2 or hybrid job, read and announced only while qBittorrent still reports this complete registration. */
+/** One v2 or hybrid job, read, announced and stopped only while qBittorrent still reports this complete registration. */
 internal class QBittorrentReportedClient(private val client: QBittorrentClient,
                                          private val registration: QBittorrentReportedIdentity) : TorrentClient by client {
+    val storedIdentity: String get() = registration.identity.storedIdentity()
+
     override suspend fun torrent(hash: String): ClientTorrent? =
         if (hash == registration.locator) client.reportedTransfer(registration) else null
 
     override suspend fun reannounce(hash: String) {
         if (torrent(hash) == null) throw ClientRefusedException("The qBittorrent registration changed")
         client.reannounce(registration.locator)
+    }
+
+    /** The same verified Stop as in its details. The shared workflow then reads the result back again. */
+    override suspend fun setStarted(hash: String, started: Boolean) {
+        if (started || hash != registration.locator) throw ClientRefusedException("Only Stop is available here")
+        when (val done = withContext(ClientOperationWriteBoundary {}) { client.setReportedStarted(registration, start = false) }) {
+            is ClientOperationOutcome.Verified -> Unit
+            is ClientOperationOutcome.Refused -> throw ClientRefusedException(done.reason)
+            is ClientOperationOutcome.Pending -> throw io.github.gamesbyian.chunks.rpc.ClientPostWritePendingException(done.reason)
+            is ClientOperationOutcome.Uncertain -> throw java.io.IOException(done.reason)
+        }
     }
 }
 
@@ -530,7 +546,7 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
                 if (active || ownerCurrent()) scope.launch(Dispatchers.IO) {
                     if (active) store.cancel(requireNotNull(watch))
                     else store.arm(RemoteStallWatch(target.profileId, target.binding, hash.lowercase(), action,
-                        background = alsoBackground), System.currentTimeMillis())
+                        background = alsoBackground, full = (client as? QBittorrentReportedClient)?.storedIdentity), System.currentTimeMillis())
                 }
             }) { Text(if (active) "Stop watching" else "Watch this download") }
     }

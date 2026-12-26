@@ -267,12 +267,15 @@ object TorrentMetainfoReader {
     // ordinary v1 dictionaries, never client state or alternate instructions.
     internal fun ordinaryBiglyDocument(bytes: ByteArray): Boolean {
         val root = Reader(bytes).readRoot()
-        if (!setOf("info", "announce", "announce-list", "comment", "created by", "creation date", "encoding")
-                .containsAll(root.keys)) return false
+        // Descriptions and web seeds are ordinary. Anything BiglyBT reads as its own instruction is not.
+        if (!setOf("info", "announce", "announce-list", "comment", "created by", "creation date", "encoding", "url-list",
+                "publisher", "publisher-url", "website", "title", "locale").containsAll(root.keys)) return false
         val info = root["info"] as? Map<*, *> ?: return false
-        if (info.keys.any { it !in setOf("name", "length", "files", "piece length", "pieces", "private") }) return false
+        if (info.keys.any { it !in setOf("name", "length", "files", "piece length", "pieces", "private",
+                "source", "collections", "md5sum") }) return false
         return (info["files"] as? List<*>)?.all {
-            it is Map<*, *> && it.keys == setOf("length", "path")
+            it is Map<*, *> && it.keys.containsAll(setOf("length", "path")) &&
+                (it.keys - setOf("length", "path", "md5sum", "md5", "sha1", "crc32", "mtime")).isEmpty()
         } ?: true
     }
 

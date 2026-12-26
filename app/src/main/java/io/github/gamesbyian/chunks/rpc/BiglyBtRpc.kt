@@ -416,7 +416,10 @@ internal class BiglyBtRpc(
     }
 
     /** Only this ticket's acknowledged registration may satisfy later observation. */
-    inner class AddClient(private val instance: String, private val authorized: () -> Boolean) : TorrentClient {
+    /** Bound to one BiglyBT session: the [reviewed] one, or without it the one that the first read here finds. */
+    inner class AddClient(reviewed: String?, private val authorized: () -> Boolean) : TorrentClient {
+        @Volatile private var instance: String? = reviewed
+
         private suspend fun authorizedSession(): Session {
             if (!authorized()) throw ClientRefusedException("Reopen this BiglyBT account")
             return authenticate()
@@ -430,7 +433,8 @@ internal class BiglyBtRpc(
 
         private suspend fun inventoryForAdd(session: Session): Snapshot {
             val roster = transfers(session)
-            if (instance != roster.instance) throw IOException("Reopen BiglyBT Add")
+            if (instance == null) instance = roster.instance
+            if (instance == null || instance != roster.instance) throw IOException("Reopen BiglyBT Add")
             // Each job's folder is needed to see an overlap with the new one. Running jobs keep running.
             if (roster.jobs.any { it.reportedDirectory == null })
                 throw IOException("BiglyBT did not report where every job is")
@@ -794,6 +798,38 @@ internal class BiglyBtRpc(
             }
         }
 
+        /** The same registration under whatever name and folder it has now, in a fresh inventory, or null when it is gone. */
+        suspend fun current(row: Job): Pair<Reports, Job>? = withContext(Dispatchers.IO) {
+            exact(row)
+            val fresh = transfers(authenticate())
+            if (fresh.instance == null || fresh.instance != snapshot.instance) throw IOException("Changed BiglyBT session")
+            val now = fresh.jobs.singleOrNull { it.nativeId == row.nativeId } ?: return@withContext null
+            if (now.catalogIdentity != row.catalogIdentity || now.registeredAt != row.registeredAt || now.totalBytes != row.totalBytes)
+                throw IOException("Changed BiglyBT registration")
+            Reports(fresh) to now
+        }
+
+        /** The files of another job, read once, to compare its paths with a job that is about to be renamed. */
+        suspend fun paths(row: Job): List<ClientFile> = withContext(Dispatchers.IO) {
+            fileFacts(authenticate(), exact(row), FILES_TAG).mapIndexed { index, fact ->
+                ClientFile(index, fact.path, fact.sizeBytes, fact.completedBytes,
+                    if (fact.wanted) ClientFilePriority.NORMAL else ClientFilePriority.SKIP)
+            }
+        }
+
+        /** BiglyBT answers "success" even when it refused, for example because a file already has [name]. */
+        suspend fun renameFile(row: Job, index: Int, name: String) = ask(row, "torrent-set", 49L, JSONObject()
+            // XMWebUI clears both limits of a transfer in the same edit.
+            .put("files", JSONArray().put(JSONObject().put("index", index).put("name", name)))) { it.bothRateLimitsOff }
+
+        /** Renames the job and its folder. Never for a job of one file: BiglyBT would drop its bytes for a file with that name. */
+        suspend fun renameFolder(row: Job, name: String) =
+            ask(row, "torrent-rename-path", 50L, JSONObject().put("path", row.name).put("name", name)) { true }
+
+        /** [folder] holds the files directly, except for a job of one file. The same exception applies to moving. */
+        suspend fun setFolder(row: Job, folder: String, move: Boolean) =
+            ask(row, "torrent-set-location", 51L, JSONObject().put("location", folder).put("move", move)) { move || it.notRunning }
+
         /** The fixed port peers reach BiglyBT on, or null when it picks another one at each start. */
         suspend fun peerPort(): Long? = withContext(Dispatchers.IO) {
             val session = authenticate()
@@ -1040,9 +1076,9 @@ internal class BiglyBtRpc(
         val stats = row.optJSONArray("fileStats") ?: throw IOException("BiglyBT returned no file selection")
         if (files.length() !in 1..MAX_FILES || files.length() != stats.length())
             throw IOException("Incomplete BiglyBT file roster")
-        if (priorities && (files.length() > 256 || row.optJSONArray("priorities")?.length() != files.length() ||
+        if (priorities && (row.optJSONArray("priorities")?.length() != files.length() ||
                 row.optJSONArray("wanted")?.length() != files.length()))
-            throw IOException("Need a complete BiglyBT priority list of up to 256 files")
+            throw IOException("Need a complete BiglyBT priority list")
         val filesByIndex = exactIndexedFiles(files).sortedBy { it.first }
         val statsByIndex = exactIndexedFiles(stats).sortedBy { it.first }
         val paths = HashSet<String>()
@@ -1148,7 +1184,7 @@ internal class BiglyBtRpc(
         const val IDENTITY_TAG = 35L
         /** The same number of transfers that an rTorrent list may have. */
         const val MAX_ROWS = 12_000
-        const val MAX_FILES = 512
+        const val MAX_FILES = 5_000
         const val MAX_PIECES = ReportedPieceMap.MAX_PIECES.toLong()
         // The pinned plugin generates a synthetic btih on v2. Every btmh or unexpected
         // parameter disqualifies this entire read, including a plausible 40-character prefix.

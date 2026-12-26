@@ -19,8 +19,8 @@ internal object ClientSettings {
         Client.entries.filter { it != Client.LOCAL_QUEUE }.flatMap { section ->
             NativeSettingSearch.labels(section).map { (key, label) ->
                 ClientSetting(section, key, SettingDescriptor("client." + identifier(section.wire) + "." + identifier(key),
-                    label.replaceFirstChar(Char::uppercase), SettingControl.TEXT,
-                    if (section.wire.endsWith("-transfer") && section != Client.RTORRENT_TRANSFER) SettingScope.TRANSFER else SettingScope.CLIENT,
+                    label.replaceFirstChar(Char::uppercase), PortableNativeSettings.control(section, key),
+                    if (section.wire.endsWith("-transfer")) SettingScope.TRANSFER else SettingScope.CLIENT,
                     OptionsCategory.CONNECTIONS, NativeSettingSearch.nativeNames(section, key)))
             }
         }
@@ -29,6 +29,10 @@ internal object ClientSettings {
     private fun identifier(name: String) = name.split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }
         .mapIndexed { at, part -> if (at == 0) part.replaceFirstChar(Char::lowercase) else part.replaceFirstChar(Char::uppercase) }
         .joinToString("")
+
+    /** What to look for on the client that Options opens, or null when [query] does not name one of its settings. */
+    fun destination(query: String): String? = query.trim().take(80)
+        .takeIf { it.isNotEmpty() && (NativeSettingSearch.knows(it) || find(it).isNotEmpty()) }
 
     fun find(query: String): List<ClientSetting> = findNamed(all, query) { it.descriptor }
 }

@@ -129,14 +129,15 @@ private fun MakeRecovery(enabled: Boolean) {
                 if (!busy) {
                     val contents = found.contents.only(chosen)
                     val passphrase = first
+                    val asked = TransferPrivacyRuntime.lifecycleRevision
                     first = ""; second = ""
                     busy = true
                     message = "Encrypting…"
                     scope.launch {
                         try {
                             val sealed = withContext(Dispatchers.Default) { RecoveryFile.seal(contents, passphrase) }
-                            message = null
-                            SaveFile.start(context, RecoveryFile.FILE_NAME, "application/octet-stream", sealed)
+                            message = if (asked == TransferPrivacyRuntime.lifecycleRevision) null else LEFT_SCREEN
+                            if (message == null) SaveFile.start(context, RecoveryFile.FILE_NAME, "application/octet-stream", sealed)
                         } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) {
                             message = (error as? RecoveryFile.Refused)?.message ?: "The recovery file could not be made. Nothing was saved."
                         } finally { busy = false }
@@ -188,7 +189,7 @@ private fun RestoreRecovery(enabled: Boolean, onRestored: suspend () -> Unit) {
     }
     val current = opened?.takeIf { it.revision == revision }
     if (current != null) {
-        RecoveryReview(current.contents, enabled, onRestored)
+        RecoveryReview(current.contents, enabled, onRestored, current = { TransferPrivacyRuntime.lifecycleRevision == current.revision })
         return
     }
     OutlinedButton({ message = null; picker.launch(arrayOf("*/*")) }, wide.testTag("$RECOVERY_TAG.pick"), enabled = enabled && !busy) {
@@ -200,14 +201,17 @@ private fun RestoreRecovery(enabled: Boolean, onRestored: suspend () -> Unit) {
             gate("Open a recovery file") {
                 if (!busy) {
                     val typed = passphrase
+                    // What was confirmed ends when Chunks leaves the screen, also while the file is still being decrypted.
+                    val asked = TransferPrivacyRuntime.lifecycleRevision
                     passphrase = ""
                     busy = true
                     message = "Opening…"
                     scope.launch {
                         try {
                             val contents = withContext(Dispatchers.Default) { RecoveryFile.open(bytes, typed) }
-                            opened = Opened(contents, TransferPrivacyRuntime.lifecycleRevision)
-                            message = null
+                            val current = asked == TransferPrivacyRuntime.lifecycleRevision
+                            opened = if (current) Opened(contents, asked) else null
+                            message = if (current) null else LEFT_SCREEN
                         } catch (refused: RecoveryFile.Refused) { message = refused.message } finally { busy = false }
                     }
                 }
@@ -219,7 +223,9 @@ private fun RestoreRecovery(enabled: Boolean, onRestored: suspend () -> Unit) {
 
 @Composable
 internal fun RecoveryReview(contents: RecoveryFile.Contents, enabled: Boolean, onRestored: suspend () -> Unit,
-                            signIns: RecoverySignIns = LocalContext.current.applicationContext.let { remember { RecoverySignIns(it) } }) {
+                            signIns: RecoverySignIns = LocalContext.current.applicationContext.let { remember { RecoverySignIns(it) } },
+                            /** False once the opened file no longer counts. Read again before each sign-in and each save. */
+                            current: () -> Boolean = { true }) {
     val scope = rememberCoroutineScope()
     var chosen by remember { mutableStateOf<Set<Any>>(emptySet()) }
     var notes by remember { mutableStateOf<Map<Any, String>>(emptyMap()) }
@@ -253,6 +259,7 @@ internal fun RecoveryReview(contents: RecoveryFile.Contents, enabled: Boolean, o
     Choices("SFTP and WebDAV folders", contents.servers.map { it.row() }, chosen, enabled && !busy, { it in done }, extra) { chosen = it }
     Choices("Discover sources, with their keys", contents.sources.map { it.row() }, chosen, enabled && !busy, { it in done }, extra) { chosen = it }
     Button({
+        if (!current()) return@Button
         val picked = contents.only(chosen)
         val all: List<Any> = picked.clients + picked.servers + picked.sources
         busy = true
@@ -262,9 +269,9 @@ internal fun RecoveryReview(contents: RecoveryFile.Contents, enabled: Boolean, o
                 all.forEachIndexed { i, item ->
                     progress = "Restoring ${i + 1} of ${all.size}…"
                     val outcome = when (item) {
-                        is RecoveryFile.Client -> signIns.restore(item)
-                        is RecoveryFile.Server -> signIns.restore(item)
-                        else -> withContext(Dispatchers.IO) { signIns.restore(item as RecoveryFile.Source) }
+                        is RecoveryFile.Client -> signIns.restore(item, current)
+                        is RecoveryFile.Server -> signIns.restore(item, current)
+                        else -> withContext(Dispatchers.IO) { signIns.restore(item as RecoveryFile.Source, current) }
                     }
                     notes = notes + (item to outcome.text)
                     chosen = chosen - item
@@ -294,9 +301,11 @@ internal fun RestoredServerChoice(webDav: Boolean, enabled: Boolean, onFill: (Re
         val label = serverRouteLabel(server.route) ?: return@forEach
         OutlinedButton({ gate("Use a restored sign-in") { onFill(server) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) {
             Text("Fill in restored $label") }
-        OutlinedButton({ scope.launch { withContext(Dispatchers.IO) { RestoredServerSignIns(app).forget(server.route) }; changes++ } },
+        OutlinedButton({ gate("Forget a restored sign-in") {
+            scope.launch { withContext(Dispatchers.IO) { RestoredServerSignIns(app).forget(server) }; changes++ } } },
             Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) { Text("Forget restored $label") }
     }
 }
 
+private const val LEFT_SCREEN = "Chunks left the screen, so this was stopped. Enter the passphrase to try again."
 internal const val RECOVERY_TAG = "chunks.connections.recovery"

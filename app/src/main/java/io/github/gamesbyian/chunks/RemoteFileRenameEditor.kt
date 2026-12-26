@@ -42,11 +42,13 @@ internal object RemoteFileRename {
     /** [index] is null for a folder. */
     data class Choice(val index: Int?, val path: String)
 
-    fun choices(files: List<ClientFile>, query: String): List<Choice> {
+    fun choices(files: List<ClientFile>, query: String, innerFolders: Boolean = true): List<Choice> {
         val (complete, unfinished) = files.partition { it.completedBytes == it.sizeBytes }
         if (unfinished.any { it.priority != ClientFilePriority.SKIP }) return emptyList()
         val present = complete.filter { it.sizeBytes > 0 }
-        val folders = ClientRename.folders(present).filter { folder -> unfinished.none { it.path.startsWith("$folder/") } }
+        val folders = ClientRename.folders(present).filter { folder ->
+            (innerFolders || '/' !in folder) && unfinished.none { it.path.startsWith("$folder/") }
+        }
         return (folders.map { Choice(null, it) } + present.sortedByDescending { it.sizeBytes }.map { Choice(it.index, it.path) })
             .filter { it.path.contains(query.trim(), ignoreCase = true) }
     }
@@ -132,7 +134,7 @@ internal fun RemoteFileRenameEditor(client: TorrentClient, files: List<ClientFil
                 plex -> RemotePlexNames(files, clientLabel, enabled, onBack = { plex = false }, onRename = onRename)
                 target == null -> {
                     if (undo.isNotEmpty()) RemoteRenameBack(undo, clientLabel, enabled) { onRename(undo) }
-                    RemoteRenameChoices(files, onPlex = { plex = true }) { chosen = it }
+                    RemoteRenameChoices(files, client.renamesInnerFolders, onPlex = { plex = true }) { chosen = it }
                 }
                 else -> RemoteRenameReview(files, target, clientLabel, enabled, onBack = { chosen = null }, onRename = onRename)
             }
@@ -157,9 +159,9 @@ private fun RemoteRenameBack(undo: List<ClientRename>, clientLabel: String, enab
 }
 
 @Composable
-private fun RemoteRenameChoices(files: List<ClientFile>, onPlex: () -> Unit, onChoose: (RemoteFileRename.Choice) -> Unit) {
+private fun RemoteRenameChoices(files: List<ClientFile>, innerFolders: Boolean, onPlex: () -> Unit, onChoose: (RemoteFileRename.Choice) -> Unit) {
     var query by remember(files) { mutableStateOf("") }
-    val found = remember(files, query) { RemoteFileRename.choices(files, query) }
+    val found = remember(files, query) { RemoteFileRename.choices(files, query, innerFolders) }
     if (found.isEmpty() && query.isEmpty()) {
         Text("Files can be renamed when the transfer is complete.")
     } else {

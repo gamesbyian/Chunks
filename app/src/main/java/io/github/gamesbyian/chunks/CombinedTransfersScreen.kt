@@ -1366,6 +1366,7 @@ internal fun CombinedTransfersScreen(
                         details.readState == TransferDetailReadState.CURRENT &&
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true) {
                         QBittorrentRegistrationPanel(profile, registration, details.observation?.started,
+                            waiting = details.observation?.let { it.waitingToDownload || it.waitingToSeed } == true,
                             metadataPending = details.observation?.metadataPending == true,
                             documentPicker = runDocumentPicker,
                             lookupActive = details.observation?.qbittorrentLookupActive == true,
@@ -1417,6 +1418,7 @@ internal fun CombinedTransfersScreen(
                     transferName = details.observation?.originalName,
                     observedStarted = details.observation?.started,
                     waitingForDownload = details.observation?.waitingToDownload == true,
+                    waitingToSeed = details.observation?.waitingToSeed == true,
                     unfinished = details.observation?.progressPpm?.let { it < 1_000_000 } == true,
                     current = details.readState == TransferDetailReadState.CURRENT &&
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true &&
@@ -2391,6 +2393,7 @@ internal fun CombinedTransfersScreen(
                     protocolProfiles = protocolProfiles,
                     protocolAllowed = protocolAllowed,
                     protocolOwnerCurrent = protocolOwnerCurrent,
+                    protocolListings = protocolSources.listings,
                     viewWitness = listOf(batchIdentity, searchQuery, policyRevision, privacyVisibilityRevision),
                     viewStillCurrent = {
                         batchControls.findingFiles && !disclosures.showingBatchTools && !batchControls.batchRunning && batchControls.quickRunning == null &&

@@ -76,7 +76,8 @@ internal class LateRoute(
             file.path
         }
         val candidate = SmartRoutingAddSuggestion.candidateFor(target, target, session, false, false)
-        val suggestion = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, name, false, "local", listOf(candidate), paths, size)
+        val suggestion = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, name, false, "local", listOf(candidate), paths, size,
+            privateTorrent = false) // Both definition readers above refuse a private torrent.
         require(suggestion?.ruleId == rule.id && suggestion.environmentId == target && suggestion.confidence >= 90)
         fun digest(value: String) = io.github.gamesbyian.chunks.storage.sha256("$key:$value".encodeToByteArray())
         return Evidence(policy.revision, requireNotNull(rule.kind), suggestion.confidence, digest(rule.id), digest(directory))
@@ -90,10 +91,13 @@ internal class LateRoute(
         private fun knownLater(condition: RoutingCondition): Boolean = when (condition) {
             is RoutingCondition.Extension, is RoutingCondition.NameContains, is RoutingCondition.NameExcludes,
             is RoutingCondition.EveryExtension, is RoutingCondition.FileCount, is RoutingCondition.MinimumFiles,
-            is RoutingCondition.MaximumFiles, is RoutingCondition.MinimumBytes, is RoutingCondition.MaximumBytes -> true
+            is RoutingCondition.MaximumFiles, is RoutingCondition.MinimumBytes, is RoutingCondition.MaximumBytes,
+            // The verified definition holds every path, and a private one is refused before any rule is read.
+            is RoutingCondition.Folder, is RoutingCondition.Kind, is RoutingCondition.PrivateTorrent -> true
             is RoutingCondition.AnyOf -> condition.options.all(::knownLater)
-            is RoutingCondition.DisplayName, is RoutingCondition.Folder, is RoutingCondition.Kind,
-            is RoutingCondition.PrivateTorrent, is RoutingCondition.TrackerHost -> false
+            // A name given here can change while the magnet waits. Trackers are not part of what the magnet's hash proves,
+            // and the copy carries none.
+            is RoutingCondition.DisplayName, is RoutingCondition.TrackerHost -> false
         }
 
         /** A rule that needs unavailable evidence can never be silently bypassed. */

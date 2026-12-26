@@ -19,6 +19,8 @@ internal class PublicShareManifest private constructor(
     val description: String,
     val reviewedAt: Instant
 ) {
+    /** How the action history names this torrent on this device. */
+    internal fun recordIdentity() = identity.storedIdentity()
     val shareId = "urn:chunks:share:" + identity.encode()
     val magnet = buildString {
         append("magnet:?")

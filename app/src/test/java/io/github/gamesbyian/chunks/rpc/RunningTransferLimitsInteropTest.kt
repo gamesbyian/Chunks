@@ -37,7 +37,7 @@ class RunningTransferLimitsInteropTest {
             else -> error("Unexpected client")
         }
         if (kind == RemoteBackendKind.QBITTORRENT) client.session().version.let { version ->
-            assumeTrue("qBittorrent $version takes them only while a transfer is stopped", version in QBittorrentClient.fullIdentityVersions) }
+            assumeTrue("qBittorrent $version is not reviewed for limits", version in QBittorrentClient.v1TransferSettingsVersions) }
         val name = "chunks-limits-" + System.nanoTime().toString(36)
         val bytes = ByteArray(100_000).also(SecureRandom()::nextBytes)
         val made = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,

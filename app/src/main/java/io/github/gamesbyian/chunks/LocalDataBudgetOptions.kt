@@ -11,7 +11,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -172,7 +171,7 @@ internal fun LocalDataBudgetOptions(
             onValueChange = { on -> save { it.copy(enabled = on) } }
         ).testTag(TAG), verticalAlignment = Alignment.CenterVertically) {
             Text("Pause transfers at a monthly data limit", Modifier.weight(1f))
-            Switch(checked = settings.enabled, onCheckedChange = null)
+            ChunksSwitch(checked = settings.enabled, onCheckedChange = null)
         }
         Text("Chunks counts the torrent data that transfers on this device download and upload, while it runs " +
             "them. Network overhead and other apps are not included, so your carrier may count more. When the " +

@@ -400,6 +400,150 @@ class FullIdentityJobInteropTest {
         }
     }
 
+    /** The real automatic intake runner against a real daemon; only the feed itself is made up. */
+    @Test fun aFeedAddsV2AndHybridItemsOnceUnderTheirCompleteIdentity() = runBlocking {
+        val url = env("QB5_URL")
+        assumeTrue("A real qBittorrent 5.x daemon is not configured", url.isNotEmpty())
+        val a = QBittorrentClient(RemoteCredentials(url, env("QB5_USER"), env("QB5_PASS")))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("chunks_feed_auto_intake_v1", 0).edit().clear().commit()
+        val store = io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Store(context)
+        val saved = object : io.github.gamesbyian.chunks.discovery.DiscoveryGate.Store {
+            var value = io.github.gamesbyian.chunks.discovery.DiscoveryGate.Settings(enabled = true, automaticIntake = true)
+            override fun read() = value
+            override fun write(settings: io.github.gamesbyian.chunks.discovery.DiscoveryGate.Settings): Boolean { value = settings; return true }
+        }
+        val gate = io.github.gamesbyian.chunks.discovery.DiscoveryGate(saved)
+        gate.setAutoStart(true)
+        val feed = io.github.gamesbyian.chunks.discovery.FeedSubscription("feed-1", "Releases", "https://feeds.example/rss", 1000L)
+        fun id(bytes: ByteArray) = TorrentMetainfoReader.inspectV2(bytes).identity
+        val file = definition(v2Only = false)
+        val fileId = id(file)
+        val pure = id(definition(v2Only = true))
+        val both = id(definition(v2Only = false))
+        fun entry(key: String, magnet: String?, v1: String?, link: String? = null) =
+            io.github.gamesbyian.chunks.discovery.FeedEntry(key, "ubuntu $key", magnet, link, v1, null, null, null)
+        var entries = emptyList<io.github.gamesbyian.chunks.discovery.FeedEntry>()
+        var now = 10_000_000L
+        suspend fun check(): Int {
+            now += io.github.gamesbyian.chunks.discovery.FeedAutoIntake.INTERVAL_MS + 1
+            return withContext(RemoteWriteOwnerFence { true }) {
+                io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf("ubuntu") },
+                    { _, _, _ -> io.github.gamesbyian.chunks.discovery.FeedFetch.Fetched(
+                        io.github.gamesbyian.chunks.discovery.FeedParse.Parsed("Feed", entries, false), now) }, clock = { now },
+                    fetchLink = { _, _ -> io.github.gamesbyian.chunks.TorrentLinkResult.Fetched(file,
+                        TorrentMetainfoReader.reviewLocalFile(file), "x") })
+                    .tick("client-1", { true }) { ClientOperations(a) }
+            }
+        }
+        try {
+            assertTrue(store.setRule(io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Rule(feed.id,
+                io.github.gamesbyian.chunks.discovery.FeedAutoIntake.binding(feed),
+                io.github.gamesbyian.chunks.discovery.DiscoveryWatchPolicy.filterIdentity("ubuntu"), "client-1", start = true,
+                links = true, label = "chunks-feed"), feed.id))
+            assertEquals(0, check())
+            entries = listOf(entry("file", null, fileId.v1, "https://feeds.example/x.torrent"),
+                entry("pure", "magnet:?xt=urn:btmh:1220${pure.v2}", null),
+                entry("both", "magnet:?xt=urn:btih:${both.v1}&xt=urn:btmh:1220${both.v2}", both.v1))
+            assertEquals(3, check())
+            val states = store.journal().associate { it.hash to (it.state.wire to it.labelled) }
+            assertEquals(setOf(fileId, pure, both).associate { it.storedIdentity() to ("added" to true) }, states)
+            assertEquals(ClientRunState.DOWNLOADING, requireNotNull(a.fullJob(fileId)).runState)
+            assertFalse(requireNotNull(a.fullJob(pure)).runState.started == true)
+            assertFalse(requireNotNull(a.fullJob(both)).runState.started == true)
+            assertEquals(0, check())
+            println("CHUNKS_FULL_FEED: file=started magnets=stopped labels=true once=true")
+        } finally {
+            withContext(RemoteWriteOwnerFence { true }) {
+                for (id in listOf(fileId, pure, both)) a.fullJob(id)?.let { a.removeFullJob(it) {} }
+            }
+        }
+    }
+
+    /** qBittorrent's queue is on by default. A free place needs no review; a full queue never displaces a job by itself. */
+    @Test fun aFullQueueIsReviewedBeforeAV2OrHybridJobStarts() = runBlocking {
+        val url = env("QB5_URL")
+        assumeTrue("A real qBittorrent 5.x daemon is not configured", url.isNotEmpty())
+        val a = QBittorrentClient(RemoteCredentials(url, env("QB5_USER"), env("QB5_PASS")))
+        var cookie = ""
+        fun call(path: String, vararg fields: Pair<String, String>): String =
+            (java.net.URL("${url.trimEnd('/')}/api/v2/$path").openConnection() as java.net.HttpURLConnection).run {
+                setRequestProperty("Referer", url)
+                if (cookie.isNotEmpty()) setRequestProperty("Cookie", cookie)
+                if (fields.isNotEmpty()) {
+                    requestMethod = "POST"; doOutput = true
+                    outputStream.use { out -> out.write(fields.joinToString("&") {
+                        "${it.first}=${java.net.URLEncoder.encode(it.second, "UTF-8")}" }.toByteArray()) }
+                }
+                getHeaderField("Set-Cookie")?.let { cookie = it.substringBefore(';') }
+                inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            }
+        call("auth/login", "username" to env("QB5_USER"), "password" to env("QB5_PASS"))
+        val keys = listOf("queueing_enabled", "max_active_downloads", "max_active_uploads", "max_active_torrents", "dont_count_slow_torrents")
+        val prior = org.json.JSONObject(call("app/preferences")).let { all ->
+            org.json.JSONObject().apply { keys.forEach { put(it, all.get(it)) } } }
+        val identities = ArrayList<TorrentIdentity>()
+        suspend fun job(id: TorrentIdentity) = requireNotNull(a.reportedMagnet(id))
+        suspend fun registration(id: TorrentIdentity) = requireNotNull(job(id).reportedBep52)
+        suspend fun observe(id: TorrentIdentity, state: ClientRunState) {
+            repeat(80) { if (job(id).runState == state) return; Thread.sleep(250) }
+            assertEquals(state, job(id).runState)
+        }
+        suspend fun <T> writing(block: suspend () -> T): T =
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) { block() }
+        try {
+            call("app/setPreferences", "json" to org.json.JSONObject().put("queueing_enabled", true).put("max_active_downloads", 2)
+                .put("max_active_uploads", 2).put("max_active_torrents", 2).put("dont_count_slow_torrents", false).toString())
+            for (v2Only in listOf(true, false, true)) {
+                val bytes = definition(v2Only)
+                val id = TorrentMetainfoReader.inspectV2(bytes).identity
+                identities += id
+                assertTrue(writing { a.addFullStopped(id, bytes) {} } is ClientOperationOutcome.Verified)
+            }
+            val (first, second, target) = identities
+            for (firstLast in listOf(false, true)) for (on in listOf(false, true)) {
+                val review = writing { requireNotNull(a.reviewReportedSequence(registration(target), firstLast)) }
+                assertEquals(on, review.on)
+                val toggled = writing { review.toggle() }
+                assertTrue("$toggled", toggled is ClientOperationOutcome.Verified)
+            }
+            for (id in listOf(first, second)) {
+                val started = writing { a.setReportedStarted(registration(id), start = true) }
+                assertTrue("a free place needs no review: $started", started is ClientOperationOutcome.Verified)
+            }
+            val refused = writing { a.setReportedStarted(registration(target), start = true) }
+            assertEquals(QBittorrentClient.QUEUE_FULL, (refused as ClientOperationOutcome.Refused).reason)
+            assertTrue(a.readyToStart(registration(target)))
+            val locator = registration(target).locator
+            val wait = requireNotNull(a.reviewAdmission(locator))
+            val queued = writing { a.applyAdmissionStep(wait, io.github.gamesbyian.chunks.rpc.RemoteAdmission.Mode.WAIT, emptySet(), emptySet()) }
+            assertTrue("$queued", queued is ClientOperationOutcome.Verified)
+            observe(target, ClientRunState.QUEUED)
+            val held = writing { a.setReportedStarted(registration(target), start = false) }
+            assertTrue("a waiting job can be stopped: $held", held is ClientOperationOutcome.Verified)
+            val plan = requireNotNull(a.reviewAdmission(locator))
+            val victim = setOf(registration(second).locator)
+            val room = io.github.gamesbyian.chunks.rpc.RemoteAdmission.Mode.MAKE_ROOM
+            val stopped = writing { a.applyAdmissionStep(plan, room, victim, emptySet()) }
+            assertTrue("$stopped", stopped is ClientOperationOutcome.Verified)
+            val admitted = writing { a.applyAdmissionStep(plan, room, victim, victim) }
+            assertTrue("$admitted", admitted is ClientOperationOutcome.Verified)
+            observe(first, ClientRunState.DOWNLOADING)
+            observe(second, ClientRunState.STOPPED)
+            observe(target, ClientRunState.DOWNLOADING)
+            // The stall watch uses the same Stop, bound to the complete registration.
+            val watch = ClientOperations(io.github.gamesbyian.chunks.QBittorrentReportedClient(a, registration(target)))
+            val rule = withContext(RemoteWriteOwnerFence { true }) { watch.setStarted(locator, false) }
+            assertTrue("$rule", rule is ClientOperationOutcome.Verified)
+            println("CHUNKS_FULL_QUEUE_V2: piece_order=true free_place=started full=refused waited=true made_room=true stall_stop=true")
+        } finally {
+            withContext(RemoteWriteOwnerFence { true }) {
+                identities.forEach { id -> runCatching { a.removeFullJob(requireNotNull(a.fullJob(id))) {} } }
+            }
+            call("app/setPreferences", "json" to prior.toString())
+        }
+    }
+
     @Test fun smartSeedingStopsOnlyFullIdentityJobsAddedAfterItFirstSawTheAccount() = runBlocking {
         val first = env("QB5_URL")
         val container = env("QB5_CONTAINER")

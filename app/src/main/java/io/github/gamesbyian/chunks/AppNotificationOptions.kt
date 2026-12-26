@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -108,7 +107,7 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) 
             }
         }).testTag("chunks.options.discovery_notifications"), verticalAlignment = Alignment.CenterVertically) {
         Text("Notify about new feed items", modifier = Modifier.weight(1f))
-        Switch(current.watch.notifyNewItems, onCheckedChange = null)
+        ChunksSwitch(current.watch.notifyNewItems, onCheckedChange = null)
     }
     Text(when {
         !current.discoveryEnabled || !current.watch.enabled -> "Feed alerts wait until Discovery and background checks are enabled."

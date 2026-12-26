@@ -733,6 +733,24 @@ internal class Aria2Rpc(
     }
 
     /** A new review, never a continuation of the parent's authority. No generic Start or Remove capability. */
+    /**
+     * O010: aria2 gives the payload the seeding limits of its magnet when it opens it. Both reports are read, so the
+     * limits chosen in Add are shown as kept only when the payload itself reports them.
+     */
+    data class HandoffSeeding(val ratio: String?, val minutes: String?, val upload: String?, val sameAsMagnet: Boolean) {
+        val text: String get() = listOfNotNull(
+            ratio?.let { if (it.toBigDecimalOrNull()?.signum() == 0) "no ratio limit" else "until ratio $it" },
+            minutes?.let { "for up to $it minutes" },
+            upload?.takeIf { it != "0" }?.let { "upload limit $it B/s" }
+        ).joinToString(", ").ifEmpty { "aria2 reports no seeding limit" }
+
+        companion object {
+            val KEYS = listOf(Aria2Limit.SEED_RATIO.key, Aria2Limit.SEED_TIME.key, Aria2TransferLimit.UPLOAD.key)
+            fun read(magnet: JSONObject, payload: JSONObject) = HandoffSeeding(payload.opt(KEYS[0]) as? String,
+                payload.opt(KEYS[1]) as? String, payload.opt(KEYS[2]) as? String, KEYS.all { magnet.opt(it) == payload.opt(it) })
+        }
+    }
+
     inner class HeldSelection internal constructor(
         val profileId: String, private val process: String, private val parent: String,
         private val row: Torrent, private val read: RegistrationRead, private val ownerCurrent: () -> Boolean
@@ -743,6 +761,15 @@ internal class Aria2Rpc(
         val hasProgress get() = !running && row.completedBytes > 0L
         val completedSelection get() = hasProgress && row.completedBytes == row.totalBytes
         val name get() = row.name
+
+        /** Null when either job's own options could not be read. */
+        internal suspend fun seeding(): HandoffSeeding? {
+            confirm()
+            val magnet = result(Method.JOB_OPTIONS, parent) as? JSONObject ?: return null
+            val payload = result(Method.JOB_OPTIONS, row.gid) as? JSONObject ?: return null
+            confirm()
+            return HandoffSeeding.read(magnet, payload)
+        }
 
         override val waiting = false
         override fun supportsLimits(hash: String) = hash == row.infoHash && !stateRequested
@@ -1033,6 +1060,10 @@ internal class Aria2Rpc(
                 throw IOException("aria2 did not confirm the seeding limits")
         }
 
+        /** aria2 reports the largest request it reads. It cannot be changed while aria2 runs. */
+        private suspend fun requestLimit(): Long = (result(Method.OPTIONS) as? JSONObject)
+            ?.takeIf { it.has("rpc-max-request-size") }?.exactCounter("rpc-max-request-size") ?: DEFAULT_REQUEST_BYTES
+
         private suspend fun seedingOptions(limits: ClientSeedingLimits?): Map<String, String> {
             limits ?: return emptyMap()
             seedingRefusal(limits)?.let { throw ClientRefusedException(it) }
@@ -1274,6 +1305,12 @@ internal class Aria2Rpc(
             }
             seeding.forEach { (key, value) -> options.put(key, value) }
             val encoded = java.util.Base64.getEncoder().encodeToString(bytes)
+            // The JSON writer escapes each slash. aria2 cuts the connection above its own limit, so nothing is sent then.
+            val sending = encoded.length.toLong() + encoded.count { it == '/' } + options.toString().length + 1_024
+            val accepted = requestLimit()
+            if (sending > accepted) throw ClientRefusedException(
+                "This .torrent needs a request of ${sending / 1024 + 1} KiB. aria2 takes ${accepted / 1024} KiB. " +
+                    "Raise rpc-max-request-size where aria2 is started")
             RemoteWriteOwnerFence.check()
             checkOwner()
             submitted = Submitted(file.infoHash, gid, folder, preview.name, expected, skipped.keys, seeding)
@@ -1703,7 +1740,6 @@ internal class Aria2Rpc(
     }
 
     internal companion object {
-        private const val MAX_ADD_BYTES = 1024 * 1024
         private val magnetOptions = mapOf("pause-metadata" to "true", "bt-load-saved-metadata" to "false",
             "bt-save-metadata" to "false", "rpc-save-upload-metadata" to "false", "bt-metadata-only" to "false")
 
@@ -1741,19 +1777,20 @@ internal class Aria2Rpc(
             path.encodeToByteArray().decodeToString() == path
 
         fun addRefusal(file: ClientAddSource.TorrentFile): String? = when {
-            file.sizeBytes > MAX_ADD_BYTES -> "Choose a .torrent up to 1 MiB for aria2."
             file.preview.fileCount > MAX_FILES -> "aria2 file verification supports up to $MAX_FILES files."
             file.preview.files.any { it.padding } -> "aria2 cannot verify this padding layout."
             else -> null
         }
 
         const val VERSION = "1.37.0"
+        /** aria2's own default. */
+        private const val DEFAULT_REQUEST_BYTES = 2_097_152L
         private const val MAX_JOBS = 512
         /** The file list of this many files with long paths stays inside [MAX_BODY]. */
-        const val MAX_FILES = 2_000
+        const val MAX_FILES = 5_000
         private const val MAX_PIECES = ReportedPieceMap.MAX_PIECES.toLong()
         private val HEX = Regex("[0-9A-Fa-f]+")
-        private const val MAX_BODY = 4 * 1_048_576
+        private const val MAX_BODY = 8 * 1_048_576
         private val GID = Regex("[0-9a-f]{16}")
         private val INFOHASH = Regex("[0-9a-f]{40}")
         private val DECIMAL = Regex("0|[1-9][0-9]{0,18}")

@@ -2097,8 +2097,8 @@ internal fun ServerScreen(
         }
         if (savedLoginPresent) item {
             val confirmSensitive = rememberSensitiveActionGate()
-            OutlinedButton(onClick = { confirmSensitive("Forget saved login", onForgetLogin) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Forget saved login")
+            OutlinedButton(onClick = { confirmSensitive("Forget all saved logins", onForgetLogin) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Forget all saved logins")
             }
         }
         if (credentialNotice != null) item {

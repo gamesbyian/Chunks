@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
+import io.github.gamesbyian.chunks.ChunksSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -529,7 +529,7 @@ private fun PrivacyPolicySettings(
         onValueChange = { change(PrivacyPolicyEdit.ConfirmSensitive(it)) }),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Ask again before deleting files, removing several transfers or changing saved logins", Modifier.weight(1f))
-        Switch(checked = confirmsSensitive, onCheckedChange = null, enabled = enabled)
+        ChunksSwitch(checked = confirmsSensitive, onCheckedChange = null, enabled = enabled)
     }
     Text("Unlock with: " + method.label, style = MaterialTheme.typography.bodyMedium)
     val available = remember(activity, TransferPrivacyRuntime.lifecycleRevision) {

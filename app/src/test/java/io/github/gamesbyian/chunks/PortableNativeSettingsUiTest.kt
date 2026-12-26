@@ -87,6 +87,27 @@ class PortableNativeSettingsUiTest {
         assertEquals(1, reviews.size)
     }
 
+    @Test fun oneSettingIsPutBackToTheClientDefaultThroughItsOwnReview() {
+        val reviews = mutableListOf<NativeSettingsDraft>()
+        val values = mapOf("peers_global" to 40L, "peers_per_torrent" to 50L)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PortableNativeSettingsControls(PortableNativeSettings.Client.TRANSMISSION_NETWORK, "account", values,
+                        reviewable = { key, value -> values[key] != value }, onReview = { reviews.add(it) }) { true }
+                }
+            }
+        }
+        fun click(label: String) = rule.onNodeWithText(label, substring = true).performScrollTo().performClick()
+        click("Transfer native settings")
+        click("Compare with defaults")
+        rule.onNodeWithText("Transmission 4.0", substring = true).assertExists()
+        rule.onNodeWithText("Default: 50", substring = true).assertDoesNotExist()
+        assertTrue(reviews.isEmpty())
+        click("Review default ")
+        assertEquals(listOf("peers_global" to 200L), reviews.map { it.key to it.value })
+    }
+
     @Test fun individualReportReturnsToAnExplicitReviewAndNeverChangesOwners() {
         val owner = mutableStateOf("first")
         val network = PortableNativeSettings.Client.TRANSMISSION_NETWORK
