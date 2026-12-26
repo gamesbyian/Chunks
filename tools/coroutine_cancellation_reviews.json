@@ -258,26 +258,26 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "bb0ece60d4451a0159bde76c",
+  "fingerprint": "2a50a2ddacea5dd42a5b89f6",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "Body calls vault.rememberingEnabled/setRememberingEnabled and profileRoster.clearAll, all synchronized plain funs."
+  "reason": "Body calls vault.rememberingEnabled/setRememberingEnabled, profileRoster.clearAll and RemoteProfileForget.all, all plain funs."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "2e2ff95478f9ad0261189c0a",
+  "fingerprint": "2aff5142021780197ecdf0ad",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "RemoteProfileForget.forget, aliasScopeOf, serverIdOfAliasScope and both forgetAccount calls are plain funs."
+  "reason": "RemoteProfileForget.forget and keepNothing, aliasScopeOf and serverIdOfAliasScope are plain funs."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "d94293fd2bc6fe4b5388fdd5",
+  "fingerprint": "ed8200a255ca3c694dcfebbf",
   "count": 2,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "vault.setRememberingEnabled and profileRoster.clearAll are plain funs."
+  "reason": "RemoteProfileForget.all is a plain fun."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
@@ -618,10 +618,18 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntake.kt",
   "kind": "broad-catch",
-  "fingerprint": "05632d177d6912c1b168adb8",
+  "fingerprint": "ec426437e78fa85f9099fdfc",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Cancellation is caught first and rethrown. Before the shared file and folder dispatch guard admits the exact source, filter and requested Start consent, withdraw only an unsent claim. After admission retain uncertainty for read-only reconciliation."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FullFeedIntake.kt",
+  "kind": "broad-catch",
+  "fingerprint": "85c5a33990d7af78caabaa45",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "QBittorrentClient.RunDocument.check only compares a definition with a document already in memory."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntakeSection.kt",
