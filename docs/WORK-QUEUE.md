@@ -105,3 +105,5 @@ Use the [outcome register](audits/V1-COMPLETION-REGISTER.md) to record actual ch
 ## Pending owner review feedback (2026-12-26)
 
 The [Activity Strip](UX.md#owner-approved-activity-strip-2026-12-26) is an adopted pre-release usability requirement, queued for the owner's consolidated feedback batch after hands-on APK review. Do not dispatch or implement it yet. Preserve the existing visual refinement score and functional scoring denominator; record acceptance of this new owner-directed refinement separately before final release. No new atlas or APK build solely for this documentation change.
+
+- Owner feedback: Transfers **Search names or hashes** field needs a trailing × clear button whenever the query is nonempty. One tap clears the query and restores the unfiltered-by-search list, preserving other filters and sort; accessible label “Clear search”, adequate touch target. Hold for consolidated owner-feedback implementation; no build now.
