@@ -1750,10 +1750,10 @@ internal class QBittorrentClient(
         val generation = loginGeneration
         var owner: V1WriteOwner? = null
         suspend fun read(): Long? {
-            owner = requireV1Owner(exact, owner, fullRosterVersion = version)
+            owner = requireV1Owner(exact, owner, fullRosterVersion = version, anyState = true)
             if (generation !== loginGeneration) return null
             val value = readTransferCap(exact, direction) ?: return null
-            requireV1Owner(exact, owner, fullRosterVersion = version)
+            requireV1Owner(exact, owner, fullRosterVersion = version, anyState = true)
             return value
         }
         capReview(exact, exact, direction, generation, ::read)
@@ -2238,7 +2238,7 @@ internal class QBittorrentClient(
     }
 
     private suspend fun requireV1Owner(hash: String, prior: V1WriteOwner? = null,
-        fullRosterVersion: String? = null, registration: QBittorrentReportedIdentity? = null): V1WriteOwner {
+        fullRosterVersion: String? = null, registration: QBittorrentReportedIdentity? = null, anyState: Boolean = false): V1WriteOwner {
         val fullRoster = fullRosterVersion != null
         val legacy = fullRosterVersion == LEGACY_TRANSFER_VERSION
         val owner = optionalRead {
@@ -2260,8 +2260,8 @@ internal class QBittorrentClient(
             val size = row.exactFileInteger("total_size")?.takeIf { it > 0 } ?: return@optionalRead null
             val added = row.exactFileInteger("added_on")?.takeIf { it > 0 } ?: return@optionalRead null
             val place = (row.opt("save_path") as? String)?.takeIf { it.isNotBlank() } ?: return@optionalRead null
-            // Restrict the older Web API to the verified unforced, paused download state.
-            if (legacy && (row.opt("state") != "pausedDL" || row.opt("force_start") != false))
+            // Restrict the older Web API to the verified unforced, paused download state. A speed limit does not depend on it.
+            if (legacy && !anyState && (row.opt("state") != "pausedDL" || row.opt("force_start") != false))
                 return@optionalRead null
             val stopped = if (legacy) "pausedDL" else "stoppedDL"
             val sequence = if (fullRoster && row.opt("state") == stopped &&

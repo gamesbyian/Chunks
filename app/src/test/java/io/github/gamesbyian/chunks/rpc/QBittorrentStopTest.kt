@@ -202,18 +202,18 @@ class QBittorrentStopTest {
                 if (scenario == "journal") throw ClientRefusedException("journal")
             }) {
                 val review = client.reviewV1Cap(hash, direction)
-                if (scenario in setOf("running", "missing", "hybrid", "duplicate")) assertNull(review)
+                if (scenario in setOf("missing", "hybrid", "duplicate")) assertNull(review)
                 else {
                     val result = requireNotNull(review).apply(target)
                     when (scenario) {
-                        "legacy", "set", "clear" -> assertTrue(result is ClientOperationOutcome.Verified)
+                        "legacy", "running", "set", "clear" -> assertTrue(result is ClientOperationOutcome.Verified)
                         "ignored" -> assertTrue(result is ClientOperationOutcome.Pending)
                         else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
                     }
                     assertTrue(review.apply(target) is ClientOperationOutcome.Refused)
                 }
             }
-            assertEquals(scenario, if (scenario in setOf("legacy", "set", "clear", "ignored")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("legacy", "running", "set", "clear", "ignored")) 1 else 0, writes)
         }
     }
 
