@@ -1,4 +1,4 @@
-name: Frozen v1 native atlas expansion
+name: Frozen v1 native atlas deeper reviews
 on:
   pull_request:
     branches: [main]
@@ -16,6 +16,12 @@ jobs:
     if: github.repository == 'gamesbyian/Chunks' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/v1-candidate-atlas-819e0b8' && github.event.pull_request.base.sha == '819e0b8f54d8985210d3d2be68af9ae61d534864'
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [settings, create]
+    env:
+      ATLAS_LANE: ${{ matrix.lane }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -97,14 +103,15 @@ jobs:
                   time.sleep(.6)
                   tap("Options",footer=True)
               for _ in range(3): swipe(False)
-          def capture(name,expected=None):
+          def capture(name,expected=None,external=False):
               time.sleep(.5)
               root=tree()
               texts=sorted(set(x for n in root.iter("node") for x in labels(n) if x))
               if expected and not any(expected.lower() in x.lower() for x in texts):
                   records.append({"id":name,"status":"missing expected visible text","expected":expected,"observed":texts})
                   return False
-              if not any(n.get("package")==pkg for n in root.iter("node")):
+              allowed={pkg} if not external else {"com.google.android.documentsui","com.android.documentsui"}
+              if not any(n.get("package") in allowed for n in root.iter("node")):
                   records.append({"id":name,"status":"not Chunks foreground"})
                   return False
               data=adb("exec-out","screencap","-p")
@@ -112,7 +119,7 @@ jobs:
               path.write_bytes(data)
               ET.ElementTree(root).write(out/(name+".xml"),encoding="utf-8")
               w,h=png_size(data)
-              records.append({"id":name,"status":"captured","image":path.name,"width":w,"height":h,"sha256":hashlib.sha256(data).hexdigest(),"capture_method":"adb full viewport", "density_dpi":420,"font_scale":1.0,"texts":texts})
+              records.append({"id":name,"status":"captured","image":path.name,"width":w,"height":h,"sha256":hashlib.sha256(data).hexdigest(),"capture_method":"adb full viewport (Android picker)" if external else "adb full viewport", "density_dpi":420,"font_scale":1.0,"texts":texts})
               return True
           def attempt(name,fn):
               print("ATLAS_TARGET:",name,flush=True)
@@ -145,39 +152,120 @@ jobs:
               else:
                   swipe()
                   capture(name+"-scroll")
+          def require_tap(label,scroll=0,footer=False):
+              if not tap(label,scroll,footer): raise RuntimeError("Not reached: "+label)
+          def open_cat(title):
+              fresh_options()
+              require_tap(title,5)
+          def open_route(query,label):
+              fresh_options()
+              require_tap("Search options")
+              shell("input","text",query.replace(" ","%s"))
+              time.sleep(.7); shell("input","keyevent","4"); time.sleep(.5)
+              require_tap(label,5)
+          def appearance():
+              open_cat("Appearance & accessibility")
+              require_tap("Artwork size and display…",5)
+              capture("artwork-size-controls")
+              swipe(); capture("artwork-size-controls-scroll")
+          def colour():
+              open_cat("Appearance & accessibility")
+              require_tap("Local colour: Cyan · Change",4)
+              capture("client-colour-picker")
+          def theme():
+              open_cat("Appearance & accessibility")
+              require_tap("Light")
+              capture("light-appearance","App theme")
+              require_tap("Dark")
+          def preferences():
+              open_cat("About Chunks")
+              require_tap("Compare with defaults",4)
+              capture("device-preferences-compare")
+              swipe(); capture("device-preferences-compare-scroll")
+          def export():
+              open_cat("About Chunks")
+              require_tap("Export a settings file",5)
+              capture("settings-export-review")
+              if tap("Review settings file",4):
+                  capture("settings-export-contents")
+                  if tap("Save file",4):
+                      capture("settings-android-save-picker",external=True)
+                      shell("input","keyevent","4")
+          def restore_settings():
+              open_cat("About Chunks")
+              require_tap("Import a settings file",5)
+              capture("settings-import")
+              if tap("Open settings file",4):
+                  capture("settings-android-open-picker",external=True)
+                  shell("input","keyevent","4")
+          def rule():
+              open_route("seeding rules","Seeding rules")
+              require_tap("New rule",2)
+              capture("new-seeding-rule")
+              swipe(); capture("new-seeding-rule-scroll")
+          def queue():
+              open_route("queue activity","Queue activity")
+              require_tap("Check queue activity",5)
+              time.sleep(2); capture("queue-actual-review")
+          def recovery():
+              shell("am","force-stop",pkg);shell("am","start","-W","-n",pkg+"/.MainActivity");time.sleep(2)
+              require_tap("Connections",footer=True)
+              require_tap("More offline tools",7)
+              capture("connections-offline-tools")
+              require_tap("Make a recovery file…",8)
+              capture("recovery-make-empty","recovery file")
+              require_tap("Restore from a recovery file…",4)
+              capture("recovery-restore","recovery file")
+          def client_form():
+              shell("am","force-stop",pkg);shell("am","start","-W","-n",pkg+"/.MainActivity");time.sleep(2)
+              require_tap("Connections",footer=True);require_tap("+ Add connection",4)
+              capture("connection-form","Client type")
+              swipe(); capture("connection-form-scroll")
+          def tall():
+              # Native tall emulator only; normal viewport specimens already preserved.
+              shell("wm","size","1080x4200")
+              try:
+                  open_cat("Artwork & metadata")
+                  capture("artwork-controls-tall")
+              finally: shell("wm","size","1080x2400")
+          def create_fixture():
+              # Synthetic local payload only, never use owner files, real accounts or external trackers.
+              fixture=out/"atlas-demo-payload.txt"
+              fixture.write_bytes((b"Chunks visual QA fixture\n"*4096))
+              shell("mkdir","-p","/sdcard/Download")
+              adb("push",str(fixture),"/sdcard/Download/atlas-demo-payload.txt")
+              open_route("create a torrent","Create a torrent")
+              require_tap("Choose a file",2)
+              capture("create-open-picker",external=True)
+              if not tap("atlas-demo-payload.txt",3):
+                  if tap("Show roots") or tap("Open navigation drawer"):
+                      require_tap("Downloads",3)
+                  require_tap("atlas-demo-payload.txt",4)
+              time.sleep(2)
+              capture("create-file-review")
+              require_tap("BitTorrent v1",8)
+              capture("create-v1-format","Torrent format")
+              require_tap("BitTorrent v2 only",4)
+              capture("create-v2-format","Torrent format")
+              require_tap("BitTorrent v1 + v2 (hybrid)",4)
+              capture("create-hybrid-format","Torrent format")
+              require_tap("Create torrent",6)
+              time.sleep(3)
+              capture("create-hybrid-result","Torrent created")
+              if tap("Seed a copy on this device",8):
+                  capture("create-seed-copy-review")
+              # Stop before any live seeding, external publication, tracker or browser sharing.
           assert shell("getprop","ro.kernel.qemu").strip()==b"1"
           shell("wm","size","1080x2400"); shell("wm","density","420")
           shell("settings","put","system","font_scale","1.0")
           adb("install","-r","candidate/chunks-debug.apk")
-          for name,title in [
-           ("connections-options","Connections"),("downloads-storage","Downloads & storage"),
-           ("seeding-limits","Seeding & limits"),("artwork-metadata","Artwork & metadata"),
-           ("notifications","Notifications"),("automation","Automation"),
-           ("appearance-accessibility","Appearance & accessibility"),("privacy-network","Privacy & network"),
-           ("about","About Chunks")]:
-              attempt(name,lambda n=name,t=title:category(n,t))
-          for name,query,entry,child in [
-           ("device-preferences","device preferences","Device preferences",None),
-           ("seeding-rules","seeding rules","Seeding rules",None),
-           ("queue-activity","queue activity","Queue activity",None),
-           ("speed-limits","speed limits","Speed limits",None),
-           ("create-torrent","create a torrent","Create a torrent",None),
-           ("restore-snapshot","restore from a snapshot","Restore from a snapshot",None),
-           ("discover","discover","Discover",None),
-           ("client-colours","client colours","Client colours",None),
-           ("watched-folder","watched folder","Watched folder",None)]:
-              attempt(name,lambda n=name,q=query,e=entry,c=child:search_route(n,q,e,c))
-          def connection_recovery():
-              shell("am","force-stop",pkg); shell("am","start","-W","-n",pkg+"/.MainActivity"); time.sleep(2)
-              if not tap("Connections",footer=True): raise RuntimeError("Connections unavailable")
-              capture("connections-empty")
-              if tap("Make a recovery file…",scroll=6): capture("recovery-make","recovery file")
-              else: records.append({"id":"recovery-make","status":"not reached"})
-              if tap("Restore from a recovery file…",scroll=3): capture("recovery-restore","recovery file")
-              else: records.append({"id":"recovery-restore","status":"not reached"})
-          attempt("connections-recovery",connection_recovery)
+          if os.environ["ATLAS_LANE"]=="settings":
+              for name,fn in [("artwork-size",appearance),("colour",colour),("light-theme",theme),("preferences",preferences),("export",export),("import",restore_settings),("seeding-rule",rule),("queue",queue),("recovery",recovery),("connection-form",client_form),("tall-artwork",tall)]:
+                  attempt(name,fn)
+          else:
+              attempt("create-fixture",create_fixture)
           (out/"capture-results.json").write_text(json.dumps(records,indent=2))
-          print("CHUNKS_EXPANDED_ATLAS:",sum(r["status"]=="captured" for r in records),"captures;",sum(r["status"]!="captured" for r in records),"unreached or errors")
+          print("CHUNKS_DEEP_ATLAS:",sum(r["status"]=="captured" for r in records),"captures")
           if not any(r["status"]=="captured" for r in records): raise SystemExit(1)
           PY
           python3 -m py_compile "$RUNNER_TEMP/atlas_expand.py"
@@ -197,7 +285,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: chunks-v1-native-atlas-expanded-819e0b8
+          name: chunks-v1-native-atlas-deep-${{ matrix.lane }}-819e0b8
           path: ${{ runner.temp }}/chunks-atlas-expanded
           if-no-files-found: error
           retention-days: 30
