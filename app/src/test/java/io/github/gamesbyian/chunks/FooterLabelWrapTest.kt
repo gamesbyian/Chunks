@@ -39,7 +39,7 @@ class FooterLabelWrapTest {
             } }
         }
         assertEquals("Transfers", 1, lines("Transfers"))
-        assertEquals("+ Add", 1, lines("+ Add"))
+        assertEquals("Add", 1, lines("Add"))
         assertEquals("Options", 1, lines("Options"))
         rule.onNodeWithContentDescription("Show transfers on this device").assertHeightIsAtLeast(48.dp)
         rule.onNodeWithContentDescription("Add torrent on this device").assertHeightIsAtLeast(48.dp)

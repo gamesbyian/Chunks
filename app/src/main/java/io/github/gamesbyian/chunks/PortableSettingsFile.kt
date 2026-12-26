@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -308,7 +306,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
         OutlinedButton({
             chosen = if (chosen == null) FilePart.entries.toSet() - FilePart.PROXIES - FilePart.DISCOVERY else null
             exported = null; importing = false; contents = null; notice = ""
-        }, target, enabled = !busy) { Text(if (chosen == null) "Export a settings file" else "Cancel export") }
+        }, target, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_save, if (chosen == null) "Export a settings file" else "Cancel export") }
         chosen?.let { parts ->
             FilePart.entries.forEach { part ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$SETTINGS_FILE_TAG.${part.name}")
@@ -335,7 +333,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                 }
                 exported = next
                 if (next == null) notice = "There is nothing to export in the chosen parts, or it is too large for one file."
-            } }, target, enabled = !busy && parts.isNotEmpty()) { Text("Review settings file") }
+            } }, target, enabled = !busy && parts.isNotEmpty()) { GlyphLabel(R.drawable.chunks_glyph_preview, "Review settings file") }
             exported?.let { export ->
                 export.notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Text("Names, addresses and tracker hosts can be private. Share this only with a device or app you trust.")
@@ -361,10 +359,10 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
             OutlinedButton({
                 try { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
                 catch (_: android.content.ActivityNotFoundException) { notice = "No document picker available." }
-            }, target, enabled = !busy) { Text("Open settings file") }
+            }, target, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_browse_file, "Open settings file") }
             OutlinedTextField(pasted, { pasted = it.take(PortableSettingsFile.MAX_CHARS + 1) }, Modifier.fillMaxWidth(),
                 enabled = !busy, label = { Text("Or paste a settings file") }, maxLines = 6)
-            Button({ val text = pasted; work { review(text) } }, target, enabled = !busy && pasted.isNotBlank()) { Text("Read settings") }
+            Button({ val text = pasted; work { review(text) } }, target, enabled = !busy && pasted.isNotBlank()) { GlyphLabel(R.drawable.chunks_glyph_preview, "Read settings") }
         }
         contents?.let { file ->
             if (file.unknownParts > 0) Text("${file.unknownParts} parts are from a newer Chunks version and are not used.")

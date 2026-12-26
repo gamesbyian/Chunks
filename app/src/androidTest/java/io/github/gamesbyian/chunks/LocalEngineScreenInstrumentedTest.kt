@@ -324,7 +324,7 @@ class LocalEngineScreenInstrumentedTest {
                 LocalTransferCard(transfer, busy = false, onToggle = {}, onRemove = {})
             }
         }
-        rule.onNodeWithText("Live payload ↓", substring = true).assertExists()
+        rule.onNodeWithText("Live payload", substring = true).assertExists()
         rule.onNodeWithText("↑", substring = true).assertExists()
         rule.onNodeWithText("Verified on disk", substring = true).assertExists()
     }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/icons/transfers/clipboard-paste.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 9273ba3a5658bb44); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+  <path android:pathData="M17 14 H47 A4 4 0 0 1 51 18 V52 A4 4 0 0 1 47 56 H17 A4 4 0 0 1 13 52 V18 A4 4 0 0 1 17 14 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M27 7 H37 A5 5 0 0 1 42 12 V17 A5 5 0 0 1 37 22 H27 A5 5 0 0 1 22 17 V12 A5 5 0 0 1 27 7 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M23 35 L40 35" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M23 44 L37 44" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</vector>

@@ -6,8 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -42,13 +42,18 @@ internal fun RemoteFilePageRow(
         val stacked = maxWidth < 380.dp || fontScale >= 1.5f
         if (stacked) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(fileFacts, modifier = Modifier.exactValues { bytes("Size", file.sizeBytes) }, style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FileTypeMark(file.path)
+                    Text(fileFacts, modifier = Modifier.weight(1f)
+                        .exactValues { bytes("Size", file.sizeBytes) }, style = MaterialTheme.typography.bodySmall)
+                }
                 RemoteFilePriorityToggle(index, file, expanded, actionEnabled, onToggle,
                     modifier = Modifier.fillMaxWidth())
             }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FileTypeMark(file.path)
                 Text(fileFacts, style = MaterialTheme.typography.bodySmall,
                     // The condensed row stays compact; expanding the exact file
                     // reveals its complete path without truncation. Speak the
@@ -63,6 +68,11 @@ internal fun RemoteFilePageRow(
         }
     }
 }
+
+/** Decorative file-type picture; the row's words carry the full identity. */
+@Composable
+internal fun FileTypeMark(path: String) = androidx.compose.foundation.Image(
+    androidx.compose.ui.res.painterResource(fileTypeIcon(path)), contentDescription = null, modifier = Modifier.size(28.dp))
 
 @Composable
 private fun RemoteFilePriorityToggle(

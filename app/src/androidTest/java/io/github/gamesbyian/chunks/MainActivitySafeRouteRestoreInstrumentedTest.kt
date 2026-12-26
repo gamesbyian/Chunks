@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsSelected
@@ -36,13 +37,13 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         footerTransfers().assertIsSelected()
         // Purple Add remains visually prominent but must not claim selected
         // semantics unless the actual Add screen is active.
-        rule.onNodeWithText("+ Add").assertIsNotSelected()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsNotSelected()
         rule.onNodeWithContentDescription("Connections").assertIsNotSelected()
         rule.activityRule.scenario.recreate()
         footerTransfers().assertExists()
         rule.onNodeWithContentDescription("Connections").performClick()
         rule.onNodeWithContentDescription("Connections").assertIsSelected()
-        rule.onNodeWithText("+ Add").assertIsNotSelected()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsNotSelected()
         rule.onNodeWithText("Connect to a remote client").assertExists()
         rule.activityRule.scenario.recreate()
         // Connections is a restorable non-mutating root, never a legacy local
@@ -51,9 +52,9 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         rule.onNodeWithText("Seedbox hostname, ruTorrent URL or RPC address").assertDoesNotExist()
         footerTransfers().performClick()
         footerTransfers().assertIsSelected()
-        rule.onNodeWithText("+ Add").assertIsNotSelected()
-        rule.onNodeWithText("+ Add").performClick()
-        rule.onNodeWithText("+ Add").assertIsSelected()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsNotSelected()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsSelected()
         footerTransfers().assertIsNotSelected()
         rule.onNodeWithText("Add a transfer").assertExists()
         rule.activityRule.scenario.recreate()
@@ -61,7 +62,7 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         // Only the Add implementer may replace this destination with its single
         // source-first form; rotation itself never grants an approval.
         rule.onNodeWithText("Add a transfer").assertExists()
-        rule.onNodeWithText("+ Add").assertIsSelected()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsSelected()
         rule.onNodeWithText("Start selected").assertDoesNotExist()
         org.junit.Assert.assertEquals("Restoring navigation cannot create torrent jobs",
             before, LocalEngineHolder.current()?.completeIdentityInventory().orEmpty())

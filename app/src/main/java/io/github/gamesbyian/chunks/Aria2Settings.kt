@@ -168,7 +168,7 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
             busy = true
             message = ""
             scope.launch { load() }
-        }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh aria2 limits") }
+        }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh aria2 limits") }
     }
 }
 

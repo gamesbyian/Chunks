@@ -154,7 +154,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
             OutlinedButton(enabled = !busy && current(), onClick = {
                 busy = true
                 scope.launch { refresh() }
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh BiglyBT settings") }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh BiglyBT settings") }
         }
     }, confirmButton = {
         OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
@@ -176,7 +176,7 @@ internal fun BiglyDefaultFolderForm(owner: Any, shown: String, apply: (String) -
     val typed = draft
     val button = Modifier.heightIn(min = 48.dp)
     if (typed == null) {
-        OutlinedButton(onClick = { draft = shown }, modifier = button) { Text("Change Default folder") }
+        OutlinedButton(onClick = { draft = shown }, modifier = button) { GlyphLabel(R.drawable.chunks_glyph_folder, "Change Default folder") }
         return
     }
     val valid = BiglyBtRpc.validFolder(typed) && typed != shown

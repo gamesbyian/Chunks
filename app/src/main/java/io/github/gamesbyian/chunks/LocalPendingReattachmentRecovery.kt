@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -102,7 +101,7 @@ internal fun LocalPendingReattachmentRecovery(owner: io.github.gamesbyian.chunks
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { confirm = true }, enabled = !busy,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("$PENDING_REATTACHMENT_TAG.restore")) {
-                Text("Restore previous file layout…")
+                GlyphLabel(R.drawable.chunks_glyph_restore, "Restore previous file layout…")
             }
             if (confirm) ReviewableAlertDialog(
                 onDismissRequest = { confirm = false },

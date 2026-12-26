@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,7 +61,7 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
         view?.let { CopyDetailValue(copyOwner, "Copy exact transfer statistics", exactTransferStatistics(it)) }
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH)
-        ) { Text("Refresh statistics") }
+        ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh statistics") }
     }
 }
 

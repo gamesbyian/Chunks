@@ -65,13 +65,13 @@ class ConnectionsIntroRootInstalledInstrumentedTest {
 
         // Purple Add stays prominent as an action but is not the selected tab.
         connectionsFooter().assertIsSelected()
-        rule.onNodeWithText("+ Add").assertIsNotSelected()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsNotSelected()
         transfersFooter().assertIsNotSelected()
 
         transfersFooter().performClick()
         transfersFooter().assertIsSelected()
         connectionsFooter().assertIsNotSelected()
-        rule.onNodeWithText("+ Add").assertIsNotSelected()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsNotSelected()
 
         connectionsFooter().performClick()
         connectionsFooter().assertIsSelected()

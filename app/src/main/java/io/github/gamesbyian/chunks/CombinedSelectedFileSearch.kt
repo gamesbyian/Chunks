@@ -212,6 +212,6 @@ internal fun SelectAllForFileSearch(selected: Set<UnifiedTransferKey>, shown: Li
                                     select: (Set<UnifiedTransferKey>) -> Unit) {
     val all = androidx.compose.runtime.remember(shown) { shown.mapTo(HashSet()) { it.key } }
     if (all.isEmpty() || all.size > SelectedFileSearch.MAX_TRANSFERS || selected == all) return
-    androidx.compose.material3.OutlinedButton(onClick = { select(all.toSet()) }, modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = { select(all.toSet()) }, modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp)
         .testTag("transfers-find-files-all")) { androidx.compose.material3.Text("Select all ${all.size} shown") }
 }

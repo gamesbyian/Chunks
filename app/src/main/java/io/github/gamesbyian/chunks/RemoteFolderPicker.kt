@@ -13,9 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -278,12 +277,13 @@ internal fun RemoteFolderPicker(
                                     showNewFolder = false
                                     createStatus = null
                                 },
-                                enabled = !creating && !reconciling,
+                                enabled = !creating && !reconciling, shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                     .semantics { contentDescription = "Open folder " + folder }
-                            ) { Image(painter = painterResource(R.drawable.chunks_ic_folder),
+                            ) { Image(painter = painterResource(R.drawable.chunks_ic_folder_yellow),
                                 contentDescription = null, modifier = Modifier.size(24.dp))
-                            Text(folder + "  ›") }
+                            Text(folder, Modifier.weight(1f).padding(horizontal = 10.dp))
+                            ChunksGlyph(R.drawable.chunks_glyph_chevron, 18.dp) }
                         }
                     }
                     createStatus?.let {

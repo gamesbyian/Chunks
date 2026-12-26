@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -107,7 +106,7 @@ private fun SslCertificatePanel(
                 else "Not removed. The stored certificate could not be deleted."
             }
         }, enabled = !locked, modifier = touch) { Text("Forget the stored certificate") }
-        OutlinedButton(onClick = refresh, modifier = touch) { Text("Refresh certificate state") }
+        OutlinedButton(onClick = refresh, modifier = touch) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh certificate state") }
     }
 }
 

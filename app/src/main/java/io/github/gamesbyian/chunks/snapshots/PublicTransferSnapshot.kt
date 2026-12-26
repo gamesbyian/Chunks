@@ -2,7 +2,7 @@ package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
+import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*

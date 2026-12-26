@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -66,7 +67,7 @@ class LocalAddDestinationContinuityInstrumentedTest {
         val oldKind = prefs.getString("default-kind", null)
         val oldRoot = prefs.getString("resolved-root", null)
         try {
-            rule.onNodeWithText("+ Add").performClick()
+            rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
             rule.waitUntil(20_000) {
                 rule.onAllNodesWithText("Change download location").fetchSemanticsNodes().isNotEmpty()
             }

@@ -6,9 +6,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -209,7 +207,7 @@ internal fun NativeNetworkSettings(
             }
         }
         OutlinedButton(onClick = { editing = null; imported = null; presetPlan = null; loading = true; refresh++ }, enabled = !loading && !applying,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh network settings") }
+            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh network settings") }
     }
 }
 

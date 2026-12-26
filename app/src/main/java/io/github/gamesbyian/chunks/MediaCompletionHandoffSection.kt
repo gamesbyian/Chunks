@@ -10,7 +10,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -481,7 +480,7 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
             record.matchesHandoff(query, event)
     }
     val button = Modifier.heightIn(min = 48.dp)
-    OutlinedButton(onClick = refresh, modifier = button) { Text("Refresh handoff history") }
+    OutlinedButton(onClick = refresh, modifier = button) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh handoff history") }
     Text("Search this device only. A matching event ID cannot confirm delivery. Different managers can use the same command number.")
     OutlinedTextField(query, { query = it.trim().take(65) }, singleLine = true,
         label = { Text("Exact transfer hash, scan number or webhook event ID") }, modifier = Modifier.fillMaxWidth())

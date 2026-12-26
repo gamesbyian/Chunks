@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -128,7 +127,7 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh partial file scan") }
             }
             if (current.reusable.isNotEmpty() && current.restriction == null) {
-                androidx.compose.material3.OutlinedButton(
+                OutlinedButton(
                     onClick = {
                         if (busy || !fence.isCurrent(scanned) || copyOwner?.current?.invoke() != true) return@OutlinedButton
                         cancel.set(false)

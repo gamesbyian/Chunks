@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
@@ -175,7 +174,7 @@ internal fun LocalLibraryCopyPanel(
             Text("Save finished files as new documents in Downloads/Chunks Exports. Where Downloads would not keep a name or type, you see the plain name first. " +
                 "Files in subfolders go into the same folder. Originals keep seeding. A copy continues when you leave this screen, with a notification while it runs. " +
                 "For a whole large download, Deliver when finished can use a folder on this device and continues after a restart.")
-            androidx.compose.material3.Button(
+            Button(
                 onClick = {
                     copySingle("Checking and saving the file") { engine, cancelled ->
                         LocalSingleLibraryMediaStoreCopy.copyNew(context, engine, transfer.infoHash,
@@ -203,7 +202,7 @@ internal fun LocalLibraryCopyPanel(
                     }
                 }
             }
-            androidx.compose.material3.Button(
+            Button(
                 onClick = {
                     if (busy || batchReview != null) return@Button
                     reviewing = true

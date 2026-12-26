@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -298,6 +297,6 @@ private fun RemotePieceMapReport(source: PieceSource, transfer: String, ownerCur
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next ranges") }
             }
         }
-        OutlinedButton(onClick = ::check, enabled = !busy, modifier = target) { Text("Refresh piece states") }
+        OutlinedButton(onClick = ::check, enabled = !busy, modifier = target) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh piece states") }
     }
 }

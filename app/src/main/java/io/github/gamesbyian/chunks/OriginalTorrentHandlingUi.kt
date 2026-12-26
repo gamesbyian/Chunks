@@ -13,11 +13,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,7 +89,13 @@ internal fun OriginalTorrentHandlingChoice(
             ) {
                 // The row owns the click and semantics; the radio is visual only.
                 RadioButton(selected = choice == selected, onClick = null, enabled = available)
-                Column(Modifier.padding(start = 12.dp)) {
+                val (icon, tint) = when (choice) {
+                    OriginalTorrentHandling.KEEP -> R.drawable.chunks_glyph_document to ChunksColors.Cyan
+                    OriginalTorrentHandling.ARCHIVE -> R.drawable.chunks_glyph_archive to ChunksColors.Green
+                    OriginalTorrentHandling.DELETE -> R.drawable.chunks_glyph_remove to ChunksColors.Orange
+                }
+                ChunksGlyph(icon, 24.dp, tint.copy(alpha = if (available) 1f else .38f), Modifier.padding(start = 10.dp))
+                Column(Modifier.padding(start = 10.dp).weight(1f)) {
                     Text(choice.label, fontWeight = FontWeight.Medium)
                     Text(if (choice == OriginalTorrentHandling.DELETE && !deleteAvailable)
                         "The app that provided this file doesn't allow deletion."

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -132,7 +131,7 @@ internal fun LocalPayloadAccessPanel(infoHash: String, engine: () -> LocalDetail
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Share file…") }
             }
             OutlinedButton(onClick = ::load, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Refresh accessible files") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh accessible files") }
         }
         if (busy) {
             Text("Checking exact file access…")

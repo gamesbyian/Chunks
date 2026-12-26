@@ -7,10 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -164,7 +162,7 @@ private fun PreferenceExport(text: String, busy: Boolean, run: (suspend () -> St
     }
     OutlinedButton({ clipboard.copy(text) }, target) { Text("Copy preferences") }
     OutlinedButton({ SaveFile.start(context, "chunks-device-preferences.txt", "text/plain", text.toByteArray(Charsets.US_ASCII)) },
-        target, enabled = !busy) { Text("Save file") }
+        target, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_save, "Save file") }
     SaveFileNotice("chunks-device-preferences.txt")
     OutlinedButton({
         run {

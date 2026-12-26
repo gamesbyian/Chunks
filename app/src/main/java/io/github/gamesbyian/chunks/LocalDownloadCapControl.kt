@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -81,7 +80,7 @@ private fun TransferCapEditor(
         }
         reading = false
     }
-    OutlinedButton({ revision++ }, touch, enabled = !reading) { Text("Refresh $direction limits") }
+    OutlinedButton({ revision++ }, touch, enabled = !reading) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh $direction limits") }
     val reviewed = sample
     if (reviewed == null) {
         Text(if (reading) "Reading limits…" else "Could not confirm this transfer and its $direction limit.")

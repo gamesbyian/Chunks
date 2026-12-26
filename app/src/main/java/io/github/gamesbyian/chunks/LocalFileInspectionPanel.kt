@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -164,7 +163,7 @@ internal fun LocalFileInspectionPanel(
         if (shown != null) {
             Box {
                 OutlinedButton(onClick = { manifestMenu = true }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Choose checksum manifest…") }
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_browse_file, "Choose checksum manifest…") }
                 DropdownMenu(expanded = manifestMenu, onDismissRequest = { manifestMenu = false }) {
                     LocalChecksumComparison.Algorithm.entries.forEach { algorithm ->
                         DropdownMenuItem(text = { Text(manifestFormat(algorithm)) }, onClick = {
@@ -270,7 +269,7 @@ internal fun LocalFileInspectionPanel(
                 }
             }
             OutlinedButton(onClick = ::loadReview, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Refresh file review") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh file review") }
         }
         if (busy) {
             val file = selected

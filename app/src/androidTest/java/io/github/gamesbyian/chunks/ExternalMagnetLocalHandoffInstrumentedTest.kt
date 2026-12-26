@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
@@ -142,7 +143,7 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
             }
             rule.onNodeWithText("test.txt").assertExists()
             rule.onNodeWithText("Options").performClick()
-            rule.onNodeWithText("+ Add").performClick()
+            rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
             rule.waitUntil(20_000) {
                 rule.onAllNodesWithText("Torrent details").fetchSemanticsNodes().isNotEmpty()
             }
@@ -256,7 +257,7 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
             stage = "combined"
             rule.onNodeWithText("Options").performClick()
             stage = "return"
-            rule.onNodeWithText("+ Add").performClick()
+            rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
             rule.waitUntil(20_000) {
                 rule.onAllNodes(selectedSource).fetchSemanticsNodes().size == 1
             }

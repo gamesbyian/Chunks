@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/new-variants/missing-glyph-icons/library-collection-stack.svg (single ink) by tools/generate_icon_vectors.cjs (sha256 6e703e1adf6e1808); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+  <path android:pathData="M16 11 H40 A7 7 0 0 1 47 18 V32 A7 7 0 0 1 40 39 H16 A7 7 0 0 1 9 32 V18 A7 7 0 0 1 16 11 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
+  <path android:pathData="M23 18 H47 A7 7 0 0 1 54 25 V39 A7 7 0 0 1 47 46 H23 A7 7 0 0 1 16 39 V25 A7 7 0 0 1 23 18 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
+  <path android:pathData="M30 25 H54 A7 7 0 0 1 61 32 V46 A7 7 0 0 1 54 53 H30 A7 7 0 0 1 23 46 V32 A7 7 0 0 1 30 25 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3"/>
+</vector>

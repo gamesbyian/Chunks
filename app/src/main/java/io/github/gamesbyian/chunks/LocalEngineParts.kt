@@ -30,12 +30,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.foundation.selection.toggleable
@@ -378,8 +376,7 @@ internal fun LocalTransferCard(
                         maxWidth = artMaxWidth)
                     Column(Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(alias ?: transfer.name, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                Text(alias ?: transfer.name, style = TransferTitleStyle,
                     // Keep local cards as scannable as the already bounded remote
                     // and Combined rows. Expanded details reveal the full title.
                     // TalkBack always gets the entire exact visible display name.
@@ -406,6 +403,14 @@ internal fun LocalTransferCard(
                 StatusPill(stateLabel(transfer), stateTone(transfer))
                 Text("$percent% · " + transfer.peers + " peers", fontWeight = FontWeight.Bold)
             }
+            if (transfer.metadataKnown) ChunkedProgressBar(
+                progress = transfer.progressPpm / 1_000_000f,
+                tone = stateTone(transfer),
+                fresh = !stale,
+                modifier = Modifier.fillMaxWidth().testTag("local-card-progress")
+                    .semantics { stateDescription = "$percent percent complete" }
+            ) else Text("Progress unknown until torrent metadata arrives",
+                style = MaterialTheme.typography.bodySmall)
             transfer.deferredStartNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             transfer.error?.let { problem ->
                 Text(problem, color = MaterialTheme.colorScheme.error,
@@ -418,17 +423,16 @@ internal fun LocalTransferCard(
                 // The libtorrent status sample is an instantaneous estimate;
                 // unlike the independent observed-growth window below, it
                 // must not be presented as verified bytes or a lasting trend.
-                Text((if (stale) "Last read payload ↓ " else "Live payload ↓ ") +
-                    Units.bytes(transfer.downloadPayloadRateBytesPerSecond.toLong()) + "/s · ↑ " +
-                    Units.bytes(transfer.uploadPayloadRateBytesPerSecond.toLong()) + "/s" +
+                Text((if (stale) "Last read payload" else "Live payload") +
                     (Units.timeLeft(transfer.wantedBytes - transfer.doneBytes,
                         transfer.downloadPayloadRateBytesPerSecond.toLong())
                         ?.takeIf { transfer.metadataKnown && !stale }?.let { " · $it" } ?: ""),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.exactValues {
+                    style = MaterialTheme.typography.labelMedium, color = ChunksColors.TextSecondary)
+                TransferMetrics(transfer.downloadPayloadRateBytesPerSecond.toLong(),
+                    transfer.uploadPayloadRateBytesPerSecond.toLong(), Modifier.exactValues {
                         rate("Download", transfer.downloadPayloadRateBytesPerSecond.toLong())
                         rate("Upload", transfer.uploadPayloadRateBytesPerSecond.toLong())
-                    })
+                    }, fresh = !stale)
             }
             if (diagnosticsOpen) {
                 definitionReview?.invoke()
@@ -437,15 +441,6 @@ internal fun LocalTransferCard(
                 }
                 seeding?.let { SeedingSnapshotSummary(transfer.localRecordIdentity(), it) }
             }
-            if (transfer.metadataKnown) ChunkedProgressBar(
-                progress = transfer.progressPpm / 1_000_000f,
-                tone = stateTone(transfer),
-                historyKey = rememberLocalTransferKey(transfer)?.let(ProgressChunkStore::identity),
-                observeFresh = !busy,
-                modifier = Modifier.fillMaxWidth().testTag("local-card-progress")
-                    .semantics { stateDescription = "$percent percent complete" }
-            ) else Text("Progress unknown until torrent metadata arrives",
-                style = MaterialTheme.typography.bodySmall)
             // totalWantedDone is hash-verified completed payload; allTimeDownload
             // is a libtorrent network counter and may exclude HTTPS web seeds.
             val verifiedText = "Verified on disk " + Units.bytes(transfer.doneBytes) + " of " +

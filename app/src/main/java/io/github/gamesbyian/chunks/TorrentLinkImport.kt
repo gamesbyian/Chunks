@@ -408,7 +408,7 @@ internal fun TorrentLinkPanel(
             }
             signInNote?.let { androidx.compose.material3.Text(it, style = small,
                 modifier = androidx.compose.ui.Modifier.testTag("chunks.add.link.signin")) }
-            androidx.compose.material3.Button(
+            Button(
                 onClick = { onFetch(check) }, enabled = enabled && !fetching,
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { androidx.compose.material3.Text(if (fetching) "Getting torrent…" else "Get torrent from link") }

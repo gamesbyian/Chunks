@@ -29,7 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Non-text contrast (WCAG 1.4.11, 3:1) for transfer progress: the whole
  * track length must be visible on every surface a row sits on, and every
- * state's completed fill must stand out from the empty trough. Colour stays
+ * state's completed fill must stand out from the empty chunks. Colour stays
  * supplementary: rows still carry percentage and status text.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -52,8 +52,8 @@ class ProgressTrackContrastTest {
             assertTrue("track edge on $name is $ratio:1", ratio >= 3f)
         }
         for (tone in ChunksTone.entries) {
-            val ratio = contrast(tone.progressFill, ChunksColors.Trough)
-            assertTrue("$tone fill on trough is $ratio:1", ratio >= 3f)
+            val ratio = contrast(tone.progressFill, ChunksColors.ProgressSlot)
+            assertTrue("$tone fill on an empty chunk is $ratio:1", ratio >= 3f)
         }
     }
 

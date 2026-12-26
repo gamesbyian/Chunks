@@ -1,7 +1,9 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.GlyphLabel
+import io.github.gamesbyian.chunks.R
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
+import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,7 +72,7 @@ internal fun LocalBep52RestoreReview(
     if (!review.present) {
         Text("A durable record is saved before the Add. An interrupted Add is never repeated automatically.")
         OutlinedButton(modifier = touch, onClick = { expanded = false; submit(review, false) }) {
-            Text("Restore this definition stopped")
+            GlyphLabel(R.drawable.chunks_glyph_restore, "Restore this definition stopped")
         }
     }
     Text("Check an earlier attempt against the current identity and folder without sending another Add.")

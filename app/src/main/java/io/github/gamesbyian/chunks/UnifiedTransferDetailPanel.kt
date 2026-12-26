@@ -10,7 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.style.TextAlign
@@ -27,6 +28,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.gamesbyian.chunks.model.EnvironmentOperation
 import io.github.gamesbyian.chunks.model.EnvironmentHue
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -102,15 +104,14 @@ internal fun UnifiedTransferDetailPanel(
             TransferMediaDetailSection(transfer, identity = {
                 SelectableDetailText(copyOwner, listOf(transfer.displayName, transfer.originalName)) {
                     Column {
-                        Text(transfer.displayName, style = MaterialTheme.typography.titleLarge,
+                        Text(transfer.displayName, style = TransferTitleStyle, fontSize = 20.sp, lineHeight = 25.sp,
                             modifier = Modifier.semantics { heading() })
                         if (transfer.displayName != transfer.originalName)
                             Text("Original torrent name: " + transfer.originalName,
                                 style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                Text((if (detail.readState == TransferDetailReadState.CURRENT) "" else "Last known: ") +
-                    transferAtAGlance(transfer), style = MaterialTheme.typography.titleSmall)
+                TransferDetailStatus(transfer, fresh = detail.readState == TransferDetailReadState.CURRENT)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EnvironmentDot(environmentHue)
@@ -132,8 +133,11 @@ internal fun UnifiedTransferDetailPanel(
                         })
             }
             if (copyOwner != null && transfer.privateRecordKey != null && transfer.metadataPending != true) TransferPinControl(transfer, copyOwner)
-            SelectableDetailText(copyOwner, transfer) {
-                TransferDetailFacts(transfer)
+            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    SelectableDetailText(copyOwner, transfer) { TransferDetailFacts(transfer) }
+                }
             }
             if (detail.readState == TransferDetailReadState.CURRENT && copyOwner != null &&
                 transfer.metadataPending == true && transfer.key.environment == EnvironmentSnapshots.LOCAL)
@@ -157,7 +161,7 @@ internal fun UnifiedTransferDetailPanel(
                 if (onReviewStartStop != null) {
                     // Start/Stop uses the already-owned review and exact-account mutation
                     // gates on the Transfers screen. This button only selects the job.
-                    OutlinedButton(onClick = onReviewStartStop,
+                    Button(onClick = onReviewStartStop,
                         modifier = cell.semantics {
                             contentDescription = "Review Start or Stop for " +
                                 "${detail.observation?.displayName ?: "this transfer"} on $environmentLabel"
@@ -169,7 +173,7 @@ internal fun UnifiedTransferDetailPanel(
                     Text("Open " + environmentLabel + " transfers", textAlign = TextAlign.Center)
                 }
                 if (onRefreshOwningList != null) OutlinedButton(onClick = onRefreshOwningList, modifier = cell) {
-                    Text("Refresh " + environmentLabel, textAlign = TextAlign.Center)
+                    GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh " + environmentLabel)
                 }
             }
         // A file list those controls read for this exact job also informs its media type (on device only).
@@ -329,6 +333,25 @@ internal fun UnifiedTransferDetailPanel(
             }
         }
     }
+}
+
+/** Status, progress and traffic first, drawn exactly as on the transfer card. Every word stays in the facts below. */
+@Composable
+private fun TransferDetailStatus(transfer: UnifiedTransferObservation, fresh: Boolean) {
+    val tone = combinedStatusTone(transfer)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        StatusPill((if (fresh) "" else "Last known: ") + transferAtAGlance(transfer), tone,
+            Modifier.weight(1f, fill = false))
+        transfer.progressPpm?.let {
+            Text("${it / 10_000}%", style = TransferTitleStyle, maxLines = 1)
+        }
+    }
+    transfer.progressPpm?.let {
+        ChunkedProgressBar(it / 1_000_000f, Modifier.fillMaxWidth(), tone = tone, fresh = fresh, height = 24.dp)
+    }
+    if (transfer.downloadBytesPerSecond != null || transfer.uploadBytesPerSecond != null)
+        TransferMetrics(transfer.downloadBytesPerSecond, transfer.uploadBytesPerSecond,
+            ratioThousandths = transfer.ratioThousandths, peers = transfer.peers, fresh = fresh)
 }
 
 @Composable

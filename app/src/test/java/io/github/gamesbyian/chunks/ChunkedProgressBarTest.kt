@@ -5,20 +5,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChunkedProgressBarTest {
-    @Test fun zeroIsEmptyAndFullIsExactWithoutImaginarySlots() {
-        val zero = io.github.gamesbyian.chunks.model.ProgressChunkHistory().observe(0, 3_000)
-        assertTrue(zero.paintedBands().isEmpty())
-        val complete = zero.observe(1_000_000, 3_000)
-        assertEquals(listOf(1_000_000), complete.paintedBands())
+    private fun fills(value: Float, count: Int = 7) = List(count) { progressSlotFill(value, it, count) }
+
+    @Test fun zeroHasNoFillAndCompleteFillsEverySlot() {
+        assertEquals(List(7) { 0f }, fills(0f))
+        assertEquals(List(7) { 1f }, fills(1f))
     }
 
-    @Test fun oldestFirstCompressionPreservesOrderAreaAndRecentBands() {
-        val bands = List(20) { 10_000 }
-        val compact = coalesceOldest(bands, 8)
-        assertEquals(8, compact.size)
-        assertEquals(200_000, compact.sum())
-        assertEquals(130_000, compact.first())
-        assertEquals(List(7) { 10_000 }, compact.drop(1))
+    @Test fun partialProgressFillsWholeSlotsThenOneProportionalSlot() {
+        val half = fills(.5f, 5)
+        assertEquals(listOf(1f, 1f), half.take(2))
+        assertEquals(.5f, half[2], .001f)
+        assertEquals(listOf(0f, 0f), half.drop(3))
+        for (percent in 1..99) assertEquals(percent / 100f, fills(percent / 100f).sum() / 7, .001f)
+    }
+
+    @Test fun nearlyCompleteNeverReadsAsComplete() {
+        for (value in listOf(.99f, .999f, .999999f)) assertTrue(fills(value).last() < 1f)
+    }
+
+    @Test fun theSameValueAlwaysDrawsTheSameSlotsEvenAfterADecrease() {
+        val first = fills(.31f)
+        fills(.9f)
+        assertEquals(first, fills(.31f))
     }
 
     @Test fun invalidOrOutOfRangeProgressDoesNotProduceFalseCompletion() {
@@ -26,10 +35,12 @@ class ChunkedProgressBarTest {
         assertEquals(0f, safeProgressFraction(Float.POSITIVE_INFINITY), 0f)
         assertEquals(0f, safeProgressFraction(-2f), 0f)
         assertEquals(1f, safeProgressFraction(2f), 0f)
+        assertEquals(List(7) { 0f }, fills(Float.NaN))
     }
 
-    @Test fun smallWindowCanHaveOneProportionalBand() {
-        assertEquals(listOf(75_000), coalesceOldest(listOf(25_000, 25_000, 25_000), 1))
-        assertEquals(listOf(10_000, 20_000), coalesceOldest(listOf(10_000, 20_000), 20))
+    @Test fun narrowBarsKeepFewerSubstantialSlots() {
+        assertEquals(7, progressSlotCount(300f))
+        assertEquals(5, progressSlotCount(120f))
+        assertEquals(4, progressSlotCount(60f))
     }
 }

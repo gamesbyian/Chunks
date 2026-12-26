@@ -310,7 +310,7 @@ internal fun DownloadSignInOptions(
             label = { androidx.compose.material3.Text("Stop using it after this many days (optional)") }, singleLine = true, enabled = !busy,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
             modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.days"))
-        androidx.compose.material3.Button(onClick = {
+        Button(onClick = {
             val origin = DownloadSignIn.origin(site)
             val problem = when {
                 origin == null -> "Enter the site's https:// address."

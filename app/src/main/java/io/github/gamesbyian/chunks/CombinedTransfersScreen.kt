@@ -32,7 +32,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -91,7 +90,6 @@ import io.github.gamesbyian.chunks.model.TransferDetailReadState
 import io.github.gamesbyian.chunks.model.describe
 import io.github.gamesbyian.chunks.model.toLifecycleReply
 import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.contentDescription
@@ -1851,7 +1849,8 @@ internal fun CombinedTransfersScreen(
             modifier = Modifier.testTag(ChunksSemantics.TRANSFER_ROW_QUICK_CONTROLS)) {
             // Plain layout: rows measure intrinsically for their environment accent bar.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                ActionTile(if (running) (if (known == true) "Stopping…" else "Starting…") else label,
+                    if (known == true) ChunksColors.Purple else ChunksColors.Green, onClick = {
                     val start = known != true
                     batchControls.quickRunning = key
                     batchControls.quickResults = batchControls.quickResults - key
@@ -1884,11 +1883,9 @@ internal fun CombinedTransfersScreen(
                         }
                     }
                 }, enabled = block == null && batchControls.quickRunning == null && !batchControls.batchRunning,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
+                    modifier = Modifier.weight(1f).semantics {
                         contentDescription = "$label ${row.displayName}"
-                    }) {
-                    Text(if (running) (if (known == true) "Stopping…" else "Starting…") else label)
-                }
+                    }, icon = if (known == true) R.drawable.chunks_ic_stop else R.drawable.chunks_ic_play, stacked = false)
             }
             block?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             batchControls.quickResults[key]?.forEach { line -> Text(line, style = MaterialTheme.typography.bodySmall) }
