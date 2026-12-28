@@ -90,6 +90,7 @@ class TransferChangeRecordTest {
 
         val current = mutableStateOf(detail(1_000, true))
         rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(current.value, "Test client", onBack = {}) } } }
+        DetailsActions.section(rule, DetailsSection.HISTORY)
         rule.waitUntil(5_000) { rule.onAllNodesWithText("No change seen since", substring = true).fetchSemanticsNodes().isNotEmpty() }
         current.value = detail(2_000, false)
         rule.waitUntil(5_000) { rule.onAllNodesWithText(": Stopped.", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -117,6 +118,7 @@ class TransferChangeRecordTest {
                 Surface { UnifiedTransferDetailPanel(current.value, "Private account", onBack = {}, copyOwner = owner) }
             }
         }
+        DetailsActions.section(rule, DetailsSection.HISTORY)
         rule.waitUntil(5_000) { rule.onAllNodesWithText("No change seen since", substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.runOnIdle { current.value = detail(2_000, false) }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Review change report…").fetchSemanticsNodes().isNotEmpty() }
@@ -229,6 +231,7 @@ class TransferChangeRecordTest {
         fun waitFor(text: String) = rule.waitUntil(5_000) {
             rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        DetailsActions.section(rule, DetailsSection.HISTORY)
         waitFor("Save future observations")
         rule.onNodeWithText("Save future observations").performScrollTo().performClick()
         waitFor("New observations will be saved")

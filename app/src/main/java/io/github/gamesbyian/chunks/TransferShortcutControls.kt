@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
@@ -16,9 +17,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -30,7 +33,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: DetailCopyOwner) =
+internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: DetailCopyOwner,
+                                /** Fills the rest of the line the small Pin button ends. */
+                                beside: @Composable (Modifier) -> Unit) =
     key(transfer.key, owner.generation) {
         val context = LocalContext.current.applicationContext
         val scope = rememberCoroutineScope()
@@ -48,10 +53,12 @@ internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: Det
             pending = false
         }
         val pins = library?.pins
-        if (pins != null) {
-            val pinned = transfer.key in pins
-            val full = !pinned && pins.size == TransferShortcuts.MAX_PINS
-            OutlinedButton(onClick = {
+        val pinned = pins != null && transfer.key in pins
+        val full = pins != null && !pinned && pins.size == TransferShortcuts.MAX_PINS
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            beside(Modifier.weight(1f))
+            if (pins != null) TextButton(onClick = {
                 if (!pending && currentOwner.current()) {
                     pending = true
                     scope.launch {
@@ -71,13 +78,14 @@ internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: Det
                         }
                     }
                 }
-            }, enabled = !pending && !full, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (pinned) "Unpin transfer" else "Pin transfer")
+            }, enabled = !pending && !full, modifier = Modifier.heightIn(min = 48.dp).semantics {
+                contentDescription = if (pinned) "Unpin transfer" else "Pin transfer"
+            }) {
+                Text(if (pinned) "Unpin" else "Pin")
             }
-            if (full) Text("The pinned transfer list is full.", style = MaterialTheme.typography.bodySmall)
-        } else if (!pending) {
-            Text("Transfer shortcuts are unavailable.", style = MaterialTheme.typography.bodySmall)
         }
+        if (full) Text("The pinned transfer list is full.", style = MaterialTheme.typography.bodySmall)
+        if (pins == null && !pending) Text("Transfer shortcuts are unavailable.", style = MaterialTheme.typography.bodySmall)
         ShortcutStatus(status)
     }
 

@@ -60,11 +60,9 @@ internal fun RemoteTrackerStatusCheck(
         observedRequest = requested
         reading = false
     }
+    ReadWhenShown(hash, client, current, ready = current) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { request++ }, enabled = current && !reading,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS)) {
-            Text(if (facts == null && latest == null) "Check trackers" else "Check trackers again")
-        }
+        PartRead("Tracker results", if (facts == null && latest == null) "Check trackers" else "Check trackers again", current && !reading, ChunksSemantics.PROTOCOL_TRACKER_STATUS) { request++ }
         val lines = when {
             reading -> listOf("Reading tracker results on $clientLabel…")
             problem != null -> listOf(problem!!)

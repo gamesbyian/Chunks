@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.input.ImeAction
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -73,7 +74,10 @@ class ConnectionScreenImeTest {
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ImeAction, ImeAction.Done))
-        rule.onNode(hasSetTextAction() and hasText("Optional local download subfolder"))
+        // Where to save is offered once there is something to save.
+        rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).performTextReplacement("magnet:?xt=urn:btih:" + "a".repeat(40))
+        AddFormActions.place(rule)
+        rule.onNode(hasSetTextAction() and hasText("New subfolder (optional)"))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ImeAction, ImeAction.Done))
     }
 }

@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -128,14 +127,14 @@ internal fun SlowDownloadDiagnosisSection(
                 modifier = Modifier.semantics { heading() })
             Text("Watch this transfer's progress using the client's current reads.", style = MaterialTheme.typography.bodySmall)
             Text("Observation window", style = MaterialTheme.typography.bodyMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResponsiveActionGroup(maxColumns = 3) { cell ->
                 SlowDownloadDiagnosis.Window.entries.forEach { choice ->
                     FilterChip(
                         selected = choice == (watching?.window ?: window),
                         enabled = watching == null,
                         onClick = { window = choice },
-                        label = { Text("${choice.seconds} seconds") },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        label = { Text("${choice.seconds} seconds", Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                        modifier = cell.heightIn(min = 48.dp)
                     )
                 }
             }

@@ -71,11 +71,9 @@ internal fun LocalDetailsReachability(
         observedRequest = requested
         reading = false
     }
+    ReadWhenShown(infoHash) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { request++ }, enabled = !reading,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_REACHABILITY)) {
-            Text(if (facts == null) "Check incoming connections" else "Check incoming connections again")
-        }
+        PartRead("Incoming connections", if (facts == null) "Check incoming connections" else "Check incoming connections again", !reading, ChunksSemantics.DETAILS_LOCAL_REACHABILITY) { request++ }
         val lines = when {
             reading -> listOf("Reading this device's connections…")
             problem != null -> listOf(problem!!)

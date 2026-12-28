@@ -54,6 +54,22 @@ internal fun LocalTorrentEngine.checkV2Disk(
     return report.takeIf { matches(after.files) && current() }
 }
 
+/** Copies and deliveries of this exact v2 registration, offered once its status is read back. */
+@Composable
+internal fun LocalV2FileDelivery(expected: UnifiedTransferObservation) {
+    val engine = LocalEngineHolder.current() ?: return
+    val revision = LocalDetailsRuns.revisions[expected.key.infoHash] ?: 0
+    val finished = expected.progressPpm == 1_000_000
+    var reviewed by remember(engine, expected.localRegistration, revision, finished) { mutableStateOf<LocalTransferStatus?>(null) }
+    LaunchedEffect(engine, expected.localRegistration, revision, finished) {
+        reviewed = withContext(Dispatchers.IO) { engine.reviewV2Files(expected)?.status }
+    }
+    reviewed?.let { row ->
+        if (row.progressPpm == 1_000_000) LocalLibraryCopyPanel(row)
+        if (row.error == null) LocalFolderDeliveryPanel(row)
+    }
+}
+
 @Composable
 internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: Boolean,
                                  parent: DetailCopyOwner?,
@@ -61,28 +77,18 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
     val digest = expected.key.infoHash
     val engine = LocalEngineHolder.current() ?: return
     val revision = LocalDetailsRuns.revisions[digest] ?: 0
-    var expanded by rememberSaveable(digest) { mutableStateOf(false) }
+    val startOpen = startsOpen()
+    var expanded by rememberSaveable(digest) { mutableStateOf(startOpen) }
     var refresh by remember { mutableStateOf(0) }
     val fence = LocalMutationFence.revision
     val scope = parent?.generation to fence.snapshot()
     var review by remember(refresh, scope, engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,
         expected.started, expanded, revision, locked) { mutableStateOf<LocalVerifiedFileInventory?>(null) }
     var unavailable by remember(refresh, scope, expanded, revision, locked, expected.localRegistration) { mutableStateOf(false) }
-    OutlinedButton(onClick = { expanded = !expanded },
+    if (!startOpen) OutlinedButton(onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_FILES)
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
         Text(if (expanded) "Hide files & priorities" else "Files & priorities…")
-    }
-    if (!locked) {
-        val finished = expected.progressPpm == 1_000_000
-        var reviewed by remember(engine, expected.localRegistration, revision, finished) { mutableStateOf<LocalTransferStatus?>(null) }
-        LaunchedEffect(engine, expected.localRegistration, revision, finished) {
-            reviewed = withContext(Dispatchers.IO) { engine.reviewV2Files(expected)?.status }
-        }
-        reviewed?.let { row ->
-            if (row.progressPpm == 1_000_000) LocalLibraryCopyPanel(row)
-            if (row.error == null) LocalFolderDeliveryPanel(row)
-        }
     }
     if (!expanded) return
     LaunchedEffect(refresh, scope, engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,

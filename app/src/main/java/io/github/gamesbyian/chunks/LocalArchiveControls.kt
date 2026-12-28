@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -76,7 +75,7 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
         val selected = values ?: return@Column
         val packaged = available ?: return@Column
         val editable = !saving && !reviewing
-        BackHandler(reviewing && visible) { reviewing = false }
+        PartBackHandler(reviewing && visible) { reviewing = false }
         ArchiveSwitch("Auto-extract archives", selected.enabled, editable, R.drawable.chunks_glyph_archive) { save(selected.copy(enabled = it)) }
         ArchiveSwitch("Extract completed archives before torrent finishes", selected.enabled && selected.early,
             editable && selected.enabled) { save(selected.copy(early = it)) }
@@ -120,7 +119,7 @@ private fun RevokeArchiveApprovals(settings: LocalArchiveAutomaticSettings, visi
     var confirm by remember { mutableStateOf(false) }
     var revoked by remember { mutableStateOf<Boolean?>(null) }
     val scope = rememberCoroutineScope()
-    BackHandler(confirm) { confirm = false }
+    PartBackHandler(confirm) { confirm = false }
     if (confirm) {
         Text("Clear automatic extraction approvals for all Local transfers, including hidden transfers, and every saved rule. " +
             "This leaves timing settings and existing outputs in place. Work already publishing may finish.")

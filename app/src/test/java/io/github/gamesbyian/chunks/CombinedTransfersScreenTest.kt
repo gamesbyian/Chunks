@@ -11,6 +11,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -292,7 +294,7 @@ class CombinedTransfersScreenTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertExists()
         rule.onNodeWithText(compactServerLabel(aliasScope).removePrefix("Remote · ")).assertExists()
         rule.onNodeWithText("Exact infohash:", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("Show technical details").performScrollTo().performClick()
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNodeWithText("Exact infohash: " + "1".repeat(40)).performScrollTo().assertExists()
         assertTrue("read-only details must not issue lifecycle commands", commands.isEmpty())
     }
@@ -308,7 +310,8 @@ class CombinedTransfersScreenTest {
         // The first tap opens the dedicated, exact-account Details destination.
         rule.onNodeWithContentDescription(action).performClick()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertExists()
-        rule.onNodeWithText("Size: 900 B", substring = true).assertExists()
+        rule.onNodeWithText("900 B", substring = true).assertExists()
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNodeWithText("Open " + compactServerLabel(aliasScope).removePrefix("Remote · ") +
             " transfers").assertExists()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).performClick()
@@ -318,29 +321,33 @@ class CombinedTransfersScreenTest {
         assertTrue("Details navigation cannot issue lifecycle commands", commands.isEmpty())
     }
 
-    @Test fun liveExactDetailsReviewSelectsOneJobWithoutDispatchingLifecycle() {
+    @Test fun signedInDetailsOffersItsOneStartStopAndSendsNothingUntilItIsTapped() {
         show(authenticatedSession = verifiedRemote)
         val action = "Details for Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(action)
         rule.onNodeWithContentDescription(action).performClick()
         rule.onNode(SemanticsMatcher.expectValue(
             SemanticsProperties.PaneTitle, "Transfer details")).assertExists()
-        rule.onNodeWithText("Review Start / Stop").assertExists()
-        assertTrue("Details remains read-only until the user's explicit review", commands.isEmpty())
-        rule.onNodeWithText("Review Start / Stop").performScrollTo().performClick()
-        revealText("1 selected")
-        rule.onNodeWithText("1 selected").assertExists()
-        revealText("Start…")
-        rule.onNodeWithText("Start…").assertExists()
-        assertTrue("Review selection cannot dispatch a lifecycle RPC", commands.isEmpty())
+        assertTrue("Opening Details sends nothing", commands.isEmpty())
+        startStop().performScrollTo().assertIsEnabled().performClick()
+        // This client cannot be reached. The outcome is said here, naming the client and not its RPC address.
+        val client = compactServerLabel(aliasScope).removePrefix("Remote · ") + ":"
+        rule.waitUntil(20_000) { rule.onAllNodes(hasText(client, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("httprpc", substring = true).assertDoesNotExist()
+        assertTrue("an unreachable client is never sent the command", commands.isEmpty())
     }
+
+    private fun startStop() = rule.onNode(SemanticsMatcher("Details Start or Stop") { node ->
+        node.config.getOrElseNullable(SemanticsProperties.ContentDescription) { null }.orEmpty()
+            .any { it.startsWith("Start Big Archive") || it.startsWith("Stop Big Archive") }
+    })
 
     @Test fun unsignedInDetailsNeverOffersAnAuthenticatedLifecycleReview() {
         show()
         val action = "Details for Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(action)
         rule.onNodeWithContentDescription(action).performClick()
-        rule.onNodeWithText("Review Start / Stop").assertDoesNotExist()
+        startStop().assertIsNotEnabled()
         assertTrue("A read-only saved or disconnected profile must never issue a command",
             commands.isEmpty())
     }
@@ -350,7 +357,7 @@ class CombinedTransfersScreenTest {
         val action = "Details for Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(action)
         rule.onNodeWithContentDescription(action).performClick()
-        rule.onNodeWithText("Review Start / Stop").assertDoesNotExist()
+        startStop().assertIsNotEnabled()
         assertTrue(commands.isEmpty())
     }
 

@@ -68,6 +68,7 @@ class LocalMagnetDraftCheckTest {
         field.performScrollTo().performTextInput(
             "magnet:?xt=urn:btih:3WBFL3G4PSSV7MF37AJSHWDQMLNR63I4&dn=Sintel+trailer")
         rule.waitForIdle()
+        io.github.gamesbyian.chunks.AddFormActions.options(rule)
         rule.onNodeWithText("Magnet for: Sintel trailer").assertExists()
         rule.onNodeWithText("Hash dd8255ec…db1f6d1c · no trackers listed").assertExists()
         rule.onNodeWithText(MagnetDraftCheck.BAD_HASH).assertDoesNotExist()
@@ -87,15 +88,14 @@ class LocalMagnetDraftCheckTest {
         // The clipboard is read off the main thread, so the prefill lands after the form is idle
         // (CI run 43077533021 failed here intermittently). Wait for it, then assert as before.
         rule.waitUntil(10_000) {
-            rule.onAllNodes(hasSetTextAction() and hasText(link)).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(hasText(link.substringAfter("&dn="))).fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNode(hasSetTextAction() and hasText(link)).assertExists()
-        rule.onNodeWithText("Magnet for: pasted").assertExists()
+        rule.onNode(hasText(link.substringAfter("&dn="))).assertExists()
         rule.onNodeWithText("Filled from your clipboard. Nothing is added until you confirm.").assertExists()
         // Undo empties the draft and the note; it is not re-filled while the form stays open.
         rule.onNode(hasText("Clear") and hasClickAction()).performScrollTo().performClick()
         rule.waitForIdle()
-        rule.onNode(hasSetTextAction() and hasText(link)).assertDoesNotExist()
+        rule.onNode(hasText(link.substringAfter("&dn="))).assertDoesNotExist()
         rule.onNodeWithText("Filled from your clipboard", substring = true).assertDoesNotExist()
     }
 
@@ -118,7 +118,7 @@ class LocalMagnetDraftCheckTest {
             org.junit.Assert.assertTrue(prefs.edit().putBoolean("enabled", true).commit())
             copy("unrelated text, not a magnet or torrent link")
             openAdd()
-            rule.onNode(hasSetTextAction() and hasText(link)).assertDoesNotExist()
+            rule.onNode(hasText(link.substringAfter("&dn="))).assertDoesNotExist()
             rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
             rule.onNodeWithTag(io.github.gamesbyian.chunks.OptionsCategory.PRIVACY.tag).performScrollTo().performClick()
         rule.onNodeWithText("Fill in a copied magnet or torrent link when Add opens")
@@ -129,11 +129,11 @@ class LocalMagnetDraftCheckTest {
             // grant submission authority, or revive an older draft.
             rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
             rule.waitForIdle()
-            rule.onNode(hasSetTextAction() and hasText(link)).assertDoesNotExist()
+            rule.onNode(hasText(link.substringAfter("&dn="))).assertDoesNotExist()
             // A deliberate manual Paste still works with prefill disabled.
             rule.onNodeWithText("Paste link").performScrollTo().performClick()
             rule.waitForIdle()
-            rule.onNode(hasSetTextAction() and hasText(link)).assertExists()
+            rule.onNode(hasText(link.substringAfter("&dn="))).assertExists()
         } finally {
             (rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                 .clearPrimaryClip()
@@ -160,7 +160,7 @@ class LocalMagnetDraftCheckTest {
             copy(link)
             rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
             rule.waitForIdle()
-            rule.onNode(hasSetTextAction() and hasText(link)).assertDoesNotExist()
+            rule.onNode(hasText(link.substringAfter("&dn="))).assertDoesNotExist()
         } finally {
             (rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                 .clearPrimaryClip()
@@ -177,7 +177,7 @@ class LocalMagnetDraftCheckTest {
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         rule.waitForIdle()
-        rule.onNode(hasSetTextAction() and hasText(typed)).assertExists()
+        rule.onNodeWithText("typed").assertExists()
         rule.onNodeWithText("Magnet for: copied").assertDoesNotExist()
     }
 
@@ -194,16 +194,16 @@ class LocalMagnetDraftCheckTest {
         // Observe the same required text within the existing 10s budget;
         // never copy again, recreate the Activity or reissue the user action.
         rule.waitUntil(10_000) {
-            rule.onAllNodes(hasSetTextAction() and hasText(link)).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(hasText(link.substringAfter("&dn="))).fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNode(hasSetTextAction() and hasText(link)).assertExists()
+        rule.onNode(hasText(link.substringAfter("&dn="))).assertExists()
         rule.onNodeWithText("Filled from your clipboard. Nothing is added until you confirm.").assertExists()
         // Cleared once, the same copied magnet is not offered again on the next return.
         rule.onNode(hasText("Clear") and hasClickAction()).performScrollTo().performClick()
         rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
         rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         rule.waitForIdle()
-        rule.onNode(hasSetTextAction() and hasText(link)).assertDoesNotExist()
+        rule.onNode(hasText(link.substringAfter("&dn="))).assertDoesNotExist()
     }
 
     @Test fun aTorrentLinkIsShownRedactedAndFetchedOnlyOnRequest() {

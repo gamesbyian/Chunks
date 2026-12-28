@@ -260,11 +260,9 @@ internal fun LocalDetailsPeers(
             request++
         }
     }
+    ReadWhenShown(infoHash) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { message = null; confirm = null; peers = null; request++ }, enabled = !reading && !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_PEERS)) {
-            Text(if (peers == null) "Show connected peers" else "Show connected peers again")
-        }
+        PartRead("Connected peers", if (peers == null) "Show connected peers" else "Show connected peers again", !reading && !busy, ChunksSemantics.DETAILS_LOCAL_PEERS) { message = null; confirm = null; peers = null; request++ }
         if (reading) Text("Reading this transfer's peers…", style = MaterialTheme.typography.bodyMedium)
         val current = peers
         if (!reading && current != null) {

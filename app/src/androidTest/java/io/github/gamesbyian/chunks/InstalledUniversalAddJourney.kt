@@ -19,7 +19,7 @@ internal class InstalledUniversalAddJourney(private val rule: ComposeTestRule) {
     private fun reveal(matcher: SemanticsMatcher) {
         val matches = rule.onAllNodes(matcher).fetchSemanticsNodes()
         if (matches.isEmpty()) rule.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)
-        rule.onNode(matcher).performScrollTo()
+        LazyComposeActions.reveal(rule, matcher)
     }
 
     fun activate(tag: String, timeoutMillis: Long = 45_000) =
@@ -51,7 +51,6 @@ internal class InstalledUniversalAddJourney(private val rule: ComposeTestRule) {
 
     fun requireSubmitBlocked() {
         val submit = hasTestTag(ChunksSemantics.ADD_SUBMIT)
-        reveal(submit)
         rule.onAllNodes(submit).assertCountEquals(1)
         rule.onNode(submit).assertIsNotEnabled()
     }

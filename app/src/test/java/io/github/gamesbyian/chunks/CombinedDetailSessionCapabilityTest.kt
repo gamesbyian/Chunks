@@ -86,11 +86,11 @@ class CombinedDetailSessionCapabilityTest {
         awaitTransferRow()
         rule.onNodeWithContentDescription("Details for A single download on $label")
             .performScrollTo().performClick()
-        // Explicit disclosure is presentation-only: it must never probe a session.
-        rule.onNodeWithText("Show technical details").performScrollTo().performClick()
+        assertEquals("the dashboard never probes a session", 0, firstStarted.get())
+        // Opening Diagnostics is the request for its one read-only check.
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         // Inside Details the client is named by its short compact origin (2026-11-15 design).
         val check = "Check capabilities for " + compactServerLabel(aliasScope).removePrefix("Remote · ")
-        rule.onNodeWithContentDescription(check).performScrollTo().performClick()
         rule.waitUntil(5_000) { firstStarted.get() == 1 }
         rule.onNodeWithText("Checking capabilities…").assertExists()
 
@@ -101,7 +101,7 @@ class CombinedDetailSessionCapabilityTest {
                 secondReply.await()
             }
         }
-        rule.onNodeWithText("Check client capabilities").performScrollTo().assertExists()
+        rule.onNodeWithContentDescription(check).performScrollTo().assertExists()
         firstReply.complete(RemoteProbe("old-session", emptySet()))
         rule.waitUntil(5_000) { firstResponded.get() }
         rule.waitForIdle()

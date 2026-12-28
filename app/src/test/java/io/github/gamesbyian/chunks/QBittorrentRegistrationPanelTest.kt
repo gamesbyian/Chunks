@@ -94,4 +94,44 @@ class QBittorrentRegistrationPanelTest {
         assertEquals(listOf("torrents/toggleSequentialDownload?hashes=$locator",
             "torrents/setLocation?hashes=$locator&location=%2Fnew"), writes)
     }
+
+    /** In Details every control of a hybrid job stands in one view, and none of its private reads starts by itself. */
+    @Test fun detailsSplitsTheControlsAndReadsNothingUnasked() {
+        val identity = TorrentIdentity("ef".repeat(20), "0a".repeat(32))
+        val locator = requireNotNull(identity.v2).take(40)
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val credentials = RemoteCredentials("https://example.invalid/", "alice", "test")
+        val client = QBittorrentClient(credentials, QBittorrentReadOnlyRpc.Wire { call ->
+            asked += call.url.path.substringAfter("/api/v2/")
+            QBittorrentReadOnlyRpc.Response(404, "")
+        })
+        val profile = CombinedReadOnlyProtocolProfile(
+            RemoteBackendIdentity.of(RemoteBackendKind.QBITTORRENT, credentials.endpoint, credentials.username).value,
+            RemoteBackendKind.QBITTORRENT, "studio", 1, operations = { ClientOperations(client) }) { error("unused") }
+        val registration = QBittorrentReportedIdentity(locator, identity, 42L, "/old")
+        val nav = DetailsNav(mutableStateOf(null))
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalDetailsNav provides nav) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    nav.actions.values.forEach { it(Modifier) }
+                    QBittorrentRegistrationPanel(profile, registration, active = false, documentPicker = null, metadataPending = false,
+                        lookupActive = false, refresh = {}) { true }
+                }
+            }
+        }
+        fun has(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun open(section: DetailsSection) { compose.runOnIdle { nav.show(section) }; compose.waitForIdle() }
+        compose.waitForIdle()
+        assertEquals(listOf(true, true), listOf(has("Start"), has("Recheck")))
+        assertEquals("nothing is read on the dashboard", emptyList<String>(), asked.toList())
+        val homes = mapOf("Review sequential download" to DetailsSection.SPEED, "Queue order needs" to DetailsSection.SPEED,
+            "Move files to another folder…" to DetailsSection.STORAGE, "Review file priorities on" to DetailsSection.FILES,
+            "Read file names to rename" to DetailsSection.FILES, "Review existing data" to DetailsSection.FILES,
+            "Review piece states…" to DetailsSection.DIAGNOSTICS)
+        for (section in DetailsSection.entries) {
+            open(section)
+            for ((text, home) in homes) assertEquals("$text in ${section.label}", home == section, has(text))
+        }
+        assertEquals("the private definition waits for the person", emptyList<String>(), asked.filter { "export" in it })
+    }
 }

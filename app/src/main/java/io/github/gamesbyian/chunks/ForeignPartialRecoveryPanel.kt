@@ -228,7 +228,7 @@ private fun ForeignPartialCopyReview(offer: ForeignPartialAddPlan.Offer, generat
         }.joinToString("\n")
     }
     val clipboard = rememberInformationClipboard(generation to offer, sensitive = true) { reviewing && current() }
-    androidx.activity.compose.BackHandler { reviewing = false }
+    PartBackHandler { reviewing = false }
     SelectableInformation(clipboard) { Text(report, style = MaterialTheme.typography.bodySmall) }
     OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Copy partial file details")

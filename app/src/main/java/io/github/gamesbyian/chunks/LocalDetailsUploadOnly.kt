@@ -67,7 +67,7 @@ internal fun LocalDetailsUploadOnly(
         }
     }
     OutlinedButton(onClick = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        modifier = Modifier.pairInDetails().fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY)
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
         Text(if (expanded) "Hide upload only" else "Upload only…")

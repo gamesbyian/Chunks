@@ -60,6 +60,7 @@ class TransferSwarmHealthTest {
         rule.setContent { ChunksTheme { Surface {
             UnifiedTransferDetailPanel(detail(SwarmHealthFacts("Local engine", 2, 1, null, null, 8, 1_500)), "Test client", onBack = {})
         } } }
+        DetailsActions.section(rule, DetailsSection.PEERS)
         rule.onNodeWithText("Swarm health").assertExists()
         rule.onNodeWithText("Connected now: 2 peers, of which 1 are seeds.").assertExists()
         rule.onNodeWithText("Tracker-reported swarm: not reported.").assertExists()
@@ -72,7 +73,8 @@ class TransferSwarmHealthTest {
             EnvironmentAvailability.LIVE, true, 1_000L, listOf(UnifiedTransferObservation(key, "Film", "Film", 100L,
                 500_000, true, 0L, 0L, null)))), null, 1_010L)
         rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(detail, "Test client", onBack = {}) } } }
-        rule.onNodeWithText("Film").assertExists()
+        DetailsActions.section(rule, DetailsSection.PEERS)
+        rule.onNodeWithText("Test client has nothing to show here for this transfer now.").assertExists()
         assertTrue(rule.onAllNodesWithText("Swarm health").fetchSemanticsNodes().isEmpty())
     }
 }

@@ -136,6 +136,7 @@ class UniversalAddSourcePrecedenceTest {
     private fun pickTorrentThroughAndroidPicker(bytes: ByteArray = document, shownName: String = "newest.mkv") {
         val uri = Uri.parse("content://chunks.test.documents/" + shownName + ".torrent")
         shadowOf(rule.activity.contentResolver).registerInputStream(uri, bytes.inputStream())
+        AddFormActions.source(rule)
         // The server form is a lazy list; the device form is an ordinary scrolling column.
         runCatching { list().performScrollToNode(hasText("Open .torrent")) }
         rule.onNodeWithText("Open .torrent").performScrollTo().performClick()
@@ -195,14 +196,15 @@ class UniversalAddSourcePrecedenceTest {
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_REMOTE).performScrollTo().performClick()
         rule.waitForIdle()
+        AddFormActions.source(rule)
         list().performScrollToNode(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD))
         rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
             .performTextReplacement("magnet:?xt=urn:btih:" + "c".repeat(40) + "&dn=OlderTypedMagnet")
-        waitForText("Magnet for: OlderTypedMagnet")
+        waitForText("OlderTypedMagnet")
 
         pickTorrentThroughAndroidPicker()
         // The newest explicit choice is the one source; the older text no longer competes.
-        assertTrue(rule.onAllNodesWithText("Magnet for: OlderTypedMagnet")
+        assertTrue(rule.onAllNodesWithText("OlderTypedMagnet", substring = true)
             .fetchSemanticsNodes().isEmpty())
 
         // Change target to this device and back. Neither switch may resurrect the old magnet.
@@ -262,6 +264,7 @@ class UniversalAddSourcePrecedenceTest {
         waitForText("OlderLocalMagnet")
         val uri = Uri.parse("content://chunks.test.documents/local.torrent")
         shadowOf(rule.activity.contentResolver).registerInputStream(uri, document.inputStream())
+        AddFormActions.source(rule)
         rule.onNodeWithText("Open .torrent").performScrollTo().performClick()
         rule.waitForIdle()
         val started = shadowOf(rule.activity).nextStartedActivityForResult
@@ -302,6 +305,7 @@ class UniversalAddSourcePrecedenceTest {
             rule.onAllNodes(routingSuggestion).fetchSemanticsNodes().size == 1
         }
         // A newer typed magnet becomes the source; the file remains an explicit alternative.
+        AddFormActions.source(rule)
         list().performScrollToNode(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD))
         rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
             .performTextReplacement("magnet:?xt=urn:btih:" + "d".repeat(40) + "&dn=NewerTypedMagnet")
@@ -324,7 +328,8 @@ class UniversalAddSourcePrecedenceTest {
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_DEVICE).performScrollTo().performClick()
         rule.waitForIdle()
         waitForText("newest.mkv")
-        rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        rule.onNodeWithTag(ADD_CHOSEN_SOURCE).assertExists()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assertDoesNotExist()
         assertTrue("The chosen file is immediately usable on Local; no competing text warning",
             rule.onAllNodesWithText("A newer torrent source is entered", substring = true)
                 .fetchSemanticsNodes().isEmpty())
@@ -336,7 +341,8 @@ class UniversalAddSourcePrecedenceTest {
         waitForText("newest.mkv")
         // The one source is still the selected file. The alternate-source chips
         // disappear once the inactive text is cleared; their presence is not a contract.
-        rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        rule.onNodeWithTag(ADD_CHOSEN_SOURCE).assertExists()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assertDoesNotExist()
         assertNoWriteRpc()
     }
     /** A text edit after file selection is newer authority when changing targets. */
@@ -347,6 +353,7 @@ class UniversalAddSourcePrecedenceTest {
         rule.waitForIdle()
         pickTorrentThroughAndroidPicker()
         val newer = "magnet:?xt=urn:btih:" + "f".repeat(40) + "&dn=LatestExplicitText"
+        AddFormActions.source(rule)
         list().performScrollToNode(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD))
         rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).performTextReplacement(newer)
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_DEVICE).performScrollTo().performClick()

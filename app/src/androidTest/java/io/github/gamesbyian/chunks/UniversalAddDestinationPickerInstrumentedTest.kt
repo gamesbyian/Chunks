@@ -48,7 +48,7 @@ class UniversalAddDestinationPickerInstrumentedTest {
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_DEVICE).assertIsSelected()
         rule.onNodeWithText("rTorrent instance 2").performClick().assertIsSelected()
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_DEVICE).performClick().assertIsSelected()
-        rule.onNodeWithText("rTorrent instance 3").performClick()
+        rule.onNodeWithText("rTorrent instance 3 · sign in").performClick()
         rule.runOnIdle { assertEquals("offline-3", savedSelection.value) }
         rule.runOnIdle {
             assertEquals("magnet:?xt=urn:btih:" + "a".repeat(40), source.value)
@@ -63,20 +63,20 @@ class UniversalAddDestinationPickerInstrumentedTest {
         var submitted = 0
         rule.setContent {
             MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                UniversalAddDisplayName(alias.value, { alias.value = it }, null, true)
                 UniversalAddDestinationPicker(
                     addingRemotely = remote.value,
                     authenticatedRemoteLabel = "On test rTorrent",
                     savedOtherProfiles = emptyList(),
                     enabled = true,
-                    aliasDraft = alias.value,
-                    onAliasChange = { alias.value = it },
                     onLocal = { remote.value = false },
                     onAuthenticatedRemote = { remote.value = true },
                     onConnectSaved = { submitted++ })
+                }
             }
         }
-        rule.onNodeWithText("Optional display name").performClick()
-        rule.onNodeWithText("Display name in Chunks")
+        rule.onNodeWithText("Display name in Chunks (optional)")
             .performTextReplacement("Custom List Alias")
         rule.onNodeWithText("On test rTorrent").performClick()
         rule.onNodeWithText("Local").performClick()
@@ -120,7 +120,7 @@ class UniversalAddDestinationPickerInstrumentedTest {
         }
         rule.onNodeWithText("Local").assertIsSelected()
         rule.onNodeWithText("Wood (1)").assertExists()
-        rule.onNodeWithText("Wood (2)").performClick()
+        rule.onNodeWithText("Wood (2) · sign in").performClick()
         rule.runOnIdle { assertEquals("remote-2", selected.value) }
         rule.onNodeWithText("Local").assertIsSelected()
     }

@@ -68,7 +68,7 @@ class CombinedManyServersLargeTextTest {
         rule.onNodeWithContentDescription(detail).performClick()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertExists()
         rule.onNodeWithText("Exact infohash: ${fixture.hash}").assertDoesNotExist()
-        rule.onNodeWithText("Show technical details").performScrollTo().performClick()
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNodeWithText("Exact infohash: ${fixture.hash}").performScrollTo().assertExists()
         // Saved accounts are restored read-only (at most one read each); that
         // never opens Details elsewhere, starts an engine or sends a command.

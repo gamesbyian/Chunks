@@ -10,8 +10,8 @@ class ProtocolAddAvailabilityTest {
         busy: Boolean = false, mine: Boolean = true, alias: Boolean = true, unresolved: Boolean = false,
         external: Boolean = false, readingTorrent: Boolean = false, link: Boolean = false,
         deletion: Boolean = false, noFile: Boolean = false
-    ) = ProtocolAddAvailability.canSubmit(session, source, supported, folder, busy, mine, alias, unresolved,
-        external, readingTorrent, link, deletion, noFile)
+    ) = ProtocolAddAvailability.unavailableReason(session, !session, source, null, supported, folder, busy, mine, alias, unresolved,
+        external, readingTorrent, link, deletion, noFile) == null
 
     @Test fun submitOnlyWhenEveryConditionHolds() {
         assertTrue(can())

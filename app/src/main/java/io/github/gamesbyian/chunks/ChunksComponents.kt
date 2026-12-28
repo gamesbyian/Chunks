@@ -218,19 +218,23 @@ internal fun ActionTile(
     /** Icon above the label (tiles in a row) or beside it (full-width tiles). */
     stacked: Boolean = true,
     /** Can't act yet: a neutral tile that still opens its explanation, never the bright "go" colour. */
-    unavailable: Boolean = false
+    unavailable: Boolean = false,
+    /** Up to four across: a smaller label and less side room, icon above. */
+    compact: Boolean = false
 ) {
     Button(
         onClick = onClick, enabled = enabled,
         modifier = modifier.heightIn(min = 56.dp),
         shape = RoundedCornerShape(16.dp),
         colors = if (unavailable) ButtonDefaults.buttonColors(ChunksColors.Muted, ChunksColors.TextSecondary)
+            // In a dashboard row a disabled tile's own words stay as readable as an unavailable one's.
+            else if (compact) ButtonDefaults.buttonColors(color, ChunksColors.OnAccent, ChunksColors.Muted, ChunksColors.TextSecondary)
             else ButtonDefaults.buttonColors(containerColor = color, contentColor = ChunksColors.OnAccent),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+        contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 10.dp, vertical = 8.dp)
     ) {
         if (stacked) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (icon != null) ChunksGlyph(icon, 28.dp.withText())
-            TileLabel(label)
+            if (icon != null) ChunksGlyph(icon, (if (compact) 24.dp else 28.dp).withText())
+            TileLabel(label, if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
         } else Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (icon != null) ChunksGlyph(icon, 24.dp.withText())
@@ -240,8 +244,8 @@ internal fun ActionTile(
 }
 
 @Composable
-private fun TileLabel(label: String) {
-    Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold,
+private fun TileLabel(label: String, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.labelLarge) {
+    Text(label, style = style, fontWeight = FontWeight.ExtraBold,
         textAlign = TextAlign.Center)
 }
 

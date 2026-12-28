@@ -72,6 +72,7 @@ class DetailsCollectionsTest {
                     }
                 }
             }
+            DetailsActions.section(rule, DetailsSection.COLLECTIONS)
             waitText("Collections: none")
             rule.onNodeWithText("Collections: none").performScrollTo().performClick()
             // A label is not necessarily the editable semantics node. Require the
@@ -111,6 +112,7 @@ class DetailsCollectionsTest {
                 }
             }
         }
+        DetailsActions.section(rule, DetailsSection.COLLECTIONS)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_COLLECTIONS).performScrollTo().performClick()
         waitText("Manage Collection rules")
         rule.onNodeWithText("Manage Collection rules").performScrollTo().performClick()
@@ -146,6 +148,7 @@ class DetailsCollectionsTest {
                 }
             }
         }
+        DetailsActions.section(rule, DetailsSection.COLLECTIONS)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_COLLECTIONS).performScrollTo().performClick()
         waitText("Suggested")
         rule.onNode(hasText(name).and(isToggleable())).performScrollTo().performClick()
@@ -214,6 +217,7 @@ class DetailsCollectionsTest {
                 }
             }
         }
+        DetailsActions.section(rule, DetailsSection.COLLECTIONS)
         waitText("Collections: none")
         rule.onNodeWithText("Collections: none").performScrollTo().performClick()
         val field = rule.onNodeWithTag("collection-name-input")

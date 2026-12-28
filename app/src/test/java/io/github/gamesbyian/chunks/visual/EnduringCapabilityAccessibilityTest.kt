@@ -80,7 +80,7 @@ class EnduringCapabilityAccessibilityTest {
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_DEVICE).assertIsSelected()
         rule.onNodeWithTag(ChunksSemantics.ADD_START_PREFERENCE).performScrollTo()
             .assertNamedAndTouchSized()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertNamedAndTouchSized()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertNamedAndTouchSized()
         // With no authenticated server there is exactly no remote target offered.
         assertEquals(0, rule.onAllNodesWithTag(ChunksSemantics.ADD_TARGET_REMOTE)
             .fetchSemanticsNodes().size)

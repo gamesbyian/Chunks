@@ -124,7 +124,7 @@ class ProtocolAddSourceParityTest {
         rule.waitUntil(5_000) { torrent.value != null }
         assertEquals(listOf("https://example.org/parity.torrent"), fetched)
         assertNull("a fetched link has no deletable original", torrent.value?.originalDocument)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsEnabled().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled().performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         assertTrue(attempt.outcome is ClientOperationOutcome.Verified)
         assertEquals(1, fake.writes)
@@ -195,7 +195,7 @@ class ProtocolAddSourceParityTest {
         // 32 base32 characters: the same canonical check as Local and rTorrent.
         val draft = mutableStateOf("magnet:?xt=urn:btih:MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U&dn=b")
         render(fake, attempt, draft, mutableStateOf(null))
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsEnabled().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled().performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         val sent = fake.added!!.source as ClientAddSource.Magnet
         assertTrue(sent.infoHash.matches(Regex("[0-9a-f]{40}")))
@@ -210,11 +210,12 @@ class ProtocolAddSourceParityTest {
         val torrent = mutableStateOf<PendingLocalAdd?>(
             PendingLocalAdd(TorrentMetainfoReader.preview(torrentBytes), torrentBytes, document))
         render(fake, attempt, mutableStateOf(""), torrent)
+        AddFormActions.options(rule)
         rule.waitUntil(5_000) {
             rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ChunksSemantics.ADD_ORIGINAL_HANDLING_SUMMARY))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.originalNote != null }
         assertTrue(attempt.outcome is ClientOperationOutcome.Verified)
         assertTrue(attempt.originalNote!!.contains("archived"))
@@ -234,8 +235,9 @@ class ProtocolAddSourceParityTest {
         val attempt = ProtocolAddAttempt()
         render(fake, attempt, mutableStateOf(""),
             mutableStateOf(PendingLocalAdd(TorrentMetainfoReader.preview(show), show)))
-        rule.onNodeWithText("Finish in Order: the first episode", substring = true).performScrollTo().performClick()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        AddFormActions.options(rule)
+        rule.onNodeWithText("Finish in Order").performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         assertTrue(attempt.outcome is ClientOperationOutcome.Verified)
         assertEquals("Finish in Order is on for 2 files.", attempt.orderNote)
@@ -250,13 +252,13 @@ class ProtocolAddSourceParityTest {
         val attempt = ProtocolAddAttempt()
         render(fake, attempt, mutableStateOf(""),
             mutableStateOf(PendingLocalAdd(TorrentMetainfoReader.preview(torrentBytes), torrentBytes)))
-        rule.onNodeWithText("Change folder").performScrollTo().performClick()
+        AddFormActions.place(rule)
         rule.onNodeWithText("Browse folders").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodes(hasText("Open tv")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Open tv").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodes(hasText("No subfolders reported.")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Use this folder").performScrollTo().performClick()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         assertEquals("/srv/dl/tv", fake.added!!.directory)
     }
@@ -273,9 +275,10 @@ class ProtocolAddSourceParityTest {
         val attempt = ProtocolAddAttempt()
         render(fake, attempt, mutableStateOf(""),
             mutableStateOf(PendingLocalAdd(TorrentMetainfoReader.preview(torrentBytes), torrentBytes)))
+        AddFormActions.options(rule)
         rule.waitUntil(5_000) { rule.onAllNodes(hasText("Twice")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Twice").performScrollTo().performClick()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.orderNote != null }
         val saved = io.github.gamesbyian.chunks.seeding.PreferencesAssignmentStore(context, environment).get(torrentHash)!!
         assertEquals(io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.OVERRIDE, saved.source)
@@ -292,11 +295,12 @@ class ProtocolAddSourceParityTest {
         val document = Uri.parse("content://chunks.test/document/parity.torrent")
         render(fake, attempt, mutableStateOf(""), mutableStateOf(
             PendingLocalAdd(TorrentMetainfoReader.preview(torrentBytes), torrentBytes, document)))
+        AddFormActions.options(rule)
         rule.waitUntil(5_000) {
             rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ChunksSemantics.ADD_ORIGINAL_HANDLING_SUMMARY))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.originalNote != null }
         assertTrue(attempt.originalNote!!.contains("kept"))
         assertTrue(archiveDirectory().listFiles().orEmpty().none { it.name.startsWith(torrentHash) })
@@ -312,7 +316,7 @@ class ProtocolAddSourceParityTest {
         val alias = mutableStateOf("My Parity Show")
         render(fake, attempt, mutableStateOf(""), mutableStateOf(
             PendingLocalAdd(TorrentMetainfoReader.preview(torrentBytes), torrentBytes)), alias = alias)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome != null && alias.value.isEmpty() }
         assertTrue(attempt.outcome is ClientOperationOutcome.Verified)
         assertEquals("My Parity Show", aliases().get(ProtocolAliasScope.of("tr"), torrentHash))
@@ -325,7 +329,7 @@ class ProtocolAddSourceParityTest {
         val alias = mutableStateOf("Never Saved")
         render(fake, attempt, mutableStateOf(""), mutableStateOf(
             PendingLocalAdd(TorrentMetainfoReader.preview(torrentBytes), torrentBytes)), alias = alias)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         rule.waitForIdle()
         assertNull(aliases().get(ProtocolAliasScope.of("tr"), torrentHash))

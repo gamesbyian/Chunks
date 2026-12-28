@@ -46,23 +46,15 @@ class LocalLocalFirstfoldEntryTest {
         val title = rule.onNodeWithText("Add a transfer")
         val torrent = rule.onNodeWithText("Open .torrent")
         val magnet = rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
-        val warning = rule.onNodeWithText("Downloads and seeds with Chunks' own engine.", substring = true)
         title.assertExists()
         torrent.assertExists()
         magnet.assertExists()
-        warning.assertExists()
-        // A .torrent can be imported without any magnet text; its start policy
-        // must remain independently selectable before the picker is used.
-        rule.onNodeWithText("Start when added").assertExists()
-        assertTrue("The primary .torrent action must precede the engine explanation",
-            torrent.getUnclippedBoundsInRoot().top < warning.getUnclippedBoundsInRoot().top)
-        assertTrue("Magnet input must be reachable before the long engine explanation",
-            magnet.getUnclippedBoundsInRoot().top < warning.getUnclippedBoundsInRoot().top)
         magnet.performTextInput("magnet:?xt=urn:btih:" + "a".repeat(40) + "&dn=Open%20test")
         val submit = rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT)
         submit.assertExists()
-        assertTrue("The actual local-only Add action must precede advanced explanation",
-            submit.getUnclippedBoundsInRoot().top < warning.getUnclippedBoundsInRoot().top)
+        // The engine explanation is background reading, never between a person and Add.
+        rule.onNodeWithText("Downloads and seeds with Chunks' own engine.", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Start when added").assertExists()
     }
 
     @Test
@@ -71,12 +63,11 @@ class LocalLocalFirstfoldEntryTest {
         showLocalAt200Percent()
         val torrent = rule.onNodeWithText("Open .torrent")
         val magnet = rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
-        val warning = rule.onNodeWithText("Downloads and seeds with Chunks' own engine.", substring = true)
-        assertTrue(torrent.getUnclippedBoundsInRoot().top < warning.getUnclippedBoundsInRoot().top)
-        assertTrue(magnet.getUnclippedBoundsInRoot().top < warning.getUnclippedBoundsInRoot().top)
         magnet.performTextInput("magnet:?xt=urn:btih:" + "b".repeat(40) + "&dn=Open%20test")
         val submit = rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT)
         submit.assertExists()
-        assertTrue(submit.getUnclippedBoundsInRoot().top < warning.getUnclippedBoundsInRoot().top)
+        // The engine explanation is background reading, never between a person and Add.
+        rule.onNodeWithText("Downloads and seeds with Chunks' own engine.", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Start when added").assertExists()
     }
 }

@@ -53,11 +53,9 @@ internal fun RemotePeerDirectionsCheck(
         observedRequest = requested
         reading = false
     }
+    ReadWhenShown(hash, client, current, ready = current) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { request++ }, enabled = current && !reading,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_PEER_DIRECTIONS)) {
-            Text(if (facts == null) "Check incoming connections" else "Check incoming connections again")
-        }
+        PartRead("Incoming connections", if (facts == null) "Check incoming connections" else "Check incoming connections again", current && !reading, ChunksSemantics.PROTOCOL_PEER_DIRECTIONS) { request++ }
         val lines = when {
             reading -> listOf("Reading peer connections on $clientLabel…")
             problem != null -> listOf(problem!!)

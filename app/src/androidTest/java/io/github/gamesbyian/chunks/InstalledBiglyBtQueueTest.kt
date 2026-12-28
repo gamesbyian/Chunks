@@ -198,6 +198,7 @@ class InstalledBiglyBtQueueTest {
             fun reportContains(text: String) = rule.waitUntil(45_000) {
                 rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
             }
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             press("Review BiglyBT inventory snapshot")
             reportContains("Verified BiglyBT inventory · ")
             assertEquals(1, rule.onAllNodes(hasText("Share inventory file")).fetchSemanticsNodes().size)
@@ -211,23 +212,28 @@ class InstalledBiglyBtQueueTest {
             reportContains("Nominal piece size · 16384 bytes")
             press("Close piece report")
             press("Review BiglyBT controls")
+            fun fileRow(priority: String) =
+                androidx.compose.ui.test.hasContentDescription("#0 · Witness-0.bin, priority $priority", substring = true)
+            fun file(priority: String) = LazyComposeActions.activateOnce(rule, fileRow(priority), 45_000)
             for (raise in listOf(true, false)) {
-                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES) and hasText("Files"))
-                if (raise) press("#0 · Witness-0.bin · Normal") else {
-                    press("#0 · Witness-0.bin · High")
+                DetailsActions.section(rule, DetailsSection.FILES)
+                if (raise) file("normal") else {
+                    file("high")
                     // Skip is only a draft step. The relay allows just High and Normal writes.
-                    press("#0 · Witness-0.bin · Skip")
-                    press("#0 · Witness-0.bin · Low")
+                    file("skip")
+                    file("low")
                 }
-                reportContains(if (raise) "#0 · Witness-0.bin · High" else "#0 · Witness-0.bin · Normal")
+                rule.waitUntil(45_000) { rule.onAllNodes(fileRow(if (raise) "high" else "normal")).fetchSemanticsNodes().size == 1 }
                 press("Apply 1 priority change")
                 reportContains("File priorities: confirmed")
             }
+            DetailsActions.section(rule, DetailsSection.SPEED)
             for (mode in listOf("on", "off")) {
                 press("Turn $mode sequential download…")
                 press("Turn $mode sequential download")
                 reportContains("Turn sequential download $mode: confirmed")
             }
+            DetailsActions.dashboard(rule)
             for (start in listOf(true, false)) {
                 val action = if (start) "Start" else "Stop"
                 val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)

@@ -78,68 +78,72 @@ internal fun RemoteHashRecheckControl(
     fun ownsRead(ticket: String, generation: Long, readGeneration: Long) =
         ownsResult(ticket, generation) && readingIdentity == ticket && readingGeneration == readGeneration
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val onDashboard = LocalDetailsNav.current != null
+    DetailsColumn(spacing = 8.dp) {
         if (!attempted) {
-            OutlinedButton(
-                onClick = {
-                    if (eligible && pendingIdentity != identity && readingIdentity != identity &&
-                        attemptedIdentity != identity && onMutationStarted()) {
-                        val ticket = identity
-                        val generation = ++nextGeneration
-                        attemptGeneration = generation
-                        pendingGeneration = generation
-                        attemptedIdentity = ticket
-                        idleIdentity = null
-                        refusal = null
-                        // Pending is deliberately not persisted as a current
-                        // result. After process restoration only the attempt
-                        // latch survives until a new read establishes status.
-                        feedback = null
-                        pendingIdentity = ticket
-                        scope.launch {
-                            try {
-                                val result = withTimeout(30_000) {
-                                    request(transfer.hash, transfer.name, transfer.directory)
-                                }
-                                if (ownsResult(ticket, generation)) feedback = when (result) {
-                                    is RemoteHashRecheckOutcome.AlreadyChecking ->
-                                        "The remote client reported this exact transfer already checking. No new Recheck was scheduled."
-                                    is RemoteHashRecheckOutcome.AlreadyQueued ->
-                                        "The remote client reported a pending hash check for this exact transfer. No new Recheck was scheduled."
-                                    is RemoteHashRecheckOutcome.HashingObserved ->
-                                        "Hash checking observed for this exact transfer. Completion and file integrity are not yet verified."
-                                    is RemoteHashRecheckOutcome.SubmittedUnobserved ->
-                                        "Recheck acknowledged; checking was not observed. It may be queued or already finished. File integrity is not verified."
-                                    is RemoteHashRecheckOutcome.Uncertain ->
-                                        "Recheck outcome uncertain. The remote client may have scheduled it. Check status; no request will be repeated."
-                                }
-                            } catch (cancel: CancellationException) {
-                                if (ownsResult(ticket, generation))
-                                    feedback = "Recheck was interrupted or timed out. Check status; no request will be repeated."
-                                throw cancel
-                            } catch (failure: Exception) {
-                                if (ownsResult(ticket, generation)) feedback =
-                                    if (failure is RpcHttpStatusException && failure.status in setOf(401, 403, 407))
-                                        "This account refused Recheck preflight access. Reconnect and review its permissions. No Recheck command was sent."
-                                    else "This exact transfer's preflight could not be verified. Refresh its name and location. No Recheck command was sent."
-                            } finally {
-                                if (pendingIdentity == ticket && pendingGeneration == generation) pendingIdentity = null
-                                onSettled()
+            val recheck: () -> Unit = {
+                if (eligible && pendingIdentity != identity && readingIdentity != identity &&
+                    attemptedIdentity != identity && onMutationStarted()) {
+                    val ticket = identity
+                    val generation = ++nextGeneration
+                    attemptGeneration = generation
+                    pendingGeneration = generation
+                    attemptedIdentity = ticket
+                    idleIdentity = null
+                    refusal = null
+                    // Pending is deliberately not persisted as a current
+                    // result. After process restoration only the attempt
+                    // latch survives until a new read establishes status.
+                    feedback = null
+                    pendingIdentity = ticket
+                    scope.launch {
+                        try {
+                            val result = withTimeout(30_000) {
+                                request(transfer.hash, transfer.name, transfer.directory)
                             }
+                            if (ownsResult(ticket, generation)) feedback = when (result) {
+                                is RemoteHashRecheckOutcome.AlreadyChecking ->
+                                    "The remote client reported this exact transfer already checking. No new Recheck was scheduled."
+                                is RemoteHashRecheckOutcome.AlreadyQueued ->
+                                    "The remote client reported a pending hash check for this exact transfer. No new Recheck was scheduled."
+                                is RemoteHashRecheckOutcome.HashingObserved ->
+                                    "Hash checking observed for this exact transfer. Completion and file integrity are not yet verified."
+                                is RemoteHashRecheckOutcome.SubmittedUnobserved ->
+                                    "Recheck acknowledged; checking was not observed. It may be queued or already finished. File integrity is not verified."
+                                is RemoteHashRecheckOutcome.Uncertain ->
+                                    "Recheck outcome uncertain. The remote client may have scheduled it. Check status; no request will be repeated."
+                            }
+                        } catch (cancel: CancellationException) {
+                            if (ownsResult(ticket, generation))
+                                feedback = "Recheck was interrupted or timed out. Check status; no request will be repeated."
+                            throw cancel
+                        } catch (failure: Exception) {
+                            if (ownsResult(ticket, generation)) feedback =
+                                if (failure is RpcHttpStatusException && failure.status in setOf(401, 403, 407))
+                                    "This account refused Recheck preflight access. Reconnect and review its permissions. No Recheck command was sent."
+                                else "This exact transfer's preflight could not be verified. Refresh its name and location. No Recheck command was sent."
+                        } finally {
+                            if (pendingIdentity == ticket && pendingGeneration == generation) pendingIdentity = null
+                            onSettled()
                         }
-                    } else if (eligible && pendingIdentity != identity && readingIdentity != identity &&
-                        attemptedIdentity != identity) {
-                        refusal = "Recheck was not submitted. Refresh this remote client and wait for its current operation to finish."
                     }
-                },
-                enabled = eligible && !pending && !reading,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .testTag(ChunksSemantics.DETAILS_REMOTE_RECHECK)
-            ) { Text("Recheck files") }
-            Text("Ask this remote client to hash the transfer's existing files. rTorrent may pause activity while checking; this does not repair storage access.",
+                } else if (eligible && pendingIdentity != identity && readingIdentity != identity &&
+                    attemptedIdentity != identity) {
+                    refusal = "Recheck was not submitted. Refresh this remote client and wait for its current operation to finish."
+                }
+            }
+            DashboardAction(DetailsAction.RECHECK, Modifier.fillMaxWidth()) { cell ->
+                if (onDashboard) ActionTile("Recheck", ChunksColors.Yellow, onClick = recheck, enabled = eligible && !pending && !reading,
+                    modifier = cell.testTag(ChunksSemantics.DETAILS_REMOTE_RECHECK), icon = R.drawable.chunks_glyph_refresh, compact = true)
+                else OutlinedButton(onClick = recheck, enabled = eligible && !pending && !reading,
+                    modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_REMOTE_RECHECK)) { Text("Recheck files") }
+            }
+            if (onDashboard) { if (eligible) Text("Recheck reads every file. rTorrent may pause this transfer while it checks.",
+                style = MaterialTheme.typography.bodySmall) }
+            else Text("Ask this remote client to hash the transfer's existing files. rTorrent may pause activity while checking; this does not repair storage access.",
                 style = MaterialTheme.typography.bodySmall)
             refusal?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            if (!eligible) Text(when {
+            if (!eligible && !(onDashboard && snapshotStale)) Text(when {
                 snapshotStale -> "Refresh this stale transfer before Recheck."
                 !mainView || aliasScope != remote.addAccountScope() ->
                     "Recheck requires the exact authenticated account and its main client view."

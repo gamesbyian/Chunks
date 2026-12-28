@@ -254,8 +254,10 @@ internal fun <T : Any> EarlierLocalRecordReview(
         } else if (current()) {
             Text("Saved under the v1 hash, possibly for an earlier registration. Copy only what you recognize. The original stays unchanged.")
             display(selected)
-            OutlinedButton(onClick = { review(selected) }, modifier = touch) { Text("Copy $label to this hybrid transfer") }
-            OutlinedButton(onClick = { choice = null }, modifier = touch) { Text("Cancel $label copy") }
+            ResponsiveActionGroup(maxColumns = 2) { cell ->
+                OutlinedButton(onClick = { review(selected) }, modifier = cell) { Text("Copy $label to this hybrid transfer") }
+                OutlinedButton(onClick = { choice = null }, modifier = cell) { Text("Cancel $label copy") }
+            }
         }
         if (problem) Text("Could not confirm earlier $label for this transfer. Reload to check saved values.")
     }

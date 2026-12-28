@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,7 +76,7 @@ private fun OutcomeClipboardReview(
                 activeExpected == expected && review === viewed &&
                 TransferOutcomeStore.receiptRevision.value == viewed.revision
         }
-        BackHandler { review = null }
+        PartBackHandler { review = null }
         Text(labels.title, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         SelectableInformation(clipboard) { Text(text) }
         OutlinedButton(onClick = { clipboard.copy(text) }, modifier = Modifier.heightIn(min = 48.dp)) {

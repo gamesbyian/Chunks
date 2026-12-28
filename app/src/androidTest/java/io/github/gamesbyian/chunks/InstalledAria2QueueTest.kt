@@ -278,6 +278,7 @@ class InstalledAria2QueueTest {
             }
             // The daemon has metadata but reports zero totalLength until allocation.
             assertNull(connected.snapshot.torrents.single { it.infoHash == hash }.totalBytes)
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             press("Review aria2 inventory snapshot")
             reportContains("Verified aria2 inventory · ")
             assertEquals(1, rule.onAllNodes(hasText("Share inventory file")).fetchSemanticsNodes().size)
@@ -292,6 +293,7 @@ class InstalledAria2QueueTest {
             // The independent daemon relay accepts exactly one unpause and one
             // pause of this GID. A separate GID must wait, then return to paused
             // while the first keeps its single fixture slot.
+            DetailsActions.dashboard(rule)
             for (start in listOf(true, false)) {
                 val action = if (start) "Start" else "Stop"
                 val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)

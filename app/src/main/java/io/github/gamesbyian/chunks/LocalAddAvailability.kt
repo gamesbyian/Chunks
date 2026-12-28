@@ -37,8 +37,8 @@ internal object LocalAddAvailability {
         else -> null
     }
 
-    /** Whether a reviewed .torrent may be added now. */
-    fun torrentReady(
+    /** The reason a reviewed .torrent cannot be added yet, or null when it can. */
+    fun torrentUnavailableReason(
         hasReviewedTorrent: Boolean,
         hasDestination: Boolean,
         busy: Boolean,
@@ -49,7 +49,15 @@ internal object LocalAddAvailability {
         hasVerifiedPlace: Boolean,
         previousAttemptUnresolved: Boolean,
         originalDocumentDeleting: Boolean
-    ): Boolean = hasReviewedTorrent && hasDestination && !busy && reviewedMetainfoCurrent &&
-        aliasValid && inventoryReady && !placeSaving && hasVerifiedPlace &&
-        !previousAttemptUnresolved && !originalDocumentDeleting
+    ): String? = when {
+        !hasReviewedTorrent || !reviewedMetainfoCurrent -> "Waiting for source review."
+        previousAttemptUnresolved -> "Finish the previous Add before adding another."
+        busy -> "A local operation is in progress."
+        originalDocumentDeleting -> "Finishing the previous .torrent file."
+        !inventoryReady -> "Waiting for a fresh confirmed local transfer list."
+        placeSaving -> "Waiting for local settings to settle."
+        !hasDestination || !hasVerifiedPlace -> "Choose a verified local download location."
+        !aliasValid -> "Review the display name."
+        else -> null
+    }
 }

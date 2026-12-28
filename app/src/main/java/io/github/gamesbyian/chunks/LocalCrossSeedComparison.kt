@@ -1054,45 +1054,47 @@ internal fun LocalCrossSeedDefinitionPicker(
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = {
-            working = true
-            clearComparison()
-            scope.launch {
-                captured = withContext(Dispatchers.IO) { LocalCrossSeedComparison.capture(engine(), infoHash)?.takeIf { reviewed == null || it.displayed(reviewed) } }
-                if (captured == null) {
-                    result = LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.SOURCE_UNAVAILABLE)
-                    working = false
-                } else {
-                    try {
-                        picker.launch(arrayOf("*/*"))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        captured = null
-                        result = LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE)
+        ResponsiveActionGroup(maxColumns = 2) { cell ->
+            OutlinedButton(onClick = {
+                working = true
+                clearComparison()
+                scope.launch {
+                    captured = withContext(Dispatchers.IO) { LocalCrossSeedComparison.capture(engine(), infoHash)?.takeIf { reviewed == null || it.displayed(reviewed) } }
+                    if (captured == null) {
+                        result = LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.SOURCE_UNAVAILABLE)
                         working = false
+                    } else {
+                        try {
+                            picker.launch(arrayOf("*/*"))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            captured = null
+                            result = LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE)
+                            working = false
+                        }
                     }
                 }
-            }
-        }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) { Text("Compare a .torrent for cross-seeding") }
-        OutlinedButton(onClick = {
-            working = true
-            clearComparison()
-            scope.launch {
-                captured = withContext(Dispatchers.IO) { LocalCrossSeedComparison.capture(engine(), infoHash)?.takeIf { reviewed == null || it.displayed(reviewed) } }
-                if (captured == null) {
-                    batch = LocalCrossSeedComparison.Batch.SourceChanged
-                    working = false
-                } else {
-                    try {
-                        multiPicker.launch(arrayOf("*/*"))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        captured = null
-                        result = LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE)
+            }, enabled = !working, modifier = cell) { Text("Compare a .torrent for cross-seeding") }
+            OutlinedButton(onClick = {
+                working = true
+                clearComparison()
+                scope.launch {
+                    captured = withContext(Dispatchers.IO) { LocalCrossSeedComparison.capture(engine(), infoHash)?.takeIf { reviewed == null || it.displayed(reviewed) } }
+                    if (captured == null) {
+                        batch = LocalCrossSeedComparison.Batch.SourceChanged
                         working = false
+                    } else {
+                        try {
+                            multiPicker.launch(arrayOf("*/*"))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            captured = null
+                            result = LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE)
+                            working = false
+                        }
                     }
                 }
+            }, enabled = !working, modifier = cell) {
+                Text("Compare several .torrent files")
             }
-        }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Compare several .torrent files")
         }
         batchJob?.let { job ->
             Text("Comparing selected definitions…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

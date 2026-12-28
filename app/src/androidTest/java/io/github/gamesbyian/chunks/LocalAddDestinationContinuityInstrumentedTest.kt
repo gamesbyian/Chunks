@@ -68,23 +68,23 @@ class LocalAddDestinationContinuityInstrumentedTest {
         val oldRoot = prefs.getString("resolved-root", null)
         try {
             rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
+            LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD),
+                "magnet:?xt=urn:btih:" + "b".repeat(40))
             rule.waitUntil(20_000) {
-                rule.onAllNodesWithText("Change download location").fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodes(hasTestTag(ADD_CHANGE_PLACE)).fetchSemanticsNodes().isNotEmpty()
             }
-            rule.onNodeWithText("Change download location").performScrollTo().performClick()
+            AddFormActions.place(rule)
             val destination = rule.onNodeWithText("Chunks app folder").performScrollTo().assertIsEnabled()
             onChoose()
             destination.performClick()
             awaitRecentCommit()
             awaitPlace()
-            rule.onNodeWithText("Optional local download subfolder").performScrollTo().performTextInput("chosen-once")
+            rule.onNodeWithText("New subfolder (optional)").performScrollTo().performTextInput("chosen-once")
             rule.onNodeWithText("Start when added").performScrollTo()
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             rule.onNodeWithText("Start when added").assertIsOff()
-            rule.onNodeWithText("Magnet or torrent link").performScrollTo()
-                .performTextInput("magnet:?xt=urn:btih:" + "b".repeat(40))
             val optionsSearch = hasText("Search options") and hasSetTextAction()
-            val addSource = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
+            val addSource = hasTestTag(ADD_CHOSEN_SOURCE)
             fun awaitScreen(expected: SemanticsMatcher, previous: SemanticsMatcher) {
                 rule.waitUntil(20_000) {
                     val nodes = rule.onAllNodes(expected or previous)
@@ -97,15 +97,17 @@ class LocalAddDestinationContinuityInstrumentedTest {
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_ADD), scrollToTarget = false)
             awaitScreen(addSource, optionsSearch)
             awaitPlace()
-            rule.onNodeWithText("Optional local download subfolder").assertTextContains("chosen-once")
+            AddFormActions.place(rule)
+            rule.onNodeWithText("New subfolder (optional)").assertTextContains("chosen-once")
             rule.onNodeWithText("Start when added").assertIsOff()
             org.junit.Assert.assertEquals("A one-time choice must not persist", oldKind, prefs.getString("default-kind", null))
             rule.activityRule.scenario.recreate()
             awaitPlace()
-            rule.onNodeWithText("Optional local download subfolder").assertTextContains("chosen-once")
+            AddFormActions.place(rule)
+            rule.onNodeWithText("New subfolder (optional)").assertTextContains("chosen-once")
             rule.onNodeWithText("Start when added").assertIsOff()
             org.junit.Assert.assertEquals(oldKind, prefs.getString("default-kind", null))
-            clickReady("Save this location as local default")
+            clickReady("Save as default")
             rule.waitUntil(20_000) {
                 prefs.getString("default-kind", null) == LocalPlaceKind.APP_STORAGE.key &&
                     runCatching { rule.onNodeWithText("Use local default for this Add").assertIsEnabled() }.isSuccess

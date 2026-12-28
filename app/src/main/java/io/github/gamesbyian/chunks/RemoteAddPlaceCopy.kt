@@ -31,20 +31,12 @@ internal fun RemoteAddPlaceCopyOwner(generation: Any, current: () -> Boolean): D
 }
 
 @Composable
-internal fun SelectableRemoteAddPlace(summary: String, owner: DetailCopyOwner, modifier: Modifier = Modifier) {
-    val clipboard = rememberInformationClipboard(owner.generation to summary, sensitive = true, authorized = owner.current)
-    Column(modifier) {
-        SelectableInformation(clipboard) { Text(summary, style = MaterialTheme.typography.bodySmall) }
-    }
-}
-
-@Composable
-internal fun CopyRemoteAddDefaultPath(exact: String, owner: DetailCopyOwner, enabled: Boolean) {
+internal fun CopyRemoteAddDefaultPath(exact: String, owner: DetailCopyOwner, enabled: Boolean, modifier: Modifier = Modifier) {
     val clipboard = rememberInformationClipboard(owner.generation to exact, sensitive = true) {
         enabled && owner.current()
     }
-    OutlinedButton(onClick = { clipboard.copy(exact) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Copy default folder path")
+    OutlinedButton(onClick = { clipboard.copy(exact) }, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) {
+        Text("Copy default path")
     }
 }
 

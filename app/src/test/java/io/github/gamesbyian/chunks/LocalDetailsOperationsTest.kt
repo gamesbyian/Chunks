@@ -58,7 +58,7 @@ class LocalDetailsOperationsTest {
     private val status = LocalTransferStatus(hash, "Show S01", LocalTransferState.SEEDING, true,
         1_000_000, 10, 10, 0, 0, 0, "/storage/Download/Chunks Downloads", null, nativeReviewToken = "gen-7")
 
-    private class FakePort(var current: LocalTransferStatus?) : LocalDetailsPort {
+    internal class FakePort(var current: LocalTransferStatus?) : LocalDetailsPort {
         val calls = CopyOnWriteArrayList<String>()
         var grouped = false
         var dataPreview: LocalDeleteDataPreview = LocalDeleteDataPreview.Reviewed(2)

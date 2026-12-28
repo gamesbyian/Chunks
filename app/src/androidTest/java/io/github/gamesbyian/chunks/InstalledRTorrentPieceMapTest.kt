@@ -65,7 +65,7 @@ class InstalledRTorrentPieceMapTest {
                 }.getOrDefault(false)
             }
             LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
-            activate("Review piece states…")
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             val device = UiDevice.getInstance(instrumentation)
             var recovered = false
             rule.waitUntil(15_000) {
@@ -84,7 +84,7 @@ class InstalledRTorrentPieceMapTest {
                 }
                 matched
             }
-            activate("Hide piece states")
+            DetailsActions.dashboard(rule)
             rule.onNode(hasText("Copy reviewed piece states")).assertDoesNotExist()
         }
     }

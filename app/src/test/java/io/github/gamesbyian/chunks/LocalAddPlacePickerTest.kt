@@ -44,25 +44,23 @@ open class LocalAddPlacePickerTest {
             var current by rememberSaveable { mutableStateOf<String?>(null) }
             val saved = LocalDownloadPlacePolicy.resolve(LocalPlaceKind.PUBLIC_DOWNLOADS, listOf(public, app))
             ChunksTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState())) {
-                LocalDownloadPlacePicker(LocalAddPlacePolicy.resolve(saved, current), true,
+                LocalAddPlaceChoices(LocalAddPlacePolicy.resolve(saved, current), true,
                     onChoose = { current = LocalAddPlacePolicy.identity(it.place) },
-                    currentAdd = true, defaultResolution = saved,
+                    defaultResolution = saved,
                     onUseDefault = { current = null },
                     onSaveDefault = { LocalDownloadPlaces.remember(context, it) })
             } } }
         }
-        rule.onNodeWithText("Change download location").performScrollTo().performClick()
         rule.onNodeWithText("Chunks app folder").performScrollTo().performClick()
         assertEquals(public.place.kind.key, prefs.getString("default-kind", null))
         restoration.emulateSavedInstanceStateRestore()
-        rule.onNodeWithText("Saves to: Chunks app folder").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("For this Add only. Saving a local default is a separate action.").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Use local default for this Add").performScrollTo()
+        rule.onNode(androidx.compose.ui.test.hasText("Chunks app folder") and androidx.compose.ui.test.isSelected()).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("For this Add only. Default: Downloads/Chunks Downloads").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Use default").performScrollTo()
             .assertHeightIsAtLeast(48.dp).performClick()
-        rule.onNodeWithText("Saves to: Downloads/Chunks Downloads").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Change download location").performScrollTo().performClick()
+        rule.onNode(androidx.compose.ui.test.hasText("Downloads/Chunks Downloads") and androidx.compose.ui.test.isSelected()).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Chunks app folder").performScrollTo().performClick()
-        val save = rule.onNodeWithText("Save this location as local default").performScrollTo()
+        val save = rule.onNodeWithText("Save as default").performScrollTo()
             .assertHasClickAction().assertHeightIsAtLeast(48.dp)
         assertTrue("Save default text must have AA contrast", save.renderedContrast() >= 4.5)
         save.performClick()
@@ -74,23 +72,22 @@ open class LocalAddPlacePickerTest {
         val saved = LocalDownloadPlacePolicy.resolve(LocalPlaceKind.PUBLIC_DOWNLOADS,
             listOf(public.copy(failure = "permission denied"), app))
         rule.setContent { ChunksTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState())) {
-            LocalDownloadPlacePicker(LocalAddPlacePolicy.resolve(saved, LocalAddPlacePolicy.identity(app.place)),
-                true, onChoose = {}, currentAdd = true, defaultResolution = saved)
+            LocalAddPlaceChoices(LocalAddPlacePolicy.resolve(saved, LocalAddPlacePolicy.identity(app.place)),
+                true, onChoose = {}, defaultResolution = saved)
         } } } }
-        rule.onNodeWithText("The local default is using a temporary fallback. Your saved default is preserved.")
+        rule.onNodeWithText("For this Add only. Your saved default is unavailable, so new Adds use a temporary location.")
             .performScrollTo().assertIsDisplayed()
     }
 
     @Test fun lostOneTimePlaceOffersRecoveryAndNeverEnablesSavingAFallback() {
         val saved = LocalDownloadPlacePolicy.resolve(null, listOf(public, app.copy(failure = "unmounted")))
         rule.setContent { ChunksTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState())) {
-            LocalDownloadPlacePicker(LocalAddPlacePolicy.resolve(saved, LocalAddPlacePolicy.identity(app.place)),
-                true, onChoose = {}, currentAdd = true, defaultResolution = saved,
+            LocalAddPlaceChoices(LocalAddPlacePolicy.resolve(saved, LocalAddPlacePolicy.identity(app.place)),
+                true, onChoose = {}, defaultResolution = saved,
                 onUseDefault = {}, onSaveDefault = { error("unavailable") })
         } } } }
-        rule.onNodeWithText("No local download location is available.").assertExists()
-        rule.onNodeWithText("Use local default for this Add").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Save this location as local default").assertDoesNotExist()
+        rule.onNodeWithText("Use default").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Save as default").assertDoesNotExist()
     }
     @Test fun aReplacedStorageRootCannotOpenItsSameNameShortcut() {
         val pinnedRoot = app.place.copy(kind = LocalPlaceKind.REMOVABLE_APP_STORAGE,
@@ -99,15 +96,13 @@ open class LocalAddPlacePickerTest {
         val resolution = LocalDownloadPlacePolicy.resolve(null, listOf(public, replacement))
         val oldKey = LocalPlaceShortcuts.key(pinnedRoot)
         rule.setContent { ChunksTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState())) {
-            LocalDownloadPlacePicker(resolution, true, onChoose = { error("A shortcut must not open the replacement") },
-                currentAdd = true, shortcuts = LocalPlaceShortcuts(oldKey, listOf(oldKey)), onPin = {},
+            LocalAddPlaceChoices(resolution, true, null, onChoose = { error("A shortcut must not open the replacement") },
+                shortcuts = LocalPlaceShortcuts(oldKey, listOf(oldKey)), onPin = {},
                 onClearRecent = {})
         } } } }
-        rule.onNodeWithText("Change download location").performScrollTo().performClick()
         rule.onNodeWithText("Pinned download location is unavailable.").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Use pinned location: SD card").assertDoesNotExist()
-        rule.onNodeWithText("Use recently chosen location: SD card").assertDoesNotExist()
-        rule.onNodeWithText("Unpin download location").performScrollTo().assertIsEnabled()
+        rule.onNodeWithText("SD card · pinned").assertDoesNotExist()
+        rule.onNodeWithText("Pin instead").performScrollTo().assertIsEnabled()
     }
 
 }

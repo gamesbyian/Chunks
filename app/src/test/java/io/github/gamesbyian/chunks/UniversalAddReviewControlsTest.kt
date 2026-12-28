@@ -57,7 +57,7 @@ class UniversalAddReviewControlsTest {
             ChunksTheme {
                 Surface {
                     androidx.compose.foundation.layout.Column {
-                        UniversalAddSaveToSection { Text(place.value) }
+                        UniversalAddPlace(UniversalAddPlaceLine(place.value), open = false, onOpen = {}) {}
                         UniversalAddSubmitAction(onClick = { clicks.value++ }, enabled = true)
                     }
                 }

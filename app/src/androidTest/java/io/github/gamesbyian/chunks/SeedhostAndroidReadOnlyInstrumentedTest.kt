@@ -233,13 +233,16 @@ class SeedhostAndroidReadOnlyInstrumentedTest {
         }
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_REMOTE).performScrollTo().performClick()
         rule.waitUntil(30_000) {
-            rule.onAllNodesWithText("Adding to: Wood", substring = true).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_BODY_RTORRENT)).fetchSemanticsNodes().isNotEmpty()
         }
         checkpoint("add-open")
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
+        // Folder choices belong to a chosen source. This local draft is never submitted.
+        LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD),
+            "magnet:?xt=urn:btih:" + "0".repeat(40) + "&dn=read-only-draft")
+        AddFormActions.place(rule)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Custom remote folder (optional)"))
         rule.onNodeWithText("Custom remote folder (optional)").assertExists()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(ChunksSemantics.ADD_SUBMIT))
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
         val readback = runBlocking {
             val remote = RTorrentRemote(RemoteCredentials(url, requireNotNull(user), requireNotNull(password)))
             remote.version()
@@ -257,7 +260,7 @@ class SeedhostAndroidReadOnlyInstrumentedTest {
         }
         checkpoint("folder-readback")
         placesAreUnchanged()
-        LazyComposeActions.activateOnce(rule, hasText("Change") and androidx.compose.ui.test.hasClickAction())
+        LazyComposeActions.activateOnce(rule, hasText("Browse folders") and androidx.compose.ui.test.hasClickAction())
         rule.waitUntil(35_000) { textVisible("Save to · Wood") }
         val rootCrumb = hasContentDescription("Open breadcrumb Root")
         rule.waitUntil(35_000) {

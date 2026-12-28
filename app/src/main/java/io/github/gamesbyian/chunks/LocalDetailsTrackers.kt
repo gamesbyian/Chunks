@@ -47,7 +47,8 @@ internal fun LocalDetailsTrackers(
     expected: UnifiedTransferObservation? = null,
     owner: DetailCopyOwner? = null
 ) {
-    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    val startOpen = startsOpen()
+    var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
     var view by remember(infoHash) { mutableStateOf<List<LocalTrackerEntry>?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
@@ -62,12 +63,7 @@ internal fun LocalDetailsTrackers(
             catch (_: Exception) { null }
         }
     }
-    OutlinedButton(onClick = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-        Text(if (expanded) "Hide tracker list" else "Tracker list…")
-    }
+    PartDisclosure("Trackers", expanded, "Tracker list…", "Hide tracker list", ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST) { expanded = !expanded }
     if (!expanded) return
     // Not saveable: a typed tracker address can hold a private passkey and must not enter saved state.
     val witness = view?.firstOrNull()?.tierReview
@@ -103,13 +99,15 @@ internal fun LocalDetailsTrackers(
                 if (confirming == entry.token) {
                     Text("Remove $name from this transfer? The .torrent file it came from is not changed, and " +
                         "a private torrent's list cannot be changed here.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(
-                        onClick = { confirming = null; change { port -> localTrackerEditFeedback(edit(port, entry.token, true)) } },
-                        enabled = !locked,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE_CONFIRM)
-                    ) { Text("Remove tracker") }
-                    OutlinedButton(onClick = { confirming = null },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Keep tracker") }
+                    ResponsiveActionGroup(maxColumns = 2) { cell ->
+                        OutlinedButton(
+                            onClick = { confirming = null; change { port -> localTrackerEditFeedback(edit(port, entry.token, true)) } },
+                            enabled = !locked,
+                            modifier = cell.testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE_CONFIRM)
+                        ) { Text("Remove tracker") }
+                        OutlinedButton(onClick = { confirming = null },
+                            modifier = cell) { Text("Keep tracker") }
+                    }
                 } else OutlinedButton(
                     onClick = { confirming = entry.token },
                     enabled = !locked,
@@ -150,19 +148,21 @@ internal fun LocalDetailsTrackers(
                 else localTrackerFeedback(result, announce)
             }
         }
-        OutlinedButton(onClick = { refresh++ },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REFRESH)
-        ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh tracker list") }
-        OutlinedButton(
-            onClick = { request(true) },
-            enabled = !locked && any && expected?.started != false,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE)
-        ) { Text("Announce to trackers now") }
-        OutlinedButton(
-            onClick = { request(false) },
-            enabled = !locked && any,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE)
-        ) { Text("Ask trackers for swarm counts") }
+        ResponsiveActionGroup(maxColumns = 3) { cell ->
+            OutlinedButton(onClick = { refresh++ },
+                modifier = cell.testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REFRESH)
+            ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh tracker list") }
+            OutlinedButton(
+                onClick = { request(true) },
+                enabled = !locked && any && expected?.started != false,
+                modifier = cell.testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE)
+            ) { Text("Announce to trackers now") }
+            OutlinedButton(
+                onClick = { request(false) },
+                enabled = !locked && any,
+                modifier = cell.testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE)
+            ) { Text("Ask trackers for swarm counts") }
+        }
     }
 }
 

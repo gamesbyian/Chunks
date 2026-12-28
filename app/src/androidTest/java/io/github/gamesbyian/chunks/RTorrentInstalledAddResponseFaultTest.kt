@@ -139,12 +139,13 @@ class RTorrentInstalledAddResponseFaultTest {
         // this document's independently parsed exact hash.
         val replace = hasText("Use new source") and hasClickAction()
         val reviewed = hasText("Infohash: $expectedHash", substring = true)
+        val chosen = hasTestTag(ADD_CHOSEN_SOURCE)
         fun revealed(matcher: androidx.compose.ui.test.SemanticsMatcher): Boolean = runCatching {
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)
             rule.onAllNodes(matcher).fetchSemanticsNodes().size == 1
         }.getOrDefault(false)
         try {
-            rule.waitUntil(45_000) { revealed(replace) || revealed(reviewed) }
+            rule.waitUntil(45_000) { revealed(replace) || revealed(chosen) }
         } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
             // Privacy-safe diagnosis: never log URI, source bytes, infohash,
             // account address, free text or credentials.
@@ -158,6 +159,8 @@ class RTorrentInstalledAddResponseFaultTest {
                 "replacementVisible=${rule.onAllNodes(replace).fetchSemanticsNodes().isNotEmpty()}", failure)
         }
         if (revealed(replace)) LazyComposeActions.activateOnce(rule, replace)
+        rule.waitUntil(30_000) { revealed(chosen) }
+        AddFormActions.options(rule)
         rule.waitUntil(30_000) { revealed(reviewed) }
         stage("add-fault-exact-remote-source-reviewed")
         journey.chooseStopped()
@@ -297,14 +300,9 @@ class RTorrentInstalledAddResponseFaultTest {
                     journey.awaitAddReceipt("Present, origin unverified")
                     assertFalse("Exact readback cannot prove who created the registration", journey.hasReceiptState("Verified"))
                     val submit = hasTestTag(ChunksSemantics.ADD_SUBMIT)
-                    val addList = rule.onNode(hasScrollToIndexAction())
-                    addList.assertExists()
-                    val missingSubmit = runCatching {
-                        addList.performScrollToNode(submit)
-                    }.exceptionOrNull()
-                    assertTrue("The retained result has no Add action",
-                        missingSubmit is AssertionError &&
-                            missingSubmit.message?.contains("No node found that matches") == true)
+                    // Add lives outside the scrolling form, so its absence needs no scroll.
+                    rule.onNode(hasScrollToIndexAction()).assertExists()
+                    rule.onNode(submit).assertDoesNotExist()
                     journey.viewExactTransfer(exactScope, hash)
                     journey.awaitTransferReceipt("Present, origin unverified")
 

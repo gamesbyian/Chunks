@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -41,32 +42,46 @@ internal fun ReportedTransferDetails(
     } ?: return
     val hash = registration.locator
     val current = ownerCurrent()
-    RemotePeerChecks(hash, profile.label, current, view, copyOwner)
-    RemoteDetailsPeers(hash, profile.label, current, view) { TimedSwitchTarget.saved(it, profile.id) }
-    RemoteTrackerStatusCheck(hash, profile.label, current, view, copyOwner)
-    RemoteDetailsSources(hash, profile.label, profile.id, current, view)
-    if (current && writable) OutlinedButton(onClick = { submit(ProtocolOperationKind.QBITTORRENT_RECOVERY) {
-        view.checkFiles().also { fileCheck?.settled(ProtocolOperationKind.QBITTORRENT_RECOVERY, it) } } },
-        modifier = Modifier.heightIn(min = 48.dp)) { Text("Check downloaded files") }
-    if (current && writable) for (firstLast in listOf(false, true)) QBitSequenceControl(view::reviewSequence, ownerCurrent,
-        { _, _, change -> submit(ProtocolOperationKind.QBITTORRENT_PIECE_ORDER, change) }, firstLast)
+    InSection(DetailsSection.PEERS) {
+        RemotePeerChecks(hash, profile.label, current, view, copyOwner)
+        RemoteDetailsPeers(hash, profile.label, current, view) { TimedSwitchTarget.saved(it, profile.id) }
+        RemoteTrackerStatusCheck(hash, profile.label, current, view, copyOwner)
+        RemoteDetailsSources(hash, profile.label, profile.id, current, view)
+    }
+    if (current && writable) {
+        val inDetails = startsOpen()
+        val check = { submit(ProtocolOperationKind.QBITTORRENT_RECOVERY) {
+            view.checkFiles().also { fileCheck?.settled(ProtocolOperationKind.QBITTORRENT_RECOVERY, it) } } }
+        DashboardAction(DetailsAction.RECHECK, Modifier.heightIn(min = 48.dp)) { cell ->
+            if (inDetails) ActionTile("Recheck", ChunksColors.Yellow, onClick = check,
+                modifier = cell.semantics { contentDescription = "Check downloaded files" },
+                icon = R.drawable.chunks_glyph_refresh, compact = true)
+            else OutlinedButton(onClick = check, modifier = cell) { Text("Check downloaded files") }
+        }
+        InSection(DetailsSection.SPEED) {
+            for (firstLast in listOf(false, true)) QBitSequenceControl(view::reviewSequence, ownerCurrent,
+                { _, _, change -> submit(ProtocolOperationKind.QBITTORRENT_PIECE_ORDER, change) }, firstLast)
+        }
+    }
     var relocating by remember(view) { mutableStateOf(false) }
-    if (current && writable) OutlinedButton(onClick = { relocating = !relocating }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (relocating) "Cancel folder change" else "Move files to another folder…")
+    if (current && (writable || relocating)) InSection(DetailsSection.STORAGE) {
+        if (writable) OutlinedButton(onClick = { relocating = !relocating }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (relocating) "Cancel folder change" else "Move files to another folder…")
+        }
+        if (relocating) ChangeFolderForm(view, hash, profile.label, writable, writable) { directory, _ ->
+            relocating = false
+            submit(ProtocolOperationKind.QBITTORRENT_MOVE) {
+                view.moveFiles(directory).also { fileCheck?.settled(ProtocolOperationKind.QBITTORRENT_MOVE, it) } }
+        }
     }
-    if (current && relocating) ChangeFolderForm(view, hash, profile.label, writable, writable) { directory, _ ->
-        relocating = false
-        submit(ProtocolOperationKind.QBITTORRENT_MOVE) {
-            view.moveFiles(directory).also { fileCheck?.settled(ProtocolOperationKind.QBITTORRENT_MOVE, it) } }
-    }
-    ReportedFileNames(view, profile.label, profile.id, current && writable) { files, changes ->
+    InSection(DetailsSection.FILES) { ReportedFileNames(view, profile.label, profile.id, current && writable) { files, changes ->
         submit(ProtocolOperationKind.QBITTORRENT_RENAME) {
             view.renameFiles(files, changes).also {
                 if (it is ClientOperationOutcome.Verified)
                     RemoteRenameUndo.confirmed(profile.id, registration.receiptHash, changes)
             }
         }
-    }
+    } }
 }
 
 /** Reads the names only when asked, then hands exact changes on. Sends nothing itself. */

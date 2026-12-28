@@ -311,6 +311,7 @@ class InstalledAutomaticPublicMediaInstrumentedTest {
             }
             assertNull("Opening a source cannot register it", LocalEngineHolder.current()?.status(hash))
             add.chooseStopped()
+            AddFormActions.options(rule)
             val disclosure = hasText("Artwork & metadata") and hasClickAction()
             if (rule.onAllNodes(disclosure and hasStateDescription("Expanded")).fetchSemanticsNodes().isEmpty())
                 LazyComposeActions.activateOnce(rule, disclosure and hasStateDescription("Collapsed"))

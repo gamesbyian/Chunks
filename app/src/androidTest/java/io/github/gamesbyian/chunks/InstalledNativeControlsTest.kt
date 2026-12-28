@@ -195,6 +195,7 @@ class InstalledNativeControlsTest {
                 assertEquals(LocalTransferState.SEEDING, engine.status(hash)?.state)
                 assertTrue(engine.status(hash)?.error == null)
                 rule.waitUntil(20_000) { !LocalMutationFence.revision.blocksMutations() }
+                DetailsActions.section(rule, DetailsSection.SPEED)
                 tag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING)
                 for (value in listOf(true, false)) {
                     toggle(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING_TOGGLE,
@@ -218,7 +219,7 @@ class InstalledNativeControlsTest {
                 assertEquals(true, discovery.privateTorrent)
                 assertEquals(false, discovery.engineLsd)
                 assertTrue(discovery.lsdAllowed)
-                tag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY)
+                DetailsActions.section(rule, DetailsSection.PEERS)
                 toggle(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_LSD, "Block local network announcements")
                 rule.waitUntil(25_000) {
                     engine.discovery(hash) == discovery.copy(lsdAllowed = false) &&

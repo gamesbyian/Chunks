@@ -225,11 +225,9 @@ internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Bool
         if (banning || result == RemotePeerBans.Result.Verified) ends?.target?.let { keepBanned(context, it, address) }
         RemotePeerBans.describe(result, address, clientLabel, banning)
     }
+    ReadWhenShown(hash, client, ready = current) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { message = null; request++ }, enabled = current && !reading && !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_PEER_BANS)) {
-            Text(if (peers == null) "Show connected peers" else "Show connected peers again")
-        }
+        PartRead("Connected peers", if (peers == null) "Show connected peers" else "Show connected peers again", current && !reading && !busy, ChunksSemantics.PROTOCOL_PEER_BANS) { message = null; request++ }
         if (reading) Text("Reading this transfer's peers on $clientLabel…", style = MaterialTheme.typography.bodyMedium)
         val shown = peers
         val banned = bans

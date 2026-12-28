@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
@@ -23,7 +22,7 @@ internal fun protocolFileTextMode(owner: DetailCopyOwner?, files: List<ClientFil
     if (owner == null || !enabled || files.isEmpty() || files.size > 12_000) return false
     var selecting by remember(owner.generation, files) { mutableStateOf(false) }
     var requestedPage by remember(owner.generation, files) { mutableIntStateOf(0) }
-    BackHandler(enabled = selecting) { selecting = false }
+    PartBackHandler(enabled = selecting) { selecting = false }
     OutlinedButton(onClick = { selecting = !selecting },
         modifier = Modifier.heightIn(min = 48.dp).semantics {
             stateDescription = if (selecting) "Selecting file text" else "File list"

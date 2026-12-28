@@ -37,7 +37,6 @@ class RemoteAddSubmitEnablementTest {
                 onComplete = {}, onVerifiedAdd = {}, onMutationStarted = { true }, onMutationSettled = {},
                 mutationReady = mutationReady)
         } } } }
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(ChunksSemantics.ADD_SUBMIT))
     }
 
     @Test fun addIsUnavailableWithAReasonUntilAFreshServerListIsConfirmed() {

@@ -46,7 +46,8 @@ internal fun LocalDetailsWebSeeds(
     change: (block: (LocalDetailsPort) -> String?) -> Unit,
     expected: UnifiedTransferObservation? = null
 ) {
-    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    val startOpen = startsOpen()
+    var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
     var view by remember(infoHash) { mutableStateOf<LocalWebSeedView?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
     val revision = LocalDetailsRuns.revisions[expected?.key?.infoHash ?: infoHash] ?: 0
@@ -58,12 +59,7 @@ internal fun LocalDetailsWebSeeds(
             catch (_: Exception) { null }
         }
     }
-    OutlinedButton(onClick = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-        Text(if (expanded) "Hide web seeds" else "Web seeds…")
-    }
+    PartDisclosure("Web seeds", expanded, "Web seeds…", "Hide web seeds", ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS) { expanded = !expanded }
     if (!expanded) return
     // Not saveable: a typed address may hold a private path and must not enter saved state.
     var replacing by remember(infoHash, view?.replacementWitness, refresh, revision) { mutableStateOf<String?>(null) }
@@ -108,13 +104,15 @@ internal fun LocalDetailsWebSeeds(
                 if (confirming == token) {
                     Text("Remove $name from this transfer? Files already downloaded stay, and other sources are not changed.",
                         style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(
-                        onClick = { confirming = null; change { port -> localWebSeedEditFeedback(port.removeWebSeed(infoHash, roster, token)) } },
-                        enabled = !locked,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM)
-                    ) { Text("Remove web seed") }
-                    OutlinedButton(onClick = { confirming = null },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Keep web seed") }
+                    ResponsiveActionGroup(maxColumns = 2) { cell ->
+                        OutlinedButton(
+                            onClick = { confirming = null; change { port -> localWebSeedEditFeedback(port.removeWebSeed(infoHash, roster, token)) } },
+                            enabled = !locked,
+                            modifier = cell.testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM)
+                        ) { Text("Remove web seed") }
+                        OutlinedButton(onClick = { confirming = null },
+                            modifier = cell) { Text("Keep web seed") }
+                    }
                 } else OutlinedButton(
                     onClick = { adding = false; confirming = token },
                     enabled = !locked,
@@ -233,10 +231,12 @@ private fun WebSeedReplacement(name: String, locked: Boolean, cancel: () -> Unit
         Text("The new server can receive file requests after Start. The full address may appear in exports. " +
             "The engine adds it before removing the old address. Interruption may leave both. Downloaded files stay.")
         val reviewed = draft
-        OutlinedButton(onClick = { if (reviewing && draft == reviewed) apply(reviewed) }, enabled = !locked,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Confirm replacement") }
-        OutlinedButton(onClick = { reviewing = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Edit address")
+        ResponsiveActionGroup(maxColumns = 2) { cell ->
+            OutlinedButton(onClick = { if (reviewing && draft == reviewed) apply(reviewed) }, enabled = !locked,
+                modifier = cell) { Text("Confirm replacement") }
+            OutlinedButton(onClick = { reviewing = false }, modifier = cell) {
+                Text("Edit address")
+        }
         }
     } else OutlinedButton(onClick = { reviewing = true }, enabled = !locked && !problem,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Review replacement") }

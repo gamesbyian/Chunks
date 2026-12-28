@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,7 +90,7 @@ internal fun TransferFilePager(
     }
     val canSelect = copyGeneration != null && mainView && !snapshotStale && matchedIndices.isNotEmpty()
     val selecting = canSelect && selectText
-    BackHandler(enabled = selecting) { selectText = false }
+    PartBackHandler(enabled = selecting) { selectText = false }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${files.size} client-reported files", fontWeight = FontWeight.Bold)
         if (files.isNotEmpty()) {

@@ -229,7 +229,7 @@ class ProtocolSurfacesRenderTest {
                 attemptScope = androidx.compose.runtime.rememberCoroutineScope(), onViewTransfer = {}
             )
         }
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         rule.waitForIdle()
         assertTouchTargetsAndWidth(320)

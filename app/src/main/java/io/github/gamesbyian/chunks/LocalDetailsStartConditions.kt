@@ -55,7 +55,7 @@ internal fun LocalDetailsStartConditions(owner: DetailCopyOwner) = key(owner.gen
                 }
             }
         }
-    }, enabled = !pending && active(), modifier = action) {
+    }, enabled = !pending && active(), modifier = action.pairInDetails()) {
         Text(if (pending) "Checking Local start conditions…" else "Check Local start conditions")
     }
     val shown = report

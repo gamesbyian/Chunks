@@ -33,7 +33,8 @@ import kotlinx.coroutines.withContext
 internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPort?,
                                   expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
                                   copyOwner: DetailCopyOwner? = null) {
-    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    val startOpen = startsOpen()
+    var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
     var view by remember(infoHash, expanded, refresh) { mutableStateOf<LocalTransferCounters?>(null) }
     LaunchedEffect(infoHash, expanded, refresh) {
@@ -44,12 +45,7 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
             catch (_: Exception) { null }
         }
     }
-    OutlinedButton(onClick = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .testTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-        Text(if (expanded) "Hide transfer statistics" else "Transfer statistics…")
-    }
+    PartDisclosure("Transfer statistics", expanded, "Transfer statistics…", "Hide transfer statistics", ChunksSemantics.DETAILS_LOCAL_COUNTERS) { expanded = !expanded }
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val lines = localCounterLines(view)

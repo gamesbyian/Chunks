@@ -69,7 +69,9 @@ class ExternalSourceReplacementTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         // A refused new document has no authority to erase a valid previous draft.
+        rule.onNodeWithTag(ADD_CHOSEN_SOURCE).assertExists()
+        rule.onNodeWithText("Superseded").assertExists()
+        AddFormActions.source(rule)
         rule.onNode(hasSetTextAction() and hasText(magnet)).assertExists()
-        rule.onNodeWithText("Magnet for: Superseded").assertExists()
     }
 }

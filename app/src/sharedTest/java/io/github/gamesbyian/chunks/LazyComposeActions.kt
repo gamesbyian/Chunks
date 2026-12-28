@@ -92,6 +92,9 @@ internal object LazyComposeActions {
         }
     }
 
+    /** Scroll only: bring [target] into view when it can be. */
+    fun reveal(rule: ComposeTestRule, target: SemanticsMatcher) = scrollIntoView(rule, target, false)
+
     internal data class ActionObservation(val count: Int, val enabled: Boolean, val actionable: Boolean)
 
     /** Fixed evidence only: never publish the exception message, arbitrary frame or semantics text. */

@@ -497,12 +497,21 @@ Below source, show **Add to** environment selection for the local device and eve
 
 Use compact, collapsible, capability-aware groups below the primary fields: **Files & priorities** (when metadata supports file choices), **Transfer options** (display alias, ordering and Start if not already surfaced), **Source file handling** (a read-only effective-policy summary for an authorized local .torrent document; the global Keep / Archive / Delete choice lives at **Options → Downloads & storage → Add & files**, with Archive as default and separate final Delete confirmation), **Artwork & metadata** (Add-only checked-by-default automatic identification option only when global collection/display enabled, still subject to the user-controlled online provider lookup toggle (default ON on new installs, saved OFF respected)), and **Advanced rules** (applicable seeding/ratio/speed/group and smart-routing overrides). Present effective defaults and appropriate Change controls without restoring duplicate source-policy radios inside Add. Preserve the existing single coordinator, frozen source/environment/Place/Start, authenticated remote readback, and explicit one-time **Add transfer** submission; no compulsory Review Add step. Put an accessible submit control within reach above the persistent footer/IME, without placing it behind a separate destination screen. Do not render nonfunctional controls for unsupported capabilities.
 
+**Current layout (owner refinement, dispatched 2026-12-28).** This supersedes conflicting placement above; ownership, consent and readback rules are unchanged.
+
+- **Source first, then out of the way.** The source field, **Paste link** and **Open .torrent** appear only while nothing usable is chosen. An opened file, a shared link, a paste or a completed magnet goes straight to configuration, where one card shows the name, size and file count with **Change** (and **Clear** on Local). Changing keeps the current source until a new one is accepted; **Keep current source** backs out.
+- **Defaults on one screen:** source card, warnings that matter now, **Add to**, **Save to**, **Start when added**, **Files to download**, **Additional options**. No "Adding to" badge, repeated destination or routine infohash.
+- **Save to → Change** opens one editor holding the default, pinned, recent and seen folders, a custom folder and **Browse folders** where the client allows it. A folder problem opens it by itself. An unread client default is shown as **Client default (checking)** or **(confirmed after adding)**, never as a known path.
+- **Additional options** starts closed and holds the display name, artwork, Finish in Order, seeding rule, client label, original-file policy summary and technical details, including the exact infohash.
+- **Add transfer** stays directly above the Activity Strip and the footer at every scroll position and text size. While it can't be used it says why.
+- Clipboard auto-fill is set only in Options → Privacy.
+
 **Add action and repeated intake (owner correction, 2026-11-12):**
 - The single **Add transfer** action is always present before an attempt. When it cannot be used yet, it is shown disabled with the exact unmet requirement: no source, a link not yet fetched, an invalid magnet, or a folder needed. It is never silently omitted.
 - A new explicit Android Open With, Share or clipboard source arriving after a **fully verified** Add begins the next Add, as the person's own "Start another Add" would. Pending, uncertain or merely session-confirmed attempts keep their acknowledgement and never replay a write.
 - A never-submitted draft is replaced only by the explicit **Use new source** choice.
 - Transport, folder diagnostics and seeding explanations sit behind **About adding to a server**.
-- The optional display name offers filename and `dn` suggestions.
+- The optional display name offers filename and `dn` suggestions, under Additional options.
 
 **Acceptance:** Installed first-use Add, saved Local and two-remote choices, URL and magnet typing/paste, content-picker, Share/Open With, source precedence, draft restoration, profile/Place switches without source loss or implicit Add, source-conditional policy summary and separate final Delete consent, default/opt-out artwork behavior, files/priorities, Start toggle and Add once. Verify exact authenticated Local and disposable rTorrent positive paths with observed pieces, negative/uncertain write recovery, keyboard/scroll/footer/large-text/TalkBack, and no legacy Add gateway reachable from any entry point.
 
@@ -538,5 +547,26 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 **Media.** The first press of Artwork opens the picker: a grid that fills from every permitted provider and from saved images, with images from the device, the transfer's files or a link. Only **Use this image** changes anything. Posters are for the list and wide images for the Details banner; choosing one leaves the other alone. When candidates share a title and year, records of the same production are merged. If one clearly leads, its artwork is used provisionally and labelled **Probable match**; otherwise the person chooses from candidates with their own images. Manual choices always win.
 
 **Details.** Order: compact media line, transfer name, progress with the percentage on the same row, then controls. Media details is collapsed by default. A line under the bar appears only for an error, missing metadata, a stopped transfer, unknown progress or an old reading. Whether sharing is confirmed stays in the facts below.
+
+**Details dashboard and views (2026-12-28).** Details opens on a compact dashboard: the header above, the name of the client, Start or Stop, Files, Recheck and Remove where this client offers them, a small Pin control, and buttons to the other views. Views open inside Details and Back returns to the dashboard:
+
+| View | Holds |
+| --- | --- |
+| Files | Dense file rows with a small priority button each |
+| Collections & labels | Collections in Chunks; the client's own label, kept separate |
+| Peers & trackers | Peers, trackers, peer discovery, swarm health, bans |
+| Speed & seeding | Speed history, limits, seeding rules, sequential download, queue order |
+| Storage & delivery | Save location, files on this device, SFTP/WebDAV, Sonarr/Radarr |
+| Copy, move & share | Copy or move the job, magnet and torrent file |
+| Notes & goals | Private note, annotations, outcomes |
+| History | Changes, commands and events seen by Chunks |
+| Diagnostics | Inactivity, piece states, capabilities, technical details |
+
+- A view is offered only when it has something for this transfer. An open view with nothing left to show says so.
+- Opening a view starts its ordinary reads. Changes, reads that send private data to another service, and costly reads still need their own button.
+- Ordinary controls use the client's display name. The address, infohash and paths are in Diagnostics and Storage.
+- A warning stays next to the control it concerns. A locked or out-of-date transfer keeps its limits in every view.
+
+**Buttons.** On Add Transfer and Transfer Details, related actions share a row of two or three equal buttons. They wrap or stack when the text would not fit. The main action and destructive choices stay distinct.
 
 **Focused editors.** Name, Artwork and Collections use one modal shape: fixed header with ×, scrolling content, fixed footer. Closing changes nothing.

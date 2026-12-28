@@ -208,6 +208,7 @@ class ProtocolClientInstalledJourneyTest {
     private fun showArtworkChoice() {
         val matcher = hasTestTag(ChunksSemantics.ADD_ARTWORK_CHOICE)
         if (rule.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()) {
+            AddFormActions.options(rule)
             val disclosure = hasText("Artwork & metadata")
             waitFor("artwork disclosure") {
                 runCatching { scrollToNode(disclosure); true }.getOrDefault(false)
@@ -673,6 +674,7 @@ class ProtocolClientInstalledJourneyTest {
             waitFor("exact piece fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
             assertFalse(visible("qBittorrent reported 2 of 3 pieces downloaded."))
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             activate("Review piece states…")
             val summary = "qBittorrent reported 2 of 3 pieces downloaded."
             val rows = listOf(
@@ -696,7 +698,7 @@ class ProtocolClientInstalledJourneyTest {
                 text == expected
             }
             assertTrue("The reviewed information must use the sensitive flag", sensitive)
-            activate("Hide piece states")
+            DetailsActions.dashboard(rule)
             assertFalse(visible(summary))
         }
         val after = requireNotNull(runBlocking { direct.torrent(requireNotNull(exact)) })
@@ -729,7 +731,7 @@ class ProtocolClientInstalledJourneyTest {
             val details = hasContentDescription("Details for chunks-transmission-three-piece-fixture.bin", substring = true)
             waitFor("exact piece fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
-            activate("Review piece states…")
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             val summary = "Transmission reported 2 of 3 verified pieces."
             val rows = listOf("Piece 1 · 1 reported verified · 0 absent", "Piece 2 · 0 reported verified · 1 absent",
                 "Piece 3 · 1 reported verified · 0 absent")
@@ -746,7 +748,7 @@ class ProtocolClientInstalledJourneyTest {
                 }
                 copied
             }
-            activate("Hide piece states")
+            DetailsActions.dashboard(rule)
             assertFalse(visible(summary))
         }
         val after = requireNotNull(runBlocking { direct.torrent(requireNotNull(exact)) })
@@ -838,7 +840,7 @@ class ProtocolClientInstalledJourneyTest {
                 }.getOrDefault(false)
             }
             LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
-            action("Review piece states…")
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             awaitPieceClipboardFocus(scenario)
             scenario.onActivity {
                 val clipboard = it.getSystemService(ClipboardManager::class.java)
@@ -855,7 +857,7 @@ class ProtocolClientInstalledJourneyTest {
                 }
                 matched
             }
-            action("Hide piece states")
+            DetailsActions.dashboard(rule)
             rule.onNode(hasText("Copy reviewed piece states")).assertDoesNotExist()
         }
     }
@@ -939,6 +941,7 @@ class ProtocolClientInstalledJourneyTest {
                 }
                 openDetails()
                 mappingStage("qbit-mapping-exact-details-open")
+                DetailsActions.section(rule, DetailsSection.STORAGE)
                 activate("setup")
                 waitFor("the daemon's exact download directory is shown") {
                     val root = hasTestTag("$REMOTE_PATHS_TAG.root")
@@ -991,6 +994,7 @@ class ProtocolClientInstalledJourneyTest {
                         .fetchSemanticsNodes().isEmpty()
                 }
                 openDetails()
+                DetailsActions.section(rule, DetailsSection.STORAGE)
                 activate("find")
                 awaitStatus("Found 2 files here; 4 pieces match")
                 assertBothResults()
@@ -1506,6 +1510,7 @@ class ProtocolClientInstalledJourneyTest {
             val rowTag = ChunksSemantics.TRANSFERS_ROW_DETAILS
             val localId = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value
             clickOnce("$rowTag.$profileId.${second.infoHashV1}", "exact remote job Details", 90_000)
+            DetailsActions.section(rule, DetailsSection.COPY)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Copy or move", 60_000)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE + "." + localId, "Copy job to This device")
             stage("move-to-device-dispatched-once")
@@ -1525,6 +1530,7 @@ class ProtocolClientInstalledJourneyTest {
             if (rule.onAllNodes(hiddenLocal).fetchSemanticsNodes().isNotEmpty())
                 rule.onAllNodes(hiddenLocal).onFirst().performClick()
             clickOnce("$rowTag.$localId.${second.infoHashV1}", "exact Local job Details", 90_000)
+            DetailsActions.section(rule, DetailsSection.COPY)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Copy or move (from this device)", 60_000)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE + "." + profileId, "Copy job back to the remote client")
             stage("move-from-device-dispatched-once")
@@ -1630,16 +1636,15 @@ class ProtocolClientInstalledJourneyTest {
                 runCatching { rule.onNodeWithTag(keptPriority).assertTextEquals("High"); true }.getOrDefault(false)
             }
             stage("choices-kept-file-high")
-            LazyComposeActions.activateOnce(rule, hasText("Change folder"))
+            AddFormActions.place(rule)
             val customFolder = decoded("chunks_protocol_custom_folder_b64")
             typeInto("Absolute folder on ${profile.label}", customFolder)
             stage("choices-custom-folder-reviewed")
             // A Chunks-only display name for this Add: stored for this exact profile only
             // after the verified NEW registration, never sent to the client.
             val choicesAlias = "Chunks alias " + kind.name.lowercase()
-            scrollToNode(hasText("Optional display name"))
-            rule.onNodeWithText("Optional display name").performSemanticsAction(SemanticsActions.OnClick)
-            typeInto("Display name in Chunks", choicesAlias)
+            AddFormActions.options(rule)
+            typeInto("Display name in Chunks (optional)", choicesAlias)
             stage("choices-display-name-entered")
             ensureStartWhenAddedOff()
             showArtworkChoice()
@@ -1728,6 +1733,7 @@ class ProtocolClientInstalledJourneyTest {
                 runCatching { scrollToNode(episodesDetails); true }.getOrDefault(false)
             }
             rule.onAllNodes(episodesDetails).onFirst().performClick()
+            DetailsActions.section(rule, DetailsSection.COPY)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Copy or move episode job")
             val advice = hasTestTag(ChunksSemantics.PROTOCOL_MOVE_SUGGESTION)
             waitFor("the files suggest the observed Local client") {
@@ -1741,11 +1747,7 @@ class ProtocolClientInstalledJourneyTest {
             clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Hide copy or move")
             val currentRouting = routing.read() as SmartRoutingPolicyStore.Read.Ready
             assertEquals(SmartRoutingPolicyStore.Save.SAVED, routing.save(currentRouting.revision, originalRouting.policy))
-            waitFor("protocol Files control", 60_000) {
-                runCatching { scrollToNode(hasText("Files")); rule.onNodeWithText("Files").assertIsEnabled(); true }
-                    .getOrDefault(false)
-            }
-            rule.onNodeWithText("Files").performSemanticsAction(SemanticsActions.OnClick)
+            DetailsActions.section(rule, DetailsSection.FILES)
             waitFor("Finish in Order entry", 60_000) {
                 runCatching { scrollToNode(hasText("Finish in Order…")); true }.getOrDefault(false)
             }
@@ -1804,6 +1806,7 @@ class ProtocolClientInstalledJourneyTest {
                         assertTrue(local.addMagnet(magnetWithoutPeer, receiver) is LocalAddResult.FetchingMetadata)
                         addJourney.activate(ChunksSemantics.FOOTER_TRANSFERS)
                         clickOnce("$rowTag.$localId.$lateHash", "exact metadata-pending Local Details", 90_000)
+                        DetailsActions.section(rule, DetailsSection.COPY)
                         clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Open metadata-pending job Move review")
                         assertEquals(false, local.status(lateHash)?.metadataKnown)
                         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_SUGGESTION).assertDoesNotExist()

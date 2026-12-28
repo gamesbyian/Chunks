@@ -46,7 +46,8 @@ internal data class ProtocolSeedingFacts(
  */
 @Composable
 internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accountScope: String, load: suspend () -> ProtocolSeedingFacts?) {
-    var open by remember(hash, accountScope) { mutableStateOf(false) }
+    val startOpen = startsOpen()
+    var open by remember(hash, accountScope) { mutableStateOf(startOpen) }
     var loading by remember(hash, accountScope) { mutableStateOf(false) }
     var facts by remember(hash, accountScope) { mutableStateOf<ProtocolSeedingFacts?>(null) }
     var failed by remember(hash, accountScope) { mutableStateOf(false) }
@@ -66,8 +67,10 @@ internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accou
         loading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { facts = null; failed = false; open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (open) "Hide seeding limits" else "Why these seeding limits?")
+        PartRead("Seeding limits", if (startOpen) "Refresh seeding limits" else if (open) "Hide seeding limits"
+            else "Why these seeding limits?", enabled = !startOpen || !loading, tag = null) {
+            facts = null
+            if (startOpen) { loading = true; revision++ } else { failed = false; open = !open }
         }
         if (!open) return@Column
         Text(when {
@@ -75,7 +78,7 @@ internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accou
             failed -> "Could not confirm the seeding limits for this transfer."
             else -> "Seeding limits for this transfer on $clientLabel."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        OutlinedButton(onClick = {
+        if (!startOpen) OutlinedButton(onClick = {
             facts = null
             loading = true
             revision++

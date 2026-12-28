@@ -34,6 +34,7 @@ class MediaManagerDetailsHandoffTest {
             EnvironmentAvailability.LIVE, true, 100L, listOf(UnifiedTransferObservation(key, "Show S01", "Show S01",
                 100L, progressPpm, false, 0L, 0L, null, reportedSaveFolder = "/downloads/complete")))), null, 110L)
         rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(detail, "Test client", onBack = {}) } } }
+        DetailsActions.section(rule, DetailsSection.STORAGE)
     }
 
     @Test fun aCompleteRemoteTransferOffersBothManagersWithTheReviewNote() {

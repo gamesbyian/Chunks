@@ -44,25 +44,19 @@ class RemoteAddTrackerlessWarningTest {
             } }
         }
         rule.waitForIdle()
-        runCatching {
-            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Infohash:", substring = true))
-        }
     }
 
     @Test fun trackerlessMagnetWarnsBeforeTheSingleAddAction() {
         show("magnet:?xt=urn:btih:" + "a".repeat(40))
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("Infohash:", substring = true).fetchSemanticsNodes().isNotEmpty() }
         val list = rule.onNode(hasScrollToIndexAction())
         val warning = hasText(trackerlessWarning(false))
         list.performScrollToNode(warning)
         rule.onNode(warning).assertExists()
-        list.performScrollToNode(hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertExists()
     }
 
     @Test fun magnetWithATrackerShowsNoTrackerlessWarning() {
         show("magnet:?xt=urn:btih:" + "b".repeat(40) + "&tr=https%3A%2F%2Ftracker.example%2Fannounce")
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("Infohash:", substring = true).fetchSemanticsNodes().isNotEmpty() }
         // Search the entire lazy form for the policy warning, including offscreen options.
         assertTrue(runCatching {
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(trackerlessWarning(false)))

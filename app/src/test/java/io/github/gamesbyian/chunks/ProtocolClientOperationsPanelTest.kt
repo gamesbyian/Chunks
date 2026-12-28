@@ -13,9 +13,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -67,17 +71,18 @@ class ProtocolClientOperationsPanelTest {
         } }
         fun click(text: String) = rule.onNodeWithText(text).performScrollTo().performClick()
         click("Next 40")
-        click("Folder42/movie.bin · Normal")
+        rule.onNodeWithContentDescription("Folder42/movie.bin, priority normal", substring = true).performScrollTo().performClick()
         rule.onNodeWithText("Filter files by path").performScrollTo().performTextReplacement("folder2/")
-        click("Folder2/movie.bin · Normal")
+        rule.onNodeWithContentDescription("Folder2/movie.bin, priority normal", substring = true).performScrollTo().performClick()
         assertEquals(original + mapOf(84 to ClientFilePriority.HIGH, 4 to ClientFilePriority.HIGH), draft.value)
         click("Show all draft changes")
-        rule.onNodeWithText("Folder42/movie.bin · Normal → High").assertExists()
-        rule.onNodeWithText("Folder2/movie.bin · Normal → High").assertExists()
+        rule.onNodeWithContentDescription("Folder42/movie.bin, priority high", substring = true).assertExists()
+        rule.onNodeWithContentDescription("Folder2/movie.bin, priority high", substring = true).assertExists()
+        assertEquals(2, rule.onAllNodesWithText("Normal → High").fetchSemanticsNodes().size)
         click("Discard draft changes")
         assertEquals(original, draft.value)
-        rule.onNodeWithText("Folder2/movie.bin · Normal").assertExists()
-        rule.onNodeWithText("Folder42/movie.bin · Normal").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Folder2/movie.bin, priority normal", substring = true).assertExists()
+        rule.onNodeWithContentDescription("Folder42/movie.bin", substring = true).assertDoesNotExist()
     }
 
     @Test fun biglyCannotDraftANewSkipWhenBytesArePresentOrUnknown() {
@@ -91,7 +96,7 @@ class ProtocolClientOperationsPanelTest {
                     true, false, false, false, true) { draft.value = it }
             }
         } }
-        for (index in 0..2) rule.onNodeWithText("#$index · part$index · High").performScrollTo().performClick()
+        for (index in 0..2) rule.onNodeWithContentDescription("#$index · part$index, priority high", substring = true).performScrollTo().performClick()
         assertEquals(listOf(ClientFilePriority.LOW, ClientFilePriority.LOW, ClientFilePriority.SKIP),
             files.map { draft.value[it.index] })
     }
@@ -438,7 +443,7 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+            rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE) and isEnabled()).fetchSemanticsNodes().size == 1
         }
         rule.onNodeWithText("Job copied to Box Deluge (confirmed). Its files download there separately.").assertExists()
         assertEquals(1, target.adds)
@@ -473,10 +478,14 @@ class ProtocolClientOperationsPanelTest {
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Check job on Destination").fetchSemanticsNodes().size == 1 }
+        // The button is off while the copy finishes its records and while a check runs; a tap then would be lost.
+        fun waitForCheck() = rule.waitUntil(5_000) {
+            rule.onAllNodes(hasText("Check job on Destination") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        waitForCheck()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
         rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
-        rule.waitForIdle()
+        waitForCheck()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
         rule.runOnIdle { allowClear = true }
         rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
@@ -576,7 +585,7 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".other-deluge").performClick()
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+            rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE) and isEnabled()).fetchSemanticsNodes().size == 1
         }
         assertEquals("Only an explicit second tap retires the source job", true, source.present)
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).performClick()
@@ -608,7 +617,7 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".target").performClick()
         val finish = rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE)
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+            rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE) and isEnabled()).fetchSemanticsNodes().size == 1
         }
         finish.performClick()
         rule.waitUntil(5_000) { source.writes == 1 }

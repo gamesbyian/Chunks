@@ -78,25 +78,27 @@ class UnifiedTransferDetailPanelTest {
         rule.onNodeWithText("Accessible selected transfer").assertExists()
         rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
         rule.onNodeWithText("Artwork").assertExists()
-        rule.onNodeWithText("Error reported").assertExists()
+        rule.onNodeWithText("Error reported · 1.0 KiB").assertExists()
+        rule.onNodeWithText("An error was reported.", substring = true).assertExists()
         rule.onNodeWithText("Identification").performScrollTo().performClick()
         rule.onNodeWithContentDescription("Close Identification").performClick()
         rule.onNodeWithTag(ChunksSemantics.MODAL).assertDoesNotExist()
-        rule.onNodeWithText("Needs attention: an error was reported.").assertExists()
-        rule.onNodeWithText("Start state set; peer activity has not been verified.").assertExists()
-        rule.onNodeWithText("Exact infohash:", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("Progress: 55.5%").assertExists()
-        rule.onNodeWithText("Download rate: not reported").assertExists()
+        rule.onNodeWithText("Progress: 55.5%").assertDoesNotExist()
+        rule.onRoot().captureRoboImage("build/chunks-visual/details-320x700-200pct.png")
+        DetailsActions.section(rule, DetailsSection.STORAGE)
         rule.onNodeWithText("Save folder reported by engine: /home/seed/long named folder")
             .assertExists()
         rule.onNodeWithText("A reported folder does not confirm those files exist", substring = true)
             .assertExists()
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
+        rule.onNodeWithText("Needs attention: an error was reported.").assertExists()
+        rule.onNodeWithText("Start state set; peer activity has not been verified.").assertExists()
+        rule.onNodeWithText("Progress: 55.5%").assertExists()
+        rule.onNodeWithText("Download rate: not reported").assertExists()
         rule.onNodeWithText("Peers: not reported").assertExists()
         rule.onNodeWithText("Share ratio: 1.45").assertExists()
-        rule.onRoot().captureRoboImage("build/chunks-visual/details-320x700-200pct.png")
         rule.onNodeWithText("Refresh Server two / rutorrent2").performScrollTo().performClick()
         rule.onNodeWithText("Open Server two / rutorrent2 transfers").performScrollTo().performClick()
-        rule.onNodeWithText("Show technical details").performScrollTo().performClick()
         rule.onNodeWithText("Exact infohash: " + "e".repeat(40)).performScrollTo().assertExists()
         rule.onNodeWithText("Start and stop:", substring = true).performScrollTo().assertExists()
         rule.onNodeWithText("File list and priorities:", substring = true).performScrollTo().assertExists()
@@ -118,10 +120,10 @@ class UnifiedTransferDetailPanelTest {
             }
         }
         rule.onNodeWithText("Accessible selected transfer").assertExists()
-        rule.onNodeWithText("Error reported · Last known").assertExists()
-        rule.onNodeWithText("Observation:", substring = true).assertExists()
-        rule.onNodeWithText("Last-known transfer facts only.", substring = true).performScrollTo().assertExists()
-        rule.onNodeWithText("Show technical details").performScrollTo().performClick()
+        rule.onNodeWithText("Error reported · 1.0 KiB · Last known").assertExists()
+        rule.onNodeWithText("The last transfer observation is out of date.", substring = true).assertExists()
+        rule.onNodeWithText("Values may have changed.", substring = true).performScrollTo().assertExists()
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNodeWithText("Start and stop:", substring = true).performScrollTo().assertExists()
         rule.onRoot().captureRoboImage("build/chunks-visual/details-stale-412x892.png")
     }
@@ -140,10 +142,13 @@ class UnifiedTransferDetailPanelTest {
             }
         }
         rule.onNodeWithText("Cached title").assertExists()
+        rule.onNodeWithText("Values may have changed.", substring = true).assertExists()
+        DetailsActions.section(rule, DetailsSection.STORAGE)
         rule.onNodeWithText("Save folder reported by engine: not reported").assertExists()
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNodeWithText("Peers: 0").assertExists()
         rule.onNodeWithText("Share ratio: not reported").assertExists()
-        rule.onNodeWithText("Last-known transfer facts only.", substring = true)
+        rule.onNodeWithText("Values may have changed.", substring = true)
             .performScrollTo().assertExists()
         rule.onNodeWithText("Capability unknown.", substring = true).assertDoesNotExist()
     }
@@ -189,7 +194,8 @@ class UnifiedTransferDetailPanelTest {
                 }
             }
         }
-        rule.onNodeWithText("Inspect transfer state").performScrollTo().performClick()
+        assertEquals(0, inspected)
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         assertEquals(1, inspected)
         rule.onNodeWithText("Remote client requested Start:", substring = true).performScrollTo().assertExists()
         rule.onNodeWithText("Raw messages and tracker details are withheld.", substring = true)
@@ -206,7 +212,7 @@ class UnifiedTransferDetailPanelTest {
                 }
             }
         }
-        rule.onNodeWithText("Inspect transfer state").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Inspect this transfer", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Why is this transfer inactive?").assertDoesNotExist()
     }
 

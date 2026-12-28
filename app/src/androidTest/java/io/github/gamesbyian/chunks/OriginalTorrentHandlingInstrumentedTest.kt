@@ -198,12 +198,14 @@ class OriginalTorrentHandlingInstrumentedTest {
         var placed: File? = null
         try {
             ActivityScenario.launch<MainActivity>(intent(document, OriginalTorrentHandling.KEEP)).use {
+                rule.waitUntil(30_000) { rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ADD_CHOSEN_SOURCE)).fetchSemanticsNodes().isNotEmpty() }
+                AddFormActions.options(rule)
                 waitForText("Original .torrent file")
                 // The review states the exact folder this Add writes into.
-                val saves = rule.onAllNodes(hasText("Saves into:", substring = true)).fetchSemanticsNodes()
+                val saves = rule.onAllNodes(hasText("Folder: ", substring = true)).fetchSemanticsNodes()
                     .flatMap { it.config.getOrElseNullable(SemanticsProperties.Text) { null }.orEmpty() }
-                    .map { it.text }.first { it.startsWith("Saves into:") }
-                val folder = File(saves.substringAfterLast("(").substringBeforeLast(")"))
+                    .map { it.text }.first { it.startsWith("Folder: ") }
+                val folder = File(saves.removePrefix("Folder: "))
                 assertTrue("reviewed Place exists: $saves", folder.isDirectory)
                 val target = File(folder, name)
                 assertTrue("fixture name is unique", !target.exists())

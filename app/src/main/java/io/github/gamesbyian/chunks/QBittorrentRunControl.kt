@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -73,14 +74,16 @@ internal fun QBittorrentRunControl(
             stop -> ProtocolOperationKind.QBITTORRENT_STOP
             else -> ProtocolOperationKind.QBITTORRENT_START
         }
-        Text("${kind.label} on ${profile.label} requires qBittorrent 5.1.0, 5.1.2, 5.1.4 or 5.3.1. " +
-            if (stop) "With its queue on, a waiting transfer may take the free place."
-            else "If its queue is full, you choose what happens before anything changes.")
-        if (stopLookup) Text("Only an active metadata lookup with no payload is eligible. If metadata arrives during Stop, the same job may be paused. Check it in qBittorrent before resuming.")
-        else if (startLookup) Text("qBittorrent fetches the file list, then downloads every file at once. To choose files first, add the magnet again " +
-            "with metadata fetched before the download.")
-        else if (stop) Text("Chunks reads the private definition to verify this job. Files are kept.")
-        else Text("Chunks reads two private definitions and checks that every file is wanted. Start can allocate files, download and share data on this client.")
+        OnDetailsDashboard {
+            Text("${kind.label} on ${profile.label} requires qBittorrent 5.1.0, 5.1.2, 5.1.4 or 5.3.1. " +
+                if (stop) "With its queue on, a waiting transfer may take the free place."
+                else "If its queue is full, you choose what happens before anything changes.")
+            if (stopLookup) Text("Only an active metadata lookup with no payload is eligible. If metadata arrives during Stop, the same job may be paused. Check it in qBittorrent before resuming.")
+            else if (startLookup) Text("qBittorrent fetches the file list, then downloads every file at once. To choose files first, add the magnet again " +
+                "with metadata fetched before the download.")
+            else if (stop) Text("Chunks reads the private definition to verify this job. Files are kept.")
+            else Text("Chunks reads two private definitions and checks that every file is wanted. Start can allocate files, download and share data on this client.")
+        }
         val operations = remember(profile.identityWitness, registration) { create() }
         val admission = remember(operations) {
             (operations.client as? QBittorrentClient)?.takeIf { it.ownsProfile(profile.id) }
@@ -123,16 +126,25 @@ internal fun QBittorrentRunControl(
             }
         }
         val enabled = !busy && !owner.blocksWrite(key)
-        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-            val client = operations.client as? QBittorrentClient ?: return@OutlinedButton
-            if (client.ownsProfile(profile.id)) dispatch(kind) { run(client) }
-        }) { Text(if (stopLookup) "Check and stop metadata lookup" else if (startLookup) "Fetch metadata and start" else "Verify and ${kind.label.lowercase()}") }
+        val runLabel = if (stopLookup) "Check and stop metadata lookup" else if (startLookup) "Fetch metadata and start"
+            else "Verify and ${kind.label.lowercase()}"
+        val inDetails = startsOpen()
+        val runNow: () -> Unit = {
+            (operations.client as? QBittorrentClient)?.takeIf { it.ownsProfile(profile.id) }
+                ?.let { client -> dispatch(kind) { run(client) } }
+        }
+        DashboardAction(DetailsAction.START_STOP, touch) { cell ->
+            if (inDetails) ActionTile(if (stop) "Stop" else "Start", if (stop) ChunksColors.Purple else ChunksColors.Green,
+                onClick = runNow, enabled = enabled, modifier = cell.semantics { contentDescription = runLabel },
+                icon = if (stop) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_play, compact = true)
+            else OutlinedButton(enabled = enabled, modifier = cell, onClick = runNow) { Text(runLabel) }
+        }
         if (stopLookup || startLookup) return
-        if (!stop) ExistingDataCheck(profile, registration, enabled, { latest() }) {
+        if (!stop) InSection(DetailsSection.FILES) { ExistingDataCheck(profile, registration, enabled, { latest() }) {
             val client = create().client as? QBittorrentClient
             if (client?.ownsProfile(profile.id) == true)
                 dispatch(ProtocolOperationKind.QBITTORRENT_RECOVERY) { client.checkExistingData(registration) }
-        }
+        } }
         val matched = if (documentPicker != null) RunWithDocument(documentPicker, registration, stop, enabled, { latest() }) { document ->
             val client = operations.client as? QBittorrentClient
             if (client?.ownsProfile(profile.id) == true) dispatch(kind) { run(client, document) }
@@ -141,24 +153,30 @@ internal fun QBittorrentRunControl(
         val document = selection?.document
         val latestDocument by rememberUpdatedState(document)
         fun reviewCurrent() = latest() && latestDocument === document && selection?.current?.invoke() != false
-        for (direction in QBittorrentClient.CapDirection.entries) {
-            ReportedCapControl(profile, registration, direction, enabled, document, ::reviewCurrent) { change ->
-                val operation = when (direction) {
-                    QBittorrentClient.CapDirection.UPLOAD -> ProtocolOperationKind.QBITTORRENT_CAP
-                    QBittorrentClient.CapDirection.DOWNLOAD -> ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP
+        InSection(DetailsSection.SPEED) {
+            for (direction in QBittorrentClient.CapDirection.entries) {
+                ReportedCapControl(profile, registration, direction, enabled, document, ::reviewCurrent) { change ->
+                    val operation = when (direction) {
+                        QBittorrentClient.CapDirection.UPLOAD -> ProtocolOperationKind.QBITTORRENT_CAP
+                        QBittorrentClient.CapDirection.DOWNLOAD -> ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP
+                    }
+                    dispatch(operation, change)
                 }
-                dispatch(operation, change)
             }
         }
-        if (!stop) ReportedPriorityControl(profile, registration, enabled, document, ::reviewCurrent, ::dispatch)
+        if (!stop) InSection(DetailsSection.FILES) {
+            ReportedPriorityControl(profile, registration, enabled, document, ::reviewCurrent, ::dispatch)
+        }
         ReportedTransferDetails(profile, registration, copyOwner, { latest() }, ::dispatch, writable = enabled, fileCheck = fileCheck)
         val queue = (operations.client as? QBittorrentClient)
             ?.takeIf { it.ownsProfile(profile.id) } ?: return
-        Text("Queue order needs qBittorrent 4.6.3, 5.1.0, 5.1.4 or 5.3.1 with queueing on. It does not start or stop this job.")
-        ReviewedQueueOrderActions(queue, registration.locator, registration.queueOwner.token, enabled, { latest() },
-            local = registration.queueOwner) { reviewed, target ->
-            if (target is io.github.gamesbyian.chunks.rpc.QueueOrderMove) dispatch(ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER) {
-                queue.moveReportedInQueue(registration, reviewed, target)
+        InSection(DetailsSection.SPEED) {
+            Text("Queue order needs qBittorrent 4.6.3, 5.1.0, 5.1.4 or 5.3.1 with queueing on. It does not start or stop this job.")
+            ReviewedQueueOrderActions(queue, registration.locator, registration.queueOwner.token, enabled, { latest() },
+                local = registration.queueOwner) { reviewed, target ->
+                if (target is io.github.gamesbyian.chunks.rpc.QueueOrderMove) dispatch(ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER) {
+                    queue.moveReportedInQueue(registration, reviewed, target)
+                }
             }
         }
     }
@@ -488,30 +506,32 @@ internal fun RunWithDocument(
     }
     val touch = Modifier.heightIn(min = 48.dp)
     val chosen = review?.takeIf { it.first.current() }
-    if (chosen == null) {
-        Text("If qBittorrent cannot export metadata, choose a matching .torrent to check on this device. Chunks keeps the original and never uploads it.")
-        OutlinedButton(enabled = enabled && !picker.busy && picker.selected == null && !reading, modifier = touch, onClick = {
-            if (!picker.busy && picker.selected == null && !reading && guard.capture().current()) {
-                error = false
-                try {
-                    picker.choose(registration, stop)
-                } catch (_: android.content.ActivityNotFoundException) {
-                    error = true
+    InSection(DetailsSection.FILES) {
+        if (chosen == null) {
+            Text("If qBittorrent cannot export metadata, choose a matching .torrent to check on this device. Chunks keeps the original and never uploads it.")
+            OutlinedButton(enabled = enabled && !picker.busy && picker.selected == null && !reading, modifier = touch, onClick = {
+                if (!picker.busy && picker.selected == null && !reading && guard.capture().current()) {
+                    error = false
+                    try {
+                        picker.choose(registration, stop)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        error = true
+                    }
                 }
-            }
-        }) { Text(if (reading) "Checking document…" else "Choose matching .torrent") }
-        if (error) Text("Could not verify a complete supported document against all reported hashes.")
-    } else {
-        val definition = chosen.second.definition
-        Text("Hashes match ${definition.name} · ${definition.files.size} files. Chunks will check all remote paths, sizes and file choices twice. " +
-            if (stop) "Stop keeps the files." else "Start uses the client's trackers and can download and share all files in ${registration.place}.")
-        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-            if (review === chosen && chosen.first.current()) {
-                review = null
-                submit(chosen.second)
-            }
-        }) { Text(if (stop) "Verify and stop with document" else "Verify and start with document") }
-        OutlinedButton(modifier = touch, onClick = { if (review === chosen) review = null }) { Text("Cancel") }
+            }) { Text(if (reading) "Checking document…" else "Choose matching .torrent") }
+            if (error) Text("Could not verify a complete supported document against all reported hashes.")
+        } else {
+            val definition = chosen.second.definition
+            Text("Hashes match ${definition.name} · ${definition.files.size} files. Chunks will check all remote paths, sizes and file choices twice. " +
+                if (stop) "Stop keeps the files." else "Start uses the client's trackers and can download and share all files in ${registration.place}.")
+            OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+                if (review === chosen && chosen.first.current()) {
+                    review = null
+                    submit(chosen.second)
+                }
+            }) { Text(if (stop) "Verify and stop with document" else "Verify and start with document") }
+            OutlinedButton(modifier = touch, onClick = { if (review === chosen) review = null }) { Text("Cancel") }
+        }
     }
     return chosen?.let { match -> MatchedRunDocument(match.second) { review === match && match.first.current() } }
 }

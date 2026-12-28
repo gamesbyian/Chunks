@@ -62,6 +62,7 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
     // or outstanding coroutine. Scope is disposed when the reviewed key changes.
     androidx.compose.runtime.key(status.infoHash, status.verifiedV2Identity, status.nativeReviewToken, status.savePath) {
         val scope = rememberCoroutineScope()
+        val inDetails = startsOpen()
         var expanded by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
         var observed by remember { mutableStateOf<LocalVerifiedPieceMap?>(null) }
@@ -84,12 +85,12 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
                 } finally { busy = false }
             }
         }
+        ReadWhenShown { read() }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                if (expanded) { expanded = false; observed = null; failed = false }
+            PartRead("Verified pieces", if (inDetails) "Refresh verified pieces" else
+                if (expanded) "Hide verified piece map" else "Review verified piece map…", enabled = !busy, tag = null) {
+                if (expanded && !inDetails) { expanded = false; observed = null; failed = false }
                 else read()
-            }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (expanded) "Hide verified piece map" else "Review verified piece map…")
             }
             if (!expanded) return@Column
             Text("Piece order in the torrent at the last review.", style = MaterialTheme.typography.bodySmall)
