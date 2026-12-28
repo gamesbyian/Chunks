@@ -121,8 +121,11 @@ private fun Modifier.currentDestination(isCurrent: Boolean, tab: Shape): Modifie
     this.then(if (isCurrent) Modifier.border(2.dp, ChunksColors.Text, tab) else Modifier)
         .semantics { selected = isCurrent }
 
-/** Each tab's own outline, the same whether or not it is the current one. */
-private fun footerShape(tab: String): Shape = MouldedButtonShape("footer.$tab", ChunksButtonMould.TileCorner)
+/**
+ * Each tab's own outline, the same whether or not it is the current one. The corner is tighter than an action tile's,
+ * so that the widest curve stays clear of the label when a tab is narrow and text is large.
+ */
+private fun footerShape(tab: String): Shape = MouldedButtonShape("footer.$tab", 12.dp)
 private val TransfersShape = footerShape("transfers")
 private val AddShape = footerShape("add")
 private val ConnectionsShape = footerShape("connections")

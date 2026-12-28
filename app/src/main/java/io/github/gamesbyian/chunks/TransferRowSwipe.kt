@@ -215,7 +215,7 @@ private fun TransferRowSwipeActions(name: String, available: Boolean, onWidth: (
         if (text >= STACKED_TEXT) Column(room.width(IntrinsicSize.Max),
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
             TransferRowReview.entries.forEach { review ->
-                TransferRowReviewTile(review, name, stacked = false, available, modifier = Modifier.weight(1f, fill = false).fillMaxWidth(), onReview)
+                TransferRowReviewTile(review, name, stacked = false, available, modifier = Modifier.weight(1f, fill = false).fillMaxWidth(), onReview = onReview)
             }
         } else Row(room, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TransferRowReview.entries.forEach { review ->
