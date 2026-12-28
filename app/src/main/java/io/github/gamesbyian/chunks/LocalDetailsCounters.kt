@@ -15,6 +15,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -51,7 +55,7 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
         val lines = localCounterLines(view)
         SelectableDetailText(copyOwner, lines) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (line in lines) Text(ratioColoured(line), style = MaterialTheme.typography.bodySmall)
+                for (line in lines) CounterLine(line)
             }
         }
         view?.let { CopyDetailValue(copyOwner, "Copy exact transfer statistics", exactTransferStatistics(it)) }
@@ -63,12 +67,27 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
 
 private const val PAYLOAD_RATIO = "All-time payload ratio · "
 
-/** Colours the ratio's own label and value; the rest of its sentence stays as it is. */
-private fun ratioColoured(line: String) = androidx.compose.ui.text.buildAnnotatedString {
-    append(line)
+/** One line of the statistics. A ratio's own label and value stand on its badge; the sentence stays one text to select. */
+@Composable
+private fun CounterLine(line: String) {
     val value = line.substringAfter(PAYLOAD_RATIO, "").substringBefore(" sent per byte")
-    RatioDisplay.color(value.removePrefix("less than ")).takeIf { value.isNotEmpty() }?.let {
-        addStyle(androidx.compose.ui.text.SpanStyle(color = it), 0, PAYLOAD_RATIO.length + value.length) }
+    val shown = value.removePrefix("less than ")
+    var text by remember(line) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val badge = if (shown.toDoubleOrNull() == null) Modifier else Modifier.padding(vertical = 2.dp).drawBehind {
+        val laid = text ?: return@drawBehind
+        val ground = RatioDisplay.ground(shown)
+        val end = PAYLOAD_RATIO.length + value.length
+        for (row in 0..laid.getLineForOffset(end)) {
+            val left = laid.getLineLeft(row)
+            val right = if (row == laid.getLineForOffset(end)) laid.getHorizontalPosition(end, true) else laid.getLineRight(row)
+            val out = 4.dp.toPx()
+            val box = androidx.compose.ui.geometry.Size(right - left + 2 * out, laid.getLineBottom(row) - laid.getLineTop(row) + 2.dp.toPx())
+            translate(left - out, laid.getLineTop(row) - 1.dp.toPx()) {
+                drawOutline(RatioBadgeShape.createOutline(box, layoutDirection, this), ground)
+            }
+        }
+    }
+    Text(line, badge, style = MaterialTheme.typography.bodySmall, onTextLayout = { text = it })
 }
 
 internal fun localCounterLines(view: LocalTransferCounters?): List<String> {

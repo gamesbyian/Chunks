@@ -149,9 +149,21 @@ internal object RatioDisplay {
 
     fun reached(shown: String): Boolean = (shown.toDoubleOrNull() ?: 0.0) >= 1.0
 
-    /** The colour for the whole "Ratio" label and value, or null for the ordinary text colour. */
-    fun color(thousandths: Long?): Color? = thousandths?.let { color(text(it)) }
+    /**
+     * What stands behind the "Ratio" label and value. The words keep the theme's text colour. Without colour coding it is
+     * the neutral badge. A last-known ratio ([fresh] is false) has a fainter one.
+     */
+    fun ground(shown: String, fresh: Boolean = true): Color = if (!ColourChoices.state.ratio) ChunksColors.SurfaceRaised
+        else subdued((if (reached(shown)) ColourRole.RATIO_REACHED else ColourRole.RATIO_BELOW).color, if (fresh) .42f else .22f)
+}
 
-    fun color(shown: String): Color? = if (!ColourChoices.state.ratio) null
-        else (if (reached(shown)) ColourRole.RATIO_REACHED else ColourRole.RATIO_BELOW).color
+/** [color] mixed into the surface by at most [most], and less where the theme's text would be hard to read on it. */
+internal fun subdued(color: Color, most: Float): Color {
+    var share = most
+    while (share > 0f) {
+        val ground = lerp(ChunksColors.SurfaceRaised, color, share)
+        if (contrast(ChunksColors.Text, ground) >= 4.5f) return ground
+        share -= .02f
+    }
+    return ChunksColors.SurfaceRaised
 }
