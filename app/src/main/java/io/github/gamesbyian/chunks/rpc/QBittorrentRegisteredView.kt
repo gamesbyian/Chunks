@@ -38,6 +38,8 @@ internal class QBittorrentRegisteredView(
     override suspend fun files(hash: String) =
         if (hash.equals(locator, ignoreCase = true)) read(hash) { client.files(hash) } else client.files(hash)
 
+    override suspend fun metainfo(hash: String) = read(hash) { client.metainfo(hash) }
+
     override suspend fun privateTorrent(hash: String): Boolean? { own(hash); return client.reportedPrivacy(registration) }
 
     override val reportsPeerDirections get() = client.reportsPeerDirections

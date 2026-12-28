@@ -1,0 +1,458 @@
+package io.github.gamesbyian.chunks
+
+import android.content.ClipData
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** One file as its list shows it. [index] is its client's own number for it; [done] is null when the list does not say. */
+internal data class ListedFile(val index: Int, val path: String, val size: Long, val done: Long?) {
+    val name get() = path.substringAfterLast('/')
+    val unfinished get() = done != null && done < size
+}
+
+internal enum class FileUse(val label: String, val doing: String) {
+    OPEN("Open", "Opening"), OPEN_WITH("Open with…", "Opening"), DOWNLOAD("Download to this device…", "Finding"),
+    LINK("Copy web link", "Finding"), SHARE("Share file…", "Preparing"), PROPERTIES("Properties", "")
+}
+
+/** A file that was just found and checked, and every way it can be used from here. */
+internal class ReadyFile(
+    /** A new temporary read grant for one other app, or null when it is refused. */
+    val grant: suspend () -> LocalPayloadAccess.Source?,
+    /** An address that another app may read by itself, without Chunks: a document here, or a web address open to anyone. */
+    val direct: Uri? = null,
+    val link: String? = null,
+    val copy: RemoteHandoffFile? = null,
+    /** How it is reached, for Properties. */
+    val route: String,
+    val mime: String
+)
+
+internal sealed interface FileReading {
+    class Ready(val file: ReadyFile) : FileReading
+    /** The person can settle this in the client's file access. */
+    class Setup(val why: String) : FileReading
+    class Refused(val why: String) : FileReading
+}
+
+/** Where the files of one transfer are, and how one of them is found and checked. */
+internal class FileSource(
+    val place: String,
+    /** Files are elsewhere, so they can be downloaded and can have a web link. */
+    val remote: Boolean,
+    val read: suspend (ListedFile) -> FileReading,
+    /** The client's file access, shown over the file that needed it. */
+    val setup: (@Composable () -> Unit)? = null
+)
+
+/** The app a person chose to always open one kind of file with. Kinds are broad for media and exact for anything else. */
+internal object FileApps {
+    private const val PREFS = "chunks_file_apps_v1"
+    class App(val component: ComponentName, val label: String)
+
+    fun kind(mime: String) = mime.lowercase(Locale.ROOT).let { if (it.substringBefore('/') in setOf("video", "audio", "image")) it.substringBefore('/') else it }
+    fun kindLabel(name: String, mime: String) = when (kind(mime)) {
+        "video" -> "videos"; "audio" -> "music and audio"; "image" -> "pictures"
+        else -> name.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 8 }?.let { ".${it.lowercase(Locale.ROOT)} files" } ?: "files like this"
+    }
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun remember(context: Context, mime: String, app: ComponentName) = prefs(context).edit().putString(kind(mime), app.flattenToString()).apply()
+    fun forget(context: Context, mime: String) = prefs(context).edit().remove(kind(mime)).apply()
+
+    /** Android's own "every file" kind says nothing about a file, so no app is remembered for it. */
+    fun rememberable(mime: String) = mime != "application/octet-stream"
+
+    /** The remembered app, if it is still here and still opens this kind. */
+    fun remembered(context: Context, view: Intent): App? {
+        val saved = prefs(context).getString(kind(view.type.orEmpty()), null)?.let(ComponentName::unflattenFromString) ?: return null
+        return apps(context, view).firstOrNull { it.component == saved }
+    }
+
+    fun apps(context: Context, view: Intent): List<App> = context.packageManager.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY)
+        .filter { it.activityInfo.packageName != context.packageName && it.activityInfo.exported }
+        .map { App(ComponentName(it.activityInfo.packageName, it.activityInfo.name), it.loadLabel(context.packageManager).toString()) }
+        .sortedBy { it.label.lowercase(Locale.ROOT) }
+
+    fun view(uri: Uri, mime: String): Intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).apply {
+        if (uri.scheme == "content") {
+            clipData = ClipData.newRawUri("File", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    /** [view] for exactly [app]. */
+    fun of(view: Intent, app: ComponentName): Intent = Intent(view).setComponent(app)
+
+    /** Whether some app here (or exactly [app]) opens [view]. A web page viewer does not count for a file type it did not name. */
+    fun opens(context: Context, view: Intent, app: ComponentName? = null) =
+        context.packageManager.queryIntentActivities(Intent(view).setPackage(app?.packageName), PackageManager.MATCH_DEFAULT_ONLY)
+            .any { it.activityInfo.packageName != context.packageName && (app == null || it.activityInfo.name == app.className) }
+}
+
+/** One file action at a time for a list of files. A row only says which file and what to do with it. */
+internal class FileActions(val remote: Boolean, /** False while the list is being read again. */ val enabled: Boolean, val run: (ListedFile, FileUse) -> Unit)
+
+/** Null where a list has no way to use its files. */
+internal val LocalFileActions = staticCompositionLocalOf<FileActions?> { null }
+
+internal const val FILE_ACTIONS_TAG = "chunks.file_actions"
+
+/** The same menu on every file, wherever its list is. */
+@Composable
+internal fun FileActionsButton(file: ListedFile, modifier: Modifier = Modifier) {
+    val actions = LocalFileActions.current ?: return
+    var open by remember(file.path) { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedButton(onClick = { open = true }, enabled = actions.enabled, contentPadding = PaddingValues(0.dp),
+            modifier = Modifier.size(48.dp).testTag("$FILE_ACTIONS_TAG.${file.index}").semantics { contentDescription = "Actions for ${file.name}" }) {
+            Text("⋮", style = MaterialTheme.typography.titleLarge)
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            if (file.unfinished) Text("Not finished yet, so it can't be opened.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+            for (use in FileUse.entries) {
+                if (!actions.remote && (use == FileUse.DOWNLOAD || use == FileUse.LINK)) continue
+                DropdownMenuItem({ Text(use.label) }, onClick = { open = false; actions.run(file, use) },
+                    enabled = use == FileUse.PROPERTIES || !file.unfinished,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("$FILE_ACTIONS_TAG.${use.name}"))
+            }
+        }
+    }
+}
+
+private class Pending(val file: ListedFile, val use: FileUse)
+
+/** Gives the lists in [content] their file menu and shows what an action needs or found over them. */
+@Composable
+internal fun FileActionsHost(source: FileSource?, owner: Any, enabled: Boolean = true, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(source)
+    var working by remember(owner) { mutableStateOf<Pending?>(null) }
+    var task by remember(owner) { mutableStateOf<Job?>(null) }
+    var notice by remember(owner) { mutableStateOf<Pair<Pending, String>?>(null) }
+    var needsSetup by remember(owner) { mutableStateOf<Pair<Pending, String>?>(null) }
+    var choosing by remember(owner) { mutableStateOf<Pair<Pending, ReadyFile>?>(null) }
+    var downloading by remember(owner) { mutableStateOf<RemoteHandoffFile?>(null) }
+    var properties by remember(owner) { mutableStateOf<ListedFile?>(null) }
+
+    val clipboard = rememberInformationClipboard(owner, sensitive = true) { true }
+
+    fun launch(pending: Pending, action: suspend () -> Unit) {
+        if (task?.isActive == true) return
+        notice = null; needsSetup = null
+        working = pending
+        task = scope.launch {
+            try { action() } catch (cancel: CancellationException) { throw cancel
+            } catch (error: Exception) { notice = pending to "${latest?.place} could not be read: ${RemoteProtocolConnect.explain(error)}"
+            } finally { working = null }
+        }
+    }
+
+    /** Hands the file to another app: by its own address where that is safe, else through a temporary checked read. */
+    suspend fun hand(pending: Pending, file: ReadyFile, app: ComponentName?, chooser: Boolean) {
+        val direct = file.direct?.let { FileApps.view(it, file.mime) }
+        suspend fun start(view: Intent) = try {
+            context.startActivity(when {
+                app != null -> FileApps.of(view, app)
+                chooser -> Intent.createChooser(view, "Open with").addFlags(view.flags)
+                else -> view
+            })
+            true
+        } catch (_: Exception) { false }
+        if (direct != null && withContext(Dispatchers.IO) { FileApps.opens(context, direct, app) } && start(direct)) return
+        val grant = withContext(Dispatchers.IO) { file.grant() }
+        val uri = grant?.let { LocalPayloadAccess.issue(context, it) }
+        if (uri == null) { notice = pending to NOT_GRANTED; return }
+        if (!start(FileApps.view(uri, file.mime))) {
+            LocalPayloadAccess.revoke(context, uri)
+            notice = pending to "No app here opens ${pending.file.name}." + if (file.copy != null) " You can still download it." else ""
+        }
+    }
+
+    suspend fun use(pending: Pending, file: ReadyFile) {
+        when (pending.use) {
+            FileUse.OPEN -> hand(pending, file, withContext(Dispatchers.IO) {
+                FileApps.remembered(context, FileApps.view(Uri.Builder().scheme("content").authority(LocalPayloadAccess.authority(context)).build(), file.mime)) }
+                ?.component, chooser = false)
+            FileUse.OPEN_WITH -> choosing = pending to file
+            FileUse.DOWNLOAD -> if (file.copy != null) downloading = file.copy
+                else notice = pending to "This file cannot be copied whole, because some of it could not be checked."
+            FileUse.LINK -> file.link.let { link ->
+                notice = pending to if (link == null) NO_LINK else {
+                    if (!clipboard.copy(link)) "The link could not be copied."
+                    else "Copied. Whoever has this link can read the file" + if (file.direct == null) ", if they also have the account." else "."
+                }
+            }
+            FileUse.SHARE -> {
+                val grant = withContext(Dispatchers.IO) { file.grant() }
+                val uri = grant?.let { LocalPayloadAccess.issue(context, it) }
+                if (grant == null || uri == null) notice = pending to NOT_GRANTED
+                else try { context.startActivity(LocalPayloadAccess.chooser(uri, grant.mime, share = true)) } catch (_: Exception) {
+                    LocalPayloadAccess.revoke(context, uri)
+                    notice = pending to "No app here accepts ${pending.file.name}."
+                }
+            }
+            FileUse.PROPERTIES -> Unit
+        }
+    }
+
+    fun begin(pending: Pending) {
+        if (pending.use == FileUse.PROPERTIES) { properties = pending.file; return }
+        launch(pending) {
+            val from = latest ?: return@launch
+            when (val read = from.read(pending.file)) {
+                is FileReading.Ready -> use(pending, read.file)
+                is FileReading.Refused -> notice = pending to read.why
+                is FileReading.Setup -> if (from.setup == null) notice = pending to read.why else needsSetup = pending to read.why
+            }
+        }
+    }
+
+    // The list keeps its place while [source] comes and goes with a refresh.
+    CompositionLocalProvider(LocalFileActions provides source?.let { now -> remember(owner, now.remote, enabled) {
+        FileActions(now.remote, enabled) { file, use -> begin(Pending(file, use)) } } }, content = content)
+    if (source == null) return
+
+    working?.let { WorkingDialog(it, source.place) { task?.cancel(); working = null } }
+    notice?.let { (pending, text) -> FileDialog(pending.file.name, { notice = null }) { Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$FILE_ACTIONS_TAG.notice")) } }
+    needsSetup?.let { (pending, why) ->
+        ReviewableAlertDialog(onDismissRequest = { needsSetup = null }, title = { Text("File access for ${source.place}") },
+            modifier = Modifier.testTag("$FILE_ACTIONS_TAG.setup"),
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(why)
+                source.setup?.invoke()
+            } },
+            dismissButton = { TextButton(onClick = { needsSetup = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") } },
+            confirmButton = { TextButton(onClick = { needsSetup = null; begin(pending) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$FILE_ACTIONS_TAG.again")) { Text("Try ${pending.file.name} again") } })
+    }
+    choosing?.let { (pending, file) ->
+        AppChoice(pending.file, file.mime, { choosing = null }, { choosing = null; launch(pending) { hand(pending, file, null, chooser = true) } }) { app ->
+            choosing = null
+            launch(pending) { hand(pending, file, app, chooser = false) }
+        }
+    }
+    downloading?.let { RemoteFileDownloadDialog(it, source.place) { downloading = null } }
+    properties?.let { FileProperties(it, source) { properties = null } }
+}
+
+private const val NOT_GRANTED = "Not opened. This client's transfers must be unlocked without protection, the file must still be " +
+    "where it was found, and other apps can read at most four files at a time."
+private const val NO_LINK = "This file has no web link that is safe to copy. A link is offered for a client whose file access is a web address without an access key."
+
+@Composable
+private fun FileDialog(title: String, close: () -> Unit, content: @Composable () -> Unit) =
+    ReviewableAlertDialog(onDismissRequest = close, title = { Text(title) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() } },
+        confirmButton = { TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } })
+
+/** Not shown for a moment, so a file on this device opens without a flash of it. */
+@Composable
+private fun WorkingDialog(pending: Pending, place: String, cancel: () -> Unit) {
+    val slow by produceState(false, pending) { delay(400); value = true }
+    if (slow) ReviewableAlertDialog(onDismissRequest = cancel, title = { Text("${pending.use.doing} ${pending.file.name}") },
+        text = { Text("Finding it on $place and checking it against the torrent…", Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
+        confirmButton = { TextButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } })
+}
+
+@Composable
+private fun AppChoice(file: ListedFile, mime: String, close: () -> Unit, more: () -> Unit, choose: (ComponentName) -> Unit) {
+    val context = LocalContext.current
+    val view = remember(mime) { FileApps.view(Uri.Builder().scheme("content").authority(LocalPayloadAccess.authority(context)).build(), mime) }
+    var always by remember { mutableStateOf(false) }
+    var forgotten by remember { mutableStateOf(false) }
+    val apps by produceState<List<FileApps.App>?>(null, view) { value = withContext(Dispatchers.IO) { FileApps.apps(context, view) } }
+    val kept by produceState<FileApps.App?>(null, view, forgotten) { value = withContext(Dispatchers.IO) { FileApps.remembered(context, view) } }
+    val kind = FileApps.kindLabel(file.name, mime)
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    FileDialog("Open ${file.name} with", close) {
+        val shown = apps
+        if (shown == null) Text("Looking for apps…")
+        else if (shown.isEmpty()) Text("No app here says it opens this kind of file.")
+        else {
+            kept?.let { app ->
+                Text("Open uses ${app.label} for $kind.", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { FileApps.forget(context, mime); forgotten = !forgotten }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop always using ${app.label}") }
+            }
+            if (FileApps.rememberable(mime)) FilterChip(always, { always = !always }, { Text("Always use it for $kind") }, modifier = Modifier.testTag("$FILE_ACTIONS_TAG.always"))
+            shown.forEach { app ->
+                OutlinedButton(onClick = {
+                    if (always) FileApps.remember(context, mime, app.component)
+                    choose(app.component)
+                }, modifier = button) { Text(app.label) }
+            }
+        }
+        OutlinedButton(onClick = more, modifier = button) { Text("Android's own list") }
+        Text("The app gets only this file, only to read. It decides what it can play or show.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun FileProperties(file: ListedFile, source: FileSource, close: () -> Unit) {
+    val context = LocalContext.current
+    FileDialog(file.name, close) {
+        val folder = file.path.substringBeforeLast('/', "")
+        if (folder.isNotEmpty()) Text("Folder in the transfer: $folder")
+        Text("Size: ${Units.bytes(file.size)} (${file.size} bytes)")
+        Text("State: " + when {
+            file.done == null -> "this list does not say whether it is finished"
+            file.unfinished -> "${Units.bytes(file.done)} of ${Units.bytes(file.size)} downloaded"
+            else -> "finished"
+        })
+        Text("On: ${source.place}")
+        Text("Type: ${LocalPayloadAccess.mimeOf(file.name)}")
+        var stopped by remember { mutableStateOf(false) }
+        TextButton(onClick = { LocalPayloadAccess.revokeAll(context); stopped = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop access for other apps") }
+        if (stopped) Text("Other apps can no longer read files through Chunks. They keep what they already read.",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** The files of one transfer on this device. */
+internal fun localFileSource(context: Context, infoHash: String, engine: () -> LocalDetailsPort?,
+                             expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation?) = FileSource("this device", remote = false, read = { listed ->
+    withContext(Dispatchers.IO) {
+        val review = if (!LocalPayloadAccess.available(context)) return@withContext FileReading.Refused("Files of protected transfers cannot be given to other apps.")
+            else engine()?.checksumReview(infoHash)?.takeIf { it.matchesOwner(expected) }
+        val file = review?.files?.singleOrNull { it.index == listed.index && it.path == listed.path }
+        if (review == null || file == null) FileReading.Refused("This file is not finished, or it changed. Refresh Details and try again.")
+        else FileReading.Ready(ReadyFile(grant = {
+            val worker = currentCoroutineContext()[Job]
+            engine()?.prepareFileAccess(context, review, file) { worker?.isActive == false }
+        }, route = "On this device", mime = LocalPayloadAccess.mimeOf(listed.name)))
+    }
+})
+
+/** The files of one transfer on a remote client, through that client's saved file access. */
+internal fun remoteFileSource(
+    context: Context, clientId: String, clientLabel: String, hash: String, client: TorrentClient, privacyScope: String?,
+    metainfo: suspend (String) -> ByteArray? = { client.metainfo(it) }, registered: TorrentIdentity? = null,
+    transfer: suspend (String) -> ClientTorrent? = { client.torrent(it) },
+    treeFactory: (Context, String) -> MappedTree = ::mappedTree, setup: (@Composable () -> Unit)? = null
+): FileSource {
+    val app = context.applicationContext
+    val store = RemotePathRuleStore(app)
+    fun rules() = (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+    return FileSource(clientLabel, remote = true, setup = setup, read = { listed ->
+        withContext(Dispatchers.IO) {
+            if (!client.reportsMetainfo && client.kind != TorrentClientKind.RTORRENT) return@withContext FileReading.Refused(
+                "$clientLabel does not give Chunks the original torrents, which files are checked with. Its files cannot be opened from here.")
+            if (rules().isEmpty()) return@withContext FileReading.Setup("Chunks controls $clientLabel, but has no way to read its files yet. Set one up once, and every file there can be opened.")
+            val torrent = transfer(hash)?.takeIf { it.hash.equals(hash, ignoreCase = true) } ?: return@withContext FileReading.Refused("$clientLabel no longer lists this transfer.")
+            val directory = torrent.downloadDirectory
+            val rule = directory?.let { d -> rules().firstOrNull { RemotePaths.below(it.remoteRoot, d) != null } }
+                ?: return@withContext FileReading.Setup("This transfer is in a folder on $clientLabel that is not set up yet. Add that folder.")
+            val tree = treeFactory(app, rule.treeUri)
+            if (isServerRoute(rule.treeUri) && !serverSignedIn(rule.treeUri)) return@withContext FileReading.Setup("Sign in to ${serverRouteLabel(rule.treeUri)} to read this file.")
+            val files = try { client.finishedFiles(hash) } catch (cancel: CancellationException) { throw cancel }
+            when (val check = RemotePathMapper.check(rule.remoteRoot, tree, torrent, metainfo(hash), registered = registered, files = files, only = listed.index)) {
+                is MappingCheck.Refused -> if (check.reason == MappingCheck.Reason.SIGN_IN) {
+                    KeptServerSignIns.refused(app, rule.treeUri)
+                    FileReading.Setup("${serverRouteLabel(rule.treeUri)} refused the sign-in. Enter its password again.")
+                } else FileReading.Refused(RemotePathMapper.explain(check))
+                is MappingCheck.Verified -> ready(app, rule, check.files.single(), listed, privacyScope, treeFactory) { rule in rules() }
+            }
+        }
+    })
+}
+
+private fun ready(app: Context, rule: RemotePathRule, found: MappingCheck.Found, listed: ListedFile, privacyScope: String?,
+                  treeFactory: (Context, String) -> MappedTree, mapped: () -> Boolean): FileReading {
+    val size = found.node.size
+    val bytes = found.checkedBytes
+    if (size == null || size != listed.size) return FileReading.Refused("The file changed since this list was read. Refresh the files and try again.")
+    val copy = if (bytes == null || privacyScope == null) null else RemoteHandoffFile(found.path, size, found.payloadSha256, privacyScope,
+        // The saved folder is the authority. Removing it ends every open reader.
+        mapped, found.unproven) { live -> bytes(treeFactory(app, rule.treeUri), live) }
+    val server = isServerRoute(rule.treeUri)
+    val web = WebFolderReadRoutes.isWebFolder(rule.treeUri)
+    return FileReading.Ready(ReadyFile(
+        grant = { copy?.let { LocalPayloadAccess.prepareRemote(app, it.name, it.size, it.privacyScope, it.authorized, it.bytes) } },
+        // Files of protected transfers never leave Chunks, by any way.
+        direct = if (privacyScope == null || !LocalPayloadAccess.unprotected(app, privacyScope)) null
+            else if (web) WebFolderReadRoutes.direct(rule.treeUri, found.node) else if (!server) Uri.parse(found.node.uri) else null,
+        link = if (web) WebFolderReadRoutes.link(rule.treeUri, found.node) else null,
+        copy = copy, route = if (server) serverRouteKind(rule.treeUri) else "Folder on this device",
+        mime = LocalPayloadAccess.mimeOf(listed.name)))
+}
+
+/** [remoteFileSource] with this client's file access in reach. */
+@Composable
+internal fun RemoteFileActions(clientId: String, clientLabel: String, hash: String, client: TorrentClient, current: Boolean, owner: DetailCopyOwner?,
+                               metainfo: suspend (String) -> ByteArray? = { client.metainfo(it) }, registered: TorrentIdentity? = null,
+                               transfer: suspend (String) -> ClientTorrent? = { client.torrent(it) },
+                               treeFactory: (Context, String) -> MappedTree = ::mappedTree, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val access = remember(clientId) { FileAccessState() }
+    val store = remember(context) { RemotePathRuleStore(context) }
+    val picker = androidx.compose.runtime.key(hash, clientId) { rememberRemotePathFolderPicker() }
+    // A refresh briefly has no owner. Whether other apps may read is asked again each time a file is handed over.
+    var scope by remember(clientId, hash) { mutableStateOf(owner?.privacyScope) }
+    if (owner?.privacyScope != null) androidx.compose.runtime.SideEffect { scope = owner.privacyScope }
+    val source = if (scope == null) null
+        else remember(clientId, clientLabel, hash, client, scope) {
+            remoteFileSource(context, clientId, clientLabel, hash, client, scope, metainfo, registered, transfer, treeFactory) {
+                FileAccessRules(access, clientId, store)
+                FileAccessEditor(clientId, clientLabel, true, access, store, treeFactory, System::currentTimeMillis, picker, "with this transfer",
+                    suggestRoot = { withContext(Dispatchers.IO) { transfer(hash)?.downloadDirectory } },
+                    proofs = { withContext(Dispatchers.IO) {
+                        val row = transfer(hash)
+                        if (row == null) FileProofs.None("$clientLabel no longer lists this transfer.")
+                        else FileProofs.Some(listOf(FileProof(row, metainfo(hash),
+                            try { client.finishedFiles(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }, registered)))
+                    } }) { _, _, _ -> }
+                FileAccessStatus(access)
+            }
+        }
+    FileActionsHost(source, clientId to hash, enabled = current && owner != null, content = content)
+}

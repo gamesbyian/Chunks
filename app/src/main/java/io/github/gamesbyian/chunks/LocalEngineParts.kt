@@ -857,9 +857,12 @@ internal fun LocalFileSelection(
                     onClick = { priorityEditorIndex =
                         if (priorityEditorIndex == file.index) null else file.index },
                     enabled = !busy,
-                    modifier = Modifier.heightIn(min = 48.dp), contentPadding = CompactButtonPadding
-                ) { Text("Priority: " + priorityName) }
+                    // The names need the width; the button still says what it changes to a screen reader.
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Priority: " + priorityName },
+                    contentPadding = CompactButtonPadding
+                ) { Text(priorityName, Modifier.clearAndSetSemantics { }) }
             }
+            FileActionsButton(ListedFile(file.index, file.path, file.sizeBytes, file.doneBytes), Modifier.padding(start = 8.dp))
         }
         if (file.wanted && priorityEditorIndex == file.index &&
             onFilePriority != null) {

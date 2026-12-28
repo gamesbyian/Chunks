@@ -124,6 +124,35 @@ internal fun RemoteFileHandoffDialog(file: RemoteHandoffFile, source: String, cl
         confirmButton = { TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } })
 }
 
+/** Only the whole-file copy to Downloads. */
+@Composable
+internal fun RemoteFileDownloadDialog(file: RemoteHandoffFile, source: String, close: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var notice by remember(file) { mutableStateOf<String?>(null) }
+    var task by remember(file) { mutableStateOf<Job?>(null) }
+    val size = remember(file) { Formatter.formatFileSize(context, file.size) }
+    ReviewableAlertDialog(onDismissRequest = { if (task == null) close() }, title = { Text("Download ${file.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("$size from $source to Downloads on this device.")
+                RemoteFileSaveControls(file, size, task, { action ->
+                    if (task == null) {
+                        notice = null
+                        task = scope.launch {
+                            try { action() } catch (cancel: CancellationException) { throw cancel
+                            } catch (error: Exception) {
+                                notice = (error as? IOException)?.message?.takeIf { it.endsWith('.') } ?: "This file could not be read. Try again."
+                            } finally { task = null }
+                        }
+                    }
+                }, intro = false) { notice = it }
+                notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            }
+        },
+        confirmButton = { TextButton(onClick = close, enabled = task == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } })
+}
+
 @Composable
 private fun RemoteFileHandoff(file: RemoteHandoffFile, source: String) {
     val context = LocalContext.current
@@ -176,7 +205,7 @@ private fun RemoteFileHandoff(file: RemoteHandoffFile, source: String) {
 
 @Composable
 private fun RemoteFileSaveControls(file: RemoteHandoffFile, size: String, task: Job?,
-                                   run: (suspend () -> Unit) -> Unit, notice: (String) -> Unit) {
+                                   run: (suspend () -> Unit) -> Unit, intro: Boolean = true, notice: (String) -> Unit) {
     val context = LocalContext.current
     var bytes by remember(file) { mutableLongStateOf(0L) }
     var writing by remember(file) { mutableStateOf<Boolean?>(null) }
@@ -184,8 +213,9 @@ private fun RemoteFileSaveControls(file: RemoteHandoffFile, size: String, task: 
         Text("Saving a copy needs Android 10 or later.")
         return
     }
-    Text("If an app cannot read it this way, save a copy to Downloads. It uses $size here" +
-        (if (file.sha256 == null) " and reads the file twice" else "") + ". Keep this open until it finishes.")
+    val twice = if (file.sha256 == null) " and reads the file twice" else ""
+    Text(if (intro) "If an app cannot read it this way, save a copy to Downloads. It uses $size here$twice. Keep this open until it finishes."
+        else "This uses $size here$twice, to check the copy. Keep this open until it finishes.")
     HandoffButton("Save a copy to Downloads", task == null) {
         run {
             try {

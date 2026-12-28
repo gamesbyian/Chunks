@@ -646,7 +646,6 @@ private fun LocalV2DetailsOperations(
                 LocalSevenZipInventoryPanel(row.infoHash, engine, owner, registration)
                 LocalZipTransferPanel(row.infoHash, engine, registration)
                 LocalPreviewPanel(row.infoHash, engine, registration)
-                LocalPayloadAccessPanel(row.infoHash, engine, registration)
                 LocalFileInspectionPanel(row.infoHash, engine, owner, registration)
             }
         }
@@ -732,31 +731,34 @@ private fun LocalDetailsFiles(
                     observed.current() && copyOwner.current()
             }
         }
-    LocalFileSelection(
-        displayedRows, locked, transferKey = infoHash, sharedPieces = shared,
-        copyOwner = fileCopyOwner,
-        onBatchFileWanted = { reviewed, want ->
-            change { localFileBatchFeedback(it.setFilesWantedBatch(infoHash, reviewed, want)) }
-        },
-        onFilePriority = { reviewed, priority ->
-            change { localFilePriorityFeedback(it.setFilePriority(infoHash, reviewed, priority)) }
-        },
-        onFocusEpisodes = { plan -> change { port ->
-            localEpisodeFocusFeedback(FinishInOrderController.focusOnce(FinishInOrderStore(app), plan) {
-                port.focusEpisodesOnce(infoHash, plan)
-            })
-        } },
-        // Finish in Order manages its own journaled priority writes, as in the device screen.
-        finishInOrder = { shownFiles ->
-            FinishInOrderPanel(infoHash, shownFiles, locked, onPrioritiesChanged = {
-                LocalDetailsRuns.revisions[infoHash] = (LocalDetailsRuns.revisions[infoHash] ?: 0) + 1
-            })
-        },
-        onFileWanted = { index, want ->
-            val reviewed = displayedRows?.singleOrNull { it.index == index }
-            if (reviewed != null) change { localFileWantedFeedback(it.setFileWanted(infoHash, reviewed, want)) }
-        }
-    )
+    val fileSource = remember(app, infoHash, expected, locked) { if (locked) null else localFileSource(app, infoHash, engine, expected) }
+    FileActionsHost(fileSource, infoHash) {
+        LocalFileSelection(
+            displayedRows, locked, transferKey = infoHash, sharedPieces = shared,
+            copyOwner = fileCopyOwner,
+            onBatchFileWanted = { reviewed, want ->
+                change { localFileBatchFeedback(it.setFilesWantedBatch(infoHash, reviewed, want)) }
+            },
+            onFilePriority = { reviewed, priority ->
+                change { localFilePriorityFeedback(it.setFilePriority(infoHash, reviewed, priority)) }
+            },
+            onFocusEpisodes = { plan -> change { port ->
+                localEpisodeFocusFeedback(FinishInOrderController.focusOnce(FinishInOrderStore(app), plan) {
+                    port.focusEpisodesOnce(infoHash, plan)
+                })
+            } },
+            // Finish in Order manages its own journaled priority writes, as in the device screen.
+            finishInOrder = { shownFiles ->
+                FinishInOrderPanel(infoHash, shownFiles, locked, onPrioritiesChanged = {
+                    LocalDetailsRuns.revisions[infoHash] = (LocalDetailsRuns.revisions[infoHash] ?: 0) + 1
+                })
+            },
+            onFileWanted = { index, want ->
+                val reviewed = displayedRows?.singleOrNull { it.index == index }
+                if (reviewed != null) change { localFileWantedFeedback(it.setFileWanted(infoHash, reviewed, want)) }
+            }
+        )
+    }
     MoreTools("More file tools") {
         LocalDetailsFileTools(infoHash, locked, engine, fileCopyOwner, expected, revision, files)
     }
@@ -772,7 +774,6 @@ private fun LocalDetailsFileTools(
     // a pathname inferred from the list. Disposal on lock/revision cancels it.
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
         androidx.compose.runtime.key(expected?.key, expected?.localRegistration, expected?.reportedSaveFolder) {
-            LocalPayloadAccessPanel(infoHash, engine, expected)
             LocalPreviewPanel(infoHash, engine, expected)
             LocalArchiveInventoryPanel(infoHash, fileCopyOwner, expected, engine)
             LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner, expected)

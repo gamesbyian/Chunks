@@ -97,6 +97,7 @@ class LocalPayloadProvider : ContentProvider() {
                 // Do not return the bytes if the source or grant changed
                 // during the range read. This cannot recall previously read bytes.
                 checkCurrent()
+                LocalPayloadAccess.renew(grant)
                 return total
             }
             override fun onRelease() { release() }

@@ -116,52 +116,60 @@ internal object WebDavReadRoutes {
 }
 
 /** A rule or file reached through a signed-in server instead of a folder on this device. */
-internal fun isServerRoute(value: String) = SftpReadRoutes.isSftp(value) || WebDavReadRoutes.isWebDav(value)
+internal fun isServerRoute(value: String) = isAccountRoute(value) || WebFolderReadRoutes.isWebFolder(value)
+
+/** A server that always needs an account, and that files can also be sent to. */
+internal fun isAccountRoute(value: String) = SftpReadRoutes.isSftp(value) || WebDavReadRoutes.isWebDav(value)
 
 /** An existing WebDAV or FTPS folder that files may be written to. */
 internal fun serverFolderRoute(address: String, user: String): String? =
     LocalFolderDeliveries.DavRoute(address.trim().let { if (it.endsWith('/')) it else "$it/" }, user.trim())
         .takeIf { it.place("x") != null }?.encode()
 
-internal fun serverRouteLabel(value: String) = SftpReadRoutes.place(value)?.label ?: WebDavReadRoutes.label(value)
+internal fun serverRouteLabel(value: String) = SftpReadRoutes.place(value)?.label ?: WebDavReadRoutes.label(value) ?: WebFolder.of(value)?.label
 
-internal fun signOutServerRoute(value: String) {
-    if (SftpReadRoutes.isSftp(value)) SftpReadRoutes.signOut(value) else WebDavReadRoutes.signOut(value)
+/** How a server's files are reached, in a word or two. */
+internal fun serverRouteKind(value: String) = when {
+    SftpReadRoutes.isSftp(value) -> "SFTP"
+    WebDavReadRoutes.isWebDav(value) -> "WebDAV"
+    else -> "Web address"
+}
+
+internal fun signOutServerRoute(value: String) = when {
+    SftpReadRoutes.isSftp(value) -> SftpReadRoutes.signOut(value)
+    WebDavReadRoutes.isWebDav(value) -> WebDavReadRoutes.signOut(value)
+    else -> WebFolderReadRoutes.signOut(value)
+}
+
+internal fun serverSignedIn(value: String): Boolean = when {
+    SftpReadRoutes.isSftp(value) -> SftpReadRoutes.signedIn(value)
+    WebDavReadRoutes.isWebDav(value) -> WebDavReadRoutes.signedIn(value)
+    else -> WebFolderReadRoutes.signedIn(value)
+}
+
+internal fun signInServerRoute(value: String, password: String): Boolean = when {
+    SftpReadRoutes.isSftp(value) -> SftpReadRoutes.signIn(value, password)
+    WebDavReadRoutes.isWebDav(value) -> WebDavReadRoutes.signIn(value, password)
+    else -> WebFolderReadRoutes.signIn(value, password)
 }
 
 @Composable
-internal fun WebDavReadSignIn(route: String, enabled: Boolean) {
-    val label = WebDavReadRoutes.label(route) ?: return
-    var password by remember(route) { mutableStateOf("") }
-    if (WebDavReadRoutes.signedIn(route)) {
-        OutlinedButton(onClick = { WebDavReadRoutes.signOut(route) },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Sign out of $label") }
-        return
-    }
-    SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "WebDAV password", enabled = enabled)
-    OutlinedButton(onClick = { WebDavReadRoutes.signIn(route, password); password = "" },
-        enabled = enabled && password.isNotEmpty(),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Sign in to $label") }
-}
-
-@Composable
-internal fun WebDavReadSetup(enabled: Boolean, test: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+internal fun WebDavReadSetup(enabled: Boolean, proof: String, address: String, account: String, test: (String, String) -> Unit) {
+    var open by remember { mutableStateOf(address.isNotEmpty()) }
     if (!open) {
         OutlinedButton(onClick = { open = true }, enabled = enabled,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.webdav")) {
-            Text("Use WebDAV instead…")
+            Text("Use WebDAV…")
         }
         return
     }
-    var folder by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
+    var folder by remember { mutableStateOf(address) }
+    var user by remember { mutableStateOf(account) }
     var password by remember { mutableStateOf("") }
     val route = WebDavReadRoutes.route(folder, user)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("WebDAV", style = MaterialTheme.typography.titleSmall)
-        Text("Chunks only reads, unless you later confirm an upload. It keeps the address and account. The password stays in memory until you sign out or " +
-            "Chunks closes. HTTPS with a certificate this device trusts is required.",
+        Text("Chunks only reads, unless you later confirm an upload. HTTPS with a certificate this device trusts is required.",
             style = MaterialTheme.typography.bodySmall)
         RestoredServerChoice(webDav = true, enabled) { restored ->
             LocalFolderDeliveries.DavRoute.of(restored.route)?.let { folder = it.folder; user = it.user; password = restored.password }
@@ -174,11 +182,11 @@ internal fun WebDavReadSetup(enabled: Boolean, test: (String) -> Unit) {
             label = { Text("WebDAV account") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.user"))
         SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "WebDAV password", enabled = enabled)
         OutlinedButton(onClick = {
-            if (route != null && WebDavReadRoutes.signIn(route, password)) test(route)
+            if (route != null && WebDavReadRoutes.signIn(route, password)) test(route, password)
             password = ""
         }, enabled = enabled && route != null && password.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.webdav.test")) {
-            Text("Sign in, test with this transfer and save")
+            Text("Sign in, test $proof and save")
         }
     }
 }

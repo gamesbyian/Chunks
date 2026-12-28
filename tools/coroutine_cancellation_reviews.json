@@ -854,5 +854,29 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "privateTransferRecordKey is a plain digest function; there is no suspension point inside runCatching."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/FileAccessEditor.kt",
+  "kind": "runCatching",
+  "fingerprint": "21c4cd96eac299c7d3a0d786",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Reads the saved client from encrypted storage and builds its reader; a plain function on the IO dispatcher with no suspension point. A failure is shown as such."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/FileActions.kt",
+  "kind": "broad-catch",
+  "fingerprint": "03b52ceeacc60755bb418e71",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Context.startActivity only; no suspension point. A failure falls back to the checked content address or is shown."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/FileActions.kt",
+  "kind": "broad-catch",
+  "fingerprint": "6645a46842ee63073c4b6550",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Context.startActivity only; no suspension point. A failure revokes the just issued grant and is shown."
  }
 ]

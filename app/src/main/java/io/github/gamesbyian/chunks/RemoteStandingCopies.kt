@@ -134,7 +134,7 @@ internal object RemoteStandingCopies {
         if (now.size >= MAX_RULES || now.any { it.profileId == rule.profileId && it.remoteRoot == rule.remoteRoot } ||
             mapping.remoteRoot != rule.remoteRoot ||
             toServer(rule) && SftpReadRoutes.place(rule.target) == null && LocalFolderDeliveries.DavRoute.of(rule.target)?.place(targetPassword) == null) return false
-        return ((!isServerRoute(mapping.treeUri) || LocalFolderDeliveries.keepStanding(context, rule.id, password)) &&
+        return ((!isAccountRoute(mapping.treeUri) || LocalFolderDeliveries.keepStanding(context, rule.id, password)) &&
             (!toServer(rule) || LocalFolderDeliveries.keepStanding(context, targetKey(rule.id), targetPassword)) &&
             save(context, now + rule)).also { if (!it) endPasswords(context, rule.id) }
     }
@@ -181,7 +181,7 @@ internal object RemoteStandingCopies {
     internal fun signIns(context: Context): List<Pair<String, String>> {
         load(context)
         return rules.orEmpty().flatMap { rule ->
-            listOfNotNull(mapping(context, rule)?.treeUri?.takeIf(::isServerRoute)?.let { it to LocalFolderDeliveries.standingPassword(context, rule.id) },
+            listOfNotNull(mapping(context, rule)?.treeUri?.takeIf(::isAccountRoute)?.let { it to LocalFolderDeliveries.standingPassword(context, rule.id) },
                 rule.target.takeIf { toServer(rule) }?.let { it to targetPassword(context, rule.id) })
         }.mapNotNull { (route, password) -> password?.let { route to it } }
     }

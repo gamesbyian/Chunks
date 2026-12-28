@@ -74,7 +74,7 @@ internal fun ReportedTransferDetails(
                 view.moveFiles(directory).also { fileCheck?.settled(ProtocolOperationKind.QBITTORRENT_MOVE, it) } }
         }
     }
-    InSection(DetailsSection.FILES) { ReportedFileNames(view, profile.label, profile.id, current && writable) { files, changes ->
+    InSection(DetailsSection.FILES) { ReportedFileNames(view, profile.label, profile.id, current && writable, copyOwner) { files, changes ->
         submit(ProtocolOperationKind.QBITTORRENT_RENAME) {
             view.renameFiles(files, changes).also {
                 if (it is ClientOperationOutcome.Verified)
@@ -87,7 +87,7 @@ internal fun ReportedTransferDetails(
 /** Reads the names only when asked, then hands exact changes on. Sends nothing itself. */
 @Composable
 private fun ReportedFileNames(
-    view: QBittorrentRegisteredView, clientLabel: String, profileId: String, enabled: Boolean,
+    view: QBittorrentRegisteredView, clientLabel: String, profileId: String, enabled: Boolean, copyOwner: DetailCopyOwner?,
     onRename: (List<ClientFile>, List<ClientRename>) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -105,13 +105,36 @@ private fun ReportedFileNames(
                 } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { failed = true }
                 finally { reading = false }
             }
-        }) { Text(if (reading) "Reading file names…" else "Read file names to rename") }
-        else RemoteFileRenameEditor(view, shown, clientLabel, enabled,
+        }) { Text(if (reading) "Reading files…" else "Read files") }
+        else ReportedFileMenu(view, shown, clientLabel, profileId, enabled, copyOwner)
+        if (shown != null) RemoteFileRenameEditor(view, shown, clientLabel, enabled,
             RemoteRenameUndo.offer(profileId, view.registration.receiptHash, shown)) { changes ->
             files = null
             onRename(shown, changes)
         }
         if (failed) Text("The file names could not be read from $clientLabel.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
+/** The files just read, each with the ordinary file menu. */
+@Composable
+private fun ReportedFileMenu(view: QBittorrentRegisteredView, files: List<ClientFile>, clientLabel: String, profileId: String,
+                             current: Boolean, copyOwner: DetailCopyOwner?) {
+    var requested by remember(files) { mutableStateOf(0) }
+    val page = FilePages.selectLoaded(files.size, requested)
+    RemoteFileActions(profileId, clientLabel, view.registration.locator, view, current, copyOwner, registered = view.registration.identity,
+        transfer = { view.torrent(it) }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            RemoteFilePagerControls(page, files.size, { requested = page.number - 1 }, { requested = page.number + 1 })
+            files.subList(page.firstIndex, page.endExclusive).forEach { file ->
+                androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    FileTypeMark(file.path)
+                    Text(file.path, Modifier.weight(1f))
+                    FileActionsButton(ListedFile(file.index, file.path, file.sizeBytes, file.completedBytes))
+                }
+            }
+        }
     }
 }

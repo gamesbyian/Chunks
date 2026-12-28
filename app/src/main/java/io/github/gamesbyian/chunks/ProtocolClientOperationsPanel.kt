@@ -778,9 +778,11 @@ internal fun ProtocolClientOperationsPanel(
             val changed = shown.mapNotNull { file ->
                 draft[file.index]?.takeIf { it != file.priority }?.let { file.index to it }
             }.toMap()
-            if (!selectingText) ProtocolPriorityRows(shown, draft, levels, bandsOnly, selectionOnly,
-                fixedSelection, linked?.hasProgress == true, enabled) { next ->
-                if (files === shown && !busy && isOwnerCurrent()) draft = next
+            if (!selectingText) RemoteFileActions(sourceClientId, clientLabel, hash, operations.client, current, copyOwner) {
+                ProtocolPriorityRows(shown, draft, levels, bandsOnly, selectionOnly,
+                    fixedSelection, linked?.hasProgress == true, enabled) { next ->
+                    if (files === shown && !busy && isOwnerCurrent()) draft = next
+                }
             }
             if (linked != null && !linked.running && !selectingText && changed.isEmpty()) {
                 val action = if (linked.hasProgress) "Resume" else "Start"
@@ -1040,6 +1042,7 @@ internal fun ProtocolPriorityRows(files: List<ClientFile>, draft: Map<Int, Clien
                     if (progress && done != null && file.sizeBytes > 0) FileProgressLine(done.toFloat() / file.sizeBytes,
                         file.priority != ClientFilePriority.SKIP, Modifier.fillMaxWidth())
                 }
+                FileActionsButton(ListedFile(file.index, file.path, file.sizeBytes, file.completedBytes))
             }
             continue
         }
@@ -1067,6 +1070,7 @@ internal fun ProtocolPriorityRows(files: List<ClientFile>, draft: Map<Int, Clien
                     contentDescription = display + ", priority " + chosen.name.lowercase() + ". Tap to change"
                 }
             ) { Text(before + priorityLabel(chosen)) }
+            FileActionsButton(ListedFile(file.index, file.path, file.sizeBytes, file.completedBytes))
         }
     }
 }

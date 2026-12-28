@@ -39,7 +39,7 @@ internal const val STANDING_COPY_TAG = "chunks.automation.standing_copy"
 /** One folder of a saved client that Chunks can already read, as set up in Details. */
 internal class StandingCopySource(val profileId: String, val label: String, val binding: String, val mapping: RemotePathRule) {
     val title get() = "$label · ${mapping.remoteRoot}"
-    val signsIn get() = isServerRoute(mapping.treeUri)
+    val signsIn get() = isAccountRoute(mapping.treeUri)
 
     companion object {
         fun read(context: android.content.Context): List<StandingCopySource> {

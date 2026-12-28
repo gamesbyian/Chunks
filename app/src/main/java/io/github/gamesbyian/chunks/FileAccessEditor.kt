@@ -1,0 +1,319 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.ClientFile
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The saved ways to one client's files, and what the last test of them said. */
+internal class FileAccessState {
+    var rules by mutableStateOf<RemotePathRuleStore.Read?>(null)
+    var generation by mutableIntStateOf(0)
+    var busy by mutableStateOf(false)
+    var status by mutableStateOf<String?>(null)
+    val saved get() = (rules as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+}
+
+@Composable
+internal fun FileAccessRules(access: FileAccessState, clientId: String, store: RemotePathRuleStore) =
+    LaunchedEffect(access, clientId, access.generation) { access.rules = withContext(Dispatchers.IO) { store.read(clientId) } }
+
+/** One finished transfer that a folder can be tested with. */
+internal class FileProof(val torrent: ClientTorrent, val metainfo: ByteArray?, val files: List<ClientFile>?, val registered: TorrentIdentity? = null)
+
+internal sealed interface FileProofs {
+    class Some(val list: List<FileProof>) : FileProofs
+    class None(val why: String) : FileProofs
+}
+
+/**
+ * The one editor for how a client's files are reached: in the client's settings, in a transfer's Details, and where a
+ * file is opened before this is set up. A folder is saved only after a finished transfer's pieces match there.
+ */
+@Composable
+internal fun FileAccessEditor(
+    clientId: String, clientLabel: String, current: Boolean, access: FileAccessState, store: RemotePathRuleStore,
+    treeFactory: (Context, String) -> MappedTree, clock: () -> Long, folderPicker: RemotePathFolderPicker,
+    /** What a new folder is tested with, as in "Test with this transfer". */
+    proof: String,
+    suggestRoot: suspend () -> String?, proofs: suspend (root: String) -> FileProofs,
+    changed: () -> Unit = {}, testable: Boolean = false, verified: (RemotePathRule, FileProof, MappingCheck.Verified) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val draft = folderPicker.draft
+    val saved = access.saved
+    val enabled = current && !access.busy
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+
+    suspend fun release(tree: String) = withContext(Dispatchers.IO) {
+        if (store.treeInUse(tree)) return@withContext
+        if (!isServerRoute(tree)) AndroidTreeReadGrants.releaseUnused(context, Uri.parse(tree))
+        else { signOutServerRoute(tree); KeptServerSignIns.forget(context, tree) }
+    }
+
+    /** The first finished transfer whose bytes are there, or why the first one tried was not. */
+    suspend fun test(root: String, tree: String, keep: (FileProof, MappingCheck.Verified) -> Boolean): Pair<String?, Pair<FileProof, MappingCheck.Verified>?> {
+        val candidates = when (val found = proofs(root)) {
+            is FileProofs.None -> return found.why to null
+            is FileProofs.Some -> found.list
+        }
+        return withContext(Dispatchers.IO) {
+            suspend fun run(): Pair<String?, Pair<FileProof, MappingCheck.Verified>?> {
+                var why: String? = null
+                for (candidate in candidates) {
+                    when (val check = RemotePathMapper.check(root, treeFactory(context, tree), candidate.torrent, candidate.metainfo,
+                        registered = candidate.registered, files = candidate.files)) {
+                        is MappingCheck.Verified -> return if (keep(candidate, check)) null to (candidate to check)
+                            else "The pieces matched, but the folder could not be saved." to null
+                        is MappingCheck.Refused -> {
+                            if (check.reason == MappingCheck.Reason.SIGN_IN) KeptServerSignIns.refused(context, tree)
+                            why = why ?: RemotePathMapper.explain(check)
+                            // Asking again with the same account would only be refused again.
+                            if (check.reason == MappingCheck.Reason.SIGN_IN) break
+                        }
+                    }
+                }
+                return "Not saved. $why" to null
+            }
+            if (isServerRoute(tree)) run() else AndroidTreeReadGrants.whileUsing(context, Uri.parse(tree)) { run() }
+        }
+    }
+
+    fun work(failed: String, action: suspend () -> Unit) {
+        if (access.busy) return
+        access.busy = true; access.status = null
+        scope.launch {
+            try { action() } catch (cancel: CancellationException) { throw cancel
+            } catch (error: Exception) { access.status = "$failed$clientLabel could not be read: ${RemoteProtocolConnect.explain(error)}"
+            } finally { access.busy = false }
+        }
+    }
+
+    if (access.rules is RemotePathRuleStore.Read.Unreadable) {
+        Text("Saved folders for $clientLabel could not be read, so none is used.", style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = {
+            scope.launch { withContext(Dispatchers.IO) { store.remove(clientId, "") }; access.generation++ }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear saved folders") }
+    }
+    saved.forEach { rule ->
+        key(rule) {
+            val server = serverRouteLabel(rule.treeUri)
+            Text(if (server == null) "$clientLabel's ${rule.remoteRoot} is a folder on this device, checked with ${rule.proof.pieces} pieces."
+                else "$clientLabel's ${rule.remoteRoot} is read over ${serverRouteKind(rule.treeUri).let { if (it == "Web address") "the web" else it }} " +
+                    "from $server, checked with ${rule.proof.pieces} pieces.", style = MaterialTheme.typography.bodySmall)
+            if (server != null) ServerRouteSignIn(rule.treeUri, enabled)
+            ResponsiveActionGroup(maxColumns = 3) { cell ->
+                if (testable) OutlinedButton(onClick = {
+                    work("") {
+                        val (why, ok) = test(rule.remoteRoot, rule.treeUri) { _, _ -> true }
+                        access.status = if (ok != null) "It works. ${ok.second.pieces} pieces of a finished transfer match."
+                            else why?.removePrefix("Not saved. ")
+                    }
+                }, enabled = enabled, modifier = cell.testTag("$REMOTE_PATHS_TAG.retest")) { Text("Test") }
+                OutlinedButton(onClick = {
+                    draft.editing = rule; draft.remoteRoot = rule.remoteRoot
+                    draft.tree = if (server == null) Uri.parse(rule.treeUri) else null
+                    draft.expanded = true
+                }, enabled = enabled, modifier = cell.testTag("$REMOTE_PATHS_TAG.edit")) { Text("Edit") }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { store.remove(clientId, rule.remoteRoot) }
+                        release(rule.treeUri)
+                        if (draft.editing == rule) draft.clear()
+                        changed(); access.status = "${rule.remoteRoot} is no longer mapped."; access.generation++
+                    }
+                }, modifier = cell.testTag("$REMOTE_PATHS_TAG.remove")) { Text("Remove") }
+            }
+        }
+    }
+
+    var keepPassword by remember(clientId) { mutableStateOf(false) }
+
+    fun testAndSave(tree: String, password: String?) {
+        val root = RemotePaths.normalRoot(draft.remoteRoot.trim())
+        val editing = draft.editing?.takeIf { it in saved }
+        // A server setup signs in first; a setup that cannot be tested must not keep that sign-in.
+        fun abandon() { if (isServerRoute(tree) && saved.none { it.treeUri == tree }) signOutServerRoute(tree) }
+        if (access.busy) return abandon()
+        if (root == null) { access.status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return abandon() }
+        if (saved.any { it != editing && RemotePaths.overlaps(it.remoteRoot, root) }) {
+            access.status = "$root overlaps a folder already set up. Remove that one first."; return abandon()
+        }
+        val keep = keepPassword && !password.isNullOrEmpty()
+        work("Not saved. ") {
+            try {
+                var stored: RemotePathRule? = null
+                val (why, ok) = test(root, tree) { candidate, check ->
+                    val rule = RemotePathRule(root, tree, RemotePathRule.Proof(candidate.torrent.hash.lowercase(), check.pieces, check.files.size, clock()))
+                    (if (editing == null) store.add(clientId, rule) else store.replace(clientId, editing, rule)).also { if (it) stored = rule }
+                }
+                val rule = stored
+                access.status = if (ok == null || rule == null) why else {
+                    if (keep) withContext(Dispatchers.IO) { KeptServerSignIns.keep(context, tree, requireNotNull(password)) }
+                    if (editing != null && editing.treeUri != tree) release(editing.treeUri)
+                    draft.expanded = false; draft.editing = null
+                    verified(rule, ok.first, ok.second); access.generation++
+                    "Saved. $root on $clientLabel is this folder; ${ok.second.pieces} pieces match."
+                }
+            } finally {
+                if (isServerRoute(tree)) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    if (!store.treeInUse(tree)) signOutServerRoute(tree)
+                }
+            }
+        }
+    }
+
+    if (!draft.expanded) OutlinedButton(onClick = {
+        draft.expanded = true
+        scope.launch {
+            try { suggestRoot()?.let { if (draft.remoteRoot.isEmpty()) draft.remoteRoot = it } }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { }
+        }
+    }, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
+        Text(if (saved.isEmpty()) "Set up file access…" else "Add another folder…")
+    } else key(draft.editing) {
+        val editing = draft.editing
+        Text((if (editing != null) "Change how ${editing.remoteRoot} is reached. " else "") +
+            "Name a folder on $clientLabel and one way to the same folder. It is saved only after a finished transfer's pieces match there.",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Folder on $clientLabel") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.root"))
+        val named = enabled && draft.remoteRoot.isNotBlank()
+        val route = editing?.treeUri.orEmpty()
+        val web = WebFolder.of(route)
+        WebFolderReadSetup(named, proof, web?.base.orEmpty(), web?.user.orEmpty(), ::testAndSave)
+        SftpReadSetup(draft.remoteRoot, enabled, proof, SftpReadRoutes.place(route), ::testAndSave)
+        val dav = if (WebDavReadRoutes.isWebDav(route)) LocalFolderDeliveries.DavRoute.of(route) else null
+        WebDavReadSetup(named, proof, dav?.folder.orEmpty(), dav?.user.orEmpty(), ::testAndSave)
+        KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
+        Text("Folder on this device", style = MaterialTheme.typography.titleSmall)
+        ResponsiveActionGroup(maxColumns = 2) { cell ->
+            OutlinedButton(onClick = folderPicker.choose, enabled = !access.busy, modifier = cell.testTag("$REMOTE_PATHS_TAG.choose")) {
+                Text(if (draft.tree == null) "Choose the same folder on this device" else "Folder chosen; choose another")
+            }
+            OutlinedButton(onClick = { draft.tree?.let { testAndSave(it.toString(), null) } }, enabled = named && draft.tree != null,
+                modifier = cell.testTag("$REMOTE_PATHS_TAG.test")) { Text("Test $proof and save") }
+        }
+        TextButton(onClick = { if (editing != null) draft.clear() else draft.expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+    }
+}
+
+/** A saved client as file access uses it. It only reads. */
+internal class FileAccessClient(val label: String, val client: TorrentClient, val metainfo: suspend (String) -> ByteArray?) {
+    companion object {
+        private const val TRIES = 3
+
+        /** Off main. Null when the client is not saved, or never gives out the torrent that its files are checked with. */
+        fun of(context: Context, id: String): FileAccessClient? {
+            val profile = RemoteBackgroundMonitor.savedClients(context).singleOrNull { it.id == id } ?: return null
+            if (profile.backend == RemoteBackendKind.RTORRENT) {
+                val remote = RTorrentRemote(profile.credentials)
+                return FileAccessClient(profile.label, RTorrentClientAdapter(remote)) { remote.readOriginalMetainfo(it) }
+            }
+            if (!RemoteBackgroundMonitor.automatable(profile)) return null
+            val client = io.github.gamesbyian.chunks.rpc.RemoteTorrentClients.create(profile.backend, profile.credentials, profile.delugeDaemonHostId)
+            return if (client.reportsMetainfo) FileAccessClient(profile.label, client) { client.metainfo(it) } else null
+        }
+    }
+
+    private suspend fun finished() = client.torrents().filter { io.github.gamesbyian.chunks.media.CompletionHandoff.complete(it, client.kind) }
+
+    /** The folder that most finished transfers are in. */
+    suspend fun usualFolder(): String? = withContext(Dispatchers.IO) {
+        // A list may give a transfer's own folder. The folder above it is the one to share.
+        finished().mapNotNull { row -> row.downloadDirectory?.trimEnd('/')?.removeSuffix("/" + row.name)?.ifEmpty { null } }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+    }
+
+    /** A few small finished transfers in [root]. */
+    suspend fun proofs(root: String): FileProofs = withContext(Dispatchers.IO) {
+        val here = finished().filter { row -> row.downloadDirectory?.let { RemotePaths.below(root, it) } != null }.sortedBy { it.totalBytes }.take(TRIES)
+        if (here.isEmpty()) return@withContext FileProofs.None("Nothing on $label has finished in $root yet. Files are checked against a finished transfer first.")
+        // Only the exact read says for certain which folder a transfer's files are in.
+        val usable = here.mapNotNull { listed -> client.torrent(listed.hash) }.mapNotNull { row -> metainfo(row.hash)?.let { torrent ->
+            val files = try { client.finishedFiles(row.hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+            FileProof(row, torrent, files)
+        } }
+        if (usable.isEmpty()) FileProofs.None(RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.NO_METAINFO)))
+        else FileProofs.Some(usable)
+    }
+
+}
+
+/** File access in a client's settings: how this device reaches the files that the client downloaded. */
+@Composable
+internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> Unit,
+                               saved: (Context, String) -> FileAccessClient? = FileAccessClient::of,
+                               treeFactory: (Context, String) -> MappedTree = ::mappedTree) {
+    val context = LocalContext.current.applicationContext
+    val store = remember(context) { RemotePathRuleStore(context) }
+    val access = remember(profileId) { FileAccessState() }
+    FileAccessRules(access, profileId, store)
+    val rules = access.saved
+    val summary = when {
+        access.rules is RemotePathRuleStore.Read.Unreadable -> "Saved folders could not be read"
+        rules.isEmpty() -> "Not set up · open, stream and save files"
+        else -> rules.map { rule -> if (!isServerRoute(rule.treeUri)) "Folder on this device" else
+            serverRouteKind(rule.treeUri) + if (serverSignedIn(rule.treeUri)) "" else " · sign-in needed" }.distinct().joinToString(", ")
+    }
+    // A kept password is not a missing one.
+    LaunchedEffect(rules) { withContext(Dispatchers.IO) { rules.forEach { KeptServerSignIns.resume(context, it.treeUri) } } }
+    ClientSettingsSection("File access", summary, open, toggle) {
+        val found by produceState<Result<FileAccessClient?>?>(null, profileId) {
+            value = withContext(Dispatchers.IO) { runCatching { saved(context, profileId) } }
+        }
+        val client = found?.getOrNull()
+        when {
+            found == null -> Text("Reading this client…", style = MaterialTheme.typography.bodySmall)
+            found?.isFailure == true -> Text("This client's saved login could not be read.", style = MaterialTheme.typography.bodySmall)
+            client == null -> Text("This client does not give Chunks the original torrents, which files are checked with, so its files cannot be opened from here.",
+                style = MaterialTheme.typography.bodySmall)
+            else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Separate from the client's login: a second way in, only to read files. Then open, stream or save them from a transfer's Files.",
+                    style = MaterialTheme.typography.bodySmall)
+                val picker = key(profileId) { rememberRemotePathFolderPicker() }
+                FileAccessEditor(profileId, client.label, true, access, store, treeFactory, System::currentTimeMillis, picker,
+                    "with a finished transfer", client::usualFolder, client::proofs, testable = true) { _, _, _ -> }
+                FileAccessStatus(access)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FileAccessStatus(access: FileAccessState) = (if (access.busy) "Checking…" else access.status)?.let {
+    Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$REMOTE_PATHS_TAG.status"), style = MaterialTheme.typography.bodySmall)
+}

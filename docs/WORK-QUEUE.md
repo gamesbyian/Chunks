@@ -214,9 +214,9 @@ The owner lifted the hold on this section on 2026-12-28.
 
 The owner approved this section for implementation on 2026-12-28, including the Connections proposals below.
 
-**Implemented:** the Torrent clients heading and the simpler Connections. The rules are in [Connections](UX.md#connections-2026-12-28).
+**Implemented:** the Torrent clients heading and the simpler Connections. The rules are in [Connections](UX.md#connections-2026-12-28). File access in each client's settings, web folders and one file menu are described in [Implemented file opening and web folders](EXTERNAL-FILE-ACCESS.md#implemented-file-opening-and-web-folders-2026-12-28).
 
-**In progress:** file access and seedbox streaming.
+**Open:** playing a real seedbox file in a real player on a phone. That needs its own authorization.
 
 - Owner requirement: add a clear subheading between Add connection and the saved torrent-client list on Connections root (proposed label: Torrent clients). Inspect latest main and retain already-compliant work.
 - Owner-approved: simplify Connections into a compact client directory with focused integration/network destinations. Move per-client background monitoring, automatic intake/handoffs and completion rules into the applicable client's settings; keep shared media-manager service configuration global and Android network permission global. Consolidate Manage and Review client settings into a coherent client settings entry with distinct subsections, preserving all capabilities and exact scope. Use concise summaries and on-demand explanations rather than persistent long prose, preserve necessary consent and safety disclosures. Keep other-client capabilities discoverable via focused destination. Proposed compact horizontal Transfers/Settings actions and truthful connection status; avoid duplicate editors. Review pinned Add connection and scrolling for clipping/occlusion.
