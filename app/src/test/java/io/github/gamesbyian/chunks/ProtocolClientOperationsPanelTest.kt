@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -442,7 +443,7 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+            rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE) and isEnabled()).fetchSemanticsNodes().size == 1
         }
         rule.onNodeWithText("Job copied to Box Deluge (confirmed). Its files download there separately.").assertExists()
         assertEquals(1, target.adds)
@@ -477,13 +478,14 @@ class ProtocolClientOperationsPanelTest {
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Check job on Destination").fetchSemanticsNodes().size == 1 }
-        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
-        rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
-        // The button is off while a check runs, and a tap then would be lost.
-        rule.waitUntil(5_000) {
+        // The button is off while the copy finishes its records and while a check runs; a tap then would be lost.
+        fun waitForCheck() = rule.waitUntil(5_000) {
             rule.onAllNodes(hasText("Check job on Destination") and isEnabled()).fetchSemanticsNodes().size == 1
         }
+        waitForCheck()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
+        rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
+        waitForCheck()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
         rule.runOnIdle { allowClear = true }
         rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
@@ -583,7 +585,7 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".other-deluge").performClick()
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+            rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE) and isEnabled()).fetchSemanticsNodes().size == 1
         }
         assertEquals("Only an explicit second tap retires the source job", true, source.present)
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).performClick()
@@ -615,7 +617,7 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".target").performClick()
         val finish = rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE)
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+            rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE) and isEnabled()).fetchSemanticsNodes().size == 1
         }
         finish.performClick()
         rule.waitUntil(5_000) { source.writes == 1 }
