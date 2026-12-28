@@ -876,37 +876,8 @@ internal fun ProtocolClientOperationsPanel(
                 } else run("Remove", ProtocolOperationKind.REMOVE) { operations.remove(hash, deleteData = false) }
             }
         }
-        if (!moveOnly) RemotePeerChecks(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
-        if (!moveOnly && (operations.client.supportsPeerBans || operations.client.supportsPeerAdd))
-            RemoteDetailsPeers(hash, clientLabel, current = current, client = operations.client) { TimedSwitchTarget.saved(it, sourceClientId) }
-        else if (!moveOnly) Text("$clientLabel gives Chunks no way to add, disconnect or ban a single peer.",
-            style = MaterialTheme.typography.bodySmall)
-        if (!moveOnly && operations.client.reportsTrackerStatus)
-            RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
-        if (!moveOnly) RemoteDetailsSources(hash, clientLabel, sourceClientId, current = current, client = operations.client)
-        if (!moveOnly) RemoteAnnounceControl(hash, clientLabel, sourceClientId, enabled, operations.client,
-            ownerCurrent = isOwnerCurrent)
-        if (!moveOnly)
-            RemoteStallControl(hash, clientLabel, sourceClientId, observedStarted == true, enabled, operations.client, isOwnerCurrent, unfinished)
-        // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
-        if (!moveOnly && operations.client.reportsMetainfo) {
-            val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }
-            RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = operations.client,
-                copyOwner = copyOwner, folderPicker = picker)
-        }
-        // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
-        if (!moveOnly && operations.client.reportsMetainfo) {
-            val client = operations.client
-            MetainfoReviewSection(hash, read = { client.metainfo(hash) }, enabled = current,
-                reviewTag = ChunksSemantics.PROTOCOL_METAINFO_REVIEW, shareTag = ChunksSemantics.PROTOCOL_METAINFO_SHARE,
-                explainFailure = RemoteProtocolConnect::explain, copyOwner = copyOwner)
-        } else if (!moveOnly && transferName != null) {
-            // Clients that export no definition still share the exact identity as a trackerless magnet.
-            TransferMagnetShareSection(hash, transferName, isPrivate = null, enabled = current,
-                tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
-            if (operations.client.sourceKinds.isNotEmpty()) ReportedAddressShareSection(hash, transferName, operations.client,
-                clientLabel, enabled = current, copyOwner = copyOwner, tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
-        }
+        if (!moveOnly) TransferChecks(operations.client, hash, clientLabel, sourceClientId, observedStarted, current, enabled,
+            isOwnerCurrent, unfinished, transferName, remoteFolderPicker, copyOwner)
         val operationStatus = if (retained?.phase == ProtocolOperationReceiptOwner.Phase.POLICY_RUNNING)
             retained.description() else notice ?: localQueueNotice ?: retained?.description()
         operationStatus?.let {
@@ -922,6 +893,42 @@ internal fun ProtocolClientOperationsPanel(
                 Text("Check this transfer without changing it")
             }
         }
+    }
+}
+
+/** Read-only checks and sharing for one transfer, below its controls: peers, trackers, sources, files here and its definition. */
+@Composable
+private fun TransferChecks(client: TorrentClient, hash: String, clientLabel: String, sourceClientId: String, observedStarted: Boolean?,
+                           current: Boolean, enabled: Boolean, isOwnerCurrent: () -> Boolean, unfinished: Boolean, transferName: String?,
+                           remoteFolderPicker: RemotePathFolderPicker?, copyOwner: DetailCopyOwner?) {
+    RemotePeerChecks(hash, clientLabel, current = current, client = client, copyOwner = copyOwner)
+    if (client.supportsPeerBans || client.supportsPeerAdd)
+        RemoteDetailsPeers(hash, clientLabel, current = current, client = client) { TimedSwitchTarget.saved(it, sourceClientId) }
+    else Text("$clientLabel gives Chunks no way to add, disconnect or ban a single peer.",
+        style = MaterialTheme.typography.bodySmall)
+    if (client.reportsTrackerStatus)
+        RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = client, copyOwner = copyOwner)
+    RemoteDetailsSources(hash, clientLabel, sourceClientId, current = current, client = client)
+    RemoteAnnounceControl(hash, clientLabel, sourceClientId, enabled, client,
+        ownerCurrent = isOwnerCurrent)
+    RemoteStallControl(hash, clientLabel, sourceClientId, observedStarted == true, enabled, client, isOwnerCurrent, unfinished)
+    // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
+    if (client.reportsMetainfo) {
+        val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }
+        RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = client,
+            copyOwner = copyOwner, folderPicker = picker)
+    }
+    // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
+    if (client.reportsMetainfo) {
+        MetainfoReviewSection(hash, read = { client.metainfo(hash) }, enabled = current,
+            reviewTag = ChunksSemantics.PROTOCOL_METAINFO_REVIEW, shareTag = ChunksSemantics.PROTOCOL_METAINFO_SHARE,
+            explainFailure = RemoteProtocolConnect::explain, copyOwner = copyOwner)
+    } else if (transferName != null) {
+        // Clients that export no definition still share the exact identity as a trackerless magnet.
+        TransferMagnetShareSection(hash, transferName, isPrivate = null, enabled = current,
+            tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
+        if (client.sourceKinds.isNotEmpty()) ReportedAddressShareSection(hash, transferName, client,
+            clientLabel, enabled = current, copyOwner = copyOwner, tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
     }
 }
 
