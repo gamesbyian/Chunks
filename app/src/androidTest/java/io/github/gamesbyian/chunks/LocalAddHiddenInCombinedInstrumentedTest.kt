@@ -108,9 +108,7 @@ class LocalAddHiddenInCombinedInstrumentedTest {
         if (rule.onAllNodesWithText("All clients").fetchSemanticsNodes().isNotEmpty())
             rule.onNodeWithText("All clients").performScrollTo().performClick()
         // First demand a fresh, exact-hash local row in the canonical
-        // Combined inventory. A mere native Add receipt is NOT sufficient to
-        // claim that a new transfer is hidden; the notice is only allowed
-        // after a complete current source observation contains that job.
+        // Combined inventory.
         val search = hasSetTextAction() and hasText("Search names or hashes")
         waitFor { runCatching {
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(search)
@@ -128,13 +126,11 @@ class LocalAddHiddenInCombinedInstrumentedTest {
         // Once nonempty, the TextField semantics may expose its value instead
         // of the placeholder. Address the only editable search field by action.
         rule.onNode(hasSetTextAction()).performTextReplacement("no transfer is called this")
-        val notice = "Your new transfer on On this device is hidden by the current search, filter or client view."
         waitFor(30_000) { runCatching {
-            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(notice))
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Show all transfers"))
             true
         }.getOrDefault(false) }
         rule.onNode(hasText("Show all transfers") and hasClickAction()).performScrollTo().performClick()
-        waitFor(5_000) { rule.onAllNodes(hasText(notice)).fetchSemanticsNodes().isEmpty() }
         // A second exact-hash search after Show All proves the original job
         // remains accessible. Search/recovery itself never touches its data.
         rule.onNode(hasSetTextAction()).performTextReplacement(hash)

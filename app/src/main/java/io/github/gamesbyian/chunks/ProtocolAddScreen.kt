@@ -975,6 +975,7 @@ internal fun ProtocolAddScreen(
                                 })
                             attempt.originalDeletion = retirement.deletion
                             attempt.originalNote = retirement.note
+                            attempt.originalDocument.problem = retirement.problem
                         }
                         // An old reply may settle after a newer Android Share or
                         // a newer source-specific artwork opt-out. It may reset

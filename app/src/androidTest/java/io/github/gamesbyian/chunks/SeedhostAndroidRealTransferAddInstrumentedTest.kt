@@ -218,6 +218,7 @@ class SeedhostAndroidRealTransferAddInstrumentedTest {
             submitted = true
             rule.onNodeWithText("Add transfer").performClick()
             rule.waitUntil(120_000) {
+                InstalledUniversalAddJourney(rule).backToAdd()
                 runCatching { scroll("Operation outcome") }
                 visible("Operation outcome")
             }

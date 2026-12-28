@@ -1716,6 +1716,7 @@ internal suspend fun applyRemoteOriginalHandling(
     val retirement = OriginalSourceRetirement.afterAdd(context, frozen,
         ticket.intent.target.environment.value, verifiedNew)
     draft.originalDeletion = retirement.deletion
+    draft.originalDocumentStatus.problem = retirement.problem
     return retirement.note
 }
 

@@ -247,7 +247,7 @@ class SeedhostAndroidAddUiInstrumentedTest {
             added = true
             rule.onNodeWithText("Add transfer").performClick()
             checkpoint("confirmed")
-            rule.waitUntil(120_000) { visible("Operation outcome") }
+            rule.waitUntil(120_000) { InstalledUniversalAddJourney(rule).backToAdd(); visible("Operation outcome") }
             scrollTo("Operation outcome")
             capture("seedhost-android-add-ui-outcome")
             if (!visible("Verified: added and started on rTorrent.")) {

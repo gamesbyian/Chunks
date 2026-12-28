@@ -590,6 +590,8 @@ internal fun CombinedTransfersScreen(
     savedListingsState: androidx.compose.runtime.MutableState<Map<EnvironmentId, SavedServerListing>>? = null,
     /** Caller-supplied verified Add identity, never inferred from a title or an inventory delta. */
     recentlyAddedTransfer: UnifiedTransferKey? = null,
+    /** The person's own Add that has just been verified, to be shown once. */
+    addReveal: AddReveal? = null,
     /** The same app-wide Connections destination as local and signed-in-server lists. */
     onConnections: (() -> Unit)? = null,
     onDiscover: (() -> Unit)? = null,
@@ -1109,8 +1111,6 @@ internal fun CombinedTransfersScreen(
     val result = searched ?: remember(sources, query.scope) {
         UnifiedTransferCatalog.pending(sources, query.scope)
     }
-    val addedHidden = searched != null && combinedAddedTransferHidden(recentlyAddedTransfer, sources,
-        result.transfers.map { it.key })
     val sourcesByEnvironment = result.sources.associateBy { it.environment }
     // ONE eligibility rule for Details' Start/Stop review and a row's quick Start/Stop.
     fun lifecycleEligible(key: UnifiedTransferKey, readCurrent: Boolean): Boolean {
@@ -1143,8 +1143,8 @@ internal fun CombinedTransfersScreen(
             pendingSharedTorrent || readingSharedTorrent ||
             sharedTorrentError != null || recentlyAddedTransfer != null
     )
-    val checkingFreshLocal = enableFirstRunWelcome && noPersistedLocalJobs == null &&
-        !inventory.localRunning && !inventory.localConfirmed && savedProfiles.isEmpty() && server == null &&
+    val checkingFreshLocal = enableFirstRunWelcome && inventory.untouched &&
+        noPersistedLocalJobs == null && savedProfiles.isEmpty() && server == null &&
         !hasRememberedRemoteLogin &&
         !CombinedViewPreferences.narrowingActive(query) && !sessionView.narrowing && localPrivacy.mayShow &&
         !pendingSharedMagnet && !pendingSharedTorrent && !readingSharedTorrent &&
@@ -1217,7 +1217,8 @@ internal fun CombinedTransfersScreen(
         }
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
-    val activityItems = appActivity + transferActivity(listRefresh, TransferRemovals.runs.toList(), sources,
+    val activityItems = appActivity +
+        listOfNotNull(addedStripItem(addReveal, { id -> environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()).takeIf { id in aliasScopes } }, onReviewAdd)) + transferActivity(listRefresh, TransferRemovals.runs.toList(), sources,
         // The scopes authorized for this view. A locked client has none, so its work is never named here.
         visible = { it in aliasScopes }, batchRunning = batchControls.batchRunning,
         quickName = batchControls.quickRunning?.let { key ->
@@ -2070,12 +2071,24 @@ internal fun CombinedTransfersScreen(
     }
     val visibleAddReceipts = addReceipts.filter { receipt ->
         val environment = receipt.key.environment
-        environmentVisible(query.scope, environment) && when (environment) {
+        // A verified Add is said in the strip. Its receipt stays in Add.
+        receipt.display.stage != io.github.gamesbyian.chunks.model.UniversalAddDisplayStage.VERIFIED && environmentVisible(query.scope, environment) && when (environment) {
             EnvironmentSnapshots.LOCAL -> localPrivacy.mayShow
             serverId -> serverPrivacy?.mayShow == true
             else -> environment in protocolAllowed
         }
     }
+    val highlight = remember { RevealHighlight() }
+    if (addReveal != null) RevealAddedTransfer(addReveal, highlight, listState,
+        rowKeys = searched?.let { combinedRowKeys(query, it, mediaTypes.takeIf { sessionView.byType }) },
+        listed = { listedKey(it, sources) },
+        shown = { key -> result.transfers.any { it.key == key } },
+        hidden = { key -> key.environment in aliasScopes &&
+            combinedAddedTransferHidden(key, sources, result.transfers.map { it.key }) },
+        reason = { key -> hiddenBy(key, sources, query, sessionView.narrowing, environmentToggleName(key.environment, rowLabels[key.environment] ?: "its client")) },
+        view = listOf(query, sessionView.collection, disclosures.showingViewOptions),
+        reload = { id -> if (id == serverId) server?.refresh?.invoke()
+            else if (id != EnvironmentSnapshots.LOCAL) protocolSources.reload(id) })
     Column(Modifier.fillMaxSize()) {
     val topDocked = returnToTopDocked()
     ListRefreshBox(listRefresh, Modifier.weight(1f)) {
@@ -2084,7 +2097,8 @@ internal fun CombinedTransfersScreen(
                     listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, viewportHeightPx.intValue, true)
             }.testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = "Transfers" }.padding(horizontal = 16.dp)
                 .onSizeChanged { viewportHeightPx.intValue = it.height },
-            state = listState, contentPadding = PaddingValues(bottom = 88.dp),
+            state = listState, contentPadding = PaddingValues(bottom = if (!highlight.room) LIST_END
+                else with(androidx.compose.ui.platform.LocalDensity.current) { viewportHeightPx.intValue.toDp() }.coerceAtLeast(LIST_END)),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // The global wordmark and footer already supply location and navigation.
         if (showNavigationFooter) item {
@@ -2203,7 +2217,7 @@ internal fun CombinedTransfersScreen(
         // One compact row: live search plus disclosure controls, following
         // the environment chips. Batch and filter panels are still the same
         // exact-account safety-gated sections; these icons only reveal them.
-        item(key = "transfers-search-tools") {
+        item(key = TOOLBAR_KEY) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (textSelection.value) {
                     TransferTextSelectionButton(active = true) { textSelection.value = false }
@@ -2223,7 +2237,8 @@ internal fun CombinedTransfersScreen(
                         selecting = batchControls.selecting,
                         selected = batchControls.selected.size,
                         selectingEnabled = batchControls.idle,
-                        onSelecting = batchControls::toggleSelecting
+                        onSelecting = batchControls::toggleSelecting,
+                        highlight = highlight
                     )
                     TransferToolButtons(batchControls.findingFiles, enabled = batchControls.idle,
                         onFindFiles = { val on = !batchControls.findingFiles; batchControls.leave(); batchControls.findingFiles = on },
@@ -2366,11 +2381,7 @@ internal fun CombinedTransfersScreen(
         // Even when a saved subset or a filter hides every row, the way back
         // remains visible without finding an offscreen chip or opening Settings.
         // This changes presentation only, never an Add destination or command target.
-        if (addedHidden) item(key = "combined-added-hidden") {
-            CombinedAddedHiddenNotice(labels[recentlyAddedTransfer?.environment].orEmpty(),
-                onShowAll = { showAllTransfers() })
-        }
-        if (searched != null && !addedHidden && result.transfers.isEmpty() &&
+        if (searched != null && result.transfers.isEmpty() &&
             (CombinedViewPreferences.narrowingActive(query) || sessionView.narrowing)) {
             item(key = "recover-empty-combined-view") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2399,7 +2410,9 @@ internal fun CombinedTransfersScreen(
                     sourcesByEnvironment[it.key.environment]?.transfers.orEmpty().none { row -> row.key == it.key })
         }
         if (removalNotices.isNotEmpty()) item(key = "removal-notices") { TransferRemovalNotices(removalNotices) }
-        combinedGroupedTransferRows(query, result, labels, hueFor, showTransferRow, mediaTypes.takeIf { sessionView.byType })
+        combinedGroupedTransferRows(query, result, labels, hueFor, { row ->
+            RevealedCard(row.key, highlight) { showTransferRow(row) }
+        }, mediaTypes.takeIf { sessionView.byType })
         // #2026: retained typed-client receipts whose job is no longer listed
         // cannot be reached from Details. Offer only their read-only check,
         // and only from a privacy-visible, complete, current inventory.
@@ -2562,6 +2575,7 @@ internal fun CombinedTransfersScreen(
                 else listState.scrollToItem(0)
             }
         }, modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked))
+        FilterTooltip(highlight)
     } // scroll viewport
     // What a selection offers is docked under the list, so choosing a card never moves the cards.
     if ((batchControls.selecting && batchControls.offersActions) || clientMove.working) SelectionDock { key(batchIdentity) {
@@ -3100,6 +3114,7 @@ private class CombinedLocalInventory {
     var localConfirmed by mutableStateOf(false)
     var localRunning by mutableStateOf(LocalEngineHolder.current() != null)
     var localObservedAt by mutableStateOf<Long?>(null)
+    val untouched get() = !localRunning && !localConfirmed
 }
 
 @Composable

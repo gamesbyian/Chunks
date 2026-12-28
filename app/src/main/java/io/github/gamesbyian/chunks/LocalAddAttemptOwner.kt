@@ -85,6 +85,8 @@ internal class LocalAddAttemptOwner : ViewModel() {
 
     fun offerAdd(candidate: ExternalAddSource?) {
         if (candidate == null) return
+        // The person has gone on to another torrent, and stays with it.
+        reveal.cancel()
         // Until a consumer claims this exact event, this slot is its only
         // authority. A second provisional copy in pendingSharedDocument could
         // survive a newer Create delivery and unexpectedly resurface as Add.
@@ -116,7 +118,38 @@ internal class LocalAddAttemptOwner : ViewModel() {
     val addAttemptScope get() = viewModelScope
     // The one app-owned execution/observation owner for every client's Add
     // write and read-only recheck: Local, rTorrent and the protocol clients.
-    val attempts = UniversalAddAttemptController { viewModelScope }
+    val attempts = UniversalAddAttemptController(
+        // Only the Add of the open form is the person's own; feeds and watched folders use the same controller.
+        onSent = { coordinator, ticket -> if (coordinator === openCoordinator()) {
+            openOriginal()?.problem = false
+            reveal.sent(ticket)
+        } },
+        onObserved = { reveal.observed(it) }) { viewModelScope }
+    /** The one-time way from a verified Add to its card in Transfers. */
+    val reveal = AddReveal()
+
+    private fun openCoordinator() = when (val target = addDestination.value) {
+        UniversalAddRouteTarget.Local -> session.coordinator
+        is UniversalAddRouteTarget.RTorrent -> remoteSessions.existingForAccount(target.accountScope)?.coordinator
+        is UniversalAddRouteTarget.Protocol -> protocolAttempt.coordinator(target.profileId)
+    }
+
+    private fun openOriginal() = when (val target = addDestination.value) {
+        UniversalAddRouteTarget.Local -> session.originalDocument
+        is UniversalAddRouteTarget.RTorrent -> remoteSessions.existingForAccount(target.accountScope)?.originalDocumentStatus
+        is UniversalAddRouteTarget.Protocol -> protocolAttempt.originalDocument
+    }
+
+    /** Nothing about this client's last Add is still running, asked or worth reading in Add itself. */
+    fun addFinished(environment: io.github.gamesbyian.chunks.model.EnvironmentId): Boolean {
+        val original = openOriginal() ?: return false
+        if (attempts.isSubmitting(environment) || original.deletion != null || original.deleting || original.problem) return false
+        return when (val target = addDestination.value) {
+            UniversalAddRouteTarget.Local -> !session.working && !session.attention
+            is UniversalAddRouteTarget.RTorrent -> remoteSessions.existingForAccount(target.accountScope)?.submitting == false
+            is UniversalAddRouteTarget.Protocol -> !protocolAttempt.busy
+        }
+    }
 
     /**
      * Stage exactly one explicitly chosen remote review source. Only the current
