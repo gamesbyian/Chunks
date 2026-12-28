@@ -1205,6 +1205,8 @@ internal class QBittorrentClient(
     }
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)
+    override suspend fun liveProgress(hashes: List<String>): List<ClientTorrent> =
+        if (hashes.isEmpty()) emptyList() else info(hashes.joinToString("%7C") { ClientHashes.requireHash(it) })
 
     /** Two inconsistent observations. This is never evidence for a command or receipt. */
     internal class RegistrationAppeared : IOException("qBittorrent registration appeared during the read")

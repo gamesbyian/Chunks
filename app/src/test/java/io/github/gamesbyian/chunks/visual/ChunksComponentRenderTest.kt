@@ -65,6 +65,11 @@ class ChunksComponentRenderTest {
                     for ((tone, value) in listOf(ChunksTone.ACTIVE to 0.68f, ChunksTone.PAUSED to 0.58f,
                             ChunksTone.COMPLETE to 1f, ChunksTone.ERROR to 0.2f, ChunksTone.INACTIVE to 0f))
                         ChunkedProgressBar(value, Modifier.fillMaxWidth(), tone = tone)
+                    // Observed chunks of different widths, one still growing; the same as last known; finished.
+                    val seen = listOf(120_000, 180_000, 420_000, 500_000)
+                    ChunkedProgressBar(0.53f, Modifier.fillMaxWidth(), chunkEnds = seen)
+                    ChunkedProgressBar(0.53f, Modifier.fillMaxWidth(), chunkEnds = seen, fresh = false)
+                    ChunkedProgressBar(1f, Modifier.fillMaxWidth(), tone = ChunksTone.COMPLETE, chunkEnds = seen + 790_000 + 1_000_000)
                     LocalTransferCard(status("Our Planet S01 (2160p)", LocalTransferState.DOWNLOADING, false, 320_000, 42),
                         busy = false, onToggle = {}, onRemove = {})
                     LocalTransferCard(status("Creative Assets Collection", LocalTransferState.SEEDING, false, 1_000_000, 18),

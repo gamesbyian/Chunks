@@ -5,29 +5,50 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChunkedProgressBarTest {
-    private fun fills(value: Float, count: Int = 7) = List(count) { progressSlotFill(value, it, count) }
-
-    @Test fun zeroHasNoFillAndCompleteFillsEverySlot() {
-        assertEquals(List(7) { 0f }, fills(0f))
-        assertEquals(List(7) { 1f }, fills(1f))
+    /** Feeds one value a second, as the live reads do. */
+    private fun watch(values: List<Int>, start: List<Int> = emptyList()): List<Int> {
+        var ends = start
+        var looked = -2
+        values.forEachIndexed { second, value ->
+            val due = second - looked >= 2
+            if (due) looked = second
+            ends = ProgressChunks.next(ends, value, due)
+            assertTrue("$ends", ProgressChunks.valid(ends) && ends.all { it <= value })
+        }
+        return ends
     }
 
-    @Test fun partialProgressFillsWholeSlotsThenOneProportionalSlot() {
-        val half = fills(.5f, 5)
-        assertEquals(listOf(1f, 1f), half.take(2))
-        assertEquals(.5f, half[2], .001f)
-        assertEquals(listOf(0f, 0f), half.drop(3))
-        for (percent in 1..99) assertEquals(percent / 100f, fills(percent / 100f).sum() / 7, .001f)
+    @Test fun theFirstLookIsOneChunkAndACompleteTransferIsSolid() {
+        assertEquals(listOf(650_000), watch(listOf(650_000)))
+        assertEquals(emptyList<Int>(), ProgressChunks.seams(listOf(650_000), 650_000))
+        assertEquals(listOf(1_000_000), watch(listOf(1_000_000)))
+        assertEquals(emptyList<Int>(), ProgressChunks.seams(listOf(1_000_000), 1_000_000))
+        assertEquals(emptyList<Int>(), watch(listOf(0)))
     }
 
-    @Test fun nearlyCompleteNeverReadsAsComplete() {
-        for (value in listOf(.99f, .999f, .999999f)) assertTrue(fills(value).last() < 1f)
+    @Test fun aFastDownloadMakesWideChunksOfDifferentWidths() {
+        assertEquals(listOf(100_000, 300_000, 750_000, 1_000_000),
+            watch(listOf(100_000, 200_000, 300_000, 500_000, 750_000, 900_000, 1_000_000)))
     }
 
-    @Test fun theSameValueAlwaysDrawsTheSameSlotsEvenAfterADecrease() {
-        val first = fills(.31f)
-        fills(.9f)
-        assertEquals(first, fills(.31f))
+    @Test fun aSlowDownloadGathersUntilAChunkIsLargeEnough() {
+        val ends = watch((0..200).map { it * 1_000 })
+        assertTrue(ends.zipWithNext().all { (a, b) -> b - a >= ProgressChunks.MINIMUM })
+        assertEquals(4, ends.size)
+        // What is still growing is filled, but not closed.
+        assertEquals(listOf(100_000), watch(listOf(120_000), listOf(100_000)))
+        assertEquals(listOf(100_000), ProgressChunks.seams(listOf(100_000), 120_000))
+    }
+
+    @Test fun aTinyLastPieceJoinsItsNeighbour() {
+        assertEquals(listOf(500_000, 1_000_000), watch(listOf(1_000_000), listOf(500_000, 980_000)))
+        assertEquals(listOf(500_000, 900_000, 1_000_000), watch(listOf(1_000_000), listOf(500_000, 900_000)))
+    }
+
+    @Test fun lessProgressAfterARecheckNeverLeavesAnEndBeyondIt() {
+        assertEquals(listOf(200_000), watch(listOf(300_000), listOf(200_000, 600_000, 900_000)))
+        assertEquals(emptyList<Int>(), watch(listOf(0), listOf(200_000, 600_000)))
+        assertEquals(listOf(200_000, 500_000), watch(listOf(300_000, 350_000, 500_000), listOf(200_000, 600_000)))
     }
 
     @Test fun invalidOrOutOfRangeProgressDoesNotProduceFalseCompletion() {
@@ -35,12 +56,5 @@ class ChunkedProgressBarTest {
         assertEquals(0f, safeProgressFraction(Float.POSITIVE_INFINITY), 0f)
         assertEquals(0f, safeProgressFraction(-2f), 0f)
         assertEquals(1f, safeProgressFraction(2f), 0f)
-        assertEquals(List(7) { 0f }, fills(Float.NaN))
-    }
-
-    @Test fun narrowBarsKeepFewerSubstantialSlots() {
-        assertEquals(7, progressSlotCount(300f))
-        assertEquals(5, progressSlotCount(120f))
-        assertEquals(4, progressSlotCount(60f))
     }
 }

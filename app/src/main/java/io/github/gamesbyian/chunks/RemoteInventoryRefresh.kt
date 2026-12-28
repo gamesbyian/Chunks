@@ -128,7 +128,7 @@ internal fun RemoteInventoryRefreshOptions(modifier: Modifier = Modifier) {
     var failed by remember { mutableStateOf(false) }
     Column(modifier.selectableGroup()) {
         Text("Remote transfer refresh", style = MaterialTheme.typography.titleMedium)
-        Text("Controls automatic reads of saved and connected remote clients while Transfers is visible. After a failed read, each retry waits twice as long, up to 30 minutes. Refresh is available under Client status.",
+        Text("Controls automatic reads of saved and connected remote clients while Transfers is visible. After a failed read, each retry waits twice as long, up to 30 minutes. Adaptive also reads the progress of transfers that are downloading about once a second. Refresh is available under Client status.",
             style = MaterialTheme.typography.bodySmall)
         for (mode in RemoteInventoryRefresh.entries) {
             val selected = choice == mode

@@ -21,11 +21,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Reference-style segmented progress (docs/TRANSFER-PROGRESS-CHUNKS.md): a dark track holding a few
- * large, evenly spaced soft chunks. The chunks divide one known completion fraction for display.
- * They are not torrent pieces, files, time slices or speeds, and no history is needed or kept.
+ * Transfer progress as the chunks that Chunks saw arrive (docs/TRANSFER-PROGRESS-CHUNKS.md): [chunkEnds] from
+ * [TransferProgressChunks], each a different width, and one still growing. Without a history the fill is one plain chunk.
+ * The rest of the track is empty and unmarked. Fill always ends exactly at [progress].
  *
- * Completed chunks are filled, the current chunk fills in proportion and later chunks stay neutral.
  * Pass [fresh] = false for a last-known value: it keeps its exact extent in a subdued colour.
  * Callers show no bar at all when progress is unknown.
  */
@@ -36,7 +35,8 @@ internal fun ChunkedProgressBar(
     tone: ChunksTone = ChunksTone.ACTIVE,
     activeColor: Color = tone.progressFill,
     fresh: Boolean = true,
-    height: Dp = ChunksProgressStyle.Height
+    height: Dp = ChunksProgressStyle.Height,
+    chunkEnds: List<Int> = emptyList()
 ) {
     val value = safeProgressFraction(progress)
     val fill = if (fresh) activeColor else lerp(activeColor, ChunksColors.ProgressSlot, .4f)
@@ -56,36 +56,41 @@ internal fun ChunkedProgressBar(
             outer, Stroke(line))
         val inset = style.Enclosure.toPx() * size.height / style.Height.toPx()
         val gap = style.Gap.toPx()
+        val width = size.width - inset * 2
         val chunkHeight = size.height - inset * 2
-        val count = progressSlotCount(size.width / density)
-        val chunkWidth = (size.width - inset * 2 - gap * (count - 1)) / count
-        if (chunkWidth <= 0f || chunkHeight <= 0f) return@Canvas
-        // End chunks follow the track's curve; inner corners stay soft but tighter.
+        if (width <= 0f || chunkHeight <= 0f) return@Canvas
+        // The ends of the bar follow the track's curve; corners between chunks stay soft but tighter.
         val end = CornerRadius(chunkHeight * style.EndCorner)
         val inner = CornerRadius(chunkHeight * style.InnerCorner)
-        val shape = Path()
-        repeat(count) { index ->
-            val left = inset + index * (chunkWidth + gap)
-            val start = if (index == 0) end else inner
-            val finish = if (index == count - 1) end else inner
-            shape.rewind()
-            shape.addRoundRect(RoundRect(left, inset, left + chunkWidth, inset + chunkHeight,
-                topLeftCornerRadius = start, topRightCornerRadius = finish,
-                bottomRightCornerRadius = finish, bottomLeftCornerRadius = start))
-            drawPath(shape, slot)
-            val filled = progressSlotFill(value, index, count)
-            if (filled >= 1f) drawPath(shape, fill)
-            else if (filled > 0f) clipPath(shape) {
-                // Nearly complete is still visibly incomplete.
-                drawRect(fill, Offset(left, inset),
-                    Size((chunkWidth * filled).coerceAtMost(chunkWidth - gap), chunkHeight))
+        val whole = Path().apply { addRoundRect(RoundRect(inset, inset, inset + width, inset + chunkHeight, end)) }
+        drawPath(whole, slot)
+        if (value <= 0f) return@Canvas
+        // Nearly complete is still visibly incomplete.
+        val filled = if (value >= 1f) width else (width * value).coerceAtMost(width - gap)
+        val seams = ProgressChunks.seams(chunkEnds, (value.toDouble() * 1_000_000).toInt())
+        clipPath(whole) {
+            val shape = Path()
+            var left = 0f
+            (seams.map { it / 1_000_000f * width } + filled).forEachIndexed { index, right ->
+                // Half of each seam comes from either side, so it marks the exact place without moving the fill.
+                val from = if (index == 0) 0f else left + gap / 2
+                val to = if (index == seams.size) right else right - gap / 2
+                if (to > from) {
+                    val start = if (index == 0) end else inner
+                    shape.rewind()
+                    shape.addRoundRect(RoundRect(inset + from, inset, inset + to, inset + chunkHeight,
+                        topLeftCornerRadius = start, topRightCornerRadius = inner,
+                        bottomRightCornerRadius = inner, bottomLeftCornerRadius = start))
+                    drawPath(shape, fill)
+                }
+                left = right
             }
         }
     }
 }
 
 /**
- * Every visual proportion of the segmented bar, in one place for owner-directed tuning. Corners are
+ * Every visual proportion of the bar, in one place for owner-directed tuning. Corners are
  * fractions of the bar (outer) or chunk (inner) height. Switches, sliders and the piece map have
  * their own specifications and do not read these values.
  */
@@ -103,23 +108,6 @@ internal object ChunksProgressStyle {
     const val OuterCorner = .36f
     const val EndCorner = .34f
     const val InnerCorner = .1f
-    /** Most chunks in one bar, and the narrowest each may be before a bar uses fewer. */
-    const val MaxChunks = 7
-    const val MinChunks = 4
-    const val MinChunkWidthDp = 24f
-}
-
-/** Seven chunks at ordinary card widths; fewer when narrow so each stays substantial. */
-internal fun progressSlotCount(widthDp: Float): Int = (widthDp / ChunksProgressStyle.MinChunkWidthDp).toInt()
-    .coerceIn(ChunksProgressStyle.MinChunks, ChunksProgressStyle.MaxChunks)
-
-/** Exact share of one chunk covered by [value]; only a whole share counts as a filled chunk. */
-internal fun progressSlotFill(value: Float, index: Int, count: Int): Float {
-    require(count > 0 && index in 0 until count)
-    if (value >= 1f) return 1f
-    val share = (safeProgressFraction(value).toDouble() * count - index).coerceIn(0.0, 1.0).toFloat()
-    // Floating-point rounding must not complete the bar early.
-    return if (index == count - 1) share.coerceAtMost(.999f) else share
 }
 
 /**

@@ -528,6 +528,8 @@ internal class TransmissionClient(
     }
 
     override suspend fun torrents(): List<ClientTorrent> = get(null).map(::torrentOf)
+    override suspend fun liveProgress(hashes: List<String>): List<ClientTorrent> =
+        if (hashes.isEmpty()) emptyList() else get(hashes.map(ClientHashes::requireHash)).map(::torrentOf)
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         val exact = ClientHashes.requireHash(hash)

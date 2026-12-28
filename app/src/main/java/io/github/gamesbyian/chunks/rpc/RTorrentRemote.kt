@@ -900,6 +900,20 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             pagedRowsWithinLimit(hashes.subList(middle, hashes.size), getters)
     }
 
+    /** Progress and speeds of these exact transfers in one call; display only. One that has gone fails the read. */
+    internal suspend fun readLiveProgress(hashes: List<String>): List<io.github.gamesbyian.chunks.LiveNumbers> {
+        if (hashes.isEmpty()) return emptyList()
+        require(hashes.all(identityPattern::matches)) { "Invalid torrent infohash" }
+        return pagedRowsWithinLimit(hashes, listOf("d.hash", "d.completed_bytes", "d.state", "d.down.rate", "d.up.rate"))
+            .mapIndexed { index, row ->
+                val hash = row[0] as? String ?: error("Missing info hash")
+                require(hash.equals(hashes[index], ignoreCase = true)) { "rTorrent answered for another transfer" }
+                io.github.gamesbyian.chunks.LiveNumbers(hash, nonNegativeNumber(row[1], "verified bytes"),
+                    nonNegativeNumber(row[3], "download rate"), nonNegativeNumber(row[4], "upload rate"),
+                    downloading = number(row[2]) == 1L)
+            }
+    }
+
     private fun transferFromRow(row: List<*>, rich: Boolean): RemoteTransfer {
         val hash = row[0] as? String ?: error("Missing info hash")
         require(identityPattern.matches(hash)) { "Invalid torrent infohash in client view" }

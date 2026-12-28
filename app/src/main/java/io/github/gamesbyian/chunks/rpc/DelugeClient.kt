@@ -166,6 +166,7 @@ internal class DelugeClient(
         return proven
     }
     override suspend fun torrents() = routed { core.torrents() }
+    override suspend fun liveProgress(hashes: List<String>) = routed { core.liveProgress(hashes) }
     override suspend fun torrent(hash: String) = routed { core.torrent(hash) }
     override suspend fun files(hash: String) = routed { core.files(hash) }
     override suspend fun searchFiles(hash: String, maxFiles: Int) = routed { core.searchFiles(hash, maxFiles) }
@@ -344,6 +345,8 @@ internal class DelugeClientCore(
     }
 
     override suspend fun torrents(): List<ClientTorrent> = status(JSONObject())
+    override suspend fun liveProgress(hashes: List<String>): List<ClientTorrent> = if (hashes.isEmpty()) emptyList()
+        else status(JSONObject().put("id", JSONArray(hashes.map(ClientHashes::requireHash))))
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         val exact = ClientHashes.requireHash(hash)

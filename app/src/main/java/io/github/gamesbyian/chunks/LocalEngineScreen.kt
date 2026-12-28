@@ -778,6 +778,7 @@ internal fun LocalEngineScreen(
     var restoreNotice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         var tick = 0
+        val pace = LocalScreenReadPace()
         while (true) {
             // Consume exactly one completed native observation without awaiting JNI
             // on this coroutine. A read that never returns must not freeze the UI.
@@ -802,6 +803,7 @@ internal fun LocalEngineScreen(
                         restoreNotice = frame.restoreNotice
                         if (frame.transfers != null && frame.filesHash != null &&
                             frame.filesHash == filesFor) files = frame.files
+                        frame.transfers?.let { TransferProgressChunks.observeLocal(context, it) }
                     }
                 }
                 LocalScreenPollOutcome.Unavailable -> {
@@ -823,8 +825,9 @@ internal fun LocalEngineScreen(
 
             val chosenFilesHash = filesFor
             val sampleRevision = LocalScreenReader.revision.snapshot()
-            val saveDue = ++tick % 30 == 0
-            LocalScreenReader.pump.tryObserve {
+            val starting = pace.begin()
+            val saveDue = starting && ++tick % 30 == 0
+            if (starting) LocalScreenReader.pump.tryObserve {
                 try {
                     LocalScreenReader.diagnosticPhase.set("restore-check")
                     val engine = LocalEngineHolder.current() ?: LocalEngineHolder.restoreIfSaved(context)
@@ -847,7 +850,7 @@ internal fun LocalEngineScreen(
                     LocalScreenReadout(null, chosenFilesHash, null, "Saved transfers could not be restored.", sampleRevision)
                 }
             }
-            delay(1_000)
+            pace.rest(LocalScreenReader.pump::hasCompleted)
         }
     }
 

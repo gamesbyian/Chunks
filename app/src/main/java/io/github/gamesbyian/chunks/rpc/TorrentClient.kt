@@ -157,6 +157,13 @@ internal interface TorrentClient {
     /** Complete inventory or an exception; never a partial list. */
     suspend fun torrents(): List<ClientTorrent>
 
+    /**
+     * Progress and speeds of [hashes] in one read, for display only. A transfer the client no longer has is
+     * left out, so an answer is never proof of anything beyond the rows it contains.
+     */
+    suspend fun liveProgress(hashes: List<String>): List<ClientTorrent> =
+        torrents().filter { row -> hashes.any { it.equals(row.hash, ignoreCase = true) } }
+
     /** Exact-hash read: null only when the client verifiably lacks it. */
     suspend fun torrent(hash: String): ClientTorrent?
 
