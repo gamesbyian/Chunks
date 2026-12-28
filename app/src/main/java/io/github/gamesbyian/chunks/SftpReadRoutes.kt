@@ -131,10 +131,6 @@ internal object SftpReadRoutes {
 }
 
 @Composable
-private fun PasswordField(value: String, enabled: Boolean, change: (String) -> Unit) = SecurePasswordInput(value, change,
-    enabled = enabled, label = "SFTP password", modifier = Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"))
-
-@Composable
 internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpReadPlace?, test: (String, String) -> Unit) {
     var open by remember { mutableStateOf(saved != null) }
     if (!open) {
@@ -145,7 +141,7 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
     var server by remember { mutableStateOf(saved?.let { "${it.host}:${it.port}" }.orEmpty()) }
     var user by remember { mutableStateOf(saved?.user.orEmpty()) }
     var pin by remember { mutableStateOf(saved?.pin.orEmpty()) }
-    var password by remember { mutableStateOf("") }
+    val secret = remember { SecretDraft() }
     var folder by remember(remoteRoot) { mutableStateOf(saved?.root ?: remoteRoot) }
     val place = SftpReadPlace.of(server, user.trim(), pin.trim(), folder.trim())
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -153,18 +149,18 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
         Text("Chunks only reads. Get the host fingerprint from your provider.", style = MaterialTheme.typography.bodySmall)
         RestoredServerChoice(webDav = false, enabled) { restored ->
             SftpReadRoutes.place(restored.route)?.let {
-                server = "${it.host}:${it.port}"; user = it.user; pin = it.pin; folder = it.root; password = restored.password }
+                server = "${it.host}:${it.port}"; user = it.user; pin = it.pin; folder = it.root; secret.useSaved(restored.password) }
         }
-        SftpField("Server or server:port", "server", server, enabled) { server = it }
-        SftpField("SFTP account", "user", user, enabled) { user = it }
-        SftpField("Host fingerprint (SHA256:…)", "pin", pin, enabled) { pin = it }
+        SftpField("Server or server:port", "server", server, enabled) { secret.moved(); server = it }
+        SftpField("SFTP account", "user", user, enabled) { secret.moved(); user = it }
+        SftpField("Host fingerprint (SHA256:…)", "pin", pin, enabled) { secret.moved(); pin = it }
         SftpField("The same folder as SFTP shows it", "folder", folder, enabled) { folder = it }
-        PasswordField(password, enabled) { password = it }
+        SecretInput(secret, Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"), enabled, "SFTP password", 512)
         OutlinedButton(onClick = {
             val route = place?.let(SftpReadRoutes::encode)
-            if (route != null && SftpReadRoutes.signIn(route, password)) test(route, password)
-            password = ""
-        }, enabled = enabled && place != null && password.isNotEmpty() && remoteRoot.isNotBlank(),
+            if (route != null && SftpReadRoutes.signIn(route, secret.use())) test(route, secret.use())
+            secret.clear()
+        }, enabled = enabled && place != null && !secret.isEmpty && remoteRoot.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp.test")) {
             Text("Test & save")
         }

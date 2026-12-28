@@ -416,9 +416,8 @@ internal fun ChunksApp(
     // Restore nonsecret drafts together, NEVER refill a restored draft with a
     // different remembered account's password or automatically submit that draft.
     var connectionDraftEdited by rememberSaveable { mutableStateOf(false) }
-    var password by remember {
-        mutableStateOf(if (connectionDraftEdited) "" else remembered?.password.orEmpty())
-    }
+    // A saved password is used from here but never put in a field.
+    val secret = remember { SecretDraft().apply { if (!connectionDraftEdited) remembered?.let { useSaved(it.password) } } }
     // Remembering is the default. Every user can opt out before Connect.
     var rememberLogin by remember { mutableStateOf(vault.rememberingEnabled()) }
     // Explicit Disconnect survives Activity recreation within this task.
@@ -467,8 +466,8 @@ internal fun ChunksApp(
         if (section != Section.SERVER) {
             connectionUi.addLogin.abandon()
             // A form left empty, or as it was filled in from a saved login, isn't a draft that anything has to wait for.
-            if (server == null && ((endpoint.isBlank() && password.isBlank()) || savedProfiles.any {
-                    it.credentials == RemoteCredentials(endpoint, username, password) })) connectionDraftEdited = false
+            if (server == null && ((endpoint.isBlank() && secret.isEmpty) || savedProfiles.any {
+                    it.credentials == RemoteCredentials(endpoint, username, secret.use()) })) connectionDraftEdited = false
         }
     }
     val addDisclosures = retainedAddOwner.disclosures
@@ -1113,7 +1112,7 @@ internal fun ChunksApp(
         if (!restoreSavedLogin) return
         val oldEndpoint = endpoint
         val oldUsername = username
-        val oldPassword = password
+        val oldPassword = secret.use()
         val credentialRevision = credentialChanges.snapshotRevision()
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
@@ -1124,10 +1123,10 @@ internal fun ChunksApp(
             if (server == null && !loading && section == Section.SERVER &&
                 rememberLogin && saved != null &&
                 credentialChanges.isLatest(credentialRevision) &&
-                endpoint == oldEndpoint && username == oldUsername && password == oldPassword) {
+                endpoint == oldEndpoint && username == oldUsername && secret.use() == oldPassword) {
                 endpoint = saved.endpoint
                 username = saved.username
-                password = saved.password
+                secret.useSaved(saved.password)
             }
         }
     }
@@ -1294,7 +1293,7 @@ internal fun ChunksApp(
         endpoint = profile.credentials.endpoint
         rpcPath = ""
         username = profile.credentials.username
-        password = profile.credentials.password
+        secret.useSaved(profile.credentials.password)
         connectionName = profile.label
         connectionDraftEdited = true
         error = null
@@ -1317,7 +1316,7 @@ internal fun ChunksApp(
             RemoteCredentialLock.invalidate()
             // Freeze credentials for this one connection attempt.
             // A later edit or lifecycle reset cannot redirect it.
-            val settings = saved ?: RemoteCredentials(target, username, password)
+            val settings = saved ?: RemoteCredentials(target, username, secret.use())
             val savedScope = saved?.let(RemoteVerifiedUiIdentity::aliasScopeOf)
             if (savedScope != null) reconnect.connecting(savedScope)
             val preferredConnectionName = connectionName.trim()
@@ -1461,7 +1460,7 @@ internal fun ChunksApp(
                                     else -> null
                                 }
                                 // Do not retain another copy in the screen field.
-                                if (saved == null || !connectionDraftEdited) password = ""
+                                if (saved == null || !connectionDraftEdited) secret.clear()
                                 val verifiedId = io.github.gamesbyian.chunks.model
                                     .EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
                                 val savedName = refreshed.firstOrNull {
@@ -2438,7 +2437,7 @@ internal fun ChunksApp(
                     endpoint = ""
                     rpcPath = ""
                     username = ""
-                    password = ""
+                    secret.clear()
                     connectionName = ""
                     connectionDraftEdited = true
                     connectionUi.credentialNotice = null
@@ -2451,13 +2450,13 @@ internal fun ChunksApp(
                     verifiedReadOnlyProfileId = null
                     transientReadOnlyProfile = null
                 },
-                endpoint = endpoint, username = username, password = password,
+                endpoint = endpoint, username = username, secret = secret,
                 connectionName = connectionName, onConnectionName = {
                     connectionName = it
                     connectionDraftEdited = true
                 },
                 rpcPath = rpcPath, onRpcPath = {
-                    if (rpcPath != it) password = ""
+                    if (rpcPath != it) secret.clear()
                     rpcPath = it
                     connectionDraftEdited = true
                 },
@@ -2490,7 +2489,7 @@ internal fun ChunksApp(
                         RemoteCredentialLock.invalidate()
                         connectionUi.addLogin.abandon()
                         chosenBackend = kind
-                        password = ""
+                        secret.clear()
                         connectionUi.delugeDaemonHostId = ""
                         connectionUi.readOnlyBackendError = null
                     }
@@ -2507,7 +2506,7 @@ internal fun ChunksApp(
                         val kind = chosenBackend
                         val draftEndpoint = endpoint
                         val draftUser = username
-                        val draftPassword = password
+                        val draftPassword = secret.use()
                         val draftDaemon = connectionUi.delugeDaemonHostId
                         val saveThisLogin = rememberLogin
                         val label = connectionName.trim()
@@ -2532,7 +2531,7 @@ internal fun ChunksApp(
                                     val address = RemoteProtocolConnect.normalizeEndpoint(kind, draftEndpoint)
                                     inventoryAccount = BiglyAccount(RemoteCredentials(address, draftUser, draftPassword),
                                         label, credentialTicket.takeIf { saveThisLogin })
-                                    password = ""
+                                    secret.clear()
                                     connectWitness?.mark(TypedConnectStageWitness.Phase.INVENTORY_HANDOFF)
                                     return@launch
                                 }
@@ -2584,7 +2583,7 @@ internal fun ChunksApp(
                                 }
                                 verifiedReadOnlyProfileId = id
                                 endpoint = config.credentials.endpoint
-                                password = ""
+                                secret.clear()
                                 connectionUi.delugeDaemonHostId = config.delugeDaemonHostId.orEmpty()
                                 savedLoginPresent = vault.hasSavedLogin() || savedProfiles.isNotEmpty() ||
                                     savedProtocolProfiles.isNotEmpty()
@@ -2708,7 +2707,7 @@ internal fun ChunksApp(
                                 savedProfiles = refreshed
                                 savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
                                 if (removed && endpoint == profile.credentials.endpoint &&
-                                    username == profile.credentials.username) password = ""
+                                    username == profile.credentials.username) secret.clear()
                                 connectionUi.credentialNotice = if (removed) "Saved profile forgotten on this device."
                                     else "Could not confirm full credential removal. Review saved profiles."
                             }
@@ -2771,7 +2770,7 @@ internal fun ChunksApp(
                             savedProtocolProfiles = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
                             savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty() || savedProtocolProfiles.isNotEmpty()
                             if (cleared) {
-                                password = ""
+                                secret.clear()
                                 connectionUi.credentialNotice = "Every saved login erased. This session's password field was cleared."
                             } else connectionUi.credentialNotice = "Could not erase every saved login. Retry before leaving the app."
                         }
@@ -2794,15 +2793,15 @@ internal fun ChunksApp(
                 },
                 onCreateTorrent = { openTool(Section.CREATE, Section.SERVER) },
                 onEndpoint = {
-                    if (endpoint != it) password = ""
+                    if (endpoint != it) secret.clear()
                     endpoint = it
                     connectionDraftEdited = true
                 }, onUsername = {
-                    if (username != it) password = ""
+                    if (username != it) secret.clear()
                     username = it
                     connectionDraftEdited = true
                 },
-                onPassword = { password = it; connectionDraftEdited = true },
+                onSecret = { connectionDraftEdited = true },
                 onConnect = { connectRTorrent() }
             )
         } else {
@@ -3348,7 +3347,7 @@ internal fun ChunksApp(
                         remembered = null
                         // Forget removes any lingering copy of a verified
                         // password even when a previous UI refresh is pending.
-                        password = ""
+                        secret.clear()
                         credentialChanges.submit(scope) { revision ->
                             val cleared = withContext(Dispatchers.IO) {
                                 try {

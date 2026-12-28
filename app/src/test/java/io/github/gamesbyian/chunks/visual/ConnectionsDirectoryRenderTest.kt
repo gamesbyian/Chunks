@@ -52,12 +52,12 @@ class ConnectionsDirectoryRenderTest {
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
                 ChunksTheme(theme) { Surface(color = ChunksColors.Background) {
-                    ConnectionScreen(endpoint = "", username = "", password = "", error = null, loading = false,
+                    ConnectionScreen(endpoint = "", username = "", secret = io.github.gamesbyian.chunks.SecretDraft(), error = null, loading = false,
                         rememberLogin = true, savedLoginPresent = true, savedProfiles = saved, credentialNotice = null,
                         connectedSessionName = if (connected) "Seedbox" else null, connectedProfileId = saved[0].id,
                         onRememberLogin = {}, onForgetLogin = {}, onSelectProfile = {}, onRenameProfile = { _, _ -> false },
                         onForgetProfile = {}, onLocalZipReview = {}, onInspectSnapshot = {}, onLocalEngine = {},
-                        onEndpoint = {}, onUsername = {}, onPassword = {}, onConnect = {},
+                        onEndpoint = {}, onUsername = {}, onConnect = {},
                         enableAdditionalProtocols = true, readOnlySavedProfiles = listOf(protocol))
                 } }
             }

@@ -336,12 +336,12 @@ class PortableSetupTest {
             var name by remember { mutableStateOf("") }
             ChunksTheme {
                 ConnectionScreen(
-                    endpoint = endpoint, username = "", password = "", error = null, loading = false,
+                    endpoint = endpoint, username = "", secret = io.github.gamesbyian.chunks.SecretDraft(), error = null, loading = false,
                     rememberLogin = true, savedLoginPresent = false, savedProfiles = emptyList(), credentialNotice = null,
                     onRememberLogin = {}, onForgetLogin = {}, onSelectProfile = {},
                     onRenameProfile = { _, _ -> false }, onForgetProfile = {},
                     onLocalZipReview = {}, onInspectSnapshot = {}, onLocalEngine = {},
-                    onEndpoint = { endpoint = it; endpointSeen = it }, onUsername = {}, onPassword = {},
+                    onEndpoint = { endpoint = it; endpointSeen = it }, onUsername = {},
                     onConnect = { attempts++ },
                     connectionName = name, onConnectionName = { name = it; nameSeen = it },
                     onAddConnection = { chosen = RemoteBackendKind.RTORRENT; endpoint = ""; name = "" },

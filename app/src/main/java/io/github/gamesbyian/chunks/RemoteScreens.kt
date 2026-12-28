@@ -147,7 +147,7 @@ internal sealed interface NativeClientSettingsTarget {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun ConnectionScreen(
-    endpoint: String, username: String, password: String, error: String?, loading: Boolean,
+    endpoint: String, username: String, secret: SecretDraft, error: String?, loading: Boolean,
     rpcPath: String = "", onRpcPath: (String) -> Unit = {},
     diagnostics: ConnectionDiagnostics = ConnectionDiagnostics(),
     onCancelConnect: () -> Unit = {},
@@ -164,7 +164,7 @@ internal fun ConnectionScreen(
     onLocalEngine: () -> Unit,
     onCreateTorrent: () -> Unit = {},
     onEndpoint: (String) -> Unit, onUsername: (String) -> Unit,
-    onPassword: (String) -> Unit, onConnect: () -> Unit,
+    onSecret: () -> Unit = {}, onConnect: () -> Unit,
     addLogin: SavedAddProfileReconnect? = null,
     connectedSessionName: String? = null,
     connectedProfileId: String? = null,
@@ -215,9 +215,9 @@ internal fun ConnectionScreen(
     val needsDaemonId = !isRTorrentForm && chosenBackend == RemoteBackendKind.DELUGE
     // A blank Deluge daemon ID is allowed: Connect adopts the Web UI's daemon
     // only when exactly one is registered, and otherwise asks for the ID.
-    val canSubmitConnection = endpoint.isNotBlank() && (isRTorrentForm || password.isNotEmpty()) &&
+    val canSubmitConnection = endpoint.isNotBlank() && (isRTorrentForm || !secret.isEmpty) &&
         (isRTorrentForm || chosenBackend != RemoteBackendKind.BIGLYBT || username.isNotBlank())
-    val daemonChoices = remember(chosenBackend, endpoint, password, delugeDaemonHostId,
+    val daemonChoices = remember(chosenBackend, endpoint, secret.typed, secret.saved, delugeDaemonHostId,
         io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision,
         io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision) {
         mutableStateOf(emptyList<String>())
@@ -869,8 +869,7 @@ internal fun ConnectionScreen(
             )
         }
         item {
-            SecurePasswordInput(
-                value = password, onValueChange = onPassword,
+            SecretInput(secret, onChange = onSecret,
                 enabled = !loading,
                 modifier = Modifier.fillMaxWidth(),
                 // Go runs the same read-only Connect as the button, under its rules.

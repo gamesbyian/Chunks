@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
@@ -142,6 +144,87 @@ class RememberedReconnectTest {
         nothingSent()
     }
 
+    /** Every text a person or a screen reader could get from the screen, however it is stored. */
+    private fun everything(): String = rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("any") { true }, useUnmergedTree = true)
+        .fetchSemanticsNodes().joinToString("\n") { node -> node.config.joinToString { "${it.key.name}=${it.value}" } }
+    private fun eye() = rule.onAllNodes(hasContentDescription("Show password")).fetchSemanticsNodes().size
+    private fun tag(name: String) = rule.onNodeWithTag(name).performScrollTo()
+
+    /** The sign-in form for a saved client that refused its saved login. */
+    private fun refusedForm(): StateRestorationTester {
+        wood.login = "alice:changed"
+        val app = open()
+        choose("Wood")
+        wait("asks") { shown("Wood refused the saved login.") }
+        rule.onNodeWithTag("add-reconnect-sign-in").performScrollTo().performClick()
+        wait("the form opens") { shown("Seedbox hostname, ruTorrent URL or RPC address") }
+        return app
+    }
+
+    @Test fun afterTheAppWasStoppedTheFormHasNoPasswordAtAll() {
+        val secret = "s3cret-Wood-7781"
+        remember(RemoteCredentials(wood.endpoint, "alice", secret), "Wood")
+        val app = refusedForm()
+        tag(SECRET_SAVED)
+        app.emulateSavedInstanceStateRestore()
+        wait("the form is back") { shown("Seedbox hostname, ruTorrent URL or RPC address") }
+        assertFalse(everything().contains(secret))
+        // Not even a saved one to use: a restored draft may name another server.
+        assertEquals(0, rule.onAllNodes(hasTestTag(SECRET_SAVED)).fetchSemanticsNodes().size)
+        nothingSent()
+    }
+
+    @Test fun aSavedPasswordIsUsedButCannotBeRead() {
+        val secret = "s3cret-Wood-7781"
+        val login = RemoteCredentials(wood.endpoint, "alice", secret)
+        remember(login, "Wood")
+        refusedForm()
+        tag(SECRET_SAVED)
+        rule.onRoot().captureRoboImage("build/chunks-visual/connection-password-saved.png")
+        assertEquals("nothing to reveal", 0, eye())
+        assertFalse(everything().contains(secret))
+
+        tag(SECRET_REPLACE).performClick()
+        assertEquals(1, eye())
+        rule.onNode(hasContentDescription("Show password")).performScrollTo().performClick()
+        assertFalse("the eye shows only what is typed now", everything().contains(secret))
+        rule.onRoot().captureRoboImage("build/chunks-visual/connection-password-replace.png")
+        tag(SECRET_KEEP).performClick()
+        assertEquals(0, eye())
+
+        // The saved password still signs in.
+        wood.login = "alice:$secret"
+        rule.onNode(androidx.compose.ui.test.hasScrollToIndexAction()).performScrollToNode(hasTestTag(ChunksSemantics.CONNECTION_CONNECT))
+        rule.onNodeWithTag(ChunksSemantics.CONNECTION_CONNECT).performClick()
+        wait("signs in with it") { session.server.value != null }
+        assertFalse(everything().contains(secret))
+        nothingSent()
+    }
+
+    @Test fun aSavedPasswordIsNotSentToAnotherAddressAndCanBeReplacedOrCleared() {
+        val secret = "s3cret-Wood-7781"
+        val draft = SecretDraft()
+        rule.setContent { ChunksTheme { androidx.compose.material3.Surface { SecretInput(draft) } } }
+        rule.runOnIdle { draft.useSaved(secret) }
+        rule.onNodeWithTag(SECRET_SAVED).assertExists()
+        assertFalse(everything().contains(secret)); assertFalse(draft.toString().contains(secret))
+        assertEquals(secret, draft.use())
+
+        rule.onNodeWithTag(SECRET_REPLACE).performClick()
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("new-one")
+        rule.onNode(hasContentDescription("Show password")).performClick()
+        assertTrue(shown("new-one")); assertFalse(everything().contains(secret))
+        assertEquals("new-one", draft.use())
+
+        rule.runOnIdle { draft.moved() }
+        assertEquals("another server or account", "new-one", draft.use())
+        rule.runOnIdle { draft.useSaved(secret) }
+        rule.onNodeWithTag(SECRET_CLEAR).performClick()
+        assertTrue(draft.isEmpty); assertEquals("", draft.use())
+        rule.runOnIdle { draft.useSaved(secret); draft.moved() }
+        assertTrue(draft.isEmpty)
+    }
+
     @Test fun choosingAnotherSavedClientNeverUsesTheConnectedOne() {
         remember(oakLogin, "Oak")
         remember(woodLogin, "Wood")
@@ -199,28 +282,5 @@ class RememberedReconnectTest {
             ReconnectPolicy.passing(RemoteSmartConnect.ConnectionFailed(category, 1))
         assertEquals(setOf(RemoteSmartConnect.Category.NETWORK, RemoteSmartConnect.Category.SERVICE),
             RemoteSmartConnect.Category.entries.filter(::failed).toSet())
-    }
-
-    private class SoftKeystore : Provider("AndroidKeyStore", 1.0, "Software keys for tests") {
-        init { put("KeyStore.AndroidKeyStore", Spi::class.java.name) }
-        class Spi : KeyStoreSpi() {
-            override fun engineGetKey(alias: String, password: CharArray?): Key =
-                SecretKeySpec(java.security.MessageDigest.getInstance("SHA-256").digest(alias.toByteArray()), "AES")
-            override fun engineGetCertificateChain(alias: String?) = null
-            override fun engineGetCertificate(alias: String?) = null
-            override fun engineGetCreationDate(alias: String?): Date? = null
-            override fun engineSetKeyEntry(a: String?, k: Key?, p: CharArray?, c: Array<out java.security.cert.Certificate>?) {}
-            override fun engineSetKeyEntry(a: String?, k: ByteArray?, c: Array<out java.security.cert.Certificate>?) {}
-            override fun engineSetCertificateEntry(a: String?, c: java.security.cert.Certificate?) {}
-            override fun engineDeleteEntry(alias: String?) {}
-            override fun engineAliases() = Collections.emptyEnumeration<String>()
-            override fun engineContainsAlias(alias: String?) = true
-            override fun engineSize() = 0
-            override fun engineIsKeyEntry(alias: String?) = true
-            override fun engineIsCertificateEntry(alias: String?) = false
-            override fun engineGetCertificateAlias(cert: java.security.cert.Certificate?): String? = null
-            override fun engineStore(stream: java.io.OutputStream?, password: CharArray?) {}
-            override fun engineLoad(stream: java.io.InputStream?, password: CharArray?) {}
-        }
     }
 }
