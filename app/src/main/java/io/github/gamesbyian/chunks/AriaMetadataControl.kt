@@ -110,41 +110,45 @@ internal fun AriaHeldSelection(
     val reviewed = selection
     if (reviewed == null) {
         if (owner.blocksWrite(key)) return
-        Text(if (running) "Review the active magnet payload before pausing it."
-            else "Review a paused magnet payload. Open Files to start or resume it. Selection changes require zero downloaded bytes.")
-        OutlinedButton(enabled = ready && !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-            if (busy || !current()) return@OutlinedButton
-            val client = create().client as? Aria2Rpc.AddClient ?: return@OutlinedButton
-            if (client.profileId != profile.id) return@OutlinedButton
-            busy = true
-            failed = false
-            scope.launch {
-                try {
-                    val grant = client.reviewHeldSelection(hash, running)
-                    if (current()) {
-                        selection = grant
-                        failed = grant == null
-                    }
-                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { if (current()) failed = true }
-                finally { busy = false }
-            }
-        }) { Text(if (busy) "Checking magnet…" else "Review magnet payload") }
-        if (failed) Text("No eligible magnet pair could be confirmed. Check the jobs in aria2.")
+        OnDetailsDashboard {
+            Text(if (running) "Review the active magnet payload before pausing it."
+                else "Review a paused magnet payload. Open Files to start or resume it. Selection changes require zero downloaded bytes.")
+            OutlinedButton(enabled = ready && !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                if (busy || !current()) return@OutlinedButton
+                val client = create().client as? Aria2Rpc.AddClient ?: return@OutlinedButton
+                if (client.profileId != profile.id) return@OutlinedButton
+                busy = true
+                failed = false
+                scope.launch {
+                    try {
+                        val grant = client.reviewHeldSelection(hash, running)
+                        if (current()) {
+                            selection = grant
+                            failed = grant == null
+                        }
+                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: Exception) { if (current()) failed = true }
+                    finally { busy = false }
+                }
+            }) { Text(if (busy) "Checking magnet…" else "Review magnet payload") }
+            if (failed) Text("No eligible magnet pair could be confirmed. Check the jobs in aria2.")
+        }
         return
     }
-    Text(if (running) "Active payload · ${reviewed.name}" else "Paused payload · ${reviewed.name}")
-    Text("Folder · ${reviewed.directory}")
-    Text("aria2 GID · ${reviewed.payloadGid}")
+    OnDetailsDashboard {
+        Text(if (running) "Active payload · ${reviewed.name}" else "Paused payload · ${reviewed.name}")
+        Text("Folder · ${reviewed.directory}")
+        Text("aria2 GID · ${reviewed.payloadGid}")
+    }
     val seeding by androidx.compose.runtime.produceState<Aria2Rpc.HandoffSeeding?>(null, reviewed) {
         value = try { reviewed.seeding() } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
     }
-    seeding?.let {
+    seeding?.let { InSection(DetailsSection.SPEED) {
         Text("Seeding · ${it.text}")
         Text(if (it.sameAsMagnet) "These are the limits of the magnet, kept by the payload."
             else "The payload does not have the limits of the magnet. Check them under Transfer limits before you start it.")
-    }
+    } }
     val factory = remember(reviewed) { { io.github.gamesbyian.chunks.rpc.ClientOperations(reviewed) } }
     ProtocolClientOperationsPanel(hash, profile.label, profile.id, running, ready, profile.identityWitness,
         factory, onChanged = { if (reviewed.stateRequested) refresh() }, isOwnerCurrent = ::current, canReconcile = false)

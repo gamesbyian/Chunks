@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
@@ -134,30 +133,32 @@ internal fun PrivateTransferNoteShare(scope: String, hash: String, saved: String
                 notice = "The note or sharing permission changed. Review the saved note again."
             }
         } else if (!review) {
-            OutlinedButton(onClick = { review = true; notice = null }, enabled = !working,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Review note sharing…") }
-            if (copyOwner != null) OutlinedButton(onClick = {
-                if (!copyOwner.current()) return@OutlinedButton
-                working = true
-                notice = null
-                coroutine.launch {
-                    try {
-                        val proof = withContext(Dispatchers.IO) { store.reviewedClipboardRevision(scope, hash, saved) }
-                        val latest = latestCopyOwner
-                        if (proof != null && latest?.generation == copyOwner.generation && latest.current()) {
-                            clipboardReview = proof
-                        } else {
-                            reloadNote = true
-                            notice = "The note or sharing permission changed. Review the saved note again."
-                        }
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        notice = "The note could not be reviewed for copying."
-                    } finally { working = false }
-                }
-            }, enabled = !working, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Review note copying…")
+            ResponsiveActionGroup(maxColumns = 2) { cell ->
+                OutlinedButton(onClick = { review = true; notice = null }, enabled = !working,
+                    modifier = cell) { Text("Review note sharing…") }
+                if (copyOwner != null) OutlinedButton(onClick = {
+                    if (!copyOwner.current()) return@OutlinedButton
+                    working = true
+                    notice = null
+                    coroutine.launch {
+                        try {
+                            val proof = withContext(Dispatchers.IO) { store.reviewedClipboardRevision(scope, hash, saved) }
+                            val latest = latestCopyOwner
+                            if (proof != null && latest?.generation == copyOwner.generation && latest.current()) {
+                                clipboardReview = proof
+                            } else {
+                                reloadNote = true
+                                notice = "The note or sharing permission changed. Review the saved note again."
+                            }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            notice = "The note could not be reviewed for copying."
+                        } finally { working = false }
+                    }
+                }, enabled = !working, modifier = cell) {
+                    Text("Review note copying…")
+            }
             }
         } else {
             Text("Share this saved text with the app you choose.", style = MaterialTheme.typography.bodySmall)
@@ -200,7 +201,7 @@ private fun ReviewedPrivateNoteClipboard(saved: String, owner: DetailCopyOwner, 
         owner.current() && TransferNotesStore.exportRevision.value == reviewedRevision
     }
     LaunchedEffect(revision) { if (revision != reviewedRevision) onRevoked() }
-    BackHandler(onBack = onClose)
+    PartBackHandler(onBack = onClose)
     if (revision != reviewedRevision) return
     Text("Copy the saved note or select the part you need. The system clipboard can be accessed outside Chunks.",
         style = MaterialTheme.typography.bodySmall)

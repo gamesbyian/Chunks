@@ -223,6 +223,7 @@ class SlowDownloadDiagnosisTest {
     @Test fun detailsRequiresTheChosenWindowOfCurrentReadsAfterALostRead() {
         val current = mutableStateOf(detail(1_000))
         rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(current.value, "Test client", onBack = {}) } } }
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         fun waitFor(text: String) = rule.waitUntil(5_000) {
             rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -244,6 +245,7 @@ class SlowDownloadDiagnosisTest {
     @Test fun detailsRunsTheCheckFromCurrentReadsAndCanCancelIt() {
         val current = mutableStateOf(detail(1_000, swarm = facts(0, 0, trackerSeeds = 0, known = 0)))
         rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(current.value, "Test client", onBack = {}) } } }
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNodeWithText("Diagnose").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Watching current reads: 1 so far, 0s watched.").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Cancel check").performScrollTo().performClick()
@@ -269,6 +271,7 @@ class SlowDownloadDiagnosisTest {
 
     @Test fun withoutEnoughCurrentReadsTheCheckStopsAndSaysSo() {
         rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(detail(1_000), "Test client", onBack = {}) } } }
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNodeWithText("Diagnose").performScrollTo().performClick()
         rule.mainClock.autoAdvance = false
         rule.mainClock.advanceTimeBy(1_000)
@@ -368,6 +371,7 @@ class SlowDownloadDiagnosisTest {
         rule.setContent { ChunksTheme { Surface {
             UnifiedTransferDetailPanel(detail(1_000, availability = EnvironmentAvailability.STALE), "Test client", onBack = {})
         } } }
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNodeWithText("Diagnose").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithText("Needs a current read:", substring = true).assertExists()
     }

@@ -57,28 +57,36 @@ internal fun QBittorrentRegistrationPanel(
     if (fileCheck.moved) Text("${profile.label} reports the new folder. To make sure every file arrived whole, settle the request " +
         "below, then use Check downloaded files. Until then, do not remove anything from the old folder.")
     key(profile.identityWitness, registration, metadataPending, lookupActive) {
-        Text("qBittorrent reports these hashes.")
-        registration.identity.v1?.let { Text("v1 info hash $it") }
-        Text("v2 info hash ${registration.identity.v2}")
-        Text("API locator ${registration.locator}")
+        InSection(DetailsSection.DIAGNOSTICS) {
+            Text("qBittorrent reports these hashes.")
+            registration.identity.v1?.let { Text("v1 info hash $it") }
+            Text("v2 info hash ${registration.identity.v2}")
+            Text("API locator ${registration.locator}")
+        }
         QBittorrentRunControl(profile, registration, (active ?: true.takeIf { waiting }).takeUnless { metadataPending }, refresh, ownerCurrent,
             documentPicker = documentPicker, stopLookup = metadataPending && lookupActive,
             startLookup = metadataPending && !lookupActive && active == false, copyOwner = copyOwner, fileCheck = fileCheck)
         ReportedAnnounceControls(profile, registration, active == true, ownerCurrent)
         if (metadataPending) {
-            Text("Waiting for metadata. qBittorrent reports the magnet topics only.")
-            OutlinedButton(onClick = { if (ownerCurrent()) refresh() }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Refresh registration")
+            OnDetailsDashboard {
+                Text("Waiting for metadata. qBittorrent reports the magnet topics only.")
+                OutlinedButton(onClick = { if (ownerCurrent()) refresh() }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Refresh registration")
+                }
             }
         } else {
             ReportedDefinitionControls(profile, registration, ownerCurrent)
-            ReportedToLocalCopyControl(profile, registration, ownerCurrent)
-            LocalToClientFillControl(profile, registration, ownerCurrent)
-            profile.operations?.let { create ->
-                ServerToServerFillControl(registration.identity, profile.label, profile.host, registration, current = ownerCurrent(),
-                    complete = false, others = others, createClient = { create().client }, isOwnerCurrent = ownerCurrent)
+            InSection(DetailsSection.COPY) {
+                ReportedToLocalCopyControl(profile, registration, ownerCurrent)
+                LocalToClientFillControl(profile, registration, ownerCurrent)
+                profile.operations?.let { create ->
+                    ServerToServerFillControl(registration.identity, profile.label, profile.host, registration, current = ownerCurrent(),
+                        complete = false, others = others, createClient = { create().client }, isOwnerCurrent = ownerCurrent)
+                }
             }
-            if (folderPicker != null) ReportedFilesOnThisDevice(profile, registration, copyOwner, folderPicker, ownerCurrent)
+            if (folderPicker != null) InSection(DetailsSection.STORAGE) {
+                ReportedFilesOnThisDevice(profile, registration, copyOwner, folderPicker, ownerCurrent)
+            }
         }
     }
 }
@@ -93,10 +101,14 @@ private fun ReportedAnnounceControls(
     val client = remember(profile.identityWitness, registration) {
         (create().client as? QBittorrentClient)?.let { QBittorrentReportedClient(it, registration) }
     } ?: return
-    RemoteAnnounceControl(registration.locator, profile.label, profile.id, current = ownerCurrent(), client = client,
-        identity = registration.receiptHash, ownerCurrent = ownerCurrent)
-    RemoteStallControl(registration.locator, profile.label, profile.id, running = active, current = ownerCurrent(),
-        client = client, ownerCurrent = ownerCurrent)
+    InSection(DetailsSection.PEERS) {
+        RemoteAnnounceControl(registration.locator, profile.label, profile.id, current = ownerCurrent(), client = client,
+            identity = registration.receiptHash, ownerCurrent = ownerCurrent)
+    }
+    InSection(DetailsSection.DIAGNOSTICS) {
+        RemoteStallControl(registration.locator, profile.label, profile.id, running = active, current = ownerCurrent(),
+            client = client, ownerCurrent = ownerCurrent)
+    }
 }
 
 /** The same mapped-folder check a v1 job gets, bound to this job's full identity. */
@@ -118,35 +130,39 @@ private fun ReportedDefinitionControls(
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
     ownerCurrent: () -> Boolean
 ) {
-    Text("For paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0, 5.1.2, 5.1.4 and 5.3.1, review piece states to check the exported definition. " +
-        "The private definition is read for this check and is not saved.")
-    Text("Reviewing sharing reads the private definition twice, whether or not the transfer is running. " +
-        "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")
-    VerifiedV2ShareReview(registration, ownerCurrent) {
-        val operations = profile.operations?.invoke() ?: return@VerifiedV2ShareReview null
-        val client = operations.client as? QBittorrentClient ?: return@VerifiedV2ShareReview null
-        val version = operations.session().version
-        if (!ownerCurrent()) return@VerifiedV2ShareReview null
-        val copy = client.trackerlessShareCopy(registration, version) ?: return@VerifiedV2ShareReview null
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            LocalV2Share.fromTrackerlessCopy(copy, registration.identity)
+    InSection(DetailsSection.COPY) {
+        Text("Reviewing sharing reads the private definition twice, whether or not the transfer is running. " +
+            "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")
+        VerifiedV2ShareReview(registration, ownerCurrent) {
+            val operations = profile.operations?.invoke() ?: return@VerifiedV2ShareReview null
+            val client = operations.client as? QBittorrentClient ?: return@VerifiedV2ShareReview null
+            val version = operations.session().version
+            if (!ownerCurrent()) return@VerifiedV2ShareReview null
+            val copy = client.trackerlessShareCopy(registration, version) ?: return@VerifiedV2ShareReview null
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                LocalV2Share.fromTrackerlessCopy(copy, registration.identity)
+            }
+        }
+        VerifiedV2AddressedShare(registration, ownerCurrent) {
+            val operations = profile.operations?.invoke() ?: return@VerifiedV2AddressedShare null
+            val client = operations.client as? QBittorrentClient ?: return@VerifiedV2AddressedShare null
+            val version = operations.session().version
+            if (!ownerCurrent()) return@VerifiedV2AddressedShare null
+            val copy = client.addressedShareCopy(registration, version) ?: return@VerifiedV2AddressedShare null
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                V2AddressedShare.of(copy, registration.identity)
+            }
         }
     }
-    VerifiedV2AddressedShare(registration, ownerCurrent) {
-        val operations = profile.operations?.invoke() ?: return@VerifiedV2AddressedShare null
-        val client = operations.client as? QBittorrentClient ?: return@VerifiedV2AddressedShare null
-        val version = operations.session().version
-        if (!ownerCurrent()) return@VerifiedV2AddressedShare null
-        val copy = client.addressedShareCopy(registration, version) ?: return@VerifiedV2AddressedShare null
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            V2AddressedShare.of(copy, registration.identity)
+    InSection(DetailsSection.DIAGNOSTICS) {
+        Text("For paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0, 5.1.2, 5.1.4 and 5.3.1, review piece states to check the exported definition. " +
+            "The private definition is read for this check and is not saved.")
+        RemotePieceMapReport(PieceSource.QBITTORRENT, registration.locator, ownerCurrent) {
+            val operations = profile.operations?.invoke() ?: return@RemotePieceMapReport null
+            val client = operations.client as? QBittorrentClient ?: return@RemotePieceMapReport null
+            val version = operations.session().version
+            if (!ownerCurrent()) null else client.readPieceMap(registration.locator, version, registration)
         }
-    }
-    RemotePieceMapReport(PieceSource.QBITTORRENT, registration.locator, ownerCurrent) {
-        val operations = profile.operations?.invoke() ?: return@RemotePieceMapReport null
-        val client = operations.client as? QBittorrentClient ?: return@RemotePieceMapReport null
-        val version = operations.session().version
-        if (!ownerCurrent()) null else client.readPieceMap(registration.locator, version, registration)
     }
 }
 
@@ -227,9 +243,12 @@ private fun RemotePieceMapReport(source: PieceSource, transfer: String, ownerCur
             }
         }
     }
-    OutlinedButton(onClick = {
-        if (opened) { opened = false; observed = null } else check()
-    }, enabled = !busy, modifier = target) { Text(if (opened) "Hide piece states" else "Review piece states…") }
+    // qBittorrent's answer is checked against the exported private definition, so that read waits for the person.
+    val inDetails = startsOpen() && source != PieceSource.QBITTORRENT
+    if (inDetails) ReadWhenShown { check() }
+    if (!inDetails) OutlinedButton(onClick = { if (opened) { opened = false; observed = null } else check() }, enabled = !busy,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (opened) "Hide piece states" else "Review piece states…") }
+    else PartRead("Piece states", "Refresh piece states", !busy, null) { check() }
     if (opened) {
         val map = observed
         if (map == null) Text(if (busy) "Reading ${source.title} piece states…" else source.unavailable,
@@ -297,6 +316,6 @@ private fun RemotePieceMapReport(source: PieceSource, transfer: String, ownerCur
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next ranges") }
             }
         }
-        OutlinedButton(onClick = ::check, enabled = !busy, modifier = target) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh piece states") }
+        if (!inDetails) OutlinedButton(onClick = ::check, enabled = !busy, modifier = target) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh piece states") }
     }
 }

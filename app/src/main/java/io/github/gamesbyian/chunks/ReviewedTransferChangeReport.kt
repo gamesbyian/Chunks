@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -75,7 +74,7 @@ internal fun ReviewedTransferChangeReport(
             Text("Review change report…")
         }
     } else {
-        BackHandler(onBack = ::close)
+        PartBackHandler(onBack = ::close)
         val reviewedVersion = reviewVersion
         val clipboard = rememberInformationClipboard(report to reviewedVersion, sensitive = true) {
             reviewing && reviewVersion == reviewedVersion && allowed()

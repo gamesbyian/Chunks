@@ -79,11 +79,31 @@ internal fun CanonicalRemoteFilesControls(
 ) {
     val identityMatches = canonicalRemoteFilesIdentityMatches(remote, transfer, aliasScope, mainView)
     val permitted = !snapshotStale && identityMatches
-    if (identityMatches) RTorrentJobSettings(remote, transfer, permitted, onMutationStarted, onSettled)
-    if (identityMatches) RTorrentTransferPriorityControl(remote, transfer, permitted, onMutationStarted, onSettled)
-    if (identityMatches) RTorrentFolderControl(remote, transfer, permitted, onMutationStarted, onSettled)
-    if (identityMatches) RTorrentPeerExchangeControl(remote, transfer, permitted, onMutationStarted, onSettled)
-    var expanded by rememberSaveable(remote, aliasScope, transfer.hash) { mutableStateOf(false) }
+    if (identityMatches) InSection(DetailsSection.SPEED) {
+        RTorrentTransferPriorityControl(remote, transfer, permitted, onMutationStarted, onSettled)
+        RTorrentJobSettings(remote, transfer, permitted, onMutationStarted, onSettled)
+    }
+    if (identityMatches) InSection(DetailsSection.STORAGE) {
+        RTorrentFolderControl(remote, transfer, permitted, onMutationStarted, onSettled)
+    }
+    if (identityMatches) InSection(DetailsSection.PEERS) {
+        RTorrentPeerExchangeControl(remote, transfer, permitted, onMutationStarted, onSettled)
+    }
+    InSection(DetailsSection.FILES) {
+        CanonicalRemoteFileList(remote, transfer, aliasScope, snapshotRevision, mainView, permitted, identityMatches,
+            retainDuringRefresh, onMutationStarted, onSettled)
+    }
+}
+
+/** The bounded, read-only file inventory of one exact job, with the reviewed priority controls. */
+@Composable
+private fun CanonicalRemoteFileList(
+    remote: RTorrentRemote, transfer: RemoteTransfer, aliasScope: String, snapshotRevision: Long, mainView: Boolean,
+    permitted: Boolean, identityMatches: Boolean, retainDuringRefresh: Boolean,
+    onMutationStarted: () -> Boolean, onSettled: () -> Unit
+) {
+    val startOpen = startsOpen()
+    var expanded by rememberSaveable(remote, aliasScope, transfer.hash) { mutableStateOf(startOpen) }
     var refreshRevision by remember(remote, aliasScope, transfer.hash) { mutableIntStateOf(0) }
     // Keyed by exact identity: another account, job, name or Place never inherits this list.
     var files by remember(remote, aliasScope, transfer.hash, transfer.name, transfer.directory) {
@@ -98,8 +118,11 @@ internal fun CanonicalRemoteFilesControls(
     // visible meanwhile, so page, search and selected file survive an ordinary refresh;
     // writes stay disabled until the fresh read lands. A canceled read may finish inside the
     // network transport, but it cannot publish under a new account, name, Place or gate.
+    val shown = LocalDetailsPartShown.current
     LaunchedEffect(remote, aliasScope, transfer.hash, transfer.name, transfer.directory,
-        expanded, refreshRevision, snapshotRevision, permitted) {
+        expanded, refreshRevision, snapshotRevision, permitted, shown) {
+        // Another view of Details is open: keep this list as it was and read it again on return.
+        if (!shown) { loading = false; return@LaunchedEffect }
         problem = null
         loading = false
         if (!expanded || !identityMatches || (!permitted && !retainDuringRefresh)) {
@@ -147,7 +170,7 @@ internal fun CanonicalRemoteFilesControls(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(
+        if (!startOpen) OutlinedButton(
             onClick = { expanded = !expanded },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }

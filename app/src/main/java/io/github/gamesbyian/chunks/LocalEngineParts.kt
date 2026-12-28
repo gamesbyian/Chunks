@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.os.StatFs
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -723,7 +722,7 @@ internal fun LocalFileSelection(
             style = MaterialTheme.typography.bodySmall)
     }
     if (copyOwner != null && pageFiles.isNotEmpty()) {
-        BackHandler(enabled = selectingText) { selectingText = false }
+        PartBackHandler(enabled = selectingText) { selectingText = false }
         OutlinedButton(onClick = {
             if (selectingText) selectingText = false
             else if (copyOwner.current()) {
@@ -856,7 +855,7 @@ internal fun LocalFileSelection(
                     onClick = { priorityEditorIndex =
                         if (priorityEditorIndex == file.index) null else file.index },
                     enabled = !busy,
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier.heightIn(min = 48.dp), contentPadding = CompactButtonPadding
                 ) { Text("Priority: " + priorityName) }
             }
         }

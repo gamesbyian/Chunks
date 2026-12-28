@@ -767,12 +767,9 @@ internal class MainActivityRealMagnetJourney(
         fun lifecycle(hash: String, start: Boolean) {
             refreshAndFind(hash)
             openDetails(hash)
-            // Canonical Details never dispatches Start/Stop itself: "Review Start / Stop" hands the
-            // exact job to the Transfers batch tools with that one key selected. The owner's
-            // separately confirmed review then names the target before one sequential run.
-            click("Review Start / Stop")
-            click(if (start) "Start…" else "Stop…")
-            click(if (start) "Start selected" else "Stop selected")
+            // Details carries the row's own Start or Stop for this exact job: one tap, one command, read back once.
+            LazyComposeActions.activateOnce(rule,
+                hasContentDescription((if (start) "Start " else "Stop ") + requireNotNull(row(hash)).name), 45_000)
             await(what = "lifecycle state readback") { row(hash)?.started == start && readOnly { remote.readActivity(hash).active } == start }
         }
         fun remove(hash: String) {
@@ -818,9 +815,10 @@ internal class MainActivityRealMagnetJourney(
             }
             assertFalse("Signed-in rTorrent detail opened local instead",
                 visible("Local"))
-            rule.onNodeWithText("Show technical details").performScrollTo().performClick()
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             assertTrue("Combined Details lost the exact authenticated rTorrent hash",
                 visible("Exact infohash: $hash"))
+            DetailsActions.section(rule, DetailsSection.STORAGE)
             assertTrue("Combined Details changed the observed remote Place",
                 visible("Save folder reported by engine: $expectedPlace"))
             // Reading a transfer never grants a Start/Stop/Remove authority,
@@ -1014,7 +1012,7 @@ internal class MainActivityRealMagnetJourney(
                 if (disposable && !recheckVerified) {
                     refreshAndFind(hash)
                     openDetails(hash)
-                    click("Recheck files")
+                    clickTag(ChunksSemantics.DETAILS_REMOTE_RECHECK)
                     rule.waitUntil(60_000) {
                         visible("Recheck acknowledged; checking was not observed.") ||
                             visible("Hash checking observed for this exact transfer.") ||

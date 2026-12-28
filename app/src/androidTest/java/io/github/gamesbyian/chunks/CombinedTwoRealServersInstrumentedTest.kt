@@ -442,18 +442,19 @@ class CombinedTwoRealServersInstrumentedTest {
                         visible("Identification")
                 }
                 assertTrue("Details lost the selected transfer name on $port", visible(shared))
-                rule.onNodeWithText("Show technical details").performScrollTo().performClick()
+                DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
                 // The header names the client briefly (identity-first Details); the exact
                 // instance — here, which port — is proven in technical details.
                 waitFor("exact client identity for $port in technical details") { visible(":$port") }
                 assertTrue("Details borrowed another transfer hash on $port",
                     visible("Exact infohash: $sharedHash"))
+                DetailsActions.section(rule, DetailsSection.STORAGE)
                 assertTrue("Details borrowed another server's reported Place on $port",
                     visible("Save folder reported by engine: ${expected.directory}"))
                 if (port == portB) {
                     // The remote file/policy panel has migrated into the SAME
                     // canonical Details; opening it may only READ, not mutate.
-                    rule.onNodeWithText("Files & priorities…").performScrollTo().performClick()
+                    DetailsActions.section(rule, DetailsSection.FILES)
                     waitFor("exact authenticated B file inventory inside full Details", 45_000) {
                         visible("${filesOnB.size} client-reported files")
                     }
@@ -463,8 +464,8 @@ class CombinedTwoRealServersInstrumentedTest {
                     rule.onNodeWithText("1. ${filesOnB.first().path} ·", substring = true)
                         .performScrollTo().assertExists()
                 } else {
-                    assertTrue("Saved-only A cannot borrow B's mutation/file authority",
-                        !visible("Files & priorities…"))
+                    DetailsActions.dashboard(rule)
+                    rule.onNode(hasTestTag(DetailsSection.FILES.tag)).assertDoesNotExist()
                 }
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).performClick()
                 // The catalog restores its previous scrolled viewport: the

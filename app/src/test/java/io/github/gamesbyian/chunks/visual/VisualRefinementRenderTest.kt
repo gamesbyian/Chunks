@@ -105,8 +105,9 @@ class VisualRefinementRenderTest {
         rule.onNodeWithContentDescription(name).performClick()
         rule.onNodeWithContentDescription("Details for $name").performClick()
         rule.waitForIdle()
-        rule.onNodeWithContentDescription("Show technical details for this transfer").performClick()
         save("details-whole")
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
+        save("details-diagnostics")
     }
 
     /** Folder rename choices, one verified 7z member and a verified ZIP listing, as their panels draw them. */

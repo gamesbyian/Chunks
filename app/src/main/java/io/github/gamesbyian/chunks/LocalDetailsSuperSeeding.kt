@@ -86,7 +86,7 @@ internal fun LocalDetailsSuperSeeding(
         }
     }
     OutlinedButton(onClick = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        modifier = Modifier.pairInDetails().fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING)
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
         Text(if (expanded) "Hide super-seeding" else "Super-seeding…")

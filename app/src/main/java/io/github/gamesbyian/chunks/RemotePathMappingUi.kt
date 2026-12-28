@@ -508,14 +508,16 @@ internal fun RemoteFilesOnThisDevice(
             OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Folder on $clientLabel") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.root"))
             Text("Folder on this device", style = MaterialTheme.typography.titleSmall)
-            OutlinedButton(onClick = folderPicker.choose, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.choose")) {
-                Text(if (draft.tree == null) "Choose the same folder on this device" else "Folder chosen; choose another")
+            ResponsiveActionGroup(maxColumns = 2) { cell ->
+                OutlinedButton(onClick = folderPicker.choose, enabled = !busy,
+                    modifier = cell.testTag("$REMOTE_PATHS_TAG.choose")) {
+                    Text(if (draft.tree == null) "Choose the same folder on this device" else "Folder chosen; choose another")
+                }
+                OutlinedButton(onClick = { draft.tree?.let { testAndSave(it.toString()) } },
+                    enabled = current && !busy && draft.tree != null && draft.remoteRoot.isNotBlank(),
+                    modifier = cell.testTag("$REMOTE_PATHS_TAG.test")) {
+                    Text("Test with this transfer and save")
             }
-            OutlinedButton(onClick = { draft.tree?.let { testAndSave(it.toString()) } },
-                enabled = current && !busy && draft.tree != null && draft.remoteRoot.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.test")) {
-                Text("Test with this transfer and save")
             }
             SftpReadSetup(draft.remoteRoot, enabled = current && !busy) { testAndSave(it) }
             WebDavReadSetup(enabled = current && !busy && draft.remoteRoot.isNotBlank()) { testAndSave(it) }

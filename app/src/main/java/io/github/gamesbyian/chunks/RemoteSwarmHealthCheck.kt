@@ -54,11 +54,9 @@ internal fun RemoteSwarmHealthCheck(
         observedRequest = requested
         reading = false
     }
+    ReadWhenShown(hash, client, current, ready = current) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { request++ }, enabled = current && !reading,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_SWARM_HEALTH)) {
-            Text(if (facts == null) "Check swarm" else "Check swarm again")
-        }
+        PartRead("Swarm", if (facts == null) "Check swarm" else "Check swarm again", current && !reading, ChunksSemantics.PROTOCOL_SWARM_HEALTH) { request++ }
         val lines = when {
             reading -> listOf("Reading swarm counts on $clientLabel…")
             problem != null -> listOf(problem!!)

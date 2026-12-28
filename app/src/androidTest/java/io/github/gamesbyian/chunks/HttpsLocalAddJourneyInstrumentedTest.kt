@@ -505,9 +505,10 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 rule.waitUntil(30_000) {
                     visible("Identification") && visible("Local")
                 }
-                rule.onNodeWithText("Show technical details").performScrollTo().performClick()
+                DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
                 assertTrue("Local Details lost the exact native transfer ID",
                     visible("Local transfer ID: ${preview.infoHashV1}"))
+                DetailsActions.section(rule, DetailsSection.STORAGE)
                 assertTrue("Local Details lost its exact one-time destination",
                     visible("Save folder reported by engine: ${destination.canonicalPath}"))
                 assertTrue("Read-only Details must not restart the native job",

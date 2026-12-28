@@ -10,9 +10,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -46,7 +51,7 @@ internal fun RemoteFilePageRow(
     }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val stacked = maxWidth < 380.dp || fontScale >= 1.5f
+        val stacked = maxWidth < 300.dp || fontScale >= 1.5f
         if (stacked) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -61,15 +66,21 @@ internal fun RemoteFilePageRow(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FileTypeMark(file.path)
-                Text(styledFacts, style = MaterialTheme.typography.bodySmall,
+                var cut by remember(fileFacts, expanded) { mutableStateOf(false) }
+                Column(Modifier.weight(1f)) { Text(styledFacts, style = MaterialTheme.typography.bodySmall,
+                    onTextLayout = { cut = it.hasVisualOverflow },
                     // The condensed row stays compact; expanding the exact file
                     // reveals its complete path without truncation. Speak the
                     // complete identity even when only three lines fit visually.
-                    modifier = Modifier.exactValues { bytes("Size", file.sizeBytes) }.weight(1f).semantics {
+                    modifier = Modifier.exactValues { bytes("Size", file.sizeBytes) }.semantics {
                         contentDescription = fileFacts
                     },
                     maxLines = if (expanded) Int.MAX_VALUE else 3,
                     overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis)
+                    // A long path never hides the size and priority the rows are compared by. Already spoken above.
+                    if (cut) Text("${Units.bytes(file.sizeBytes)} · $priorityLabel", Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 RemoteFilePriorityToggle(index, file, expanded, actionEnabled, onToggle)
             }
         }
@@ -99,7 +110,7 @@ private fun RemoteFilePriorityToggle(
                 expanded -> "Expanded"
                 else -> "Collapsed"
             }
-        }) {
+        }, contentPadding = CompactButtonPadding) {
         Text(if (expanded) "Close" else "Priority")
     }
 }

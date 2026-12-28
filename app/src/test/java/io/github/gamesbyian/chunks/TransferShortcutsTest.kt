@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -141,9 +142,10 @@ class TransferShortcutsTest {
         fun waitText(label: String) = rule.waitUntil(10_000) {
             rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
         }
-        waitText("Pin transfer")
-        rule.onNodeWithText("Pin transfer").performScrollTo().performClick()
-        waitText("Unpin transfer")
+        fun pin(label: String) = rule.onNodeWithContentDescription(label)
+        rule.waitUntil(10_000) { runCatching { pin("Pin transfer").assertExists() }.isSuccess }
+        pin("Pin transfer").performScrollTo().performClick()
+        rule.waitUntil(10_000) { runCatching { pin("Unpin transfer").assertExists() }.isSuccess }
         assertEquals(listOf(remote, local), store.read()?.pins)
         assertEquals(listOf(local), store.read()?.recent)
         rule.runOnIdle { selected.value = null }

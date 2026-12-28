@@ -532,94 +532,86 @@ internal fun LocalDetailsOperations(
             block(port)
         }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    DetailsColumn(Modifier.fillMaxWidth()) {
         if (current && reviewedRegistration != null) {
-            if (!locked) VerifiedLocalPeers(reviewedRegistration)
-            if (!locked && copyOwner != null && reviewedRegistration.localIdentityUnresolved &&
-                reviewedRegistration.metadataPending == false && reviewedRegistration.started == false) {
-                LocalDetailsDefinitionRecovery(reviewedRegistration, copyOwner)
+            if (!locked) InSection(DetailsSection.PEERS) { VerifiedLocalPeers(reviewedRegistration) }
+            // Unfinished work of this transfer stays in sight, whichever view started it.
+            OnDetailsDashboard {
+                if (!locked && copyOwner != null && reviewedRegistration.localIdentityUnresolved &&
+                    reviewedRegistration.metadataPending == false && reviewedRegistration.started == false) {
+                    LocalDetailsDefinitionRecovery(reviewedRegistration, copyOwner)
+                }
+                LocalMergeStatus(reviewedRegistration, if (locked) null else copyOwner)
+                LocalCandidateCopyProgress(reviewedRegistration)
+                if (!locked && copyOwner != null) LocalCandidateSeedReview(reviewedRegistration, copyOwner)
             }
-            LocalMergeStatus(reviewedRegistration, if (locked) null else copyOwner)
-            LocalCandidateCopyProgress(reviewedRegistration)
-            if (!locked && copyOwner != null) LocalCandidateSeedReview(reviewedRegistration, copyOwner)
-            if (!locked && copyOwner != null) LocalDownloadCapControl(reviewedRegistration, copyOwner)
+            if (!locked && copyOwner != null) InSection(DetailsSection.SPEED) {
+                LocalDownloadCapControl(reviewedRegistration, copyOwner)
+            }
         }
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
-            androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
-                reviewedRegistration.reportedSaveFolder) {
-                if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
-                if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine, copyOwner)
-                LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
-                LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
-                LocalDetailsShareMode(infoHash, locked, engine, ::change, reviewedRegistration)
-                LocalV2DetailsFiles(reviewedRegistration, locked, copyOwner) { row, owner ->
-                    LocalArchiveInventoryPanel(row.infoHash, owner, reviewedRegistration, engine)
-                    LocalSevenZipInventoryPanel(row.infoHash, engine, owner, reviewedRegistration)
-                    LocalZipTransferPanel(row.infoHash, engine, reviewedRegistration)
-                    LocalPreviewPanel(row.infoHash, engine, reviewedRegistration)
-                    LocalPayloadAccessPanel(row.infoHash, engine, reviewedRegistration)
-                    LocalFileInspectionPanel(row.infoHash, engine, owner, reviewedRegistration)
-                }
-                if (!locked && copyOwner != null)
-                    LocalCrossSeedDefinitionPicker(reviewedRegistration.key.identity.legacyLocator(), copyOwner, reviewedRegistration, engine)
-                VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
-                LocalDetailsTrackers(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change,
-                    reviewedRegistration, copyOwner)
-                LocalDetailsWebSeeds(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change, reviewedRegistration)
-                LocalDetailsSslCertificate(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change, reviewedRegistration)
-                if (!locked) ReviewedLocalWatchdog(reviewedRegistration, copyOwner)
-                if (removeHosted) LocalRemoveArchiveCleanup(reviewedRegistration?.key?.identity?.legacyLocator() ?: infoHash, locked, engine)
-                else LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
-            }
+            LocalV2DetailsOperations(infoHash, reviewedRegistration, locked, stale, engine, ::change, copyOwner, removeHosted)
             if (!locked && copyOwner != null) {
-                LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
-                LocalStoppedSwarmPanel(reviewedRegistration, copyOwner, swarmSource)
+                InSection(DetailsSection.DIAGNOSTICS) { LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration) }
+                InSection(DetailsSection.COPY) { LocalStoppedSwarmPanel(reviewedRegistration, copyOwner, swarmSource) }
             }
         } else if (current) {
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                 reviewedRegistration?.reportedSaveFolder) {
-                LocalDetailsFiles(infoHash, locked, engine, copyOwner, reviewedRegistration, ::change)
+                InSection(DetailsSection.FILES) { LocalDetailsFiles(infoHash, locked, engine, copyOwner, reviewedRegistration, ::change) }
                 LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked, expected = reviewedRegistration)
-                if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
-                LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner, expected = reviewedRegistration)
+                InSection(DetailsSection.PEERS) {
+                    LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner, expected = reviewedRegistration)
+                }
             }
-            if (reviewedRegistration == null && !locked) LocalDetailsPeers(infoHash)
             if (!locked) {
-                if (reviewedRegistration != null) ReviewedLocalWatchdog(reviewedRegistration, copyOwner)
-                else LocalDetailsWatchdog(infoHash, copyOwner = copyOwner)
-            }
-            androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
-                reviewedRegistration?.reportedSaveFolder) {
-                LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
-                LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
-            }
-            if (reviewedRegistration != null)
-                VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
-            else LocalDetailsDiscovery(infoHash, locked, engine, ::change)
-            if (reviewedRegistration?.localIdentityUnresolved != true) {
-                androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
-                    reviewedRegistration?.reportedSaveFolder) {
-                    LocalDetailsTrackers(infoHash, locked, engine, ::change, reviewedRegistration, copyOwner)
-                    LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
-                    LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
-                    LocalDetailsShareMode(infoHash, locked, engine, ::change, reviewedRegistration)
-                    LocalDetailsSslCertificate(infoHash, locked, engine, ::change, reviewedRegistration)
+                if (reviewedRegistration == null) InSection(DetailsSection.PEERS) { LocalDetailsPeers(infoHash) }
+                InSection(DetailsSection.DIAGNOSTICS) {
+                    if (reviewedRegistration != null) ReviewedLocalWatchdog(reviewedRegistration, copyOwner)
+                    else LocalDetailsWatchdog(infoHash, copyOwner = copyOwner)
                 }
             }
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                 reviewedRegistration?.reportedSaveFolder) {
-                LocalDetailsCounters(infoHash, engine, reviewedRegistration, if (locked) null else copyOwner)
-                if (!locked) LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner, expected = reviewedRegistration)
+                InSection(DetailsSection.SPEED) {
+                    if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
+                    LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
+                    LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
+                    if (reviewedRegistration?.localIdentityUnresolved != true)
+                        LocalDetailsShareMode(infoHash, locked, engine, ::change, reviewedRegistration)
+                }
+                InSection(DetailsSection.PEERS) {
+                    if (reviewedRegistration != null) VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
+                    else LocalDetailsDiscovery(infoHash, locked, engine, ::change)
+                    if (reviewedRegistration?.localIdentityUnresolved != true) {
+                        LocalDetailsTrackers(infoHash, locked, engine, ::change, reviewedRegistration, copyOwner)
+                        LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
+                        LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
+                        LocalDetailsSslCertificate(infoHash, locked, engine, ::change, reviewedRegistration)
+                    }
+                }
+                InSection(DetailsSection.DIAGNOSTICS) {
+                    LocalDetailsCounters(infoHash, engine, reviewedRegistration, if (locked) null else copyOwner)
+                }
+                if (!locked) InSection(DetailsSection.COPY) {
+                    LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner, expected = reviewedRegistration)
+                }
             }
-            if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
+            if (!locked && copyOwner != null) InSection(DetailsSection.DIAGNOSTICS) {
+                LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
+            }
             if (!locked) androidx.compose.runtime.key(infoHash, reviewedRegistration?.key, reviewedRegistration?.localRegistration, reviewedRegistration?.reportedSaveFolder) {
-                LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
-                if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner, swarmSource)
+                InSection(DetailsSection.COPY) {
+                    LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
+                    if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner, swarmSource)
+                }
             }
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                 reviewedRegistration?.reportedSaveFolder) {
-                if (removeHosted) LocalRemoveArchiveCleanup(reviewedRegistration?.key?.identity?.legacyLocator() ?: infoHash, locked, engine)
-                else LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
+                InSection(DetailsSection.STORAGE) {
+                    if (removeHosted) LocalRemoveArchiveCleanup(reviewedRegistration?.key?.identity?.legacyLocator() ?: infoHash, locked, engine)
+                    else LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
+                }
             }
         }
         outcome?.let {
@@ -627,6 +619,51 @@ internal fun LocalDetailsOperations(
                 modifier = Modifier.testTag(ChunksSemantics.DETAILS_LOCAL_OUTCOME)
                     .semantics { liveRegion = LiveRegionMode.Polite })
         }
+    }
+}
+
+/** The same operations for a transfer that has only a v2 identity, each bound to that whole registration. */
+@Composable
+private fun LocalV2DetailsOperations(
+    infoHash: String, registration: UnifiedTransferObservation, locked: Boolean, stale: Boolean,
+    engine: () -> LocalDetailsPort?, change: ((LocalDetailsPort) -> String?) -> Unit, copyOwner: DetailCopyOwner?, removeHosted: Boolean
+) = androidx.compose.runtime.key(registration.key, registration.localRegistration, registration.reportedSaveFolder) {
+    val locator = registration.key.identity.legacyLocator()
+    InSection(DetailsSection.SPEED) {
+        if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
+        LocalDetailsSuperSeeding(infoHash, locked, engine, change, registration)
+        LocalDetailsUploadOnly(infoHash, locked, engine, change, registration)
+        LocalDetailsShareMode(infoHash, locked, engine, change, registration)
+    }
+    if (!locked) InSection(DetailsSection.DIAGNOSTICS) {
+        if (!stale) LocalV2DiagnosticsPanel(registration, engine, copyOwner)
+        ReviewedLocalWatchdog(registration, copyOwner)
+    }
+    InSection(DetailsSection.FILES) {
+        LocalV2DetailsFiles(registration, locked, copyOwner) { row, owner ->
+            MoreTools("More file tools") {
+                LocalArchiveInventoryPanel(row.infoHash, owner, registration, engine)
+                LocalSevenZipInventoryPanel(row.infoHash, engine, owner, registration)
+                LocalZipTransferPanel(row.infoHash, engine, registration)
+                LocalPreviewPanel(row.infoHash, engine, registration)
+                LocalPayloadAccessPanel(row.infoHash, engine, registration)
+                LocalFileInspectionPanel(row.infoHash, engine, owner, registration)
+            }
+        }
+    }
+    if (!locked && copyOwner != null) InSection(DetailsSection.COPY) {
+        LocalCrossSeedDefinitionPicker(locator, copyOwner, registration, engine)
+    }
+    InSection(DetailsSection.PEERS) {
+        VerifiedDiscoveryControl(registration, locked, engine, change)
+        LocalDetailsTrackers(locator, locked, engine, change, registration, copyOwner)
+        LocalDetailsWebSeeds(locator, locked, engine, change, registration)
+        LocalDetailsSslCertificate(locator, locked, engine, change, registration)
+    }
+    InSection(DetailsSection.STORAGE) {
+        if (!locked) LocalV2FileDelivery(registration)
+        if (removeHosted) LocalRemoveArchiveCleanup(locator, locked, engine)
+        else LocalDetailsRemove(infoHash, locked, engine, change, registration)
     }
 }
 
@@ -640,7 +677,8 @@ private fun LocalDetailsFiles(
     change: ((LocalDetailsPort) -> String?) -> Unit
 ) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    val startOpen = startsOpen()
+    var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
     var files by remember(infoHash) { mutableStateOf<List<LocalTransferFile>?>(null) }
     var shared by remember(infoHash) { mutableStateOf<Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>?>(null) }
     var readProblem by remember(infoHash) { mutableStateOf<String?>(null) }
@@ -672,7 +710,7 @@ private fun LocalDetailsFiles(
             }
         }
     }
-    OutlinedButton(onClick = { expanded = !expanded },
+    if (!startOpen) OutlinedButton(onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_FILES)
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
@@ -719,15 +757,26 @@ private fun LocalDetailsFiles(
             if (reviewed != null) change { localFileWantedFeedback(it.setFileWanted(infoHash, reviewed, want)) }
         }
     )
+    MoreTools("More file tools") {
+        LocalDetailsFileTools(infoHash, locked, engine, fileCopyOwner, expected, revision, files)
+    }
+}
+
+/** Every further read or export of this exact transfer's files. Each keeps its own review and consent. */
+@Composable
+private fun LocalDetailsFileTools(
+    infoHash: String, locked: Boolean, engine: () -> LocalDetailsPort?, fileCopyOwner: DetailCopyOwner?,
+    expected: UnifiedTransferObservation?, revision: Int, files: List<LocalTransferFile>?
+) {
     // Exact local file inspection uses an explicit fresh native review, never
     // a pathname inferred from the list. Disposal on lock/revision cancels it.
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
         androidx.compose.runtime.key(expected?.key, expected?.localRegistration, expected?.reportedSaveFolder) {
+            LocalPayloadAccessPanel(infoHash, engine, expected)
+            LocalPreviewPanel(infoHash, engine, expected)
             LocalArchiveInventoryPanel(infoHash, fileCopyOwner, expected, engine)
             LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner, expected)
             LocalZipTransferPanel(infoHash, engine, expected)
-            LocalPayloadAccessPanel(infoHash, engine, expected)
-            LocalPreviewPanel(infoHash, engine, expected)
             LocalFileInspectionPanel(infoHash, engine, fileCopyOwner, expected)
         }
     }
@@ -769,22 +818,28 @@ private fun LocalDetailsStatusExtras(infoHash: String, stale: Boolean, engine: (
         }
     }
     val shown = status ?: return
-    shown.deferredStartNotice?.let { Text(it) }
+    shown.deferredStartNotice?.let { OnDetailsDashboard { Text(it) } }
     LocalTrackerSummaryText.describe(shown.trackers, shown.stopped, dht)?.let {
-        Text(it, style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag(ChunksSemantics.DETAILS_LOCAL_TRACKERS))
+        InSection(DetailsSection.PEERS) {
+            Text(it, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag(ChunksSemantics.DETAILS_LOCAL_TRACKERS))
+        }
     }
     if (allowPieceMap && !stale && shown.metadataKnown && shown.nativeReviewToken.isNotBlank() &&
         shown.error == null && !shown.stopsAfterCheck && shown.state in setOf(
             io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING,
             io.github.gamesbyian.chunks.engine.LocalTransferState.FINISHED,
             io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING))
-        LocalPieceMapPanel(shown, engine)
-    LocalCompletionNoticePanel(shown, current = !stale && allowPieceMap) {
-        engine()?.observeCompletion(infoHash, shown.nativeReviewToken)
+        InSection(DetailsSection.DIAGNOSTICS) { LocalPieceMapPanel(shown, engine) }
+    InSection(DetailsSection.NOTES) {
+        LocalCompletionNoticePanel(shown, current = !stale && allowPieceMap) {
+            engine()?.observeCompletion(infoHash, shown.nativeReviewToken)
+        }
     }
-    if (!stale && shown.metadataKnown && shown.progressPpm == 1_000_000) LocalLibraryCopyPanel(shown)
-    if (!stale && shown.metadataKnown && shown.error == null) LocalFolderDeliveryPanel(shown)
+    if (!stale && shown.metadataKnown) InSection(DetailsSection.STORAGE) {
+        if (shown.progressPpm == 1_000_000) LocalLibraryCopyPanel(shown)
+        if (shown.error == null) LocalFolderDeliveryPanel(shown)
+    }
 }
 
 /** The job's engine-reported folder, read off the UI thread; null until known. */

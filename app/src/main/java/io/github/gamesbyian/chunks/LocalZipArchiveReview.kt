@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -283,7 +282,7 @@ internal fun ArchivePathCopy(
         OutlinedButton(onClick = { if (isCurrent()) choosingPath = true },
             modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
     } else {
-        BackHandler { choosingPath = false }
+        PartBackHandler { choosingPath = false }
         Text("Choose a member path to copy.", style = MaterialTheme.typography.bodySmall)
         paths.forEachIndexed { index, path ->
             TextButton(onClick = { choosingPath = false; clipboard.copy(path) },

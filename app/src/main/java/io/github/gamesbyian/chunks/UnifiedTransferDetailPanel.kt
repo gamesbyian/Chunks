@@ -13,7 +13,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,10 +47,11 @@ import java.util.Locale
 /**
  * Shared detail surface, independent of engine navigation and command executors.
  * The caller must resolve the exact key in its owning environment. The optional
- * Start/Stop review callback only navigates to the owning, separately confirmed
- * action gate; this panel never switches accounts or dispatches a mutation.
+ * controls belong to the screen that owns the exact account; this panel never
+ * switches accounts or dispatches a mutation itself.
  *
- * A vertical scroll and stacked 48dp-class controls keep all evidence reachable
+ * It opens as a compact dashboard. Everything else stands in the focused views of
+ * [DetailsSection]. Vertical scroll and 48dp-class controls keep all evidence reachable
  * on 320dp widths and with large text or keyboard/screen-reader navigation.
  */
 @Composable
@@ -60,8 +65,9 @@ internal fun UnifiedTransferDetailPanel(
     /** The signed-in connection of this transfer's own remote client, for read-only facts. */
     connection: ProtocolMoveTarget? = null,
     onOpenOwningList: (() -> Unit)? = null,
-    /** Select this exact key for the existing confirmed lifecycle review; never dispatch on tap. */
-    onReviewStartStop: (() -> Unit)? = null,
+    /** The screen's own Start or Stop for this exact transfer, and what it last reported. */
+    startStop: (@Composable (UnifiedTransferObservation, Modifier) -> Unit)? = null,
+    startStopResult: List<String> = emptyList(),
     onRefreshOwningList: (() -> Unit)? = null,
     /** Only an authenticated, matching environment adapter may offer this read-only probe. */
     onCheckCapabilities: (() -> Unit)? = null,
@@ -82,257 +88,259 @@ internal fun UnifiedTransferDetailPanel(
     /** Display-name (Chunks alias) editor for an authorized owner; never renames payload. */
     naming: (@Composable (UnifiedTransferObservation) -> TransferNaming)? = null,
     collections: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
-    /** The screen's own Remove for this exact transfer, shown beside its progress. */
-    removal: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
+    /** The screen's own Remove for this exact transfer. [removing] while it asks what to remove. */
+    removal: (@Composable (UnifiedTransferObservation, Modifier) -> Unit)? = null,
+    removing: Boolean = false,
     /** Exact owner for device-local Details preferences, authorized by the caller. */
     privateOwnerScope: String? = null
 ) = androidx.compose.runtime.key(detail.key) {
     // Binding a pending Local row starts a new review, including every remembered dialog.
     val hidden = detail.readState == TransferDetailReadState.LOCKED
     // Presentation state only. Never retain a mutation authority or stale command review.
-    val technicalDetailsOpen = rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) {
-        mutableStateOf(false)
+    val opened = rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) { mutableStateOf<String?>(null) }
+    val nav = remember(opened) { DetailsNav(opened) }
+    val section = nav.open.takeUnless { hidden }
+    PartBackHandler(section != null) { nav.open = null }
+    val move = TransferRowReviewRequest.pending?.takeIf { it.key == detail.key && it.review == TransferRowReview.MOVE }
+    LaunchedEffect(move) { if (move != null) nav.show(DetailsSection.COPY) }
+    val dashboardScroll = rememberScrollState()
+    val sectionScrolls = remember { mutableMapOf<DetailsSection, ScrollState>() }
+    val current = detail.readState == TransferDetailReadState.CURRENT
+    CompositionLocalProvider(LocalDetailsNav provides nav) {
+        DetailsColumn(
+            // The global root keeps its Transfers pane title, but entering
+            // dedicated Details is a distinct screen-reader window. Never put
+            // a file name, passkey or remote account in this route announcement.
+            modifier = Modifier.fillMaxSize()
+                .verticalScroll(section?.let { sectionScrolls.getOrPut(it) { ScrollState(0) } } ?: dashboardScroll).padding(16.dp)
+                .testTag(ChunksSemantics.DETAILS_SCREEN)
+                .semantics { paneTitle = section?.let { it.label + ", transfer details" } ?: "Transfer details" },
+            spacing = 12.dp
+        ) {
+            if (section != null) DetailsSectionHeader(section, detail.observation?.displayName) { nav.open = null }
+            TransferRowReviewNotice(detail.key)
+            val transfer = detail.observation.takeUnless { hidden }
+            if (transfer != null) OnDetailsDashboard(12.dp) {
+                TransferDetailHeader(detail, transfer, environmentLabel, environmentHue, copyOwner, naming?.invoke(transfer))
+                if (startStop != null) DashboardAction(DetailsAction.START_STOP, Modifier) { startStop(transfer, it) }
+                DetailsActionRow(nav, removing, removal?.let { control -> { cell -> control(transfer, cell) } })
+                TransferRemovalResult(detail.key)
+                startStopResult.forEach { Text(it, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                if (transfer.hasError) Text("An error was reported. Inspect the owning engine for its cause.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                if (current && copyOwner != null && transfer.metadataPending == true &&
+                    transfer.key.environment == EnvironmentSnapshots.LOCAL) LocalPendingRequestReview(transfer, copyOwner)
+            }
+            if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)
+            // Freshness is said where it matters: nothing to add while this is the client's current report.
+            if (!current) Text(detail.readState.explanation + if (transfer == null) "" else " Values may have changed.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!hidden && !current) OnDetailsDashboard { OwningListActions(environmentLabel, onOpenOwningList, onRefreshOwningList) }
+            if (!hidden && transfer == null) Text("No currently displayable details from this exact client.",
+                style = MaterialTheme.typography.bodySmall)
+            if (!hidden && onOpenOwningList == null && transfer != null) OnDetailsDashboard {
+                Text("This transfer is listed here for reference. Sign in to its own client to change it.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            if (transfer != null) TransferDetailRecords(detail, transfer, connection, copyOwner, privateOwnerScope, collections, similar)
+            if (!hidden && onInspectStall != null) InSection(DetailsSection.DIAGNOSTICS) {
+                TransferStallCheck(detail, environmentLabel, copyOwner, onInspectStall, stallCheckInProgress, stallReport, stallCheckError)
+            }
+            // A file list those controls read for this exact job also informs its media type (on device only).
+            if (!hidden && exactServerOperations != null) io.github.gamesbyian.chunks.media.ProvideDetailFileEvidence(
+                detail.observation?.key, detail.observation?.originalName, exactServerOperations)
+            if (!hidden) localOperations?.invoke()
+            if (!hidden) InSection(DetailsSection.DIAGNOSTICS) {
+                TransferTechnicalDetails(detail, environmentLabel, exactEnvironmentLabel, copyOwner, onCheckCapabilities,
+                    capabilityCheckInProgress, capabilityCheckError)
+                if (current) OwningListActions(environmentLabel, onOpenOwningList, onRefreshOwningList)
+            }
+            if (!hidden) OnDetailsDashboard { DetailsSectionButtons(nav) }
+            if (section != null && nav.openIsEmpty) Text("$environmentLabel has nothing to show here for this transfer now.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
-    Column(
-        // The global root keeps its Transfers pane title, but entering
-        // dedicated Details is a distinct screen-reader window. Never put
-        // a file name, passkey or remote account in this route announcement.
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
-            .testTag(ChunksSemantics.DETAILS_SCREEN).semantics { paneTitle = "Transfer details" },
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        TransferRowReviewNotice(detail.key)
-        if (!hidden) detail.observation?.let { transfer ->
-            TransferMediaDetailSection(transfer, naming = naming?.invoke(transfer), identity = {
-                SelectableDetailText(copyOwner, listOf(transfer.displayName, transfer.originalName)) {
-                    Column {
-                        Text(transfer.displayName, style = TransferTitleStyle, fontSize = 20.sp, lineHeight = 25.sp,
-                            modifier = Modifier.semantics { heading() })
-                        if (transfer.displayName != transfer.originalName)
-                            Text("Original torrent name: " + transfer.originalName,
-                                style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                TransferDetailStatus(transfer, fresh = detail.readState == TransferDetailReadState.CURRENT)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EnvironmentDot(environmentHue)
-                    Text(environmentLabel, style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f))
-                }
-            })
-            removal?.invoke(transfer)
-            if (collections != null) collections(transfer)
-            else if (privateOwnerScope != null) {
-                DetailsCollections(privateOwnerScope, transfer.key.storedIdentity(), transfer.displayName,
-                    OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
-                        transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner,
-                    originalName = transfer.originalName, requireEditOwner = true,
-                    mediaKey = io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key),
-                        localRegistration = transfer.localRegistration?.takeIf {
-                            transfer.key.environment == EnvironmentSnapshots.LOCAL && !transfer.localIdentityUnresolved &&
-                                transfer.metadataPending != true && detail.readState == TransferDetailReadState.CURRENT
-                        })
-            }
-            if (copyOwner != null && transfer.privateRecordKey != null && transfer.metadataPending != true) TransferPinControl(transfer, copyOwner)
-            Surface(color = ChunksColors.Surface, contentColor = ChunksColors.Text, shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp)) {
-                    SelectableDetailText(copyOwner, transfer) { TransferDetailFacts(transfer) }
-                }
-            }
-            if (detail.readState == TransferDetailReadState.CURRENT && copyOwner != null &&
-                transfer.metadataPending == true && transfer.key.environment == EnvironmentSnapshots.LOCAL)
-                LocalPendingRequestReview(transfer, copyOwner)
-            TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
-            TransferChangeRecordSection(detail, privateOwnerScope, copyOwner)
-            TransferActionSection(transfer.key, copyOwner)
-            TransferSeenSection(transfer.key, copyOwner)
-            transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
-            TransferSwarmHealthSection(detail, copyOwner)
-            SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.reportedReaderFor(detail, connection),
-                LocalSaveFolderFreeSpace.readerFor(detail, connection))
-            similar?.invoke(transfer)
-        }
-        if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)
-SettingsCard {
-        Text("Observation: " + detail.readState.explanation,
-            style = MaterialTheme.typography.bodyMedium)
-        // Ordinary actions two across (shared ResponsiveActionGroup); environment tools follow.
-        if (!hidden && (onReviewStartStop != null || onOpenOwningList != null || onRefreshOwningList != null))
-            DetailActions(listOfNotNull(onReviewStartStop, onOpenOwningList, onRefreshOwningList).size) { cell ->
-                if (onReviewStartStop != null) {
-                    // Start/Stop uses the already-owned review and exact-account mutation
-                    // gates on the Transfers screen. This button only selects the job.
-                    Button(onClick = onReviewStartStop,
-                        modifier = cell.semantics {
-                            contentDescription = "Review Start or Stop for " +
-                                "${detail.observation?.displayName ?: "this transfer"} on $environmentLabel"
-                        }) {
-                        GlyphLabel(R.drawable.chunks_glyph_play, "Review Start / Stop")
-                    }
-                }
-                if (onOpenOwningList != null) OutlinedButton(onClick = onOpenOwningList, modifier = cell) {
-                    GlyphLabel(R.drawable.chunks_glyph_transfers, "Open " + environmentLabel + " transfers")
-                }
-                if (onRefreshOwningList != null) OutlinedButton(onClick = onRefreshOwningList, modifier = cell) {
-                    GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh " + environmentLabel)
-                }
-            }
 }
-        // A file list those controls read for this exact job also informs its media type (on device only).
-        if (!hidden && exactServerOperations != null) io.github.gamesbyian.chunks.media.ProvideDetailFileEvidence(
-            detail.observation?.key, detail.observation?.originalName, exactServerOperations)
-        if (!hidden) localOperations?.invoke()
-        if (!hidden && onOpenOwningList == null && detail.observation != null) {
-            Text("This transfer is listed here for reference. Sign in to its own client " +
-                "to change it.", style = MaterialTheme.typography.bodyMedium)
-        }
-        if (!hidden) {
-            detail.observation?.let { transfer ->
-                if (detail.readState != TransferDetailReadState.CURRENT) {
-                    Text(
-                        "Last-known transfer facts only. Status, progress and rates may have changed. " +
-                            "Refresh the owning client before reviewing an action.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            if (detail.observation == null) {
-                Text("No currently displayable details from this exact client.",
-                    style = MaterialTheme.typography.bodySmall)
+
+/** What the transfer is, how far it is, and which client has it, with the editors for how Chunks shows it. */
+@Composable
+private fun TransferDetailHeader(detail: UnifiedTransferDetail, transfer: UnifiedTransferObservation, environmentLabel: String,
+                                 environmentHue: EnvironmentHue?, copyOwner: DetailCopyOwner?, naming: TransferNaming?) =
+    TransferMediaDetailSection(transfer, naming = naming, identity = {
+        SelectableDetailText(copyOwner, listOf(transfer.displayName, transfer.originalName)) {
+            Column {
+                Text(transfer.displayName, style = TransferTitleStyle, fontSize = 20.sp, lineHeight = 25.sp,
+                    modifier = Modifier.semantics { heading() })
+                if (transfer.displayName != transfer.originalName)
+                    Text("Original torrent name: " + transfer.originalName,
+                        style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (!hidden && onInspectStall != null) SettingsCard {
-            Text("Why is this transfer inactive?", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() })
-            Text("Read-only check of this exact transfer on its signed-in remote client. " +
-                "No Start, retry, file changes or cleanup will occur.",
-                style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(
-                onClick = onInspectStall,
-                enabled = !stallCheckInProgress,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                    contentDescription = if (stallCheckInProgress)
-                        "Inspecting this transfer on $environmentLabel without changing it"
-                        else "Inspect this transfer on $environmentLabel without changing it"
-                    stateDescription = if (stallCheckInProgress) "In progress" else "Ready, read only"
-                }
-            ) {
-                GlyphLabel(R.drawable.chunks_glyph_scan, if (stallCheckInProgress) "Inspecting exact transfer…" else "Inspect transfer state")
-            }
-            Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                stallCheckError?.let { error ->
-                    SelectableDetailText(copyOwner, error) {
-                        Text(error, color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                stallReport?.takeIf { it.hash.equals(detail.key.infoHash, ignoreCase = true) }?.let { report ->
-                    val values = listOf(
-                        report.explanation(),
-                        "Remote client requested Start: ${report.started}; engine active: ${report.active}; " +
-                            "torrent open: ${report.open}; metadata placeholder: " +
-                            "${report.awaitingMetadata?.toString() ?: "unknown"}; " +
-                            "hash checking: ${report.hashChecking?.toString() ?: "unknown"}; " +
-                            "hash-check failure: ${report.hashCheckFailed?.toString() ?: "unknown"}; " +
-                            "hashing phase: ${report.hashingPhase?.toString() ?: "unknown"}.",
-                        "Client message classification: ${report.messageClass.name}. Raw messages and tracker details are withheld.",
-                        "This is a momentary engine observation, not proof of peer bytes or storage writes."
-                    )
-                    SelectableDetailText(copyOwner, report) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            values.forEachIndexed { index, value ->
-                                Text(value, style = if (index == 0) MaterialTheme.typography.bodyMedium
-                                    else MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                    CopyDetailValue(copyOwner, "Copy transfer state check", values.joinToString("\n"))
-                }
+        TransferDetailStatus(transfer, fresh = detail.readState == TransferDetailReadState.CURRENT)
+        val client: @Composable (Modifier) -> Unit = { room ->
+            Row(room, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EnvironmentDot(environmentHue)
+                Text(environmentLabel, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             }
         }
-        if (!hidden) {
-            OutlinedButton(
-                onClick = { technicalDetailsOpen.value = !technicalDetailsOpen.value },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .semantics {
-                        contentDescription = if (technicalDetailsOpen.value)
-                            "Hide technical details for this transfer"
-                        else "Show technical details for this transfer"
-                        stateDescription = if (technicalDetailsOpen.value) "Expanded" else "Collapsed"
-                    }
-            ) {
-                GlyphLabel(R.drawable.chunks_glyph_info, if (technicalDetailsOpen.value) "Hide technical details" else "Show technical details")
+        if (copyOwner != null && transfer.privateRecordKey != null && transfer.metadataPending != true)
+            TransferPinControl(transfer, copyOwner, client)
+        else client(Modifier.fillMaxWidth())
+    })
+
+/** Collections, records and charts Chunks keeps for this transfer, and what its client reports about it. */
+@Composable
+private fun TransferDetailRecords(
+    detail: UnifiedTransferDetail, transfer: UnifiedTransferObservation, connection: ProtocolMoveTarget?,
+    copyOwner: DetailCopyOwner?, privateOwnerScope: String?, collections: (@Composable (UnifiedTransferObservation) -> Unit)?,
+    similar: (@Composable (UnifiedTransferObservation) -> Unit)?
+) {
+    if (collections != null) collections(transfer)
+    else if (privateOwnerScope != null) {
+        DetailsCollections(privateOwnerScope, transfer.key.storedIdentity(), transfer.displayName,
+            OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
+                transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner,
+            originalName = transfer.originalName, requireEditOwner = true,
+            mediaKey = io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key),
+            localRegistration = transfer.localRegistration?.takeIf {
+                transfer.key.environment == EnvironmentSnapshots.LOCAL && !transfer.localIdentityUnresolved &&
+                    transfer.metadataPending != true && detail.readState == TransferDetailReadState.CURRENT
+            })
+    }
+    InSection(DetailsSection.STORAGE) {
+        SettingsCard { SelectableDetailText(copyOwner, transfer.sizeBytes to transfer.reportedSaveFolder) { TransferStorageFacts(transfer) } }
+    }
+    // These keep what Details observes while it is open, whichever view is shown.
+    InSection(DetailsSection.SPEED, always = true) {
+        TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
+        transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
+    }
+    InSection(DetailsSection.HISTORY, always = true) {
+        TransferChangeRecordSection(detail, privateOwnerScope, copyOwner)
+        TransferActionSection(transfer.key, copyOwner)
+        TransferSeenSection(transfer.key, copyOwner)
+    }
+    InSection(DetailsSection.PEERS) { TransferSwarmHealthSection(detail, copyOwner) }
+    InSection(DetailsSection.DIAGNOSTICS, always = true) {
+        SettingsCard { SelectableDetailText(copyOwner, transfer) { TransferDetailFacts(transfer) } }
+        SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.reportedReaderFor(detail, connection),
+            LocalSaveFolderFreeSpace.readerFor(detail, connection))
+    }
+    if (similar != null) InSection(DetailsSection.COPY) { similar(transfer) }
+}
+
+/** Ways back to the owning client's own list. Neither starts, stops or changes anything. */
+@Composable
+private fun OwningListActions(environmentLabel: String, onOpen: (() -> Unit)?, onRefresh: (() -> Unit)?) {
+    if (onOpen != null || onRefresh != null) DetailActions(listOfNotNull(onOpen, onRefresh).size) { cell ->
+        if (onOpen != null) OutlinedButton(onClick = onOpen, modifier = cell) {
+            GlyphLabel(R.drawable.chunks_glyph_transfers, "Open " + environmentLabel + " transfers")
+        }
+        if (onRefresh != null) OutlinedButton(onClick = onRefresh, modifier = cell) {
+            GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh " + environmentLabel)
+        }
+    }
+}
+
+/** One read-only look at this exact transfer on its signed-in client: no Start, retry, file change or cleanup. */
+@Composable
+private fun TransferStallCheck(detail: UnifiedTransferDetail, environmentLabel: String, copyOwner: DetailCopyOwner?,
+                               onInspect: () -> Unit, inProgress: Boolean, report: RemoteStallEvidence?, error: String?) = SettingsCard {
+    ReadWhenShown(ready = !inProgress) { onInspect() }
+    PartRead("Why is this transfer inactive?", if (inProgress) "Inspecting this transfer on $environmentLabel without changing it"
+        else "Inspect this transfer on $environmentLabel without changing it", enabled = !inProgress, tag = null, onClick = onInspect)
+    Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (inProgress) Text("Inspecting…", style = MaterialTheme.typography.bodySmall)
+        error?.let {
+            SelectableDetailText(copyOwner, it) {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
         }
-        if (!hidden && technicalDetailsOpen.value) SettingsCard {
-            SelectableDetailText(copyOwner, detail.key) {
-                val label = if (detail.key.environment == EnvironmentSnapshots.LOCAL) "Local transfer ID" else "Exact infohash"
-                Text("$label: ${detail.key.displayedClientId}", style = MaterialTheme.typography.bodySmall)
-            }
-            val observation = detail.observation
-            if (copyOwner != null && observation != null)
-                TransferDetailCopyMenu(copyOwner, observation, detail.observedAtEpochMillis)
-            // Two instances on one host share a short name only if unique; technical
-            // details still prove exactly which client this observation belongs to.
-            exactEnvironmentLabel?.takeIf { it != environmentLabel }?.let {
-                Text("Exact client: $it", style = MaterialTheme.typography.bodySmall)
-            }
-            val dates = listOfNotNull(
-                observation?.addedAtEpochMillis?.let { "Added" to it },
-                observation?.finishedAtEpochMillis?.let { "Finished" to it },
-                detail.observedAtEpochMillis?.let { "Last observed" to it }
+        report?.takeIf { it.hash.equals(detail.key.infoHash, ignoreCase = true) }?.let { evidence ->
+            val values = listOf(
+                evidence.explanation(),
+                "Remote client requested Start: ${evidence.started}; engine active: ${evidence.active}; " +
+                    "torrent open: ${evidence.open}; metadata placeholder: " +
+                    "${evidence.awaitingMetadata?.toString() ?: "unknown"}; " +
+                    "hash checking: ${evidence.hashChecking?.toString() ?: "unknown"}; " +
+                    "hash-check failure: ${evidence.hashCheckFailed?.toString() ?: "unknown"}; " +
+                    "hashing phase: ${evidence.hashingPhase?.toString() ?: "unknown"}.",
+                "Client message classification: ${evidence.messageClass.name}. Raw messages and tracker details are withheld.",
+                "This is a momentary engine observation, not proof of peer bytes or storage writes."
             )
-            if (dates.isNotEmpty()) SelectableDetailText(copyOwner, dates) {
-                Column {
-                    val format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
-                    dates.forEach { (label, timestamp) ->
-                        Text("$label: ${format.format(Date(timestamp))}", style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.exactValues { time(label, timestamp) })
+            SelectableDetailText(copyOwner, evidence) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    values.forEachIndexed { index, value ->
+                        Text(value, style = if (index == 0) MaterialTheme.typography.bodyMedium
+                            else MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-            Text("Capabilities in this client", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() })
-            Text("Read-only evidence. An advertised or built-in capability does not prove a command succeeded.",
-                style = MaterialTheme.typography.bodySmall)
-            if (onCheckCapabilities != null) {
-                OutlinedButton(
-                    onClick = onCheckCapabilities,
-                    enabled = !capabilityCheckInProgress,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                        contentDescription = if (capabilityCheckInProgress)
-                            "Checking capabilities for $environmentLabel"
-                        else "Check capabilities for $environmentLabel"
-                        stateDescription = if (capabilityCheckInProgress) "In progress" else "Ready, read only"
-                    }
-                ) {
-                    GlyphLabel(R.drawable.chunks_glyph_scan, if (capabilityCheckInProgress) "Checking capabilities…"
-                        else "Check client capabilities")
-                }
+            CopyDetailValue(copyOwner, "Copy transfer state check", values.joinToString("\n"))
+        }
+    }
+}
+
+/** Exact identity, times and what this client can do. */
+@Composable
+private fun TransferTechnicalDetails(detail: UnifiedTransferDetail, environmentLabel: String, exactEnvironmentLabel: String?,
+                                     copyOwner: DetailCopyOwner?, onCheckCapabilities: (() -> Unit)?,
+                                     capabilityCheckInProgress: Boolean, capabilityCheckError: String?) = SettingsCard {
+    Text("Technical details", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    SelectableDetailText(copyOwner, detail.key) {
+        val label = if (detail.key.environment == EnvironmentSnapshots.LOCAL) "Local transfer ID" else "Exact infohash"
+        Text("$label: ${detail.key.displayedClientId}", style = MaterialTheme.typography.bodySmall)
+    }
+    val observation = detail.observation
+    if (copyOwner != null && observation != null)
+        TransferDetailCopyMenu(copyOwner, observation, detail.observedAtEpochMillis)
+    // Two instances on one host share a short name only if unique; technical
+    // details still prove exactly which client this observation belongs to.
+    exactEnvironmentLabel?.takeIf { it != environmentLabel }?.let {
+        Text("Exact client: $it", style = MaterialTheme.typography.bodySmall)
+    }
+    val dates = listOfNotNull(
+        observation?.addedAtEpochMillis?.let { "Added" to it },
+        observation?.finishedAtEpochMillis?.let { "Finished" to it },
+        detail.observedAtEpochMillis?.let { "Last observed" to it }
+    )
+    if (dates.isNotEmpty()) SelectableDetailText(copyOwner, dates) {
+        Column {
+            val format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
+            dates.forEach { (label, timestamp) ->
+                Text("$label: ${format.format(Date(timestamp))}", style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.exactValues { time(label, timestamp) })
             }
-            // The container stays mounted while a probe is in flight. TalkBack
-            // receives the replacement evidence/failure; stale prior probe
-            // results cannot be silently represented as this attempt's result.
-            Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                capabilityCheckError?.let { error ->
-                    SelectableDetailText(copyOwner, error) {
-                        Text("Capability check could not be completed: $error",
-                            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                val visibleCapabilities = detail.operations.filter { it.operation != EnvironmentOperation.LIST }
-                if (visibleCapabilities.isNotEmpty()) SelectableDetailText(copyOwner, visibleCapabilities) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        visibleCapabilities.forEach { operation ->
-                            Text(detailFact(operation.operation.label + ": ", operation.explanation, strongLabel = true),
-                                style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
+        }
+    }
+    if (onCheckCapabilities != null) {
+        ReadWhenShown(ready = !capabilityCheckInProgress) { onCheckCapabilities() }
+        PartRead("Capabilities in this client", if (capabilityCheckInProgress) "Checking capabilities for $environmentLabel"
+            else "Check capabilities for $environmentLabel", enabled = !capabilityCheckInProgress, tag = null, onClick = onCheckCapabilities)
+        if (capabilityCheckInProgress) Text("Checking capabilities…", style = MaterialTheme.typography.bodySmall)
+    } else Text("Capabilities in this client", style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.semantics { heading() })
+    Text("Read-only evidence. An advertised or built-in capability does not prove a command succeeded.",
+        style = MaterialTheme.typography.bodySmall)
+    // The container stays mounted while a probe is in flight. TalkBack
+    // receives the replacement evidence/failure; stale prior probe
+    // results cannot be silently represented as this attempt's result.
+    Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        capabilityCheckError?.let { error ->
+            SelectableDetailText(copyOwner, error) {
+                Text("Capability check could not be completed: $error",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        val visibleCapabilities = detail.operations.filter { it.operation != EnvironmentOperation.LIST }
+        if (visibleCapabilities.isNotEmpty()) SelectableDetailText(copyOwner, visibleCapabilities) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                visibleCapabilities.forEach { operation ->
+                    Text(detailFact(operation.operation.label + ": ", operation.explanation, strongLabel = true),
+                        style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -357,7 +365,8 @@ private fun TransferDetailStatus(transfer: UnifiedTransferObservation, fresh: Bo
         transfer.started == false -> "Stopped"
         transfer.progressPpm == null -> "Progress unknown"
         else -> null
-    }, if (fresh) null else "Last known").joinToString(" · ")
+    }, transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) },
+        if (fresh) null else "Last known").joinToString(" · ")
     if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall,
         color = if (transfer.hasError) MaterialTheme.colorScheme.error else ChunksColors.TextSecondary)
     if (transfer.downloadBytesPerSecond != null || transfer.uploadBytesPerSecond != null)
@@ -368,7 +377,6 @@ private fun TransferDetailStatus(transfer: UnifiedTransferObservation, fresh: Bo
 @Composable
 private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // The original name is stated once, beside the rename control above.
         Text(transferAtAGlance(transfer), style = MaterialTheme.typography.bodyMedium)
         val state = when (transfer.started) {
             true -> "Start state set; peer activity has not been verified."
@@ -381,20 +389,6 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
         } ?: "unknown"
         Text(detailFact("Progress: ", progress), style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.exactValues { percent("Progress", transfer.progressPpm) })
-        Text(detailFact("Size: ", (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
-            ?: "unknown")), style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.exactValues { bytes("Size", transfer.sizeBytes) })
-        Text(detailFact("Save folder reported by engine: ",
-            (transfer.reportedSaveFolder ?: "not reported")),
-            style = MaterialTheme.typography.bodyMedium)
-        Text("A reported folder does not confirm those files exist, are accessible, or may be deleted.",
-            style = MaterialTheme.typography.bodySmall)
-        // A remote client's own completed payload can be handed to Sonarr or Radarr as a Copy-only scan.
-        val reportedFolder = transfer.reportedSaveFolder?.takeIf { it.isNotBlank() }
-        if (reportedFolder != null && transfer.progressPpm == 1_000_000 &&
-            transfer.key.environment != EnvironmentSnapshots.LOCAL)
-            io.github.gamesbyian.chunks.MediaManagerDetailsHandoff(reportedFolder, transfer.originalName,
-                transfer.key.infoHash.takeIf { it.length == 40 })
         Text(detailFact("Download rate: ", (transfer.downloadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
         } ?: "not reported")), style = MaterialTheme.typography.bodyMedium,
@@ -409,11 +403,27 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
             String.format(Locale.ROOT, "%.2f", it / 1_000.0)
         } ?: "not reported")), style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.exactValues { ratio("Share ratio", transfer.ratioThousandths?.toLong()) })
-        if (transfer.hasError) {
-            Text("An error was reported. Inspect the owning engine for its cause.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error)
-        }
+    }
+}
+
+/** How big it is and where its client says it is. */
+@Composable
+private fun TransferStorageFacts(transfer: UnifiedTransferObservation) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(detailFact("Size: ", (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
+            ?: "unknown")), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.exactValues { bytes("Size", transfer.sizeBytes) })
+        Text(detailFact("Save folder reported by engine: ",
+            (transfer.reportedSaveFolder ?: "not reported")),
+            style = MaterialTheme.typography.bodyMedium)
+        Text("A reported folder does not confirm those files exist, are accessible, or may be deleted.",
+            style = MaterialTheme.typography.bodySmall)
+        // A remote client's own completed payload can be handed to Sonarr or Radarr as a Copy-only scan.
+        val reportedFolder = transfer.reportedSaveFolder?.takeIf { it.isNotBlank() }
+        if (reportedFolder != null && transfer.progressPpm == 1_000_000 &&
+            transfer.key.environment != EnvironmentSnapshots.LOCAL)
+            io.github.gamesbyian.chunks.MediaManagerDetailsHandoff(reportedFolder, transfer.originalName,
+                transfer.key.infoHash.takeIf { it.length == 40 })
     }
 }
 

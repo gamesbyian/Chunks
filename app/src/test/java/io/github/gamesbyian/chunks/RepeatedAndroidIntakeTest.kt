@@ -341,6 +341,7 @@ class RepeatedAndroidIntakeTest {
                 .orEmpty().any { it.text.startsWith("Open ") && it.text.endsWith(" transfers") &&
                     !it.text.contains("Server ·") }
         }
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNode(ownerList).performScrollTo().performClick()
         waitForText("Search names or hashes")
         rule.onNodeWithText("+ Add torrent").assertDoesNotExist()

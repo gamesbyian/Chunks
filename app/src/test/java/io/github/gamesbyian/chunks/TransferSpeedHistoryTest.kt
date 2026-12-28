@@ -89,6 +89,7 @@ class TransferSpeedHistoryTest {
     @Test fun detailsShowsTheChartOnlyFromRealSamplesAndSaysWhatItIs() {
         val current = mutableStateOf(detail(10_000, 1_024))
         rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(current.value, "Test client", onBack = {}) } } }
+        DetailsActions.section(rule, DetailsSection.SPEED)
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Collecting samples: 1 so far.").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(rule.onAllNodesWithTag("transfer-speed-history-chart").fetchSemanticsNodes().isEmpty())
         current.value = detail(12_000, 3_072)

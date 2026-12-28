@@ -42,7 +42,7 @@ internal fun ResponsiveActionGroup(
             verticalArrangement = Arrangement.spacedBy(gap),
             maxItemsInEachRow = columns
         ) {
-            content(Modifier.width(buttonWidth).heightIn(min = 48.dp))
+            content(Modifier.width(buttonWidth).heightIn(min = 48.dp).fillMaxRowHeight())
         }
     }
 }

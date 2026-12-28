@@ -548,4 +548,25 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 
 **Details.** Order: compact media line, transfer name, progress with the percentage on the same row, then controls. Media details is collapsed by default. A line under the bar appears only for an error, missing metadata, a stopped transfer, unknown progress or an old reading. Whether sharing is confirmed stays in the facts below.
 
+**Details dashboard and views (2026-12-28).** Details opens on a compact dashboard: the header above, the name of the client, Start or Stop, Files, Recheck and Remove where this client offers them, a small Pin control, and buttons to the other views. Views open inside Details and Back returns to the dashboard:
+
+| View | Holds |
+| --- | --- |
+| Files | Dense file rows with a small priority button each |
+| Collections & labels | Collections in Chunks; the client's own label, kept separate |
+| Peers & trackers | Peers, trackers, peer discovery, swarm health, bans |
+| Speed & seeding | Speed history, limits, seeding rules, sequential download, queue order |
+| Storage & delivery | Save location, files on this device, SFTP/WebDAV, Sonarr/Radarr |
+| Copy, move & share | Copy or move the job, magnet and torrent file |
+| Notes & goals | Private note, annotations, outcomes |
+| History | Changes, commands and events seen by Chunks |
+| Diagnostics | Inactivity, piece states, capabilities, technical details |
+
+- A view is offered only when it has something for this transfer. An open view with nothing left to show says so.
+- Opening a view starts its ordinary reads. Changes, reads that send private data to another service, and costly reads still need their own button.
+- Ordinary controls use the client's display name. The address, infohash and paths are in Diagnostics and Storage.
+- A warning stays next to the control it concerns. A locked or out-of-date transfer keeps its limits in every view.
+
+**Buttons.** On Add Transfer and Transfer Details, related actions share a row of two or three equal buttons. They wrap or stack when the text would not fit. The main action and destructive choices stay distinct.
+
 **Focused editors.** Name, Artwork and Collections use one modal shape: fixed header with ×, scrolling content, fixed footer. Closing changes nothing.

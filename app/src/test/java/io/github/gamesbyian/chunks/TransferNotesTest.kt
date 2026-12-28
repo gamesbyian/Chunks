@@ -126,10 +126,12 @@ class TransferNotesTest {
                 UnifiedTransferDetailPanel(selected.value, "Local test", onBack = {}, privateOwnerScope = local)
             }
         }
+        DetailsActions.section(rule, DetailsSection.NOTES)
         waitText("First record")
         rule.onNodeWithText("Edit private note").performScrollTo().performClick()
         rule.onNodeWithTag("private-transfer-note-input").performScrollTo().performTextInput(" draft")
         rule.runOnIdle { selected.value = second }
+        DetailsActions.section(rule, DetailsSection.NOTES)
         waitText("Second record")
         rule.onNodeWithTag("private-transfer-note-input").assertDoesNotExist()
         rule.onNodeWithText("First record", substring = true).assertDoesNotExist()
@@ -471,6 +473,7 @@ class TransferNotesTest {
                     })
             }
         }
+        DetailsActions.section(rule, DetailsSection.NOTES)
         waitText("Private annotations…")
         rule.onNodeWithText("Private annotations…").performScrollTo().performClick()
         waitText("Add annotation")
@@ -546,6 +549,7 @@ class TransferNotesTest {
                         collections = { transfer -> DetailsCollections(remote, transfer.key.infoHash, transfer.displayName) })
                 }
             }
+            DetailsActions.section(rule, DetailsSection.NOTES)
             waitText("No private note")
             rule.onNodeWithText("Edit private note").performScrollTo().performClick()
             rule.onNodeWithTag("private-transfer-note-input").performScrollTo().performTextInput("Saved privately")

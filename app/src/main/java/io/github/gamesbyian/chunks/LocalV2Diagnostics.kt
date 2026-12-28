@@ -54,12 +54,12 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
 @Composable
 internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engine: () -> LocalDetailsPort?,
                                      owner: DetailCopyOwner?) {
-    var open by remember { mutableStateOf(false) }
+    val startOpen = startsOpen()
+    var open by remember { mutableStateOf(startOpen) }
     var request by remember { mutableIntStateOf(0) }
     val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    OutlinedButton({ open = !open }, touch) {
-        Text(if (open) "Hide v2 diagnostics" else "Transfer statistics, discovery and sources…")
-    }
+    PartDisclosure("Transfer statistics, discovery and sources", open, "Transfer statistics, discovery and sources…",
+        "Hide v2 diagnostics") { open = !open }
     if (!open) return
     var reading by remember(request) { mutableStateOf(true) }
     var report by remember(request) { mutableStateOf<LocalV2Diagnostics?>(null) }

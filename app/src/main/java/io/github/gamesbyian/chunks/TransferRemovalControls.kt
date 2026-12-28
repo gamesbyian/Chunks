@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,6 +41,8 @@ internal fun TransferRemoveControl(
     row: UnifiedTransferObservation, target: RemovalTarget?, open: Boolean, setOpen: (Boolean) -> Unit,
     privacyScope: String?, modifier: Modifier = Modifier,
     problemWithFiles: suspend (UnifiedTransferObservation, RemovalTarget) -> String? = ::fileDeletionProblem,
+    /** One of the everyday actions in a row of Details. */
+    compact: Boolean = false,
     onRemove: (RemovalTarget, deleteFiles: Boolean) -> Unit
 ) {
     val run = TransferRemovals.run(row.key)
@@ -49,10 +50,10 @@ internal fun TransferRemoveControl(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!removalChoosing(row.key, open)) ActionTile(if (running) "Removing…" else "Remove", ChunksColors.Orange,
             onClick = { TransferRemovals.dismiss(row.key); setOpen(true) }, enabled = !running,
-            modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.TRANSFER_REMOVE).semantics {
+            modifier = Modifier.fillMaxWidth().then(if (compact) Modifier.weight(1f) else Modifier).testTag(ChunksSemantics.TRANSFER_REMOVE).semantics {
                 contentDescription = "Remove ${row.displayName}"
                 if (running) stateDescription = "In progress"
-            }, icon = R.drawable.chunks_glyph_remove, stacked = false, unavailable = target == null)
+            }, icon = R.drawable.chunks_glyph_remove, stacked = compact, compact = compact, unavailable = target == null)
         else RemovalChoices(row, target, privacyScope, problemWithFiles, close = { setOpen(false) }) { deleteFiles ->
             setOpen(false)
             onRemove(requireNotNull(target), deleteFiles)
@@ -86,7 +87,7 @@ private fun RemovalChoices(
     problemWithFiles: suspend (UnifiedTransferObservation, RemovalTarget) -> String?,
     close: () -> Unit, choose: (Boolean) -> Unit
 ) {
-    BackHandler(onBack = close)
+    PartBackHandler(onBack = close)
     if (target == null) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Connect to this transfer's client to remove it.", Modifier.weight(1f),
@@ -166,9 +167,10 @@ internal class RemovalHost(
 }
 
 @Composable
-internal fun HostedRemoveControl(host: RemovalHost, row: UnifiedTransferObservation, modifier: Modifier = Modifier) =
+internal fun HostedRemoveControl(host: RemovalHost, row: UnifiedTransferObservation, modifier: Modifier = Modifier,
+                                 compact: Boolean = false) =
     TransferRemoveControl(row, host.target(row), host.asking(row.key), { host.ask(row.key, it) },
-        host.privacyScope(row.key), modifier) { target, deleteFiles -> host.start(row, target, deleteFiles) }
+        host.privacyScope(row.key), modifier, compact = compact) { target, deleteFiles -> host.start(row, target, deleteFiles) }
 
 /** Move and Remove of one expanded row, with this row's own last removal result below them. */
 @Composable

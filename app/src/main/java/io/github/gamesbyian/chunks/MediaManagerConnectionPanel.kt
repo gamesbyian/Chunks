@@ -68,10 +68,12 @@ internal fun MediaManagerDetailsHandoff(reportedFolder: String, torrentName: Str
     var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
     val suggestion = remember(reportedFolder, torrentName) { mediaManagerPathSuggestion(reportedFolder, torrentName) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MediaManagerKind.entries.forEach { kind ->
-            OutlinedButton(onClick = { importer = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                contentPadding = CompactButtonPadding) {
-                Text("Ask ${kind.title} to import this download")
+        ResponsiveActionGroup(maxColumns = 2) { cell ->
+            MediaManagerKind.entries.forEach { kind ->
+                OutlinedButton(onClick = { importer = kind }, modifier = cell,
+                    contentPadding = CompactButtonPadding) {
+                    Text("Ask ${kind.title} to import this download")
+                }
             }
         }
         Text("The suggested folder joins the folder this client reports with the torrent name. " +

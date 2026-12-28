@@ -84,7 +84,7 @@ class InstalledLocalTransferIdTest {
                 }.getOrDefault(false)
             }
             LazyComposeActions.activateOnce(rule, exactLocalRow)
-            press("Show technical details")
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             await("Local transfer ID: $localId")
             rule.onNode(hasText("Exact infohash: $localId")).assertDoesNotExist()
             rule.waitUntil(15_000) { foreground() }

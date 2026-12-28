@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,26 +67,18 @@ class UnifiedTransferCapabilityProbePanelTest {
             }
         }
         assertEquals("No implicit probe during composition", 0, userTaps)
-        rule.onNodeWithContentDescription("Show technical details for this transfer")
-            .performScrollTo()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
-            .performClick()
-        rule.onNodeWithContentDescription("Hide technical details for this transfer")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
-        val check = rule.onNodeWithContentDescription(
-            "Check capabilities for Remote · exact / rutorrent2")
-        check.performScrollTo().performClick()
+        // Opening Diagnostics is the request: its one read-only check starts then, and only once.
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         assertEquals(1, userTaps)
         rule.onNodeWithText("Checking capabilities…").assertExists()
         rule.onNodeWithContentDescription("Checking capabilities for Remote · exact / rutorrent2")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "In progress"))
             .assertIsNotEnabled()
         rule.runOnIdle {
             busy.value = false
             error.value = "the signed-in server did not answer"
         }
         val region = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
-        rule.onNode(region).assertExists()
+        assertTrue(rule.onAllNodes(region).fetchSemanticsNodes().isNotEmpty())
         rule.onNodeWithText(
             "Capability check could not be completed: the signed-in server did not answer")
             .performScrollTo().assertExists()
@@ -107,19 +100,20 @@ class UnifiedTransferCapabilityProbePanelTest {
                     stallCheckInProgress = busy.value)
             } }
         }
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         rule.onNodeWithContentDescription(
             "Inspecting this transfer on Exact server without changing it"
         ).performScrollTo()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "In progress"))
             .assertIsNotEnabled()
         assertEquals(0, requests)
         rule.runOnIdle { busy.value = false }
+        rule.waitForIdle()
+        assertEquals("The opened view reads once by itself", 1, requests)
         rule.onNodeWithContentDescription(
             "Inspect this transfer on Exact server without changing it"
         ).performScrollTo()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Ready, read only"))
             .performClick()
-        assertEquals(1, requests)
+        assertEquals(2, requests)
     }
 
     @Test fun savedServerWithoutAnAdapterNeverOffersAProbe() {
@@ -128,8 +122,8 @@ class UnifiedTransferCapabilityProbePanelTest {
                 UnifiedTransferDetailPanel(detail(), "Saved, not signed in", onBack = {})
             } }
         }
-        rule.onNodeWithText("Check client capabilities").assertDoesNotExist()
-        rule.onNodeWithText("Show technical details").performScrollTo().performClick()
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
+        rule.onNodeWithContentDescription("Check capabilities for", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Capabilities in this client").performScrollTo().assertExists()
     }
 

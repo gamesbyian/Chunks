@@ -529,6 +529,7 @@ class ChunksMainActivityAtlasTest {
             "Details for A deliberately very long test filename", substring = true)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(returnRow)
         rule.onNode(returnRow).performClick()
+        DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
         // Details' owning-list action names the short client origin (identity-first Details).
         rule.onNode(androidx.compose.ui.test.SemanticsMatcher("Open <client> transfers") { node ->
             node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
@@ -539,7 +540,7 @@ class ChunksMainActivityAtlasTest {
         rule.onNodeWithText("Search names or hashes").assertExists()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(returnRow)
         rule.onNode(returnRow).performClick()
-        rule.onNodeWithText("Files & priorities…").performScrollTo().performClick()
+        DetailsActions.section(rule, DetailsSection.FILES)
         rule.waitUntil(15_000) {
             rule.onAllNodesWithText("85 client-reported files").fetchSemanticsNodes().isNotEmpty()
         }

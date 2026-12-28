@@ -69,7 +69,8 @@ internal fun LocalDetailsDiscovery(
     change: (block: (LocalDetailsPort) -> String?) -> Unit,
     owner: LocalFolderOwner? = null
 ) {
-    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    val startOpen = startsOpen()
+    var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
     var view by remember(infoHash) { mutableStateOf<LocalTransferDiscovery?>(null) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
     LaunchedEffect(infoHash, expanded, revision) {
@@ -80,12 +81,7 @@ internal fun LocalDetailsDiscovery(
             catch (_: Exception) { null }
         }
     }
-    OutlinedButton(onClick = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-        Text(if (expanded) "Hide peer discovery" else "Peer discovery…")
-    }
+    PartDisclosure("Peer discovery", expanded, "Peer discovery…", "Hide peer discovery", ChunksSemantics.DETAILS_LOCAL_DISCOVERY) { expanded = !expanded }
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (line in localDiscoveryLines(view)) Text(line, style = MaterialTheme.typography.bodySmall)
@@ -99,27 +95,29 @@ internal fun LocalDetailsDiscovery(
                     dht, pex, lsd, current))
             }
         }
-        OutlinedButton(
-            onClick = { apply(dht = !current.dhtAllowed) },
-            enabled = !locked && (open || current.dhtAllowed),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_DHT)
-                .semantics { stateDescription = if (current.dhtAllowed) "Allowed" else "Stopped" }
-        ) { Text(if (current.dhtAllowed) "Stop DHT for this transfer" else "Allow DHT for this transfer") }
-        OutlinedButton(
-            onClick = { apply(pex = !current.pexAllowed) },
-            enabled = !locked && ((open && !current.engineBlocksPex) || current.pexAllowed),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX)
-                .semantics { stateDescription = if (current.pexAllowed) "Allowed" else "Stopped" }
-        ) { Text(if (current.pexAllowed) "Stop peer exchange for this transfer" else "Allow peer exchange for this transfer") }
-        OutlinedButton(
-            onClick = { apply(lsd = !current.lsdAllowed) },
-            enabled = !locked && (open || current.lsdAllowed),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_LSD)
-                .semantics { stateDescription = if (current.lsdAllowed) "Inherit device setting" else "Blocked" }
-        ) { Text(if (current.lsdAllowed) "Block local network announcements" else "Use device setting for local announcements") }
+        ResponsiveActionGroup { cell ->
+            OutlinedButton(
+                onClick = { apply(dht = !current.dhtAllowed) },
+                enabled = !locked && (open || current.dhtAllowed),
+                modifier = cell
+                    .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_DHT)
+                    .semantics { stateDescription = if (current.dhtAllowed) "Allowed" else "Stopped" }
+            ) { Text(if (current.dhtAllowed) "Stop DHT for this transfer" else "Allow DHT for this transfer") }
+            OutlinedButton(
+                onClick = { apply(pex = !current.pexAllowed) },
+                enabled = !locked && ((open && !current.engineBlocksPex) || current.pexAllowed),
+                modifier = cell
+                    .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX)
+                    .semantics { stateDescription = if (current.pexAllowed) "Allowed" else "Stopped" }
+            ) { Text(if (current.pexAllowed) "Stop peer exchange for this transfer" else "Allow peer exchange for this transfer") }
+            OutlinedButton(
+                onClick = { apply(lsd = !current.lsdAllowed) },
+                enabled = !locked && (open || current.lsdAllowed),
+                modifier = cell
+                    .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_LSD)
+                    .semantics { stateDescription = if (current.lsdAllowed) "Inherit device setting" else "Blocked" }
+            ) { Text(if (current.lsdAllowed) "Block local network announcements" else "Use device setting for local announcements") }
+        }
     }
 }
 

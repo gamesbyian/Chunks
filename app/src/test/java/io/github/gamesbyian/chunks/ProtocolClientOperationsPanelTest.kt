@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -67,17 +68,18 @@ class ProtocolClientOperationsPanelTest {
         } }
         fun click(text: String) = rule.onNodeWithText(text).performScrollTo().performClick()
         click("Next 40")
-        click("Folder42/movie.bin · Normal")
+        rule.onNodeWithContentDescription("Folder42/movie.bin, priority normal", substring = true).performScrollTo().performClick()
         rule.onNodeWithText("Filter files by path").performScrollTo().performTextReplacement("folder2/")
-        click("Folder2/movie.bin · Normal")
+        rule.onNodeWithContentDescription("Folder2/movie.bin, priority normal", substring = true).performScrollTo().performClick()
         assertEquals(original + mapOf(84 to ClientFilePriority.HIGH, 4 to ClientFilePriority.HIGH), draft.value)
         click("Show all draft changes")
-        rule.onNodeWithText("Folder42/movie.bin · Normal → High").assertExists()
-        rule.onNodeWithText("Folder2/movie.bin · Normal → High").assertExists()
+        rule.onNodeWithContentDescription("Folder42/movie.bin, priority high", substring = true).assertExists()
+        rule.onNodeWithContentDescription("Folder2/movie.bin, priority high", substring = true).assertExists()
+        assertEquals(2, rule.onAllNodesWithText("Normal → High").fetchSemanticsNodes().size)
         click("Discard draft changes")
         assertEquals(original, draft.value)
-        rule.onNodeWithText("Folder2/movie.bin · Normal").assertExists()
-        rule.onNodeWithText("Folder42/movie.bin · Normal").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Folder2/movie.bin, priority normal", substring = true).assertExists()
+        rule.onNodeWithContentDescription("Folder42/movie.bin", substring = true).assertDoesNotExist()
     }
 
     @Test fun biglyCannotDraftANewSkipWhenBytesArePresentOrUnknown() {
@@ -91,7 +93,7 @@ class ProtocolClientOperationsPanelTest {
                     true, false, false, false, true) { draft.value = it }
             }
         } }
-        for (index in 0..2) rule.onNodeWithText("#$index · part$index · High").performScrollTo().performClick()
+        for (index in 0..2) rule.onNodeWithContentDescription("#$index · part$index, priority high", substring = true).performScrollTo().performClick()
         assertEquals(listOf(ClientFilePriority.LOW, ClientFilePriority.LOW, ClientFilePriority.SKIP),
             files.map { draft.value[it.index] })
     }

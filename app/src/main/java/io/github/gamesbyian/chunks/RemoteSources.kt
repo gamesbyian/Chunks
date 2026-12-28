@@ -193,9 +193,9 @@ internal object RemoteSources {
 /** Details on a remote client: the transfer's labels, trackers and web seeds on request, with the exact changes that client takes. */
 @Composable
 internal fun RemoteDetailsSources(hash: String, clientLabel: String, environment: String?, current: Boolean, client: TorrentClient) {
-    RemoteDetailsLabels(hash, clientLabel, environment, current, client)
-    for (kind in ClientSourceKind.entries) if (kind in client.sourceKinds)
-        RemoteSourceList(kind, hash, clientLabel, environment, current, client)
+    InSection(DetailsSection.COLLECTIONS) { RemoteDetailsLabels(hash, clientLabel, environment, current, client) }
+    InSection(DetailsSection.PEERS) { for (kind in ClientSourceKind.entries) if (kind in client.sourceKinds)
+        RemoteSourceList(kind, hash, clientLabel, environment, current, client) }
 }
 
 @Composable
@@ -250,9 +250,12 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
         }
     }
     val button = Modifier.heightIn(min = 48.dp)
+    ReadWhenShown(hash, client, ready = current) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { message = null; removing = null; request++ }, enabled = current && !busy,
-            modifier = button.fillMaxWidth().testTag(tag)) { Text(if (list == null) "Show ${noun}s" else "Show ${noun}s again") }
+        PartRead(if (kind == ClientSourceKind.TRACKER) "Trackers" else "Web seeds",
+            if (list == null) "Show ${noun}s" else "Show ${noun}s again", current && !busy, tag) {
+            message = null; removing = null; request++
+        }
         val shown = list
         if (shown != null) {
             if (shown.entries.isEmpty()) Text("$clientLabel lists no ${noun}s for this transfer.", style = MaterialTheme.typography.bodyMedium)

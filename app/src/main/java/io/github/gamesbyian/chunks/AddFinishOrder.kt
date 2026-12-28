@@ -108,11 +108,13 @@ internal fun AddFinishOrderChoice(
             initialMode = chosen?.mode ?: FinishInOrderPlanner.Mode.BALANCED,
             confirmLabel = "Use this order", sequentialSupported = sequentialSupported, twoBands = twoBands)
         else {
-            OutlinedButton(onClick = { reviewing = true }, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Arrange the order…") }
-            if (chosen != null) OutlinedButton(onClick = { onArranged(null) }, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (found != null) "Use the detected order" else "Clear this order")
+            ResponsiveActionGroup(maxColumns = 2) { cell ->
+                OutlinedButton(onClick = { reviewing = true }, enabled = enabled,
+                    modifier = cell) { Text("Arrange the order…") }
+                if (chosen != null) OutlinedButton(onClick = { onArranged(null) }, enabled = enabled,
+                    modifier = cell) {
+                    Text(if (found != null) "Use the detected order" else "Clear this order")
+            }
             }
         }
     }

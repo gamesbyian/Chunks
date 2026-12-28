@@ -35,27 +35,29 @@ internal fun RemotePeerOriginsCheck(hash: String, clientLabel: String, current: 
     var lines by remember(hash, client, current) { mutableStateOf(emptyList<String>()) }
     var reviewed by remember(hash, client, current) { mutableStateOf(false) }
     var reads by remember(hash, client, current) { mutableStateOf(0) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(enabled = current && !reading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
-            reading = true
-            reviewed = false
-            lines = listOf("Reading peer sources on $clientLabel…")
-            scope.launch {
-                try {
-                    val facts = withContext(Dispatchers.IO) { client.peerOrigins(hash) }?.takeIf { it.reportsAnything }
-                    lines = facts?.let { peerOriginLines(it, clientLabel) + "Observed ${outcomeTime(System.currentTimeMillis())}." }
-                        ?: listOf("$clientLabel does not report peer sources.")
-                    reviewed = facts != null
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (error: Exception) {
-                    lines = listOf("Peer sources could not be read: ${RemoteProtocolConnect.explain(error)}")
-                } finally {
-                    reads++
-                    reading = false
-                }
+    fun read() {
+        reading = true
+        reviewed = false
+        lines = listOf("Reading peer sources on $clientLabel…")
+        scope.launch {
+            try {
+                val facts = withContext(Dispatchers.IO) { client.peerOrigins(hash) }?.takeIf { it.reportsAnything }
+                lines = facts?.let { peerOriginLines(it, clientLabel) + "Observed ${outcomeTime(System.currentTimeMillis())}." }
+                    ?: listOf("$clientLabel does not report peer sources.")
+                reviewed = facts != null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                lines = listOf("Peer sources could not be read: ${RemoteProtocolConnect.explain(error)}")
+            } finally {
+                reads++
+                reading = false
             }
-        }) { Text("Check peer sources and verified data") }
+        }
+    }
+    ReadWhenShown(hash, client, current, ready = current) { read() }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PartRead("Peer sources and verified data", "Check peer sources and verified data", current && !reading, null) { read() }
         val shown = reads
         ReviewedDetailLines(lines, copyOwner.takeIf { reviewed && current && !reading }, shown, "Copy peer source check") { shown == reads && !reading }
     }

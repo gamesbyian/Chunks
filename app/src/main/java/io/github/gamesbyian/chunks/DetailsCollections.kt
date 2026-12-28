@@ -51,7 +51,7 @@ internal fun DetailsCollections(
         }
     }
     val editOwner = noteCopyOwner?.takeIf { it.current() && (!requireEditOwner || outcome?.current == true) }
-    key(scope, infoHash) {
+    InSection(DetailsSection.COLLECTIONS) { key(scope, infoHash) {
         // A Details read that goes stale retains the hash and scope. The unsaved selection stays, but nothing
         // can be saved until the reviewed observation has its current owner again.
         val mounted = remember { AtomicBoolean(true) }
@@ -79,8 +79,13 @@ internal fun DetailsCollections(
                 revision++
             }
         }
+    } }
+    InSection(DetailsSection.NOTES) {
+        TransferNotesSection(scope, infoHash, noteCopyOwner, localRegistration)
+        noteCopyOwner?.let { TransferAnnotationsSection(scope, infoHash, it, localRegistration) }
     }
-    TransferNotesSection(scope, infoHash, noteCopyOwner, localRegistration)
-    noteCopyOwner?.let { TransferAnnotationsSection(scope, infoHash, it, localRegistration) }
-    outcome?.let { TransferOutcomeSection(scope, infoHash, it, copyOwner = noteCopyOwner, localRegistration = localRegistration) }
+    // Records a verified download as soon as Details observes it, whether or not this view was opened.
+    outcome?.let { InSection(DetailsSection.NOTES, always = true) {
+        TransferOutcomeSection(scope, infoHash, it, copyOwner = noteCopyOwner, localRegistration = localRegistration)
+    } }
 }
