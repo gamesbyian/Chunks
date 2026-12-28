@@ -24,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -140,14 +141,17 @@ private fun ViewTabs(chosen: TransferViewTab, filtered: Boolean, choose: (Transf
     val tabs: @Composable () -> Unit = {
         TransferViewTab.entries.forEach { tab ->
             Tab(tab == chosen, onClick = { choose(tab) }, selectedContentColor = ChunksColors.PurpleLight,
-                unselectedContentColor = ChunksColors.Text, modifier = Modifier.testTag("transfers-view-tab.${tab.name}"),
-                text = { Text(if (tab == TransferViewTab.FILTER && filtered) "Filter •" else tab.label, maxLines = 1,
-                    modifier = Modifier.semantics {
+                unselectedContentColor = ChunksColors.Text, modifier = Modifier.testTag("transfers-view-tab.${tab.name}")) {
+                // Material's own tab text keeps 16 dp on both sides, which cuts a word off on a narrow screen.
+                Text(if (tab == TransferViewTab.FILTER && filtered) "Filter •" else tab.label, maxLines = 1,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp).semantics {
                         if (tab == TransferViewTab.FILTER && filtered) contentDescriptionOf("Filter, filters chosen")
-                    }) })
+                    })
+            }
         }
     }
-    if (LocalDensity.current.fontScale >= 1.3f) SecondaryScrollableTabRow(chosen.ordinal, containerColor = ChunksColors.Background,
+    if (LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 260f) SecondaryScrollableTabRow(chosen.ordinal, containerColor = ChunksColors.Background,
         contentColor = ChunksColors.PurpleLight, edgePadding = 0.dp, divider = {}, tabs = tabs)
     else SecondaryTabRow(chosen.ordinal, containerColor = ChunksColors.Background, contentColor = ChunksColors.PurpleLight,
         divider = {}, tabs = tabs)
@@ -242,8 +246,9 @@ private fun <T> ChoiceChips(title: String, choices: List<T>, chosen: T?, label: 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChoiceGroup(title: String, choices: @Composable () -> Unit) {
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.semantics { heading() })
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { choices() }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) { choices() }
     }
 }

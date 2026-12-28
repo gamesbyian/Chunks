@@ -31,6 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -98,6 +99,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import io.github.gamesbyian.chunks.model.EnvironmentHue
 import io.github.gamesbyian.chunks.model.EnvironmentPalette
 import kotlinx.coroutines.Dispatchers
@@ -706,7 +709,10 @@ internal fun CombinedBatchSection(
     onClear: () -> Unit,
     onRun: (Boolean) -> Unit,
     rows: () -> List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation> = { emptyList() },
-    onRemove: ((List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation>) -> Unit)? = null
+    onRemove: ((List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation>) -> Unit)? = null,
+    /** Whether the less common actions are open. They always are where [onMore] is null. */
+    more: Boolean = true,
+    onMore: (() -> Unit)? = null
 ) {
     var confirming by remember(io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision) {
         mutableStateOf<Boolean?>(null)
@@ -715,17 +721,22 @@ internal fun CombinedBatchSection(
         CombinedBatchFeedback(running = running, outcomes = result)
         if (selected.isEmpty()) return@Column
         val hidden = (selected - visible).size
-        Text("${selected.size} selected" + (if (hidden > 0) ", $hidden not shown by the current view" else ""),
-            style = MaterialTheme.typography.titleSmall)
+        // Clear and More move to a line of their own where large text leaves no room beside the count.
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
+            Text("${selected.size} selected" + (if (hidden > 0) ", $hidden not shown by the current view" else ""),
+                style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+            TextButton(onClick = { onClear(); confirming = null }, enabled = !running,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear") }
+            if (onMore != null) TextButton(onClick = onMore, modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-selection-more")
+                .semantics { stateDescription = if (more) "Expanded" else "Collapsed" }) { Text(if (more) "Fewer actions" else "More actions") }
+        }
         ResponsiveActionGroup { actionModifier ->
             OutlinedButton(onClick = { confirming = true }, enabled = !running,
                 modifier = actionModifier) { Text("Start…") }
             OutlinedButton(onClick = { confirming = false }, enabled = !running,
                 modifier = actionModifier) { Text("Stop…") }
-            OutlinedButton(onClick = { onClear(); confirming = null }, enabled = !running,
-                modifier = actionModifier) { Text("Clear") }
         }
-        if (onRemove != null) CombinedBatchRemove(selected, rows, running, onRemove)
+        if (more && onRemove != null) CombinedBatchRemove(selected, rows, running, onRemove)
         val wanted = confirming ?: return@Column
         val confirmBroadChange = rememberBroadChangeGate()
         Text(combinedBatchPreview(wanted, selected, labels), style = MaterialTheme.typography.bodyMedium)

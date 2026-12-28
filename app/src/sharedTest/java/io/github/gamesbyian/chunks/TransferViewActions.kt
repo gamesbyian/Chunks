@@ -43,9 +43,9 @@ internal object TransferViewActions {
         rule.onNode(hasTestTag(ChunksSemantics.MODAL_CLOSE)).performClick()
         rule.waitForIdle()
     }
-    /** One item of More tools, by its tag. */
+    /** One item of the list menu, by its tag. */
     fun tool(rule: ComposeTestRule, tag: String) {
-        reach(rule, "transfers-more-tools")
+        reach(rule, "transfers-list-menu")
         rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
         rule.onNode(hasTestTag(tag)).performClick()
         rule.waitForIdle()

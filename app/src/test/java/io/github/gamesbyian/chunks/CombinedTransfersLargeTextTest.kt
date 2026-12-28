@@ -56,8 +56,8 @@ class CombinedTransfersLargeTextTest {
     }
 
     private fun clickMoreTools() {
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("transfers-more-tools"))
-        rule.onNodeWithTag("transfers-more-tools").performClick()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("transfers-list-menu"))
+        rule.onNodeWithTag("transfers-list-menu").performClick()
     }
 
     private fun show(openLocal: IntArray, back: IntArray) {

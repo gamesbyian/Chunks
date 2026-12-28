@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/icons/navigation/feed.svg (solid) by tools/generate_icon_vectors.cjs (sha256 20fa467a77ff66cc); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M12 28 L14.352 28.116 L16.682 28.461 L18.967 29.033 L21.184 29.827 L23.314 30.834 L25.334 32.045 L27.225 33.448 L28.971 35.029 L30.552 36.775 L31.955 38.666 L33.166 40.686 L34.173 42.816 L34.967 45.033 L35.539 47.318 L35.884 49.648 L36 52" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M12 12 L15.921 12.193 L19.804 12.769 L23.611 13.722 L27.307 15.045 L30.856 16.723 L34.223 18.741 L37.376 21.08 L40.284 23.716 L42.92 26.624 L45.259 29.777 L47.277 33.144 L48.955 36.693 L50.278 40.389 L51.231 44.196 L51.807 48.079 L52 52" android:strokeColor="#FF0B0F17" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M12 47 L12.096 46.025 L12.381 45.087 L12.843 44.222 L13.464 43.464 L14.222 42.843 L15.087 42.381 L16.025 42.096 L17 42 L17.975 42.096 L18.913 42.381 L19.778 42.843 L20.536 43.464 L21.157 44.222 L21.619 45.087 L21.904 46.025 L22 47 L21.904 47.975 L21.619 48.913 L21.157 49.778 L20.536 50.536 L19.778 51.157 L18.913 51.619 L17.975 51.904 L17 52 L16.025 51.904 L15.087 51.619 L14.222 51.157 L13.464 50.536 L12.843 49.778 L12.381 48.913 L12.096 47.975 L12 47 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M12 47 L12.096 46.025 L12.381 45.087 L12.843 44.222 L13.464 43.464 L14.222 42.843 L15.087 42.381 L16.025 42.096 L17 42 L17.975 42.096 L18.913 42.381 L19.778 42.843 L20.536 43.464 L21.157 44.222 L21.619 45.087 L21.904 46.025 L22 47 L21.904 47.975 L21.619 48.913 L21.157 49.778 L20.536 50.536 L19.778 51.157 L18.913 51.619 L17.975 51.904 L17 52 L16.025 51.904 L15.087 51.619 L14.222 51.157 L13.464 50.536 L12.843 49.778 L12.381 48.913 L12.096 47.975 L12 47 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
+</vector>

@@ -245,7 +245,7 @@ class TransferCardInteractionTest {
     private val neighbours get() = listOf("Open Movie Archive 2160p", "Field Recordings, Spring Collection.flac", "Public Domain Reader.epub",
         "Harbour Lights S02E07 1080p", "Linux distribution 42 x86_64.iso", "Garden Atlas").mapIndexed { at, name ->
         remoteRow.copy(key = UnifiedTransferKey.of(EnvironmentId("client$at"), "%040x".format(at * 77 + 5)), displayName = name,
-            originalName = name, progressPpm = 160_000L * (at + 1)) to (at == 1)
+            originalName = name, progressPpm = 160_000 * (at + 1)) to (at == 1)
     }
 
     private val everyday get() = listOf(local(false) to false, local(true, "Disk full").let { it.copy(hasError = false) } to true,

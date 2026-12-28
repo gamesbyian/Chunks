@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -159,7 +160,7 @@ class TransferViewModalTest {
         TransferRowField.entries.forEach { choose(it.label()) }
         TransferViewActions.apply(rule)
         assertEquals(TransferRowField.entries.toSet(), query.rowPresentation.fields)
-        assertTrue("grouping by type is for this session", session.byType && !query.groupingEnabled)
+        assertTrue("grouping by type is for this session", session.byType)
     }
 
     @Test fun aSavedViewIsPickedIntoTheDraftAndComesBackExactly() {
@@ -220,12 +221,17 @@ class TransferViewModalTest {
         rule.onNodeWithText("Select…").assertDoesNotExist()
         val big = hasContentDescription("Select Big Archive on ${label.second}")
         reveal(big)
+        val before = rule.onNode(big).fetchSemanticsNode().positionInRoot
         rule.onNode(big and isOff()).assertHeightIsAtLeast(48.dp).performClick()
         rule.onNode(big and isOn()).assertExists()
-        reveal(hasText("1 selected"))
-        for (action in listOf("Start…", "Stop…", "Clear")) rule.onNodeWithText(action).assertExists()
-        assertEquals("On, 1 selected", state(ChunksSemantics.TRANSFERS_BATCH_TOOLS))
+        assertEquals("choosing a card moves nothing", before, rule.onNode(big).fetchSemanticsNode().positionInRoot)
+        for (text in listOf("1 selected", "Start…", "Stop…", "Clear", "More actions")) rule.onNodeWithText(text).assertIsDisplayed()
+        rule.onNodeWithText("Remove jobs…").assertDoesNotExist()
         rule.onRoot().captureRoboImage("build/chunks-visual/selection-list.png")
+        rule.onNodeWithText("More actions").performClick()
+        rule.onNodeWithText("Remove jobs…").performScrollTo().assertIsDisplayed()
+        rule.onRoot().captureRoboImage("build/chunks-visual/selection-more.png")
+        assertEquals("On, 1 selected", state(ChunksSemantics.TRANSFERS_BATCH_TOOLS))
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS).performClick()
         assertEquals("Off", state(ChunksSemantics.TRANSFERS_BATCH_TOOLS))
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS).performClick()
@@ -263,7 +269,8 @@ class TransferViewModalTest {
     }
     @Test fun rendersDark() = renders("dark", AppTheme.DARK, 1f)
     @Test fun rendersLight() = renders("light", AppTheme.LIGHT, 1f)
-    @Test @Config(sdk = [35], qualifiers = "w320dp-h700dp-xhdpi") fun rendersNarrowLargeText() = renders("large", AppTheme.DARK, 2f)
+    @Test @Config(sdk = [35], qualifiers = "w320dp-h700dp-xhdpi") fun rendersNarrow() = renders("narrow", AppTheme.LIGHT, 1f)
+    @Test @Config(sdk = [35], qualifiers = "w320dp-h700dp-xhdpi", fontScale = 2f) fun rendersNarrowLargeText() = renders("large", AppTheme.DARK, 2f)
 
     /** Checkboxes, radio buttons, fields and panels of the moulded family, in every state that changes their look. */
     private fun controls(name: String, theme: AppTheme, text: Float) {

@@ -154,6 +154,7 @@ private class CombinedBatchViewControls {
     var quickResults by mutableStateOf<Map<UnifiedTransferKey, List<String>>>(emptyMap())
     val filePriority = SelectedFilePriorityRun()
     val idle get() = !batchRunning && quickRunning == null
+    val offersActions get() = selected.isNotEmpty() || !idle || batchResult.isNotEmpty()
 
     /** Leaves both ways of choosing cards. Runs nothing. */
     fun leave() {
@@ -2230,116 +2231,14 @@ internal fun CombinedTransfersScreen(
                 }
             }
         }
-        if (!firstRunVisible && !textSelection.value && !batchControls.batchRunning &&
-            batchControls.selected.isEmpty() && environmentVisible(query.scope, EnvironmentSnapshots.LOCAL) &&
+        // Stays while cards are being chosen: taking it away then would move them.
+        if (!firstRunVisible && !textSelection.value && environmentVisible(query.scope, EnvironmentSnapshots.LOCAL) &&
             namedViewAvailable(WeeklyTransferReview.local)) item(key = "local-weekly-review") {
             val local = sources.singleOrNull { it.environment == EnvironmentSnapshots.LOCAL }
             if (local != null) WeeklyReview(local) { filter ->
                 if (namedViewAvailable(WeeklyTransferReview.local)) {
                     sessionView.showAll()
                     update(query.copy(scope = WeeklyTransferReview.local, filter = filter, search = ""))
-                }
-            }
-        }
-        // What a selection offers stands ahead of the rows, and only while selecting.
-        if (batchControls.selecting) {
-        item(key = SELECTION_ACTIONS_KEY) {
-            key(batchIdentity) {
-            CombinedBatchSection(
-                selected = batchControls.selected,
-                visible = result.transfers.map { it.key }.toSet(),
-                labels = labels,
-                running = batchControls.batchRunning || batchControls.quickRunning != null,
-                result = batchControls.batchResult,
-                rows = { sources.flatMap { it.transfers } },
-                onRemove = { reviewed ->
-                    batchControls.batchRunning = true
-                    batchControls.batchResult = emptyList()
-                    val owner = batchIdentity
-                    val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
-                        reviewed.mapTo(mutableSetOf()) { it.key.environment }, protocolSources.registration)
-                    val targets = typedRemoveTargets(chosenProfiles, labels, { protocolOwnerCurrent(it) },
-                        protocolSources.registration) + localRemoveTarget(context) +
-                        rtorrentRemoveTarget({ latestDetailScope.value.server }, serverId, "rTorrent")
-                    batchScope.launch {
-                        if (latestBatchIdentity.value != owner) return@launch
-                        try {
-                            val lines = removeSelectedJobs(context, reviewed, targets) {
-                                latestBatchIdentity.value == owner
-                            }
-                            if (latestBatchIdentity.value == owner) batchControls.batchResult = lines
-                        } finally {
-                            if (latestBatchIdentity.value == owner) {
-                                batchControls.selected = emptySet()
-                                batchControls.batchRunning = false
-                                chosenProfiles.forEach { protocolSources.reload(it.environment) }
-                            }
-                        }
-                    }
-                },
-                onClear = { batchControls.selected = emptySet() },
-                onRun = { start ->
-                    batchControls.batchRunning = true
-                    batchControls.batchResult = emptyList()
-                    val chosen = batchControls.selected
-                    val snapshot = sources
-                    val owner = batchIdentity
-                    val lifecycle = server?.lifecycle
-                    val capturedServer = server
-                    val targetServer = serverId
-                    val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
-                        chosen.mapTo(mutableSetOf()) { it.environment }, protocolSources.registration)
-                    ProtocolOperationReceipts.install(context)
-                    val typedReceipts = ProtocolOperationReceipts.owner
-                    batchScope.launch {
-                        // Dispatch may be queued behind a server/account switch.
-                        if (latestBatchIdentity.value != owner) return@launch
-                        var unconfirmedLocalStops = 0
-                        try {
-                            val queueResults = mutableListOf<String>()
-                            val report = describeCombinedBatchSafely({ labels[it] ?: it.value }) {
-                                runCombinedLifecycle(chosen, start, snapshot, lifecycle, targetServer,
-                                    serverSource = capturedServer,
-                                    localStart = capacityDialog.startHandler(context, chosen, queueResults) {
-                                        latestBatchIdentity.value == owner
-                                    },
-                                    reviewStillCurrent = { latestBatchIdentity.value == owner },
-                                    onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ },
-                                    typed = combinedTypedLifecycle(chosenProfiles, snapshot, typedReceipts, {
-                                        latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
-                                    }, protocolSources.registration))
-                            }
-                            // A late completion is evidence about the OLD owner only.
-                            if (latestBatchIdentity.value == owner) {
-                                val warning = io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget
-                                    .warning(unconfirmedLocalStops)
-                                batchControls.batchResult = report + queueResults + listOfNotNull(warning.trim().takeIf { it.isNotEmpty() })
-                            }
-                        } finally {
-                            if (latestBatchIdentity.value == owner) {
-                                batchControls.selected = emptySet()
-                                batchControls.batchRunning = false
-                                chosenProfiles.forEach { protocolSources.reload(it.environment) }
-                            }
-                        }
-                    }
-                }
-            )
-            }
-        }
-        }
-        if ((batchControls.selecting || clientMove.working) && !textSelection.value) item(key = "client-batch-move") {
-            key(batchIdentity) {
-                CombinedClientBatchTools(protocolSources, clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
-                    protocolOwnerCurrent, server.takeIf { serverPrivacy?.mayShow == true && !it.staleOrMissing() }, serverId,
-                    localPrivacy.mayShow && !(inventory.localRunning && inventory.localFrame.stale), labels, batchScope, onChanged = { touched ->
-                        protocolProfiles.filter { it.id in touched }.forEach { protocolSources.reload(it.environment) }
-                        if (serverId?.value in touched) server?.refresh?.invoke()
-                    }) {
-                    latestBatchIdentity.value == batchIdentity &&
-                        TransferPrivacyPolicyStore.revision == policyRevision &&
-                        TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
-                        TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
                 }
             }
         }
@@ -2660,7 +2559,103 @@ internal fun CombinedTransfersScreen(
             }
         }, modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked))
     } // scroll viewport
-    SelectionSummary(batchControls.selected.size, listState) { batchScope.launch { listState.scrollToItem(COMBINED_ADD_ITEM_INDEX) } }
+    // What a selection offers is docked under the list, so choosing a card never moves the cards.
+    if ((batchControls.selecting && batchControls.offersActions) || clientMove.working) SelectionDock { key(batchIdentity) {
+        var more by rememberSaveable { mutableStateOf(false) }
+        if (batchControls.selecting) CombinedBatchSection(
+            selected = batchControls.selected,
+            more = more, onMore = { more = !more },
+            visible = result.transfers.map { it.key }.toSet(),
+            labels = labels,
+            running = batchControls.batchRunning || batchControls.quickRunning != null,
+            result = batchControls.batchResult,
+            rows = { sources.flatMap { it.transfers } },
+            onRemove = { reviewed ->
+                batchControls.batchRunning = true
+                batchControls.batchResult = emptyList()
+                val owner = batchIdentity
+                val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
+                    reviewed.mapTo(mutableSetOf()) { it.key.environment }, protocolSources.registration)
+                val targets = typedRemoveTargets(chosenProfiles, labels, { protocolOwnerCurrent(it) },
+                    protocolSources.registration) + localRemoveTarget(context) +
+                    rtorrentRemoveTarget({ latestDetailScope.value.server }, serverId, "rTorrent")
+                batchScope.launch {
+                    if (latestBatchIdentity.value != owner) return@launch
+                    try {
+                        val lines = removeSelectedJobs(context, reviewed, targets) {
+                            latestBatchIdentity.value == owner
+                        }
+                        if (latestBatchIdentity.value == owner) batchControls.batchResult = lines
+                    } finally {
+                        if (latestBatchIdentity.value == owner) {
+                            batchControls.selected = emptySet()
+                            batchControls.batchRunning = false
+                            chosenProfiles.forEach { protocolSources.reload(it.environment) }
+                        }
+                    }
+                }
+            },
+            onClear = { batchControls.selected = emptySet() },
+            onRun = { start ->
+                batchControls.batchRunning = true
+                batchControls.batchResult = emptyList()
+                val chosen = batchControls.selected
+                val snapshot = sources
+                val owner = batchIdentity
+                val lifecycle = server?.lifecycle
+                val capturedServer = server
+                val targetServer = serverId
+                val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
+                    chosen.mapTo(mutableSetOf()) { it.environment }, protocolSources.registration)
+                ProtocolOperationReceipts.install(context)
+                val typedReceipts = ProtocolOperationReceipts.owner
+                batchScope.launch {
+                    // Dispatch may be queued behind a server/account switch.
+                    if (latestBatchIdentity.value != owner) return@launch
+                    var unconfirmedLocalStops = 0
+                    try {
+                        val queueResults = mutableListOf<String>()
+                        val report = describeCombinedBatchSafely({ labels[it] ?: it.value }) {
+                            runCombinedLifecycle(chosen, start, snapshot, lifecycle, targetServer,
+                                serverSource = capturedServer,
+                                localStart = capacityDialog.startHandler(context, chosen, queueResults) {
+                                    latestBatchIdentity.value == owner
+                                },
+                                reviewStillCurrent = { latestBatchIdentity.value == owner },
+                                onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ },
+                                typed = combinedTypedLifecycle(chosenProfiles, snapshot, typedReceipts, {
+                                    latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
+                                }, protocolSources.registration))
+                        }
+                        // A late completion is evidence about the OLD owner only.
+                        if (latestBatchIdentity.value == owner) {
+                            val warning = io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget
+                                .warning(unconfirmedLocalStops)
+                            batchControls.batchResult = report + queueResults + listOfNotNull(warning.trim().takeIf { it.isNotEmpty() })
+                        }
+                    } finally {
+                        if (latestBatchIdentity.value == owner) {
+                            batchControls.selected = emptySet()
+                            batchControls.batchRunning = false
+                            chosenProfiles.forEach { protocolSources.reload(it.environment) }
+                        }
+                    }
+                }
+            }
+        )
+        if ((more && batchControls.selected.isNotEmpty()) || clientMove.working)
+            CombinedClientBatchTools(protocolSources, clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
+                protocolOwnerCurrent, server.takeIf { serverPrivacy?.mayShow == true && !it.staleOrMissing() }, serverId,
+                localPrivacy.mayShow && !(inventory.localRunning && inventory.localFrame.stale), labels, batchScope, onChanged = { touched ->
+                    protocolProfiles.filter { it.id in touched }.forEach { protocolSources.reload(it.environment) }
+                    if (serverId?.value in touched) server?.refresh?.invoke()
+                }) {
+                latestBatchIdentity.value == batchIdentity &&
+                    TransferPrivacyPolicyStore.revision == policyRevision &&
+                    TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
+                    TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
+            }
+    } }
     ActivityStrip(activityItems)
     if (showNavigationFooter) AuthenticatedTransfersFooter(
         optionsOpen = disclosures.showingViewOptions,

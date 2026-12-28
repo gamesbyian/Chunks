@@ -498,9 +498,10 @@ class CombinedTwoRealServersInstrumentedTest {
                 RTorrentRemote(credsFor(url)).listTransfers("main")
             }.single { it.hash.equals(sharedHash, true) }.started
             fun runBatch(action: String, confirm: String) {
-                scrollTo(action)
+                // The selection's actions are docked above the footer, outside the list.
+                waitFor("selection actions", 30_000) { visible(action) }
                 rule.onNodeWithText(action).performClick()
-                scrollTo(confirm)
+                waitFor("batch confirmation", 30_000) { visible(confirm) }
                 rule.onNodeWithText(confirm).performClick()
                 waitFor("batch outcome", 60_000) { visible("Batch result available") }
             }

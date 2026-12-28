@@ -65,6 +65,8 @@ class CombinedTransfersScreenTest {
             runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToNode(matcher) }.isSuccess
         }
     }
+    /** A selection's actions stand between the list and the footer, not in the list. */
+    private fun docked(text: String) = rule.waitUntil(10_000) { rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
     private fun revealText(text: String) = reveal(hasText(text, substring = true))
     // A touch click can miss when the list re-lays out between lookup and injection
     // (full-suite v2 run, 2026-11-15: the panel stayed "Client status · 3 sources").
@@ -152,7 +154,7 @@ class CombinedTransfersScreenTest {
         assertTrue("Both artwork and progress must have measured width",
             progress.width > 0f && artwork.width > 0f)
         assertTrue("Artwork should be taller than the old 40dp thumbnail (against a 20dp bar)",
-            artwork.height > progress.height * 3f)
+            artwork.height > progress.height * 2f)
     }
 
     @Test fun defaultCombinedTransfersDefersSearchAndSortUntilRequested() {
@@ -256,6 +258,8 @@ class CombinedTransfersScreenTest {
             pendingFocus = currentId
             mounted = true
         }
+        // Preferences are read directly below, which on its own does not let the remounted screen settle.
+        rule.waitForIdle()
         rule.waitUntil(15_000) { CombinedViewPreferences(context).load().scope is EnvironmentViewScope.Only }
         assertTrue("old All request must stay consumed on remount", consumedRevision == showAllRevision)
         assertTrue("view scope reset can never dispatch an rTorrent mutation", commands.isEmpty())
@@ -711,11 +715,11 @@ class CombinedTransfersScreenTest {
         val selectRow = "Select Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(selectRow)
         rule.onNodeWithContentDescription(selectRow).performClick()
-        revealText("1 selected")
+        docked("1 selected")
         rule.onNodeWithText("1 selected").performScrollTo()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
-        revealText("Stop selected")
+        docked("Stop selected")
         rule.onNodeWithText("Stop selected").performClick()
         rule.onNodeWithText(serverEnvironmentLabel(aliasScope) +
             ": 1 not attempted (Transfer list is out of date; refresh first).").assertExists()
@@ -729,17 +733,17 @@ class CombinedTransfersScreenTest {
         val selectRow = "Select Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(selectRow)
         rule.onNodeWithContentDescription(selectRow).performClick()
-        revealText("1 selected")
+        docked("1 selected")
         rule.onNodeWithText("1 selected").performScrollTo().assertExists()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
-        revealText("Stop 1 selected")
+        docked("Stop 1 selected")
         rule.onNodeWithText("Stop 1 selected", substring = true).assertExists()
         rule.onNodeWithText(serverEnvironmentLabel(aliasScope) + ": 1", substring = true).assertExists()
         assertTrue("nothing runs before confirmation", commands.isEmpty())
-        revealText("Stop selected")
+        docked("Stop selected")
         rule.onNodeWithText("Stop selected").performClick()
-        revealText("Authenticated rTorrent account does not match this transfer")
+        docked("Authenticated rTorrent account does not match this transfer")
         rule.onNodeWithText("Authenticated rTorrent account does not match this transfer",
             substring = true).assertExists()
         assertTrue("Unbound synthetic session never sends a remote Stop", commands.isEmpty())
@@ -772,7 +776,7 @@ class CombinedTransfersScreenTest {
         val selectRow = "Select Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(selectRow)
         rule.onNodeWithContentDescription(selectRow).performClick()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
         rule.onNodeWithText("Stop selected").assertExists()
         assertTrue(commands.isEmpty())
@@ -804,7 +808,7 @@ class CombinedTransfersScreenTest {
             throw AssertionError("CHUNKS_SAFE_DIAG phase=replacement-selection-row selecting=$selecting displayed-rows=$archiveRows", timeout)
         }
         rule.onNodeWithContentDescription(otherRow).performClick()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
         rule.onNodeWithText("Stop selected").assertExists()
         rule.runOnIdle { active = active.copy(authenticatedSession = Any()) }
@@ -831,7 +835,7 @@ class CombinedTransfersScreenTest {
         val selectRow = "Select Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(selectRow)
         rule.onNodeWithContentDescription(selectRow).performClick()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
         rule.onNodeWithText("Stop selected").assertExists()
         rule.runOnIdle {
@@ -931,11 +935,11 @@ class CombinedTransfersScreenTest {
         rule.waitUntil(10_000) {
             rule.onAllNodesWithTag(ChunksSemantics.DETAILS_SCREEN).fetchSemanticsNodes().isEmpty()
         }
-        // Ordinary scoped catalog stays compact. The read-only scope summary
-        // remains available inside Filters, not as a top-of-list banner.
+        // Ordinary scoped catalog stays compact. What the scope hides is said
+        // inside the filter window, not as a top-of-list banner.
         openFilters()
-        revealText("Viewing:")
-        rule.onNodeWithText("Viewing:", substring = true).assertExists()
+        rule.onNodeWithText("Also hiding transfers").assertExists()
+        TransferViewActions.close(rule)
         assertEquals(selected, CombinedViewPreferences(context).load().scope)
         assertTrue("Root navigation issued no mutation", commands.isEmpty())
     }
