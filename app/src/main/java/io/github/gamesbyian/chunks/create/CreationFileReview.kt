@@ -7,6 +7,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
+import io.github.gamesbyian.chunks.OutlinedTextField
+import io.github.gamesbyian.chunks.Checkbox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +58,7 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
             included, enabled = editable, role = Role.Checkbox, onValueChange = { change(source.withFile(index, it)) }
         ), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(included, null, enabled = editable)
+            Checkbox("CreationFileReview.1", included, null, enabled = editable)
             Text("${index + 1}. ${entry.path.joinToString("/")} · ${Units.bytes(entry.sizeBytes)}")
         }
         if (source.entries.size > 1 || !included) TextButton({ change(source.only(index)) }, button, enabled = enabled) {

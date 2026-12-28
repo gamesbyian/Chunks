@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -132,7 +131,7 @@ internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepar
             var includeName by remember(review) { mutableStateOf(false) }
             Text("The magnet contains the full info hashes. A recipient may still need the .torrent for piece layers.")
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = includeName, onCheckedChange = { includeName = it }, enabled = !busy,
+                Checkbox("LocalV2ShareReview.1", checked = includeName, onCheckedChange = { includeName = it }, enabled = !busy,
                     modifier = touch.semantics { contentDescription = "Include the torrent name in the magnet" })
                 Text("Include the torrent name in the magnet")
             }

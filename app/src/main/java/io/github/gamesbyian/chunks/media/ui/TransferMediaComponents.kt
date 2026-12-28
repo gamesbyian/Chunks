@@ -32,8 +32,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import io.github.gamesbyian.chunks.OutlinedTextField
+import io.github.gamesbyian.chunks.RadioButton
 import io.github.gamesbyian.chunks.ChunksSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -86,7 +86,8 @@ import io.github.gamesbyian.chunks.media.providerOn
 fun TransferMediaArtwork(state: TransferMediaUiState, size: Dp, modifier: Modifier = Modifier,
                          showArtwork: Boolean = true, description: String? = null,
                          width: Dp = size, height: Dp = size) {
-    val shape = RoundedCornerShape(8.dp)
+    // The transfer's own outline, whatever picture stands in it. Only the edge is cut; the picture keeps its proportions.
+    val shape = remember(state.key) { io.github.gamesbyian.chunks.TransferShapes.artwork(state.key.value) }
     val bitmap = state.artwork?.takeIf { showArtwork && state.mayShowRealArt }
     val crop = state.assignment?.squareCrop
     val semantics = if (description != null) Modifier.semantics { contentDescription = description } else Modifier.clearAndSetSemantics {}
@@ -104,7 +105,7 @@ fun TransferMediaArtwork(state: TransferMediaUiState, size: Dp, modifier: Modifi
             Image(image, contentDescription = null, contentScale = ContentScale.Fit,
                 modifier = Modifier.size(fitted.first.dp, fitted.second.dp).clip(shape).border(1.dp, ChunksColors.Outline.copy(alpha = 0.6f), shape))
         } else {
-            MediaCategoryTile(state.displayKind, size, width = width, height = height)
+            MediaCategoryTile(state.displayKind, size, width = width, height = height, shape = shape)
         }
     }
 }
@@ -168,7 +169,7 @@ fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modif
     }
     val banner = state.banner?.takeIf { real && match != null }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (banner != null) MediaDetailBanner(banner, state.assignment?.bannerFocus)
+        if (banner != null) MediaDetailBanner(banner, state.assignment?.bannerFocus, state.key.value)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (banner == null) TransferMediaArtwork(state, 56.dp, showArtwork = showArtwork)
             MediaTitleLine(state, Modifier.weight(1f))
@@ -366,14 +367,15 @@ private fun MediaMatchFacts(m: MediaCandidate) {
 }
 
 @Composable
-private fun MediaDetailBanner(banner: android.graphics.Bitmap, focus: Int?) {
+private fun MediaDetailBanner(banner: android.graphics.Bitmap, focus: Int?, transfer: String?) {
+    val shape = remember(transfer) { io.github.gamesbyian.chunks.TransferShapes.banner(transfer) }
     val image = remember(banner) { banner.asImageBitmap() }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Low on a phone, and capped so a wide window does not push the transfer's own name down.
         val height = minOf(maxWidth / DETAIL_BANNER_RATIO, 150.dp)
         Image(image, contentDescription = null, contentScale = ContentScale.Crop,
             alignment = detailAlignment(banner, maxWidth / height, focus ?: 0),
-            modifier = Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(12.dp))
+            modifier = Modifier.fillMaxWidth().height(height).clip(shape)
                 .testTag("media-detail-banner").clearAndSetSemantics {})
     }
 }
@@ -664,7 +666,7 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Checkbox) {
                 excluded = if (it) excluded - r.key else excluded + r.key },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null)
+                io.github.gamesbyian.chunks.Checkbox("TransferMediaComponents.1", checked = on, onCheckedChange = null)
                 Text(r.originalName, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
@@ -676,7 +678,7 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
         val chosen = shown.map { it.key }.filter { it !in excluded }
         if (chosenImages != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(withPoster, role = Role.Checkbox) {
             withPoster = it; done = false }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.Checkbox(checked = withPoster, onCheckedChange = null)
+            io.github.gamesbyian.chunks.Checkbox("TransferMediaComponents.2", checked = withPoster, onCheckedChange = null)
             Text("Also use my chosen $chosenImages where " + (if (" and " in chosenImages) "they fit" else "it fits"), style = MaterialTheme.typography.bodySmall,
                 color = ChunksColors.Text, modifier = Modifier.weight(1f))
         }
@@ -709,7 +711,7 @@ private fun GroupImageOffer(group: io.github.gamesbyian.chunks.media.MediaImageG
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Checkbox) {
                 excluded = if (it) excluded - r.key else excluded + r.key },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null)
+                io.github.gamesbyian.chunks.Checkbox("TransferMediaComponents.3", checked = on, onCheckedChange = null)
                 Text(r.originalName, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
@@ -995,7 +997,7 @@ private fun DetailFocusChooser(label: String, bitmap: android.graphics.Bitmap, r
     val focus = TileFocus.encode(percent)
     val axis = if (wide) "Left to right" else "Top to bottom"
     Text("Detail $label preview · $axis · $percent%", color = ChunksColors.Text)
-    if (ratio == 3f) MediaDetailBanner(bitmap, focus)
+    if (ratio == 3f) MediaDetailBanner(bitmap, focus, null)
     else Image(remember(bitmap) { bitmap.asImageBitmap() }, contentDescription = null,
         contentScale = ContentScale.Crop, alignment = detailAlignment(bitmap, ratio, focus),
         modifier = Modifier.size(96.dp, 144.dp))

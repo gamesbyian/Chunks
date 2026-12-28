@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -142,7 +141,7 @@ internal fun ClipboardPrefillToggle(checked: Boolean, enabled: Boolean, onChange
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, enabled = enabled, onCheckedChange = null)
+        Checkbox("ClipboardMagnetPrefill.1", checked = checked, enabled = enabled, onCheckedChange = null)
         Text("Fill in a copied magnet or torrent link when Add opens", modifier = Modifier.padding(start = 8.dp))
     }
 }

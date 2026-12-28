@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
@@ -291,7 +290,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                                 deletes = deletes - row.hash
                                 selected = if (it) selected + row.hash else selected - row.hash
                             }).semantics { contentDescription = "Select · ${row.name} · ${row.hash} · $label" }) {
-                                Checkbox(checked, onCheckedChange = null)
+                                Checkbox("RemoteCapacityDialog.1", checked, onCheckedChange = null)
                                 Text(when (row.hash) {
                                     in deletes -> "Remove and delete files"
                                     in removals -> "Remove, keep files"

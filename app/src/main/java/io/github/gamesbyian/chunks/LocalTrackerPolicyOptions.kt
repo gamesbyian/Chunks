@@ -115,7 +115,7 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                 if (confirming) Text("Next start · " + draft.bootstrap.ifEmpty { "Library defaults" })
                 else if (observed.editable) {
                     Text("Use up to eight distinct public IPv4 addresses with UDP ports 1024–65535. Clear the list for library defaults.")
-                    androidx.compose.material3.OutlinedTextField(value = nodes, onValueChange = {
+                    OutlinedTextField(value = nodes, onValueChange = {
                         nodes = it
                         notice = ""
                         LocalAnnouncePolicy.parseNodes(it)?.let { value -> draft = draft.copy(bootstrap = value) }

@@ -10,10 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -294,7 +291,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                         chosen = file
                         name = LocalFileRenamePlan.leaf(file.path)
                     }.testTag("$TAG.file.${file.index}"), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    RadioButton(selected = chosen == file, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                    RadioButton("LocalFileRename.1", selected = chosen == file, onClick = null, modifier = Modifier.padding(end = 10.dp))
                     Text(boldLeaf(file.path), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 }
             }
@@ -438,7 +435,7 @@ private fun RenameListReview(title: String, changes: List<LocalFileRenamePlan.Ch
 private fun RenameToggle(on: Boolean, enabled: Boolean, tag: String, label: String, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .toggleable(value = on, enabled = enabled, role = Role.Checkbox, onValueChange = change).testTag(tag)) {
-        Checkbox(checked = on, onCheckedChange = null, enabled = enabled)
+        Checkbox("LocalFileRename.2", checked = on, onCheckedChange = null, enabled = enabled)
         Text(label, style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -31,9 +31,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Alignment
@@ -331,7 +329,7 @@ internal fun LocalTransferCard(
         mutableStateOf(false)
     }
     val percent = transfer.progressPpm / 10_000
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth(), shape = TransferShapes.card(rememberLocalTransferKey(transfer))) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val artMaxWidth = minOf(maxWidth * 0.32f, 112.dp,
@@ -825,7 +823,7 @@ internal fun LocalFileSelection(
                 .toggleable(value = file.wanted, enabled = !busy, role = Role.Checkbox,
                     onValueChange = { onFileWanted(file.index, it) }),
                 verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = file.wanted, onCheckedChange = null)
+                Checkbox("LocalEngineParts.1", checked = file.wanted, onCheckedChange = null)
                 Image(painterResource(fileTypeIcon(file.path)), contentDescription = null,
                     modifier = Modifier.padding(start = 4.dp).size(28.dp))
                 Column(Modifier.padding(start = 8.dp).weight(1f),
@@ -1056,7 +1054,7 @@ internal fun FinishInOrderAddChoice(
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked),
         verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, enabled = enabled, onCheckedChange = null)
+        Checkbox("LocalEngineParts.2", checked = checked, enabled = enabled, onCheckedChange = null)
         Column(Modifier.padding(start = 8.dp)) {
             Text(label)
             detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -1065,7 +1063,7 @@ internal fun FinishInOrderAddChoice(
     if (checked || defaultOn) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 32.dp)
         .toggleable(value = defaultOn, enabled = enabled, role = Role.Checkbox, onValueChange = onDefault),
         verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = defaultOn, enabled = enabled, onCheckedChange = null)
+        Checkbox("LocalEngineParts.3", checked = defaultOn, enabled = enabled, onCheckedChange = null)
         Text("Tick this for new multi-file Adds on this device. Existing transfers are not changed.",
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
     }

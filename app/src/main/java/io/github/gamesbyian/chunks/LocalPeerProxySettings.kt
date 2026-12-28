@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -365,7 +363,7 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
                     .selectable(selected = kind == option, enabled = !busy, role = Role.RadioButton) { kind = option }
                     .testTag("$PEER_PROXY_TAG.kind.${option.name.lowercase()}"),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = kind == option, onClick = null, enabled = !busy)
+                    RadioButton("LocalPeerProxySettings.1", selected = kind == option, onClick = null, enabled = !busy)
                     Text(if (option == LocalPeerProxy.Kind.HTTP) "HTTP (CONNECT)" else "SOCKS5",
                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 12.dp))
                 }
@@ -419,7 +417,7 @@ private fun LocalPeerProxyCarriesChoice(chosen: LocalPeerProxy.Carries, enabled:
                 .selectable(selected = chosen == option, enabled = enabled, role = Role.RadioButton) { choose(option) }
                 .testTag("$PEER_PROXY_TAG.carries.${option.name.lowercase()}"),
                 verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = chosen == option, onClick = null, enabled = enabled)
+                RadioButton("LocalPeerProxySettings.2", selected = chosen == option, onClick = null, enabled = enabled)
                 Text(LocalPeerProxySettings.carriesName(option), style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(start = 12.dp))
             }

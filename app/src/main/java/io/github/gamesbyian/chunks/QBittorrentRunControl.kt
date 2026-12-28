@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -292,7 +290,7 @@ internal fun ReportedFileChoices(review: QBittorrentClient.PriorityReview, enabl
         Row(touch.fillMaxWidth().toggleable(file.index in ticked, enabled = enabled, role = Role.Checkbox) { on ->
             ticked = if (on) ticked + file.index else ticked - file.index
         }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(file.index in ticked, onCheckedChange = null, enabled = enabled)
+            Checkbox("QBittorrentRunControl.1", file.index in ticked, onCheckedChange = null, enabled = enabled)
             Text("${file.path} · ${review.priority(file.index).label} · ${Units.bytes(file.sizeBytes)}", Modifier.padding(start = 8.dp))
         }
     }

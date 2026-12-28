@@ -432,7 +432,7 @@ internal fun ServerFinishInOrderPanel(
                     names[it]?.contains(query.trim(), ignoreCase = true) == true
                 }
                 if (upNext.size > 4) {
-                    androidx.compose.material3.OutlinedTextField(value = query, onValueChange = { query = it },
+                    OutlinedTextField(value = query, onValueChange = { query = it },
                         label = { Text("Find a later file by path") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text(if (matches.isEmpty()) "No matching files" else
                         "Showing ${page * 4 + 1}–${minOf(matches.size, page * 4 + 4)} of ${matches.size}")

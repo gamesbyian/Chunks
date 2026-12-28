@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -99,7 +98,7 @@ private fun ShareModeBody(
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(consent, enabled = !locked, role = Role.Checkbox) { consent = it },
                     verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = consent, onCheckedChange = null)
+                    Checkbox("LocalDetailsShareMode.1", checked = consent, onCheckedChange = null)
                     Text("I understand this transfer may never finish, and its file choices are set aside until I leave share mode.",
                         style = MaterialTheme.typography.bodySmall)
                 }

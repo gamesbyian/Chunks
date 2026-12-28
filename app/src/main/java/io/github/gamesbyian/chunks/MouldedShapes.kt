@@ -62,6 +62,15 @@ internal object MouldedShapes {
         close()
     }
 
+    /** Round, for a single choice: every curve runs to the middle of its sides, and the corners differ only slightly. */
+    fun round(seed: Int, size: Size): Path {
+        val random = Random(seed)
+        fun inward() = random.nextFloat() * size.minDimension * 0.05f
+        val half = size.minDimension
+        return outline(listOf(Corner(inward(), inward(), half, half), Corner(size.width - inward(), inward(), half, half),
+            Corner(size.width - inward(), size.height - inward(), half, half), Corner(inward(), size.height - inward(), half, half)))
+    }
+
     /** The raised block of a switch or slider. */
     fun block(seed: Int): Path = draw(block, seed, Offset(28f, 2f))
 

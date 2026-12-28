@@ -38,11 +38,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -935,7 +933,7 @@ internal fun ConnectionScreen(
                     onValueChange = onRememberLogin
                 ), verticalAlignment = Alignment.CenterVertically
             ) {
-                Checkbox(checked = rememberLogin, onCheckedChange = null)
+                Checkbox("RemoteScreens.1", checked = rememberLogin, onCheckedChange = null)
                 Text("Remember this connection and login on this device",
                     modifier = Modifier.padding(start = 8.dp))
             }
@@ -1504,7 +1502,7 @@ internal fun TransfersScreen(
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = transfer.hash in batchHashes,
+                    Checkbox("RemoteScreens.2", checked = transfer.hash in batchHashes,
                         onCheckedChange = null)
                     Text("Select " + (aliasStore.get(aliasScope, transfer.hash) ?: transfer.name),
                         modifier = Modifier.weight(1f), maxLines = 2,
@@ -1616,7 +1614,7 @@ internal fun TransferCard(
     if (expanded && files != null) RemoteCardFileEvidence(progressEnvironmentId, transfer, files)
     Card(
         colors = CardDefaults.cardColors(containerColor = ChunksColors.Surface),
-        shape = RoundedCornerShape(24.dp),
+        shape = TransferShapes.card(rememberRemoteTransferKey(progressEnvironmentId, transfer.hash)),
         border = androidx.compose.foundation.BorderStroke(2.dp, ChunksColors.Muted),
         modifier = Modifier.fillMaxWidth()
     ) {

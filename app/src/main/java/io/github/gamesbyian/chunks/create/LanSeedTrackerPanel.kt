@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -264,7 +264,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                 enabled = sharingOpen && !busy, modifier = button,
                 label = { Text("Limit tracker replies to specific devices") })
             if (restrictPeers) {
-                androidx.compose.material3.OutlinedTextField(addresses, {
+                io.github.gamesbyian.chunks.OutlinedTextField(addresses, {
                     if (!busy && active == null) addresses = it
                 }, enabled = sharingOpen && !busy, singleLine = true, isError = !validPeers,
                     label = { Text("Allowed LAN IPv4 addresses") })

@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -194,7 +192,7 @@ internal fun PreferenceDifferences(shown: PreferenceComparison, busy: Boolean, o
             .toggleable(picked, enabled = !busy && !confirming, role = Role.Checkbox) {
                 chosen = if (it) chosen + field.id else chosen - field.id
             }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(picked, null)
+            Checkbox("DevicePreferencesPanel.1", picked, null)
             Column(Modifier.weight(1f)) {
                 Text(field.label)
                 Text("Now: ${field.describe(shown.current.getValue(field.id))}", style = MaterialTheme.typography.bodySmall)

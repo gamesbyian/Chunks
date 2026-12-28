@@ -30,7 +30,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import io.github.gamesbyian.chunks.ChunksSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton

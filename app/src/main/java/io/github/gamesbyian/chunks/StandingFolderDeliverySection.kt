@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -167,7 +166,7 @@ private fun StandingScope(covered: LocalArchiveRule?, choose: (LocalArchiveRule?
     (listOf(null, first) + scopes).distinct().forEach { option ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(covered == option, role = Role.RadioButton) { choose(option) },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(covered == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
+            RadioButton("StandingFolderDeliverySection.1", covered == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(scopeTitle(option))
         }
     }

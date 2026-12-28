@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -197,7 +195,7 @@ internal fun FolderChoices(review: LocalFolderRenamePlan.Review, chosen: LocalFo
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .selectable(selected = chosen == folder, enabled = enabled, role = Role.RadioButton) { choose(folder) }
             .testTag("$TAG.folder.$index"), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            RadioButton(selected = chosen == folder, onClick = null, modifier = Modifier.padding(end = 10.dp))
+            RadioButton("LocalFolderRename.1", selected = chosen == folder, onClick = null, modifier = Modifier.padding(end = 10.dp))
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.chunks_ic_folder_yellow), null,
                 Modifier.padding(end = 10.dp).size(28.dp))
             Text(boldLeaf(folder.path, if (folder.files.size == 1) " · 1 file" else " · ${folder.files.size} files"),

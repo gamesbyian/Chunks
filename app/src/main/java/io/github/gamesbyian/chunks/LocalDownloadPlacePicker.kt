@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -128,7 +127,7 @@ private fun LocalPlaceList(resolution: LocalPlaceResolution, enabled: Boolean, p
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = isSelected, enabled = enabled && choice.verified,
                 role = Role.RadioButton, onClick = { onChoose(choice) }).padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = isSelected, onClick = null, enabled = enabled && choice.verified)
+                RadioButton("LocalDownloadPlacePicker.1", selected = isSelected, onClick = null, enabled = enabled && choice.verified)
                 Column(Modifier.padding(start = 8.dp)) {
                     Text(choice.place.title + if (rank(choice) == -1) " · pinned" else "")
                     Text(choice.failure?.let { "Unavailable: $it" } ?: choice.place.detail, style = MaterialTheme.typography.bodySmall)

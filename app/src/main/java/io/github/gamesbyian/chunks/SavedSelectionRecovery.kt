@@ -135,7 +135,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
             androidx.compose.runtime.key(key, row) {
                 var name by remember { mutableStateOf("") }
                 val required = io.github.gamesbyian.chunks.model.CollectionMembershipRules.cleanName(name)
-                androidx.compose.material3.OutlinedTextField(name, { name = it },
+                OutlinedTextField(name, { name = it },
                     enabled = enabled && !busy, singleLine = true,
                     label = { Text("Require Local Collection (optional)") })
                 Text("Enter an existing name exactly, including case. This extra requirement applies even with Any or None. " +
@@ -148,7 +148,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                 val valid = DurableDownloadNotices.validLabel(label)
                 NoticeNameField(label, enabled && !busy) { nickname = it }
                 if (!row.rule.onError && !row.rule.offerHandoff) {
-                    androidx.compose.material3.OutlinedTextField(files, { value ->
+                    OutlinedTextField(files, { value ->
                         if (value.length <= 5 && value.all { it in '0'..'9' }) files = value
                     }, enabled = enabled && !busy, singleLine = true, isError = files.isNotEmpty() && goal == null,
                         label = { Text("Notify earlier at this verified file count (optional)") })
@@ -162,13 +162,13 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                 val percent = ratio.toIntOrNull()?.takeIf { it in 1..10000 }
                 var either by remember(minimum, percent, files) { mutableStateOf(false) }
                 if (!row.rule.onError && files.isEmpty()) {
-                    androidx.compose.material3.OutlinedTextField(upload, { value ->
+                    OutlinedTextField(upload, { value ->
                         if (value.length <= 10 && value.all { it in '0'..'9' }) upload = value
                     }, enabled = enabled && !busy, singleLine = true, isError = upload.isNotEmpty() && minimum == null,
                         label = { Text("Minimum uploaded MiB (optional)") })
                     Text("Whole MiB across this job’s lifetime, including uploads before this rule. " +
                         "Both targets are required by default when set.")
-                    androidx.compose.material3.OutlinedTextField(ratio, { value ->
+                    OutlinedTextField(ratio, { value ->
                         if (value.length <= 5 && value.all { it in '0'..'9' }) ratio = value
                     }, enabled = enabled && !busy, singleLine = true, isError = ratio.isNotEmpty() && percent == null,
                         label = { Text("Wait for upload ratio in percent (optional)") })
@@ -207,7 +207,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
 
 @Composable
 internal fun NoticeNameField(label: String, enabled: Boolean, change: (String) -> Unit) {
-    androidx.compose.material3.OutlinedTextField(label, change, singleLine = true,
+    OutlinedTextField(label, change, singleLine = true,
         enabled = enabled, isError = !DurableDownloadNotices.validLabel(label),
         label = { Text("Notice name") })
     Text("Use 1–48 characters without leading or trailing spaces. This name stays in Chunks on this device. Leave out secrets.")

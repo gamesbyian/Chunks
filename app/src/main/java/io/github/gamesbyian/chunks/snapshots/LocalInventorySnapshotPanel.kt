@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import io.github.gamesbyian.chunks.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
+import io.github.gamesbyian.chunks.Checkbox
 import androidx.compose.material3.MaterialTheme
 import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.Text
@@ -202,7 +202,7 @@ internal fun LocalInventorySnapshotPanel(
                             onValueChange = { historicalPaths = it }),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Checkbox(checked = historicalPaths, onCheckedChange = null)
+                        Checkbox("LocalInventorySnapshotPanel.1", checked = historicalPaths, onCheckedChange = null)
                         Text("Include old local paths (privacy-sensitive)")
                     }
                     Text("Saved path hints are historical only. They are not portable " +
@@ -215,7 +215,7 @@ internal fun LocalInventorySnapshotPanel(
                             onValueChange = { includeDefinitions = it; verifiedResumes = null }),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Checkbox(checked = includeDefinitions, onCheckedChange = null)
+                        Checkbox("LocalInventorySnapshotPanel.2", checked = includeDefinitions, onCheckedChange = null)
                         Text("Recover verified .torrent definitions (sensitive)")
                     }
                     if (includeDefinitions) {
@@ -227,7 +227,7 @@ internal fun LocalInventorySnapshotPanel(
                                     onValueChange = { includeSettings = it; verifiedResumes = null }),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Checkbox(checked = includeSettings, onCheckedChange = null)
+                                Checkbox("LocalInventorySnapshotPanel.3", checked = includeSettings, onCheckedChange = null)
                                 Text("Include display aliases and verified file priorities")
                             }
                             if (includeSettings) Text(

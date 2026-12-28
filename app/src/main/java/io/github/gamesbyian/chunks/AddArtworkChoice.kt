@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,7 +85,7 @@ internal fun AddArtworkChoice(
                 .testTag(ChunksSemantics.ADD_ARTWORK_CHOICE)
                 .toggleable(automatic, enabled = enabled, role = Role.Checkbox, onValueChange = onAutomatic),
                 verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = automatic, onCheckedChange = null, enabled = enabled)
+                Checkbox("AddArtworkChoice.1", checked = automatic, onCheckedChange = null, enabled = enabled)
                 Text("Automatically identify and fetch artwork & metadata", Modifier.padding(start = 8.dp))
             }
             Text("Uses your provider consent and privacy settings. Turning this off excludes this exact transfer before Add. " +

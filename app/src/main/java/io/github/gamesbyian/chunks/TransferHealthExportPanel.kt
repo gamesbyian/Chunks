@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -103,7 +102,7 @@ private fun TransferHealthDocumentPanel(
                         onValueChange = { includeNames = it }),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = includeNames, onCheckedChange = null)
+                    Checkbox("TransferHealthExportPanel.1", checked = includeNames, onCheckedChange = null)
                     Text("Include original torrent names (may be sensitive)")
                 }
                 Text(

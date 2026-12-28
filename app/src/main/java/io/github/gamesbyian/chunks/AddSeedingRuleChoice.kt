@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,7 +42,7 @@ internal fun AddSeedingRuleChoice(environment: String, selected: String?, enable
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
                 selected = selected == id, enabled = usable, role = Role.RadioButton, onClick = { onSelect(id) }),
                 verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = selected == id, enabled = usable, onClick = null)
+                RadioButton("AddSeedingRuleChoice.1", selected = selected == id, enabled = usable, onClick = null)
                 Column(Modifier.padding(start = 8.dp)) {
                     Text(name)
                     Text(limits, style = MaterialTheme.typography.bodySmall)

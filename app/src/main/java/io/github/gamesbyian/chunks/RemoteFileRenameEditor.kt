@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -194,7 +192,7 @@ private fun RemotePlexNames(files: List<ClientFile>, clientLabel: String, enable
     names.forEach { name ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = name !in left, role = Role.Checkbox,
             onValueChange = { left = if (it) left - name else left + name }), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = name !in left, onCheckedChange = null)
+            Checkbox("RemoteFileRenameEditor.1", checked = name !in left, onCheckedChange = null)
             Column(Modifier.padding(start = 8.dp)) {
                 name.changes.forEach { Text("${LocalFileRenamePlan.leaf(it.from)} → ${it.name}", style = MaterialTheme.typography.bodySmall) }
                 if (!name.certain) Text("Check this one first.", style = MaterialTheme.typography.bodySmall)

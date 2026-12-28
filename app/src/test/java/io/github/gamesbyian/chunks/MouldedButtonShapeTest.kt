@@ -73,7 +73,7 @@ class MouldedButtonShapeTest {
 
     @androidx.compose.runtime.Composable
     private fun Record(into: MutableList<Int>, content: @androidx.compose.runtime.Composable () -> Unit) {
-        into += ButtonUse.of(content)
+        into += ContentUse.of(content)
         content()
     }
 }

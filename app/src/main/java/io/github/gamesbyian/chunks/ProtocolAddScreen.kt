@@ -21,9 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -1099,7 +1097,7 @@ internal fun ProtocolAddScreen(
 private fun QBittorrentMetadataChoice(checked: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = choose),
         verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, onCheckedChange = null, enabled = enabled)
+        Checkbox("ProtocolAddScreen.1", checked, onCheckedChange = null, enabled = enabled)
         Text("Fetch metadata on Add, then stop")
     }
     Text(if (checked) "Allow qBittorrent to contact trackers and peers, exposing the hash and the client's address. " +

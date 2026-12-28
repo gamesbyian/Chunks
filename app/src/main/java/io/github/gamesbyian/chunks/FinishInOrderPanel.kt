@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +91,7 @@ internal fun FinishInOrderReview(
                     .selectable(selected = mode == choice, role = Role.RadioButton,
                         enabled = !busy, onClick = { mode = choice }),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = mode == choice, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                    RadioButton("FinishInOrderPanel.1", selected = mode == choice, onClick = null, modifier = Modifier.padding(end = 10.dp))
                     Text(label, style = MaterialTheme.typography.bodyMedium)
                 }
             }

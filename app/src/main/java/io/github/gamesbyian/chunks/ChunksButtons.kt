@@ -16,11 +16,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
 /**
- * Every button has its own slightly irregular outline (see [MouldedButtonShape]). [content] marks the button in the
+ * Every button has its own slightly irregular outline (see [MouldedShape]). [content] marks the button in the
  * source, so it keeps that outline whatever its label or state. A shared wrapper whose content is one lambda for many
  * buttons passes a shape with its own name instead.
  */
-private fun buttonShape(content: Any): Shape = MouldedButtonShape(ButtonUse.of(content))
+private fun buttonShape(content: Any): Shape = MouldedShape(ContentUse.of(content), ChunksMoulds.Button)
 
 /** Primary action. Same parameters and behaviour as Material's button, in the Chunks shape. */
 @Composable

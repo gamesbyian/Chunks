@@ -261,7 +261,7 @@ internal fun PartialSuffixReview(active: String?, enabled: Boolean, found: Boole
         return
     }
     Text("Check one extra suffix next to missing files in this folder. Use an incomplete file marker such as .az!, .!client or .incomplete. No folders or control files.")
-    androidx.compose.material3.OutlinedTextField(text, { if (it.length <= 32) text = it },
+    OutlinedTextField(text, { if (it.length <= 32) text = it },
         enabled = enabled, singleLine = true, label = { Text("Suffix including the dot") })
     val valid = io.github.gamesbyian.chunks.engine.ForeignPartialLayoutScanner.validSuffix(text)
     if (text.isNotEmpty() && !valid) Text("Choose a supported marker outside the standard scan.")

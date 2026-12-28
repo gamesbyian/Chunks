@@ -10,9 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -240,7 +238,7 @@ private fun NameProposalRow(item: AliasReviewProposal, checked: Boolean, edit: S
     Card {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Checkbox(checked = checked, onCheckedChange = onSelect,
+                Checkbox("TransferNamesReview.1", checked = checked, onCheckedChange = onSelect,
                     modifier = Modifier.semantics { contentDescription = "Select proposed name for " + item.originalName })
                 Column(Modifier.weight(1f)) {
                     Text(item.originalName, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)

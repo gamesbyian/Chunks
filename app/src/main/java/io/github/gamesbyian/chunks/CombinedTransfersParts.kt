@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,7 +87,6 @@ import io.github.gamesbyian.chunks.model.TransferDetailReadState
 import io.github.gamesbyian.chunks.model.describe
 import io.github.gamesbyian.chunks.model.toLifecycleReply
 import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
-import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.border
@@ -398,11 +396,12 @@ internal fun CombinedTransferRow(
         TransferRowDensity.STANDARD -> 72.dp
         TransferRowDensity.ROOMY -> 100.dp
     }
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(12.dp))
-        .background(ChunksColors.Surface)) {
+    // The left edge is straight on every card, so the colour bands line up. Only their ends follow the corners.
+    val frame = remember(row.key) { TransferShapes.card(row.key) }
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(frame).background(ChunksColors.Surface)) {
         // Colour is supplementary: the exact environment name is always present.
         Box(Modifier.width(6.dp).fillMaxHeight().background(accent))
-        if (selection != null) Checkbox(checked = selection, onCheckedChange = onSelect,
+        if (selection != null) Checkbox("CombinedTransfersParts.1", checked = selection, onCheckedChange = onSelect,
             modifier = Modifier.padding(start = 4.dp).align(Alignment.CenterVertically).semantics {
                 contentDescription = "Select ${row.displayName} on $environmentLabel"
             })

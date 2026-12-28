@@ -12,10 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import io.github.gamesbyian.chunks.Button
-import androidx.compose.material3.Checkbox
+import io.github.gamesbyian.chunks.Checkbox
 import androidx.compose.material3.MaterialTheme
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -555,7 +555,7 @@ internal fun ProwlarrConnectSection(
                         }
                     })
                     .testTag("$PROWLARR_TAG.indexer.${ix.id}"), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = ix.id in chosen, onCheckedChange = null, enabled = reason == null)
+                    Checkbox("ProwlarrConnect.1", checked = ix.id in chosen, onCheckedChange = null, enabled = reason == null)
                     Column(Modifier.weight(1f)) {
                         Text(ix.name, style = MaterialTheme.typography.bodyMedium)
                         comparison?.labels?.get(ix.id)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

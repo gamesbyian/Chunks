@@ -66,13 +66,13 @@ internal fun mediaCategoryStyle(kind: MediaKind): MediaCategoryStyle {
 @Composable
 fun MediaCategoryTile(kind: MediaKind, size: Dp, modifier: Modifier = Modifier,
                       showLabel: Boolean = size >= 56.dp,
-                      width: Dp = size, height: Dp = size) {
+                      width: Dp = size, height: Dp = size, shape: androidx.compose.ui.graphics.Shape? = null) {
     val style = mediaCategoryStyle(kind)
     val tileUnit = minOf(width, height)
-    val shape = RoundedCornerShape(tileUnit * 0.18f)
+    val frame = shape ?: RoundedCornerShape(tileUnit * 0.18f)
     val top = lerp(style.accent, Color.White, 0.12f)
     val bottom = lerp(style.accent, ChunksColors.Background, 0.38f)
-    BoxWithConstraints(modifier.size(width, height).clip(shape).background(Brush.linearGradient(listOf(top, bottom),
+    BoxWithConstraints(modifier.size(width, height).clip(frame).background(Brush.linearGradient(listOf(top, bottom),
         start = Offset.Zero, end = Offset.Infinite)), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             drawChunkMotif(style.glyph.copy(alpha = 0.10f))

@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -288,7 +286,7 @@ private fun LocalNestedZipSetPicker(
                         else selected - choice
                     outcome = null
                 }), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked, onCheckedChange = null, enabled = !saving && canCheck)
+                Checkbox("LocalNestedZipReviewPanel.1", checked, onCheckedChange = null, enabled = !saving && canCheck)
                 Column {
                     Text(choice.name)
                     Text(choice.archives.joinToString(" › "), style = MaterialTheme.typography.bodySmall)

@@ -13,10 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -454,14 +452,14 @@ private fun SeedingRuleEditor(
     environments.forEach { env ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(env.id in selected, role = Role.Checkbox) {
             selected = if (it) selected + env.id else selected - env.id }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(env.id in selected, null)
+            Checkbox("SeedingRulesScreen.1", env.id in selected, null)
             Text(if (env.ariaCapAuthority != null) "${env.label} · upload limits only" else if (env.previewOnly) "${env.label} · preview only" else env.label, Modifier.padding(start = 8.dp),
                 color = colours[env.id] ?: Color.Unspecified)
         }
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(future, role = Role.Checkbox) { future = it },
         verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(future, null); Text("Also apply to remote clients added later", Modifier.padding(start = 8.dp))
+        Checkbox("SeedingRulesScreen.2", future, null); Text("Also apply to remote clients added later", Modifier.padding(start = 8.dp))
     }
     OutlinedTextField(name, { name = it; nameIsCustom = true }, label = { Text("Rule name") }, modifier = Modifier.fillMaxWidth())
     if (nameIsCustom && suggested != null) OutlinedButton(onClick = { nameIsCustom = false; name = suggested },

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -151,7 +150,7 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
     sources.forEach { option ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(from === option, role = Role.RadioButton) { from = option; password = "" },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(from === option, onClick = null, modifier = Modifier.padding(end = 10.dp))
+            RadioButton("RemoteStandingCopySection.1", from === option, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(option.title)
         }
     }

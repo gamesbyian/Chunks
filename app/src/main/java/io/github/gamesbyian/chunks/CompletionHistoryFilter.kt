@@ -131,7 +131,7 @@ internal fun CompareWebhookLog(history: List<Receipt>, enabled: Boolean): Receiv
     Text(if (bodies) "Paste only original Chunks POST bodies, one per line. Leave out headers and signatures."
         else "Paste only event IDs or Idempotency-Key values, one per line.")
     Text("Up to 128 lines. This offline comparison cannot confirm delivery or change history.")
-    androidx.compose.material3.OutlinedTextField(input, {
+    OutlinedTextField(input, {
         overflow = it.length > ReceiverLogComparison.MAX_CHARS
         input = if (overflow) "" else it
     }, enabled = enabled, maxLines = 4, label = { Text(if (bodies) "Receiver JSON bodies" else "Receiver event IDs") })

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -186,7 +185,7 @@ internal fun LocalZipExtractionConfirm(
                             onValueChange = { acknowledged = it }),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = acknowledged, onCheckedChange = null)
+                    Checkbox("LocalZipExtractionPanel.1", checked = acknowledged, onCheckedChange = null)
                     Text("This folder can't report free space. " + (if (plan.copy) "Copy" else "Extract") +
                         " anyway; Chunks stops and removes partial files if writing fails.",
                         modifier = Modifier.padding(start = 8.dp))
