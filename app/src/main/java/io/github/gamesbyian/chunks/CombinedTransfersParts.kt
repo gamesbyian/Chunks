@@ -496,7 +496,8 @@ internal fun CombinedTransferRow(
                     fresh = fresh,
                     // Same colour meaning as the local device and rTorrent cards: green complete, paused stopped.
                     tone = combinedProgressTone(row),
-                    chunkEnds = TransferProgressChunks.of(row.privateRecordKey)
+                    chunkEnds = TransferProgressChunks.of(row.privateRecordKey),
+                    shape = TransferProgressChunks.shape(row.privateRecordKey)
                 )
             }
             TransferMetrics(row.downloadBytesPerSecond, row.uploadBytesPerSecond,

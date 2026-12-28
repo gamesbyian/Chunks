@@ -14,6 +14,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.ChunkedProgressBar
+import io.github.gamesbyian.chunks.ChunksProgressStyle
+import io.github.gamesbyian.chunks.MouldedShapes
 import io.github.gamesbyian.chunks.ChunksBanner
 import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.ChunksTheme
@@ -84,6 +86,36 @@ class ChunksComponentRenderTest {
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/chunks-visual/components.png")
+    }
+
+    /** Each transfer's own outline: narrow, card and Details sizes, from empty to complete, in both themes. */
+    @Test fun progressBarsDark() = progressBars(io.github.gamesbyian.chunks.AppTheme.DARK)
+    @Test fun progressBarsLight() = progressBars(io.github.gamesbyian.chunks.AppTheme.LIGHT)
+
+    private fun progressBars(theme: io.github.gamesbyian.chunks.AppTheme) {
+        rule.setContent {
+            Column {
+                ChunksTheme(theme) {
+                    Column(Modifier.fillMaxWidth().background(ChunksColors.Surface).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val seen = listOf(120_000, 180_000, 420_000, 500_000)
+                        val done = seen + 790_000 + 1_000_000
+                        listOf(0f, .03f, .53f, .53f, .995f, 1f, 1f).forEachIndexed { at, value ->
+                            androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val ends = if (at == 2 || at == 6) (if (value == 1f) done else seen) else emptyList()
+                                val tone = if (value == 1f) ChunksTone.COMPLETE else ChunksTone.ACTIVE
+                                ChunkedProgressBar(value, Modifier.weight(1f), tone = tone, chunkEnds = ends, shape = MouldedShapes.seed("narrow$at"))
+                                ChunkedProgressBar(value, Modifier.weight(3f), tone = tone, chunkEnds = ends, shape = MouldedShapes.seed("wide$at"))
+                            }
+                        }
+                        ChunkedProgressBar(.53f, Modifier.fillMaxWidth(), height = ChunksProgressStyle.DetailHeight, chunkEnds = seen, shape = 5)
+                        ChunkedProgressBar(1f, Modifier.fillMaxWidth(), tone = ChunksTone.COMPLETE, height = ChunksProgressStyle.DetailHeight, chunkEnds = done, shape = 9)
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/chunks-visual/progress-bars-${theme.name.lowercase()}.png")
     }
 
     @Test fun fileRows() {

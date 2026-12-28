@@ -374,6 +374,7 @@ internal fun LocalTransferCard(
                 tone = stateTone(transfer),
                 fresh = !stale,
                 chunkEnds = TransferProgressChunks.of(rememberLocalTransferKey(transfer)),
+                shape = TransferProgressChunks.shape(rememberLocalTransferKey(transfer)),
                 modifier = Modifier.fillMaxWidth().testTag("local-card-progress")
                     .semantics { stateDescription = "$percent percent complete" }
             ) else Text("Progress unknown until torrent metadata arrives",

@@ -354,7 +354,8 @@ private fun TransferDetailStatus(transfer: UnifiedTransferObservation, fresh: Bo
     transfer.progressPpm?.let {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             ChunkedProgressBar(it / 1_000_000f, Modifier.weight(1f), tone = tone, fresh = fresh, height = ChunksProgressStyle.DetailHeight,
-                chunkEnds = TransferProgressChunks.of(transfer.privateRecordKey))
+                chunkEnds = TransferProgressChunks.of(transfer.privateRecordKey),
+                shape = TransferProgressChunks.shape(transfer.privateRecordKey))
             Text("${it / 10_000}%", style = TransferTitleStyle, maxLines = 1)
         }
     }

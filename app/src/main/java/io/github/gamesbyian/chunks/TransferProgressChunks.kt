@@ -97,6 +97,10 @@ internal object TransferProgressChunks {
 
     fun of(key: UnifiedTransferKey?): List<Int> = key?.let(shown::get).orEmpty()
 
+    /** The transfer's own bar outline, the same one in every place, session and later version. */
+    fun shape(key: UnifiedTransferKey?): Int =
+        key?.let { MouldedShapes.seed(it.environment.value + "\u0000" + it.storedIdentity()) } ?: 0
+
     /** Current readings only. A last-known or hidden value is not something that was seen now. */
     suspend fun observe(context: Context, readings: Map<UnifiedTransferKey, Int>, now: Long = SystemClock.elapsedRealtime()) {
         if (readings.isEmpty()) return
