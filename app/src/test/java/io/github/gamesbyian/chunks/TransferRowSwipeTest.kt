@@ -67,6 +67,30 @@ class TransferRowSwipeTest {
         assertNull(opened.value)
     }
 
+    /** Beside a short card, at any text size: every action keeps a full touch target and part of the card stays in sight. */
+    @Test fun everyActionStaysLargeEnoughAndLeavesTheCardInSight() {
+        val scale = mutableStateOf(1f)
+        rule.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current.density
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                androidx.compose.ui.unit.Density(density, scale.value)) {
+                TransferRowSwipe("row", "Job", opened, onReview = {}) {
+                    Text("Body", Modifier.fillMaxWidth().height(110.dp).testTag("body"))
+                }
+            }
+        }
+        rule.runOnIdle { opened.value = "row" }
+        for (text in listOf(1f, 1.15f, 1.3f, 1.5f, 1.6f, 2f)) {
+            rule.runOnIdle { scale.value = text }
+            rule.waitForIdle()
+            for (action in listOf("Move", "Remove", "Share")) {
+                val size = rule.onNodeWithText(action).assertIsDisplayed().fetchSemanticsNode().size
+                assertTrue("$action at $text: $size", size.height >= 48 && size.width >= 48)
+            }
+            assertTrue("card at $text", rule.onNodeWithTag("body").fetchSemanticsNode().boundsInRoot.right >= 24f)
+        }
+    }
+
     @Test fun swipeBackTapElsewhereAndVerticalScrollDoNotAct() {
         rows(20)
         rule.onNodeWithTag("body0").performTouchInput { swipeLeft() }
