@@ -52,7 +52,8 @@ private class HandoffView(val rules: List<CompletionHandoff.Rule>, val journal: 
                           val readable: Boolean, val clients: List<HandoffClient>, val full: Set<String>)
 
 private class HandoffClient(val id: String, val label: String, val binding: String, val onlyFailedChecks: Boolean = false,
-                            /** Whether this client can say which category, tag or label a transfer has. */ val labels: Boolean = false)
+                            /** Whether this client can say which category, tag or label a transfer has. */ val labels: Boolean = false,
+                            /** Whether Sonarr and Radarr go by a category or label on this client. */ val watched: Boolean = false)
 
 /**
  * O093: automatic copy-only handoff of completed transfers on one saved client to Sonarr or Radarr. With [deviceOnly]
@@ -76,7 +77,8 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false,
                 RemoteBackgroundMonitor.savedClients(context).map {
                     HandoffClient(it.id, "${it.label} · ${RemoteProtocolLabels.kind(it.backend)}", CompletionHandoff.clientBinding(it),
                         onlyFailedChecks = it.backend == RemoteBackendKind.RTORRENT,
-                        labels = it.backend != RemoteBackendKind.ARIA2 && it.backend != RemoteBackendKind.BIGLYBT)
+                        labels = it.backend != RemoteBackendKind.ARIA2 && it.backend != RemoteBackendKind.BIGLYBT,
+                        watched = MediaManagerSetups.watches(io.github.gamesbyian.chunks.rpc.TorrentClientKind.of(it.backend)))
                 }
             } catch (_: Exception) { null }
             // Clients that cannot be read are not removed clients, so their rules are not listed as such.
@@ -127,6 +129,7 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false,
                     if (rule.onError) " · Errors only" else ""
                 else "Webhook ${rule.label} · $client" + (if (rule.device) "" else " · ${rule.clientRoot}") + (if (rule.onError) " · Errors only" else "") +
                     if (rule.omitTime) " · Time omitted" else " · Includes UTC time")
+            rule.managed?.let { Text("Leaves out the category “$it”, which ${rule.kind?.title} imports by itself.", style = MaterialTheme.typography.bodySmall) }
             rule.match?.let { Text("Only if: ${it.text()}", style = MaterialTheme.typography.bodySmall) }
             rule.conditions?.let { Text("Only when: ${it.conditionText()}", style = MaterialTheme.typography.bodySmall) }
             if (rule.id in current.full) Text("Handoff paused. This rule’s duplicate protection is full. Clearing receipts will not free space.",
@@ -195,13 +198,19 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
     var unsigned by remember(action, address, profile, key, clientRoot, label) { mutableStateOf(false) }
     var words by remember { mutableStateOf(editing?.match?.words.orEmpty()) }
     var labelled by remember(profile) { mutableStateOf(editing?.match?.label.orEmpty()) }
+    // A new rule leaves out what the manager imports by itself. A saved one keeps what it says.
+    var leaveOut by remember { mutableStateOf(editing == null || editing.managed != null) }
+    val setups = rememberMediaManagerSetups()
+    val category = action.kind?.takeIf { profile.watched }?.let { editing?.managed ?: setups?.get(it)?.category }
+        ?.takeIf { !it.equals(labelled.trim(), ignoreCase = true) }
+    val managed = category?.takeIf { leaveOut }
     val here = action.here
     val webhook = action.kind == null && !action.plex && here == null
     val events = webhook || here != null
     val keeps = editing != null && address.trim() == editing.address && key.isBlank() && !unsigned
     val rootReady = device || here != null && clientRoot.isBlank() ||
         clientRoot.trim().startsWith("/") && MediaManagerImport.normalPath(clientRoot) != null
-    val ready = !busy && if (here != null) rootReady && hereName(here, label) != null else address.isNotBlank() && (!webhook || label.isNotBlank()) && (key.isNotBlank() || webhook && unsigned || keeps) &&
+    val ready = !busy && setups != null && if (here != null) rootReady && hereName(here, label) != null else address.isNotBlank() && (!webhook || label.isNotBlank()) && (key.isNotBlank() || webhook && unsigned || keeps) &&
         rootReady &&
         (webhook || MediaManagerImport.normalPath(managerRoot) != null)
 
@@ -220,6 +229,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
         val omit = omitTime
         val onError = errors
         val only = conditions
+        val left = managed
         val match = if (words.isBlank() && labelled.isBlank()) null
             else CompletionHandoff.Match(words.trim().ifEmpty { null }, labelled.trim().ifEmpty { null })
         key = ""
@@ -231,9 +241,9 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
             message = (when {
                 chosen.here != null -> saveHere(saving, context, chosen.here, client, name, sourceFolder, only, match, onError)
                 editing != null && keep && saving.sameTarget(client, name, sourceFolder, targetFolder) ->
-                    saving.save(editing.copy(omitTime = omit, conditions = only, match = match), "", "The change could not be saved.")
+                    saving.save(editing.copy(omitTime = omit, conditions = only, match = match, managed = left), "", "The change could not be saved.")
                 used == null -> "The saved key cannot be opened. Enter it again."
-                chosen.kind != null -> saveManager(saving, chosen.kind, client, endpoint, used, sourceFolder, targetFolder, only, match)
+                chosen.kind != null -> saveManager(saving, chosen.kind, client, endpoint, used, sourceFolder, targetFolder, only, match, left)
                 chosen.plex -> savePlex(saving, client, endpoint, used, sourceFolder, targetFolder, only, match)
                 else -> saveWebhook(saving, client, name, endpoint, used, sourceFolder, omit, only, onError, match)
             }) ?: run {
@@ -263,6 +273,12 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                     "HTTPS, such as at its plex.direct address."
                     else "Newly completed transfers in the client folder are sent to the manager for one copy-only scan, " +
                     "once each. The API key is stored encrypted on this device. Check both folders name the same place.")
+                if (action.kind != null) Text("${action.title} already imports by itself from the category it watches on a client. Use this rule only for " +
+                    "a client it does not watch, or for transfers outside that category.")
+                if (category != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox("MediaCompletionHandoffSection.7", leaveOut, { leaveOut = it }, enabled = !busy)
+                    Text("Leave out transfers in the category “$category”")
+                }
                 Text(if (events && errors) "Transfers already failing when you save are left out. One that keeps failing counts " +
                     "again only after it has worked, and at most once an hour."
                     else "Transfers already complete when you save are left out.")
@@ -415,7 +431,7 @@ private suspend fun saveHere(saving: HandoffSaving, context: android.content.Con
 /** Checks the key against the manager, then seals and saves the rule. Returns a problem, or null when saved. */
 private suspend fun saveManager(saving: HandoffSaving, kind: MediaManagerKind, profile: HandoffClient,
                                 address: String, apiKey: String, clientRoot: String, managerRoot: String,
-                                conditions: LocalCompletionWatches.Rule?, match: CompletionHandoff.Match?): String? {
+                                conditions: LocalCompletionWatches.Rule?, match: CompletionHandoff.Match?, managed: String?): String? {
     val base = ProwlarrClient.normalBase(address) ?: return "Enter the manager's HTTPS address."
     val checked = try { MediaManagerConnectionCheck(kind).read(base, apiKey) } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
@@ -423,7 +439,7 @@ private suspend fun saveManager(saving: HandoffSaving, kind: MediaManagerKind, p
     return when (checked) {
         is MediaManagerCheckResult.Checked -> {
             val rule = CompletionHandoff.Rule(saving.id, profile.id, profile.binding, kind, base,
-                MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!, conditions = conditions, match = match)
+                MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!, conditions = conditions, match = match, managed = managed)
             saving.save(rule, apiKey, "The key could not be stored securely on this device, so nothing was saved.")
         }
         is MediaManagerCheckResult.Refused -> checked.message(kind) + " Nothing was saved."

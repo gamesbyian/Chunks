@@ -35,13 +35,29 @@ import io.github.gamesbyian.chunks.media.MediaManagerKind
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.produceState
+import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 
 @Composable
 internal fun MediaManagerConnectionPanel() {
     var manager by remember { mutableStateOf<MediaManagerKind?>(null) }
     var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
+    var changing by remember { mutableStateOf<MediaManagerKind?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    val setups = rememberMediaManagerSetups(revision)
+    val confirm = rememberSensitiveActionGate()
     ToolGroup("Sonarr and Radarr") {
+        Text("They import finished downloads by themselves from the category they watch on your torrent client. " +
+            "Set one up here to pick that category when you add, or to ask for an import by hand.", style = MaterialTheme.typography.bodySmall)
+        setups.orEmpty().forEach { (kind, setup) -> Text(mediaManagerSetupLine(kind, setup)) }
         ResponsiveActionGroup(maxColumns = 2) { cell ->
+            MediaManagerKind.entries.forEach { kind ->
+                val known = setups?.containsKey(kind) == true
+                OutlinedButton(onClick = { if (known) confirm("Change a saved media manager") { changing = kind } else changing = kind },
+                    enabled = setups != null, modifier = cell) { Text(if (known) "Change ${kind.title}" else "Set up ${kind.title}") }
+            }
             MediaManagerKind.entries.forEach { kind ->
                 OutlinedButton(onClick = { manager = kind }, modifier = cell) { GlyphLabel(R.drawable.chunks_glyph_scan, "Check ${kind.title}") }
             }
@@ -52,29 +68,43 @@ internal fun MediaManagerConnectionPanel() {
         Text("Rules that do this by themselves are in each client's settings.", style = MaterialTheme.typography.bodySmall)
         MediaCompletionHandoffSection()
     }
+    changing?.let { kind -> MediaManagerSetupDialog(kind, setups?.get(kind)) { changing = null; revision++ } }
     manager?.let { MediaManagerCheckDialog(it) { manager = null } }
     importer?.let { MediaManagerImportDialog(it, initialPath = "", infoHash = null) { importer = null } }
 }
 
+internal fun mediaManagerSetupLine(kind: MediaManagerKind, setup: MediaManagerSetups.Setup) =
+    listOfNotNull(kind.title, setup.category?.let { "category “$it”" }, "import by hand".takeIf { setup.address != null }).joinToString(" · ")
+
 /**
  * F12.08 from Details: a complete remote transfer suggests its own payload path (the folder the
  * client reports plus the torrent name) and its hash. The suggestion is editable; nothing is sent
- * until the person reviews it and presses Send in the same dialog.
+ * until the person reviews it and presses Send in the same dialog. Only the managers this person uses are offered.
  */
 @Composable
-internal fun MediaManagerDetailsHandoff(reportedFolder: String, torrentName: String, infoHash: String?) {
+internal fun MediaManagerDetailsHandoff(reportedFolder: String, torrentName: String, infoHash: String?, labels: List<String>? = null) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val kinds by produceState(emptySet<MediaManagerKind>()) {
+        value = withContext(Dispatchers.IO) { MediaManagerSetups.configured(context) }
+    }
+    if (kinds.isNotEmpty()) MediaManagerImportActions(kinds, reportedFolder, torrentName, infoHash, labels)
+}
+
+@Composable
+internal fun MediaManagerImportActions(kinds: Set<MediaManagerKind>, reportedFolder: String, torrentName: String, infoHash: String?,
+                                       labels: List<String>? = null) {
     var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
     val suggestion = remember(reportedFolder, torrentName) { mediaManagerPathSuggestion(reportedFolder, torrentName) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Media import", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         ResponsiveActionGroup(maxColumns = 2) { cell ->
-            MediaManagerKind.entries.forEach { kind ->
+            MediaManagerKind.entries.filter { it in kinds }.forEach { kind ->
                 OutlinedButton(onClick = { importer = kind }, modifier = cell,
                     contentPadding = CompactButtonPadding) { Text("Import to ${kind.title}") }
             }
         }
     }
-    importer?.let { MediaManagerImportDialog(it, initialPath = suggestion, infoHash = infoHash) { importer = null } }
+    importer?.let { MediaManagerImportDialog(it, initialPath = suggestion, infoHash = infoHash, labels = labels) { importer = null } }
 }
 
 /** Reported folder plus one plain torrent-name segment, unless the folder already ends with it. */
@@ -91,10 +121,16 @@ internal fun mediaManagerPathSuggestion(reportedFolder: String, torrentName: Str
 
 /**
  * F12.08: the person asks one media manager to scan one completed folder, copying
- * (never moving) what it imports. The API key is used for this request only.
+ * (never moving) what it imports. A manager set up under Connections is used as saved. A key typed here is
+ * used for this request only. [labels] are the transfer's own on its client.
  */
 @Composable
-internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: String, infoHash: String?, close: () -> Unit) {
+internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: String, infoHash: String?, labels: List<String>? = null,
+                                      close: () -> Unit) {
+    val setups = rememberMediaManagerSetups()
+    val setup = setups?.get(kind)
+    var other by remember { mutableStateOf(false) }
+    val saved = setup?.address?.takeIf { !other }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -108,15 +144,20 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
     var job by remember { mutableStateOf<Job?>(null) }
     var outcome by remember { mutableStateOf<MediaManagerImport.Outcome?>(null) }
 
+    val ready = setups != null && job == null && path.isNotBlank() && (saved != null || address.isNotBlank() && key.isNotBlank())
     fun run(check: Boolean) {
-        if (job != null || address.isBlank() || key.isBlank() || path.isBlank()) return
-        val requested = Triple(address, key, path)
+        if (!ready) return
+        val known = saved
+        val requested = Triple(known ?: address, key, path)
         key = ""
         outcome = null
         val request = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                outcome = if (check) adapter.check(requested.first, requested.second, requested.third)
-                    else adapter.request(requested.first, requested.second, requested.third, infoHash)
+                val secret = if (known == null) requested.second
+                    else withContext(Dispatchers.IO) { MediaManagerSetups(appContext).key(kind, known) }
+                outcome = if (secret == null) MediaManagerImport.Outcome.Refused("The saved key cannot be opened. Set up $name again under Connections, Media managers.")
+                    else if (check) adapter.check(requested.first, secret, requested.third)
+                    else adapter.request(requested.first, secret, requested.third, infoHash)
             } finally { job = null }
         }
         job = request
@@ -145,19 +186,28 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
                     "Chunks sends one request and never moves or deletes the seeding files. " +
                     "Enter the folder exactly as $name sees it.")
                 Text("If the reply is lost, you can check for a matching scan. Without a confirmed command ID, Chunks keeps another request for this folder blocked.")
+                setup?.category?.takeIf { category -> labels.orEmpty().any { it.equals(category, ignoreCase = true) } }?.let {
+                    Text("This transfer is in $name’s category “$it”, so $name may import it by itself. Look there first.",
+                        style = MaterialTheme.typography.titleSmall) }
+                if (saved != null) {
+                    Text("Uses the $name you set up.")
+                    androidx.compose.material3.TextButton(onClick = { other = true; outcome = null }, enabled = job == null,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Use another $name") }
+                } else {
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; outcome = null } },
-                    label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
+                    label = { Text("$name HTTPS address") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 HomeServiceAccess(address, HomeServices.Use.MEDIA, enabled = job == null)
                 SecurePasswordInput(key, { if (it.length <= 128) { key = it; outcome = null } },
                     label = "$name API key", enabled = job == null)
+                }
                 OutlinedTextField(path, { if (it.length <= 4096) { path = it; outcome = null } },
-                    label = { Text("Completed folder as $name sees it") }, singleLine = true, enabled = job == null,
+                    label = { Text("Completed folder as $name sees it") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 if (initialPath.isNotEmpty()) Text("Suggested from the folder the client reports and the torrent's name. " +
                     "Check that it is the path $name sees.", style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { run(check = true) }, modifier = Modifier.heightIn(min = 48.dp),
-                    enabled = job == null && address.isNotBlank() && key.isNotBlank() && path.isNotBlank()) {
+                    enabled = ready) {
                     Text("Check the earlier request")
                 }
                 outcome?.let { observed ->
@@ -180,7 +230,7 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
         },
         confirmButton = {
             OutlinedButton(onClick = { run(check = false) },
-                enabled = job == null && address.isNotBlank() && key.isNotBlank() && path.isNotBlank(),
+                enabled = ready,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Send one import request") }
         }
     )
@@ -260,7 +310,7 @@ private fun MediaManagerCheckDialog(kind: MediaManagerKind, close: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Read $name v${kind.major} over HTTPS using a temporary API key.")
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; result = null } },
-                    label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
+                    label = { Text("$name HTTPS address") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 HomeServiceAccess(address, HomeServices.Use.MEDIA, enabled = job == null)
                 SecurePasswordInput(key, { if (it.length <= 128) { key = it; result = null } },

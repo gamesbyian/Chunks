@@ -588,6 +588,7 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 - Connections is a short list of clients. Under **Add connection** and the search field, **Torrent clients** heads the list. A client shows its name, kind, account reference and state, with two actions side by side: **Transfers** (or **Connect**, for an rTorrent client without a session) and **Settings**.
 - State is only what is known. An rTorrent client is connected, not connected, or needs attention. Another client is "Recently verified" or "Not connected", because nothing stays open between its reads.
 - **Settings** is the one place for a client: connection and login, the client's own settings, download folder, file access, background checks, what happens when downloads finish, colour and server tools. Each subject opens in place, one at a time.
+- **Media managers** sets up Sonarr and Radarr: the category each watches, which Add then offers with one tap, and optionally an address and key for imports by hand ([contract](REMOTE-INTEGRATIONS-AND-PREFERENCES.md)).
 - Background checks and completion rules belong to one client and are edited only there. What no client's settings can show stays reachable: rules of a removed client under Media managers, and checks left on for a removed client on Connections itself.
 - **Services and tools** holds what is not about one saved client: media managers, other clients, Android's local network permission and offline tools. Each opens a page of its own, and Back returns to the list.
 - Long explanations are behind an **About** button. The full terms are still shown when a background or automatic choice is turned on.
@@ -614,7 +615,7 @@ Every other part unfolds in place under a full-width heading with a small triang
 | Pieces | The piece map of this exact transfer, where its client reports one. Otherwise why there is none: details still arriving, an old list, signed out, or not reported. It is never drawn from the percentage. qBittorrent's map is read only when asked, because that read uses the private torrent |
 | Speed & limits | Limits, seeding rules, sequential download, speed history |
 | Priority & queue | Queue order, and the client's own transfer priority where it has one |
-| Storage & delivery | Save folder (what Chunks does not know about it is behind the "i"), files on this device, SFTP/WebDAV, Sonarr/Radarr |
+| Storage & delivery | Save folder (what Chunks does not know about it is behind the "i"), files on this device, SFTP/WebDAV, and Media import for a Sonarr or Radarr that is set up. Without one there is no import action or hint here; setup is under Connections → Media managers |
 | Copy & move | Copy or move the job to another client |
 | Share | Magnet, torrent file and reported address, each behind the existing private-tracker review |
 | Notes & goals | Private note, annotations, outcomes |

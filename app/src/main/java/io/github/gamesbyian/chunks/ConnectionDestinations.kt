@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 
 /** What Connections offers that is not about one saved client. Each opens a page of its own. */
 internal enum class ConnectionTool(val title: String, val summary: String, @DrawableRes val glyph: Int) {
-    MANAGERS("Media managers", "Check Sonarr or Radarr, or ask for an import", R.drawable.chunks_glyph_video),
+    MANAGERS("Media managers", "Set up Sonarr or Radarr, or ask for an import", R.drawable.chunks_glyph_video),
     OTHER_CLIENTS("Other clients", "Look at a client without saving it", R.drawable.chunks_glyph_scan),
     NETWORK("Local network access", "Android's permission for clients near you", R.drawable.chunks_glyph_broadcast),
     OFFLINE("More offline tools", "ZIP and backup checks, new torrents, moving your setup", R.drawable.chunks_glyph_collection);
