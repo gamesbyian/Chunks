@@ -59,16 +59,17 @@ internal object AddClientLabel {
 /** Absent on clients without labels of their own. */
 @Composable
 internal fun AddClientLabelChoice(client: TorrentClient, clientLabel: String, text: String, enabled: Boolean, onText: (String) -> Unit) {
-    if (client.reportsLabels) AddClientLabelField(AddClientLabel.word(client), clientLabel, text, enabled, onText)
+    if (client.reportsLabels) AddClientLabelField(AddClientLabel.word(client), clientLabel, client.kind, text, enabled, onText)
 }
 
 @Composable
-private fun AddClientLabelField(word: String, clientLabel: String, text: String, enabled: Boolean, onText: (String) -> Unit) {
+private fun AddClientLabelField(word: String, clientLabel: String, kind: TorrentClientKind, text: String, enabled: Boolean, onText: (String) -> Unit) {
     val problem = AddClientLabel.problem(text)
     Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(value = text, onValueChange = onText, singleLine = true, enabled = enabled, isError = problem != null,
             label = { Text("${word.replaceFirstChar { it.uppercase() }} on $clientLabel (optional)") },
             modifier = Modifier.fillMaxWidth().testTag(ADD_CLIENT_LABEL_TAG))
+        ManagerCategoryChoices(kind, text, enabled, onText)
         Text(problem ?: "Set once the new transfer is confirmed. The client's other apps show it too.",
             style = MaterialTheme.typography.bodySmall)
     }
@@ -79,7 +80,7 @@ internal const val ADD_CLIENT_LABEL_TAG = "chunks.add.client_label"
 /** rTorrent's Add keeps its choices with its own session, for the exact source they were made for. */
 @Composable
 internal fun RTorrentAddLabel(draft: RemoteAddSession, source: String, clientLabel: String, enabled: Boolean, onChanged: () -> Unit) {
-    AddClientLabelField("label", clientLabel, draft.clientLabel?.takeIf { it.first == source }?.second.orEmpty(), enabled) {
+    AddClientLabelField("label", clientLabel, TorrentClientKind.RTORRENT, draft.clientLabel?.takeIf { it.first == source }?.second.orEmpty(), enabled) {
         draft.clientLabel = source to it
         onChanged()
     }

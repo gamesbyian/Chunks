@@ -79,12 +79,15 @@ internal object CompletionHandoff {
         /** O113: something Chunks does on this device instead of sending. [label] is then its name or the Collection. */
         val here: Here? = null,
         /** Only transfers with this name or label. Others are passed over without a record. */
-        val match: Match? = null
+        val match: Match? = null,
+        /** Manager only: the category that manager watches on this client, so it imports those by itself. They are passed over. */
+        val managed: String? = null
     ) {
         init {
             require((conditions == null || supported(conditions)) && (!onError || kind == null && plexSection == null))
             require(here == null || kind == null && plexSection == null && label.isNotBlank())
             require(match?.label == null || profileId != DEVICE)
+            require(managed == null || kind != null && managed.isNotBlank() && !managed.equals(match?.label, ignoreCase = true))
         }
         val webhook get() = kind == null && plexSection == null && here == null
         /** For every download on this device, a webhook or [here]. It has no client folder. */
@@ -236,10 +239,12 @@ internal object CompletionHandoff {
 
     /** Null when the client did not say which labels the transfer has. */
     private suspend fun matches(rule: Rule, t: ClientTorrent, client: TorrentClient): Boolean? {
-        val match = rule.match ?: return true
-        if (!match.name(t.name)) return false
-        val label = match.label ?: return true
-        return client.labels(t.hash)?.any { field -> field.values.any { it.equals(label, ignoreCase = true) } }
+        if (rule.match?.name(t.name) == false) return false
+        val label = rule.match?.label
+        if (label == null && rule.managed == null) return true
+        val fields = client.labels(t.hash) ?: return null
+        fun has(name: String) = fields.any { field -> field.values.any { it.equals(name, ignoreCase = true) } }
+        return (label == null || has(label)) && (rule.managed == null || !has(rule.managed))
     }
 
     /** One process-wide lock for every read-modify-write; any unreadable part blocks dispatch until reset. */
@@ -433,6 +438,7 @@ internal object CompletionHandoff {
                         if (r.webhook) put("label", r.label).put("pins", JSONArray(r.pins)).put("omitTime", r.omitTime)
                         if (r.here != null) put("label", r.label)
                         r.match?.let { put("match", JSONObject().put("words", it.words).put("label", it.label)) }
+                        r.managed?.let { put("managed", it) }
                         r.plexSection?.let { put("section", it) }
                         r.conditions?.let { put("conditions", PortableCompletionTemplate.encode(it)) }
                         if (r.onError) put("onError", true)
@@ -451,7 +457,8 @@ internal object CompletionHandoff {
             if (o.has("conditions")) requireNotNull(PortableCompletionTemplate.decode(o.getString("conditions"))) else null,
             if (o.has("onError")) o.get("onError") as Boolean else false,
             Here.entries.firstOrNull { it.name == o.getString("kind") },
-            o.optJSONObject("match")?.let { Match(it.opt("words") as? String, it.opt("label") as? String) })
+            o.optJSONObject("match")?.let { Match(it.opt("words") as? String, it.opt("label") as? String) },
+            if (o.has("managed")) o.get("managed") as String else null)
 
         private fun encodeJournal(records: List<Record>) = JSONArray().apply {
             records.forEach { r ->

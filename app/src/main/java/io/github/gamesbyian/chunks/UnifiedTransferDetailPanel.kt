@@ -456,12 +456,12 @@ private fun TransferStorageFacts(transfer: UnifiedTransferObservation) {
             "can be read or may be deleted.") {
             Text(detailFact("Save folder: ", (transfer.reportedSaveFolder ?: "not reported")), style = MaterialTheme.typography.bodyMedium)
         }
-        // A remote client's own completed payload can be handed to Sonarr or Radarr as a Copy-only scan.
+        // A remote client's own completed payload can be handed to a Sonarr or Radarr that is set up, as a Copy-only scan.
         val reportedFolder = transfer.reportedSaveFolder?.takeIf { it.isNotBlank() }
         if (reportedFolder != null && transfer.progressPpm == 1_000_000 &&
             transfer.key.environment != EnvironmentSnapshots.LOCAL)
             io.github.gamesbyian.chunks.MediaManagerDetailsHandoff(reportedFolder, transfer.originalName,
-                transfer.key.infoHash.takeIf { it.length == 40 })
+                transfer.key.infoHash.takeIf { it.length == 40 }, transfer.clientLabels)
     }
 }
 

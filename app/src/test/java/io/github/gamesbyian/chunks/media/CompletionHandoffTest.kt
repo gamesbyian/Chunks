@@ -768,6 +768,28 @@ class CompletionHandoffTest {
         assertTrue("nothing to send", store.journal().all { it.webhookAt == null && it.reservedBody() == null })
     }
 
+    @Test fun aNewRuleLeavesOutTheCategoryItsManagerWatchesAndAnOlderOneDoesNot() {
+        assertTrue(store.add(rule.copy(id = "new", managed = "tv-sonarr"), apiKey))
+        assertEquals("tv-sonarr", CompletionHandoff.Store(context, keys).rules().single { it.id == "new" }.managed)
+        assertNull("saved rules keep what they say", store.rules().single { it.id == rule.id }.managed)
+        assertTrue(store.remove(rule.id))
+        val client = Client()
+        tick(client)
+        client.put(1); client.put(2); client.put(3)
+        client.labelled[hash(1)] = listOf("TV-Sonarr"); client.labelled[hash(2)] = listOf("other"); client.labelled[hash(3)] = null
+        tick(client)
+        assertEquals("only the one outside the category", listOf("/data/complete/Show 2"), manager.scans)
+        assertTrue(store.rules().single().lastIssue!!.contains("did not report labels"))
+        // The manager's own transfer is passed over for good, and leaves no record.
+        client.labelled[hash(1)] = emptyList(); client.labelled[hash(3)] = listOf("tv-sonarr")
+        now += 60 * 60_000L
+        repeat(2) { tick(client) }
+        assertEquals(1, manager.scans.size)
+        assertEquals(listOf(hash(2)), store.journal().map { it.hash })
+        assertThrows(IllegalArgumentException::class.java) { rule.copy(managed = "tv", match = CompletionHandoff.Match(label = "TV")) }
+        assertThrows(IllegalArgumentException::class.java) { rule.copy(kind = null, managed = "tv") }
+    }
+
     @Test fun anUnreportedLabelWaitsAndAnErrorRuleChecksTheMatchToo() = runBlocking {
         assertTrue(store.remove(rule.id))
         val base = CompletionHandoff.Rule("a", "client-1", "binding-1", null, "", "", "", label = "Films",

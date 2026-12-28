@@ -30,7 +30,7 @@ class ActionGroupRowsTest {
         val at = mutableStateOf(300 to 1f)
         rule.setContent { CompositionLocalProvider(LocalDensity provides Density(at.value.second, 1f)) { ChunksTheme {
             Box(Modifier.requiredWidth(with(LocalDensity.current) { at.value.first.toDp() })) {
-                MediaManagerDetailsHandoff("/downloads", "Field recordings", null)
+                MediaManagerImportActions(io.github.gamesbyian.chunks.media.MediaManagerKind.entries.toSet(), "/downloads", "Field recordings", null)
             }
         } } }
         val apart = ArrayList<String>()
