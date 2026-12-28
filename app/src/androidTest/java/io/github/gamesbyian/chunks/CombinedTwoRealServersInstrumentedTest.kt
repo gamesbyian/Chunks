@@ -535,7 +535,7 @@ class CombinedTwoRealServersInstrumentedTest {
             typeInto("Magnet or torrent link", preservedDraft)
             // Both saved profiles deliberately have the same custom name.
             // The direct Add chip must be distinct, and selecting saved A only
-            // begins authentication: it cannot borrow B's current Add authority.
+            // checks A's own saved login: it cannot borrow B's current Add authority.
             // Invoke the chip's own click action (as #1776 did for the status toggle): an
             // injected touch can miss it while Add relayouts after the source edit
             // (intermittent on run 43815510926; the outcome assertions are unchanged).
@@ -544,35 +544,12 @@ class CombinedTwoRealServersInstrumentedTest {
             rule.waitForIdle()
             rule.onNodeWithContentDescription("Connect to Studio (2) before adding")
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-            // This must show an ACTUAL login, not B's already authenticated
-            // server UI with A's address painted into editable fields.
-            waitFor("explicit A authentication rather than stale B", 30_000) {
-                // ConnectionScreen uses LazyColumn. Its login fields are
-                // below the saved-profile list, so require actual scrolling
-                // to the input rather than simultaneous viewport visibility.
-                runCatching {
-                    scrollTo("Seedbox hostname, ruTorrent URL or RPC address")
-                    rule.onNodeWithText("Seedbox hostname, ruTorrent URL or RPC address")
-                        .assertIsEnabled()
-                    true
-                }.getOrDefault(false)
-            }
-            requireEnabled("Connect to rTorrent")
             assertTrue("Choosing a saved Add target must not add to A",
                 runBlocking { RTorrentRemote(credsFor(urlA)).listTransfers("main") }
                     .map { it.hash to it.started }.toSet() ==
                     truthA.map { it.hash to it.started }.toSet())
-            stage("saved-add-target-login")
-
-            // Reauthenticate the original exact A account through the app.
-            // Successful Connect must restore this same source-first draft,
-            // and must never silently Add or inherit B's principal.
-            typeInto("Seedbox hostname, ruTorrent URL or RPC address", urlA)
-            typeInto("Username, if required", userA)
-            typeInto("Password", passA)
-            dismissKeyboard(scenario)
-            requireEnabled("Connect to rTorrent")
-            rule.onNodeWithText("Connect to rTorrent").performClick()
+            // A's saved login is checked right here in Add, with no form to fill in. Only A's own
+            // verified session may then become the Add target, with this same draft and no Add sent.
             waitFor("source-first draft resumes after exact authenticated A", 90_000) {
                 // One shared source field for every client: the remote form is the rTorrent body.
                 visible("Add a transfer") && visible("Magnet or torrent link") &&

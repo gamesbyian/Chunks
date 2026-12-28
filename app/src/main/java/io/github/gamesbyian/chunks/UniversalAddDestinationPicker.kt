@@ -114,6 +114,8 @@ internal fun UniversalAddDestinationPicker(
     /** Connected Transmission / qBittorrent / Deluge clients (exact typed profiles). */
     protocolDestinations: List<UniversalAddSavedDestination> = emptyList(),
     selectedProtocolId: String? = null,
+    /** The saved client that was chosen and is being connected to. */
+    chosenSavedId: String? = null,
     localSelected: Boolean = !addingRemotely && selectedProtocolId == null,
     showDraftOptions: Boolean = true,
     onProtocol: (String) -> Unit = {},
@@ -182,11 +184,10 @@ internal fun UniversalAddDestinationPicker(
                     modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.add.target.protocol." + client.id))
             }
             saved.forEach { profile ->
-                // A saved profile requires authentication first. This gesture only
-                // navigates to that exact account's connection form with the draft kept.
-                FilterChip(selected = false, enabled = enabled,
-                    onClick = { onConnectSaved(profile.id) },
-                    label = { Text(profile.label + " · sign in") },
+                // Not connected yet. Choosing it checks that exact account's saved login first, with the draft kept.
+                FilterChip(selected = profile.id == chosenSavedId, enabled = enabled,
+                    onClick = { if (profile.id != chosenSavedId) onConnectSaved(profile.id) },
+                    label = { Text(profile.label) },
                     modifier = Modifier.heightIn(min = 48.dp).semantics {
                         contentDescription = "Connect to " + profile.label + " before adding"
                     })

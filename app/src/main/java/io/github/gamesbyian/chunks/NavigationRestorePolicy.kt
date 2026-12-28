@@ -11,22 +11,6 @@ package io.github.gamesbyian.chunks
  */
 internal object NavigationRestorePolicy {
     /**
-     * Restored canonical Transfers may exist before a remembered session is
-     * live. Delegate once to the *existing* authenticated read-only Connect
-     * owner instead of leaving the browser permanently disconnected.
-     * A deliberate Disconnect, canceled attempt, or Remember opt-out must
-     * not trigger a new automatic attempt.
-     */
-    fun requiresColdReconnectHandoff(
-        section: String,
-        savedCredentialPresent: Boolean,
-        rememberingEnabled: Boolean,
-        alreadyAttempted: Boolean,
-        authenticated: Boolean
-    ): Boolean = section == "COMBINED" && savedCredentialPresent &&
-        rememberingEnabled && !alreadyAttempted && !authenticated
-
-    /**
      * A CREATE route is intentionally NOT saved in NavigationRestorePolicy:
      * after process death there is no retained Android grant/source to review.
      * On Activity recreation, however, an existing Activity-owned ViewModel

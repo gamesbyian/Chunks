@@ -10,7 +10,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteTransfer
  * The one authenticated rTorrent session and its last accepted inventory,
  * plus the verified typed-client connection,
  * retained through Activity recreation in RAM only (A2611-02). Process death
- * still drops it; the existing one-shot read-only startup reconnect applies.
+ * still drops it; [RememberedReconnect] then signs in again, read-only.
  *
  * The request fences and the mutation readback gate belong to the SAME owner:
  * a retained session with a fresh gate would forget an uncertain write's
@@ -22,9 +22,8 @@ import io.github.gamesbyian.chunks.rpc.RemoteTransfer
  * beyond what [RTorrentRemote] already holds for the live session.
  */
 internal class RemoteSessionOwner : ViewModel() {
-    // Consumed before the one automatic read or by an explicit account choice.
-    // A failed or cancelled Connect has no server to signal that it already ran.
-    val startupReconnectAttempted = mutableStateOf(false)
+    /** Signing in again to the remembered account, and how that goes. */
+    val reconnect = RememberedReconnect()
     val server = mutableStateOf<RTorrentRemote?>(null)
     val version = mutableStateOf("")
     val transfers = mutableStateOf<List<RemoteTransfer>>(emptyList())

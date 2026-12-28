@@ -644,3 +644,15 @@ These are binding owner-approved presentation and interaction changes, dispatche
 - Put Find files and Discover together in one compact horizontal toolbar row at ordinary handset widths (and any applicable existing overflow action beside them when space permits). Preserve RSS icon, distinct actions and reachable overflow; avoid the shown large gap or one-item row caused by unnecessary wrapping. Use concise single-line labels where practical; at large text or genuinely narrow widths allow accessible responsive wrapping instead of clipping. Inspect latest main, preserve already-correct behavior, and verify actual native layouts.
 
 Implemented (2026-12-28): `RatioBadge` and `StatusPill` have one fixed outline each (`ChunksMoulds.Badge`), so no refresh or state change reshapes them. `RatioDisplay.ground` is the one owner of a ratio's colour: the band's colour mixed into the surface, less of it wherever the theme's text would fall below 4.5:1, and fainter for a last-known value. A ratio that isn't reported has no badge. Transfer cards, Transfer Details, Local statistics and the capacity dialog share it. The toolbar row measures its own labels: all three buttons share one row while each label fits on one line, which includes a 360 dp phone at 1.3 text, and wrap beyond that.
+
+### Saved connections come back by themselves
+
+Implemented (2026-12-28): `RememberedReconnect` is the one owner of signing in again to a remembered rTorrent account. It runs while Chunks is in front, on whichever screen the person is, and never moves them.
+
+- **Which account.** The saved client chosen in Add, otherwise the last one that was signed in to. Only its exact address and login are used.
+- **When.** At launch, on return to Chunks, when Add opens (Open With and Share included), and when a saved client is chosen in Add. Choosing one no longer opens the sign-in form: Add stays, with the torrent, the chosen client and the options kept.
+- **Tries.** A client that can't be reached, or whose gateway is failing, is tried again after 2, 5, 15, 30 and 60 seconds. Then Chunks waits for the next return, the next use or a tap on **Try again**. Nothing runs in the background. A refused login, a certificate or identity problem, a rate limit or an unexpected reply is never tried again without the person.
+- **What is shown.** Add says "Connecting to Wood…", or what is wrong with **Try again** and **Connection settings** or **Sign in**. Transfers says it in the activity strip.
+- **What stops it.** The person's own Disconnect, which now also holds after Chunks is closed; cancelling the check; Forget; not remembering logins; a locked client until it is unlocked; and a form being filled in for another client.
+- **What it never does.** Submit or repeat an Add, or change a torrent. Success only makes the waiting Add usable.
+- **A connected client whose list is old** is read again when Add opens, so Add is not left unavailable after hours in another app. The other clients' Add form repeats its own read-only check by the same rule.
