@@ -593,7 +593,7 @@ internal fun LocalDetailsOperations(
                 InSection(DetailsSection.DIAGNOSTICS) {
                     LocalDetailsCounters(infoHash, engine, reviewedRegistration, if (locked) null else copyOwner)
                 }
-                if (!locked) InSection(DetailsSection.COPY) {
+                if (!locked) InSection(DetailsSection.SHARE) {
                     LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner, expected = reviewedRegistration)
                 }
             }

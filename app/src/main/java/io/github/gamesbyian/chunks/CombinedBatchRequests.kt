@@ -122,6 +122,21 @@ internal object BatchRequests {
         }
     }
 
+    /** [BatchRequest.CHECK] for one transfer, asked from its own card and answered in words for one. */
+    suspend fun checkOne(row: UnifiedTransferObservation, connections: Map<String, ProtocolMoveTarget>, current: () -> Boolean): List<String> {
+        val target = connections[row.key.environment.value]
+            ?: return listOf("Open Details to see what this client offers for its files. Nothing was sent.")
+        ProtocolOperationReceipts.owner.let { receipts ->
+            val hash = row.qbittorrentRegistration?.receiptHash ?: row.key.infoHash
+            if (receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(target.id, hash)))
+                return listOf("An earlier change to this transfer still needs checking. Open Details first. Nothing was sent.")
+        }
+        val lines = run(BatchRequest.CHECK, listOf(row), connections, current = current)
+        // The first line counts, and each later one starts with the transfer's own name.
+        return lines.drop(1).map { it.removePrefix(row.displayName + ": ") }
+            .ifEmpty { listOf("${target.label} took the file check. Refresh to follow it.") }
+    }
+
     /** Null when the transfer already has this limit. Reads first, writes once and reads back. */
     private suspend fun setLimit(client: TorrentClient, environment: String, row: UnifiedTransferObservation, hash: String,
                                  direction: CapDirection, limit: Long, owned: () -> Boolean): ClientOperationOutcome? =

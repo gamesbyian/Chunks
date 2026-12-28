@@ -1753,7 +1753,8 @@ internal fun TransferCard(
             if (mediaKey != null) TransferMediaDetailSection(mediaKey, transfer.name, naming = naming) else TransferNameRow(naming)
             similar?.invoke()
             ActionTile(if (expanded) "Hide files" else "Inspect files", ChunksColors.Cyan,
-                onClick = onInspect, modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_folder, stacked = false)
+                onClick = onInspect, modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_folder, stacked = false,
+                identity = "Files")
             if (TorrentIdentityHandoff.prepare(transfer.hash, transfer.name) != null) {
                 ActionTile("Copy Transfer to the local device…", ChunksColors.Blue,
                     onClick = { confirmLocalHandoff = true }, enabled = !stale,

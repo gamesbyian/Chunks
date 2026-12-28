@@ -21,6 +21,8 @@ internal fun rememberTransferComparison(client: Any, profile: String, generation
 internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, hash: String, label: String,
     profileId: String, generation: String, ownerCurrent: () -> Boolean,
     comparison: MutableState<Map<String, Long>?>,
+    /** Only the bandwidth priority of a client that has one, for Priority & queue. */
+    priorityOnly: Boolean = false,
     run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
 ) {
     val format = when {
@@ -30,6 +32,7 @@ internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, 
             PortableNativeSettings.Client.DELUGE_TRANSFER
         else -> return
     }
+    if (priorityOnly && client !is TransmissionClient) return
     val credentials = RemoteCredentialLock.capture()
     val policy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
@@ -63,11 +66,12 @@ internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, 
                         if (current()) failed = true
                     } finally { reading = false }
                 }
-            }) { Text(if (reading) "Checking transfer settings…" else "Review transfer settings") }
+            }) { Text(if (reading) "Checking transfer settings…"
+                else if (priorityOnly) "Review bandwidth priority" else "Review transfer settings") }
             if (failed) Text("Couldn’t verify both limits. Check this v1 transfer on $label." +
                 if (client is DelugeClient) " Deluge needs a dedicated Web UI and whole KiB/s rates." else "")
         } else {
-            ClientTransferLimitsForm(shown, format, label, { current() && review === shown }, {
+            TransferSettingsReview(priorityOnly, shown, format, label, { current() && review === shown }, {
                 comparison.value = null
                 review = null
             }, comparison) { field, target ->
@@ -96,6 +100,17 @@ internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, 
             }
         }
     }
+}
+
+@Composable
+private fun TransferSettingsReview(priorityOnly: Boolean, shown: ClientTransferLimits, format: PortableNativeSettings.Client,
+    label: String, current: () -> Boolean, close: () -> Unit, comparison: MutableState<Map<String, Long>?>,
+    submit: (String, Long) -> Unit
+) {
+    if (!priorityOnly) return ClientTransferLimitsForm(shown, format, label, current, close, comparison, submit)
+    if (shown.bandwidthPriority == null) Text("$label did not report a bandwidth priority for this transfer.")
+    else BandwidthPriorityChoice(shown.bandwidthPriority, current, submit)
+    OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = close) { Text("Close bandwidth priority") }
 }
 
 @Composable
@@ -225,13 +240,17 @@ private fun TransmissionBandwidthControls(shown: ClientTransferLimits, current: 
             if (current()) review(NativeSettingsDraft("session-limits", if (on) 0L else 1L))
         }) { Text(if (on) "Review ignoring session speed limits" else "Review honoring session speed limits") }
     }
-    shown.bandwidthPriority?.let { priority ->
-        Text("Bandwidth priority · ${bandwidthPriorityName(priority)}")
-        Text("Affects how Transmission shares bandwidth between running transfers. Queue position and file priorities stay the same.")
-        for (next in -1L..1L) if (next != priority) {
-            OutlinedButton(modifier = touch, onClick = { if (current()) submit("bandwidth-priority", next) }) {
-                Text("Set bandwidth priority to ${bandwidthPriorityName(next)}")
-            }
+    shown.bandwidthPriority?.let { BandwidthPriorityChoice(it, current, submit) }
+}
+
+@Composable
+private fun BandwidthPriorityChoice(priority: Long, current: () -> Boolean, submit: (String, Long) -> Unit) {
+    val touch = Modifier.heightIn(min = 48.dp)
+    Text("Bandwidth priority · ${bandwidthPriorityName(priority)}")
+    Text("Affects how Transmission shares bandwidth between running transfers. Queue position and file priorities stay the same.")
+    for (next in -1L..1L) if (next != priority) {
+        OutlinedButton(modifier = touch, onClick = { if (current()) submit("bandwidth-priority", next) }) {
+            Text("Set bandwidth priority to ${bandwidthPriorityName(next)}")
         }
     }
 }

@@ -150,7 +150,7 @@ private fun CopyOrMoveButton(sourceClientId: String, hash: String, open: Boolean
 private fun ReviewedRemoveTile(reviewing: Boolean, enabled: Boolean, cell: Modifier, onClick: () -> Unit) = ActionTile(
     if (reviewing) "Cancel remove" else "Remove…", ChunksColors.Orange, onClick = onClick, enabled = enabled,
     modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_REMOVE),
-    icon = if (reviewing) null else R.drawable.chunks_glyph_remove, stacked = false)
+    icon = if (reviewing) null else R.drawable.chunks_glyph_remove, stacked = false, identity = "Remove")
 
 /**
  * Details operations for one exact Transmission / qBittorrent / Deluge
@@ -488,7 +488,7 @@ internal fun ProtocolClientOperationsPanel(
             ) { Text(if (listRefreshing) "Refreshing transfer list…" else "Refresh transfer list") }
         }
         val transmission = operations.client as? TransmissionClient
-        if (!moveOnly && current && activeSession != null && transmission != null) InSection(DetailsSection.SPEED) {
+        if (!moveOnly && current && activeSession != null && transmission != null) InSection(DetailsSection.PRIORITY) {
             TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
         }
         val queueClient = operations.client as? ReviewedQueueClient
@@ -496,7 +496,7 @@ internal fun ProtocolClientOperationsPanel(
             !moveOnly && activeSession != null && (transmission != null ||
                 (operations.client is QBittorrentClient && activeSession.version in QBittorrentClient.queueOrderVersions) ||
                 (operations.client is DelugeClient && activeSession.version in delugeQueueOrderVersions))
-        if (current && queueClient != null && queueSupported) InSection(DetailsSection.SPEED) {
+        if (current && queueClient != null && queueSupported) InSection(DetailsSection.PRIORITY) {
             if (queueOnDevice) Text("Review the current session’s native download order.",
                 style = MaterialTheme.typography.bodySmall)
             val queueEnabled = !busy && !latched && (!queueOnDevice || !LocalMutationFence.revision.blockingState.value)
@@ -527,6 +527,10 @@ internal fun ProtocolClientOperationsPanel(
         }
         val linked = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection
         val aria = operations.client as? Aria2LifecycleClient
+        if (!moveOnly && current && enabled && inDetails && transmission != null) InSection(DetailsSection.PRIORITY) {
+            ClientTransferLimitsPanel(transmission, pieceMapVersion, hash, clientLabel, sourceClientId, sourceGeneration,
+                isOwnerCurrent, remember { mutableStateOf(null) }, priorityOnly = true, run = ::run)
+        }
         if (!moveOnly && current) InSection(DetailsSection.SPEED) {
             TransferPolicyControls(operations.client, pieceMapVersion, enabled, hash,
                 clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, ::run)
@@ -560,7 +564,8 @@ internal fun ProtocolClientOperationsPanel(
                     } },
                     enabled = enabled && (waiting || observedStarted != null),
                     modifier = tile.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_START_STOP),
-                    icon = if (start) R.drawable.chunks_glyph_play else R.drawable.chunks_glyph_stop, stacked = inDetails, compact = inDetails) }
+                    icon = if (start) R.drawable.chunks_glyph_play else R.drawable.chunks_glyph_stop, stacked = inDetails, compact = inDetails,
+                    identity = "Start/Stop") }
             }
             if (ClientCapability.RECHECK in caps) DashboardAction(DetailsAction.RECHECK, cell) { tile ->
                 val recheck = { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } }
@@ -576,7 +581,7 @@ internal fun ProtocolClientOperationsPanel(
                 },
                 enabled = current && !busy, modifier = cell.heightIn(min = 48.dp)
                     .testTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES),
-                icon = R.drawable.chunks_glyph_folder, stacked = false)
+                icon = R.drawable.chunks_glyph_folder, stacked = false, identity = "Files")
             if (ClientCapability.SET_LOCATION in caps && !inDetails) OutlinedButton(
                 onClick = { relocating = !relocating },
                 enabled = enabled, modifier = cell.heightIn(min = 56.dp)
@@ -944,7 +949,7 @@ private fun TransferChecks(client: TorrentClient, hash: String, clientLabel: Str
             copyOwner = copyOwner, folderPicker = picker)
     }
     // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
-    InSection(DetailsSection.COPY) {
+    InSection(DetailsSection.SHARE) {
         if (client.reportsMetainfo) {
             MetainfoReviewSection(hash, read = { client.metainfo(hash) }, enabled = current,
                 reviewTag = ChunksSemantics.PROTOCOL_METAINFO_REVIEW, shareTag = ChunksSemantics.PROTOCOL_METAINFO_SHARE,
@@ -1247,7 +1252,7 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
     val comparison = rememberTransferComparison(client, sourceClientId, sourceGeneration, hash)
     if (!enabled) return
     ClientTransferLimitsPanel(client, version, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent,
-        comparison, run)
+        comparison, run = run)
     if (client is QBittorrentClient && version in QBittorrentClient.v1TransferSettingsVersions) {
         V1CapControls(client, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, run)
     }

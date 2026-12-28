@@ -62,6 +62,15 @@ Switches and sliders use stable semantic control identities independent of devic
 
 Piece-map chunks must be very close to square, with nominal 1:1 cell proportions and only slight width/height variation from the approved soft asymmetry. No elongated rectangles, horizontally or vertically. Adapt column count, row count, spacing or disclosed aggregation to available space rather than stretching cells to fill the panel. Preserve near-square proportions across screen sizes, orientations and map resolutions. Assess in the existing manual visual review; no additional exhaustive testing.
 
+## Moulded buttons (owner direction, 2026-12-27)
+
+Buttons belong to the same family as the switches, sliders, progress bars and piece maps: four soft, slightly different corners joined by straight sides that lean very little.
+
+- `MouldedButtonShape` draws the outline from the shared `MouldedShapes` geometry. `ChunksButtonMould` holds every tunable value.
+- The outline always stays inside the button's own bounds. Size, alignment, colours, icons, states and touch targets do not change.
+- A button's shape comes from what it is for, never from its words or state. Ordinary buttons take it from their place in the code. Tiles and footer tabs name their use, so Start and Stop share one shape. A shape is the same on every device and in every session. An app update that moves an ordinary button in the code may change its shape.
+- Primary, tonal, outlined and destructive buttons, action tiles, footer tabs, toolbar buttons and dialog actions are included. Text buttons have no visible outline. Chips, icon-only buttons, cards, switches and sliders keep their own geometry.
+
 ## Acceptance
 
 Physical Pixel 6 Pro and 320/412dp captures must show no duplicate **Transfers**/**Options** root heading, no extra blank area, exact selected/unselected footer shape match and two visibly rounded-square toolbar controls. Test all four footer selection states including purple Add, state/focus/TalkBack, large text, long labels, 0/1/many transfer results, active sorting/filters/batch and scrolled screens. Verify the selected visual ring fits the button's actual bounds. Record visual and functional acceptance separately. These documentation changes **do not assert implementation or APK acceptance**.

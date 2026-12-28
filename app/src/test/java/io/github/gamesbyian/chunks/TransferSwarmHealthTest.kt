@@ -74,7 +74,9 @@ class TransferSwarmHealthTest {
                 500_000, true, 0L, 0L, null)))), null, 1_010L)
         rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(detail, "Test client", onBack = {}) } } }
         DetailsActions.section(rule, DetailsSection.PEERS)
-        rule.onNodeWithText("Test client has nothing to show here for this transfer now.").assertExists()
+        // Said after a moment, because a client may still be reading.
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Test client has nothing to show here for this transfer now.")
+            .fetchSemanticsNodes().isNotEmpty() }
         assertTrue(rule.onAllNodesWithText("Swarm health").fetchSemanticsNodes().isEmpty())
     }
 }

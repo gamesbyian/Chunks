@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -16,16 +15,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
-/** One rounded-rectangle silhouette for every text button; Material's default is a full capsule. */
-internal val ChunksButtonShape: Shape = RoundedCornerShape(14.dp)
+/**
+ * Every button has its own slightly irregular outline (see [MouldedButtonShape]). [content] marks the button in the
+ * source, so it keeps that outline whatever its label or state. A shared wrapper whose content is one lambda for many
+ * buttons passes a shape with its own name instead.
+ */
+private fun buttonShape(content: Any): Shape = MouldedButtonShape(ButtonUse.of(content))
 
 /** Primary action. Same parameters and behaviour as Material's button, in the Chunks shape. */
 @Composable
 internal fun Button(
-    onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = ChunksButtonShape,
+    onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape? = null,
     colors: ButtonColors = ButtonDefaults.buttonColors(),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding, content: @Composable RowScope.() -> Unit
-) = androidx.compose.material3.Button(onClick, modifier, enabled, shape, colors,
+) = androidx.compose.material3.Button(onClick, modifier, enabled, shape ?: buttonShape(content), colors,
     contentPadding = contentPadding, content = content)
 
 /** Quiet filled tile for secondary actions: a tint of the text colour, so it sits on any surface. */
@@ -40,11 +43,11 @@ private fun secondaryButtonColors() = ButtonDefaults.outlinedButtonColors(
  */
 @Composable
 internal fun OutlinedButton(
-    onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = ChunksButtonShape,
+    onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape? = null,
     colors: ButtonColors = secondaryButtonColors(),
     border: BorderStroke? = if (colors == secondaryButtonColors()) null else ButtonDefaults.outlinedButtonBorder(enabled),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding, content: @Composable RowScope.() -> Unit
-) = androidx.compose.material3.OutlinedButton(onClick, modifier, enabled, shape, colors, border = border,
+) = androidx.compose.material3.OutlinedButton(onClick, modifier, enabled, shape ?: buttonShape(content), colors, border = border,
     contentPadding = contentPadding) {
     // A label that wraps at large text stays centred in its button.
     androidx.compose.material3.ProvideTextStyle(androidx.compose.ui.text.TextStyle(
@@ -54,10 +57,10 @@ internal fun OutlinedButton(
 /** Tonal action in the Chunks shape. */
 @Composable
 internal fun FilledTonalButton(
-    onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = ChunksButtonShape,
+    onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape? = null,
     colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding, content: @Composable RowScope.() -> Unit
-) = androidx.compose.material3.FilledTonalButton(onClick, modifier, enabled, shape, colors,
+) = androidx.compose.material3.FilledTonalButton(onClick, modifier, enabled, shape ?: buttonShape(content), colors,
     contentPadding = contentPadding, content = content)
 
 /** For a glyph and label in a half-width button. */

@@ -8,12 +8,15 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +39,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -49,7 +53,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** Move opens its review in Details. Remove asks in the row itself. Neither changes a transfer by itself. */
-internal enum class TransferRowReview(val label: String) { MOVE("Move"), REMOVE("Remove") }
+internal enum class TransferRowReview(val label: String) { MOVE("Move"), REMOVE("Remove"), SHARE("Share") }
 
 /**
  * One navigation request from a transfer row to the review its exact client already owns.
@@ -112,6 +116,7 @@ internal fun TransferRowReviewNotice(key: UnifiedTransferKey) {
                 "client and another connected client. Check Connections, then refresh. Nothing was changed."
             // Remove asks where it was pressed and explains itself there.
             TransferRowReview.REMOVE -> "Remove isn't available for this transfer right now. Nothing was changed."
+            TransferRowReview.SHARE -> "Sharing isn't available for this transfer right now. Nothing was shared."
         }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -119,24 +124,7 @@ internal fun TransferRowReviewNotice(key: UnifiedTransferKey) {
 private const val REVIEW_WAIT_MS = 6_000L
 
 /**
- * The same two actions as visible controls in the expanded row, for keyboard and TalkBack.
- * [removal] is the row's own Remove, which takes the whole line while it asks what to remove.
- */
-@Composable
-internal fun TransferRowActions(name: String, available: Boolean, removing: Boolean, onMove: () -> Unit,
-                                removal: @Composable (Modifier) -> Unit) {
-    if (removing) removal(Modifier.fillMaxWidth())
-    else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f)) {
-            TransferRowReviewTile(TransferRowReview.MOVE, "Move…", name, stacked = false, available,
-                Modifier.fillMaxWidth()) { onMove() }
-        }
-        removal(Modifier.weight(1f))
-    }
-}
-
-/**
- * Reveals Move and Remove beside one row. A horizontal drag never runs either, however far it goes.
+ * Reveals Move, Remove and Share beside one row. A horizontal drag never runs any of them, however far it goes.
  * [opened] is shared by the list so only one row's actions show.
  */
 @Composable
@@ -163,7 +151,9 @@ internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<Str
         val limit = if (width > 0) width.toFloat() else Float.MAX_VALUE
         shown = (shown + delta * direction).coerceIn(0f, limit)
     }
-    Box(Modifier.fillMaxWidth()
+    val shows = open || dragging || shown > 0f
+    val roomForStack = if (shows && LocalDensity.current.fontScale >= STACKED_TEXT) Modifier.heightIn(min = StackHeight) else Modifier
+    Box(Modifier.fillMaxWidth().then(roomForStack)
         .pointerInput(id) {
             // Touching another row dismisses the open one without taking that row's tap or scroll.
             awaitEachGesture {
@@ -180,7 +170,7 @@ internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<Str
                 dragging = false
             })) {
         // Absent until revealed, so a closed row has no concealed focus or TalkBack target.
-        if (open || dragging || shown > 0f) TransferRowSwipeActions(name, available, onWidth = { width = it },
+        if (shows) TransferRowSwipeActions(name, available, onWidth = { width = it },
             modifier = Modifier.matchParentSize()) { review ->
             opened.value = null
             onReview(review)
@@ -190,30 +180,46 @@ internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<Str
 }
 
 /**
- * Cyan Move and orange Remove, the same in the swipe and the expanded row. Neither acts by itself.
- * Without a current list they turn neutral but still open, because what opens says what is needed.
+ * None of these acts by itself: Move and Share open their view, Remove asks in the card. Without a current list they turn
+ * neutral but still open, because what opens says what is needed.
  */
 @Composable
-private fun TransferRowReviewTile(review: TransferRowReview, label: String, name: String, stacked: Boolean, available: Boolean,
-                                  modifier: Modifier = Modifier, onReview: (TransferRowReview) -> Unit) {
-    val move = review == TransferRowReview.MOVE
-    ActionTile(label, if (move) ChunksColors.Cyan else ChunksColors.Orange, onClick = { onReview(review) },
+private fun TransferRowReviewTile(review: TransferRowReview, name: String, stacked: Boolean, available: Boolean,
+                                  compact: Boolean = false, modifier: Modifier = Modifier, onReview: (TransferRowReview) -> Unit) {
+    val (colour, icon) = when (review) {
+        TransferRowReview.MOVE -> ChunksColors.Cyan to R.drawable.chunks_glyph_move
+        TransferRowReview.REMOVE -> ChunksColors.Orange to R.drawable.chunks_glyph_remove
+        TransferRowReview.SHARE -> ChunksColors.Blue to R.drawable.chunks_glyph_share
+    }
+    ActionTile(review.label, colour, onClick = { onReview(review) },
         modifier = modifier.semantics { contentDescription = "${review.label} $name. Asks first" +
             if (available) "" else ". Needs a current list from its client" },
-        icon = if (move) R.drawable.chunks_glyph_move else R.drawable.chunks_glyph_remove, stacked = stacked,
-        unavailable = !available)
+        icon = icon, stacked = stacked, unavailable = !available, compact = compact)
 }
 
 private const val FLING_PX = 600f
 
+/** From this text size the three actions stand one below the other; from [COMPACT_TEXT] they are narrower side by side. */
+private const val STACKED_TEXT = 1.6f
+private const val COMPACT_TEXT = 1.15f
+/** Three full touch targets and their gaps, also beside a short card. */
+private val StackHeight = 152.dp
+
+/** Side by side, or one below the other with large text, where three across would not leave room for the card. */
 @Composable
 private fun TransferRowSwipeActions(name: String, available: Boolean, onWidth: (Int) -> Unit, modifier: Modifier,
                                     onReview: (TransferRowReview) -> Unit) {
     Box(modifier, contentAlignment = Alignment.CenterEnd) {
-        Row(Modifier.fillMaxHeight().onSizeChanged { onWidth(it.width) }.padding(start = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val room = Modifier.fillMaxHeight().onSizeChanged { onWidth(it.width) }.padding(start = 8.dp)
+        val text = LocalDensity.current.fontScale
+        if (text >= STACKED_TEXT) Column(room.width(IntrinsicSize.Max),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
             TransferRowReview.entries.forEach { review ->
-                TransferRowReviewTile(review, review.label, name, stacked = true, available, onReview = onReview)
+                TransferRowReviewTile(review, name, stacked = false, available, modifier = Modifier.weight(1f, fill = false).fillMaxWidth(), onReview = onReview)
+            }
+        } else Row(room, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TransferRowReview.entries.forEach { review ->
+                TransferRowReviewTile(review, name, stacked = true, available, compact = text >= COMPACT_TEXT, onReview = onReview)
             }
         }
     }

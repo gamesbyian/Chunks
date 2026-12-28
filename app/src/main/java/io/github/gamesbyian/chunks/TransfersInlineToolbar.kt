@@ -53,7 +53,7 @@ internal fun TransfersInlineToolbar(
         OutlinedIconButton(
             onClick = onRefresh, enabled = !refreshing,
             border = toolbarBorder(false),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            shape = MouldedButtonShape("toolbar.refresh", 12.dp),
             modifier = Modifier.size(48.dp)
                 .testTag(ChunksSemantics.TRANSFERS_REFRESH)
                 .semantics {
@@ -64,7 +64,7 @@ internal fun TransfersInlineToolbar(
         OutlinedIconButton(
             onClick = onFilters,
             border = toolbarBorder(filtersActive || filtersExpanded),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            shape = MouldedButtonShape("toolbar.filters", 12.dp),
             modifier = Modifier.size(48.dp)
                 .testTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
                 .semantics {
@@ -77,7 +77,7 @@ internal fun TransfersInlineToolbar(
         OutlinedIconButton(
             onClick = onBatch,
             border = toolbarBorder(batchExpanded),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            shape = MouldedButtonShape("toolbar.batch", 12.dp),
             modifier = Modifier.size(48.dp)
                 .testTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)
                 .semantics {

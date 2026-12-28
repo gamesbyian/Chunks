@@ -376,8 +376,10 @@ internal fun CombinedTransferRow(
     /** Tapping the row body expands it in place; Details stays one tap away. */
     expanded: Boolean = false,
     onToggleExpanded: (() -> Unit)? = null,
-    /** Quick operations shown only while expanded (Start/Stop through the canonical command path). */
-    quickControls: (@Composable () -> Unit)? = null,
+    /** What stands below the rates, told whether the card is expanded (see [TransferRowControls]). */
+    controls: (@Composable (Boolean) -> Unit)? = null,
+    /** The swipe's actions for a screen reader. */
+    actions: Modifier = Modifier,
     presentation: TransferRowPresentation = TransferRowPresentation()
 ) {
     // The compact row expands in place to expose quick controls. Its header Details
@@ -419,7 +421,7 @@ internal fun CombinedTransferRow(
                     "Details for ${row.displayName} on $environmentLabel"
                     else "${row.displayName} on $environmentLabel"
                 if (onToggleExpanded != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
-            },
+            }.then(actions),
             verticalArrangement = Arrangement.spacedBy(spacing)) {
             // Intrinsic-height rows cannot query a BoxWithConstraints/SubcomposeLayout.
             // Observe only the available horizontal size, leaving the source-colour rail
@@ -503,14 +505,14 @@ internal fun CombinedTransferRow(
             TransferMetrics(row.downloadBytesPerSecond, row.uploadBytesPerSecond,
                 Modifier.exactRowRates(row), ratioThousandths = row.ratioThousandths?.toLong(),
                 showUnreported = true, fresh = fresh)
-            CombinedExpertRowFields(row, presentation.fields)
+            CombinedExpertRowFields(row, if (expanded) presentation.fields - statisticsFields else presentation.fields)
             combinedRowFreshnessLabel(source)?.let { warning ->
                 Text(warning, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (row.hasError) Text("Needs attention in its own list",
                 color = ChunksColors.Red, style = MaterialTheme.typography.bodySmall)
-            if (expanded) quickControls?.invoke()
+            controls?.invoke(expanded)
         }
     }
 }

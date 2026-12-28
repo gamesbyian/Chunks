@@ -76,7 +76,8 @@ internal fun LocalStoppedRecheckControl(
         DashboardAction(DetailsAction.RECHECK, Modifier.fillMaxWidth()) { cell ->
             if (onDashboard) ActionTile(if (busy) "Checking…" else "Recheck", ChunksColors.Yellow,
                 onClick = { LocalRecheckRuns.start(infoHash, recheck) }, enabled = !busy,
-                modifier = cell.testTag(ChunksSemantics.DETAILS_LOCAL_RECHECK), icon = R.drawable.chunks_glyph_refresh, compact = true)
+                modifier = cell.testTag(ChunksSemantics.DETAILS_LOCAL_RECHECK), icon = R.drawable.chunks_glyph_refresh, compact = true,
+                identity = "Recheck")
             else OutlinedButton(
                 onClick = { LocalRecheckRuns.start(infoHash, recheck) },
                 enabled = !busy,

@@ -151,6 +151,8 @@ private class CombinedBatchViewControls {
     var batchRunning by mutableStateOf(false)
     var batchResult by mutableStateOf<List<String>>(emptyList())
     var quickRunning by mutableStateOf<UnifiedTransferKey?>(null)
+    /** [quickRunning] is a file check rather than a Start or Stop. */
+    var quickRecheck by mutableStateOf(false)
     var quickResults by mutableStateOf<Map<UnifiedTransferKey, List<String>>>(emptyMap())
     val filePriority = SelectedFilePriorityRun()
 }
@@ -1240,7 +1242,7 @@ internal fun CombinedTransfersScreen(
         val known = row.started
         val typed = typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment),
             protocolSources.registration)
-        val running = batchControls.quickRunning == key
+        val running = batchControls.quickRunning == key && !batchControls.quickRecheck
         val label = if (known == true) "Stop" else "Start"
         ActionTile(if (running) (if (known == true) "Stopping…" else "Starting…") else label,
             if (known == true) ChunksColors.Purple else ChunksColors.Green, onClick = {
@@ -1280,7 +1282,7 @@ internal fun CombinedTransfersScreen(
             modifier = cell.semantics {
                 contentDescription = "$label ${row.displayName}"
             }, icon = if (known == true) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_play,
-            stacked = compact, compact = compact)
+            stacked = compact, compact = compact, identity = "Start/Stop")
     }
     if (focusedKey != null) {
         // The same observed source collection is the only detail authority.
@@ -1652,7 +1654,7 @@ internal fun CombinedTransfersScreen(
                 val current = details.readState == TransferDetailReadState.CURRENT
                 DetailsColumn {
                     if (focusedKey.identity.v2 != null && localSource != null && localQueueRegistration != null) {
-                        InSection(DetailsSection.SPEED) {
+                        InSection(DetailsSection.PRIORITY) {
                             LocalVerifiedQueueOrder(focusedKey, localQueueRegistration, localSource,
                                 details.observation, copyOwner, current && !inventory.localFrame.stale && localMoveReadable)
                         }
@@ -1874,7 +1876,7 @@ internal fun CombinedTransfersScreen(
                                 metainfo = { boundRemote.readOriginalMetainfo(it) },
                                 copyOwner = copyOwner, folderPicker = requireNotNull(mappingFolderPicker))
                         }
-                        InSection(DetailsSection.COPY) {
+                        InSection(DetailsSection.SHARE) {
                             if (!operationsStale) key(serverId, boundRemote, boundRow.hash) {
                                 MetainfoReviewSection(
                                     infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
@@ -1982,14 +1984,13 @@ internal fun CombinedTransfersScreen(
     val swipedRow = remember(batchIdentity) { mutableStateOf<String?>(null) }
     fun openRowReview(row: UnifiedTransferObservation, review: TransferRowReview) {
         if (review == TransferRowReview.REMOVE) {
-            // Asks in the row itself. Opening it there needs no other screen.
-            val id = rowKeyText(row.key)
-            if (id !in expandedRows) expandedRows = expandedRows + id
+            // Asks in the card itself, expanded or not, so the list keeps its place.
             TransferRemovals.dismiss(row.key)
             removalHost.ask(row.key, true)
             return
         }
-        TransferRowReviewRequest.open(row.key, review)
+        if (review == TransferRowReview.MOVE) TransferRowReviewRequest.open(row.key, review)
+        DetailsShortcut.open(row.key, if (review == TransferRowReview.MOVE) DetailsSection.COPY else DetailsSection.SHARE)
         savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
     }
     val showTransferRow: @Composable (UnifiedTransferObservation) -> Unit = { row ->
@@ -2018,21 +2019,37 @@ internal fun CombinedTransfersScreen(
                     if (batchControls.findingFiles) batchControls.fileSelection = if (on) batchControls.fileSelection + row.key else batchControls.fileSelection - row.key
                     else if (batchControls.selecting) batchControls.selected = if (on) batchControls.selected + row.key else batchControls.selected - row.key
                 },
-                onDetails = { savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity()) },
+                onDetails = {
+                    DetailsShortcut.forget()
+                    savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
+                },
                 expanded = rowKeyText(row.key) in expandedRows,
                 onToggleExpanded = if (batchControls.selecting || batchControls.findingFiles) null else ({
                     val id = rowKeyText(row.key)
                     expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
                 }),
-                quickControls = if (batchControls.selecting || batchControls.findingFiles) null else ({
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.testTag(ChunksSemantics.TRANSFER_ROW_QUICK_CONTROLS)) {
-                        // Plain layout: rows measure intrinsically for their environment accent bar.
-                        quickStartStop(row, Modifier.fillMaxWidth(), false)
-                        quickBlock(row)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        batchControls.quickResults[row.key]?.forEach { line -> Text(line, style = MaterialTheme.typography.bodySmall) }
-                    }
-                    HostedRowActions(removalHost, row, commandsReady(row.key)) { openRowReview(row, TransferRowReview.MOVE) }
+                actions = Modifier.transferRowActions(!batchControls.selecting && !batchControls.findingFiles) { openRowReview(row, it) },
+                controls = if (batchControls.selecting || batchControls.findingFiles) null else ({ expanded ->
+                    TransferRowControls(row, expanded, fresh = source?.canClaimCompleteLiveInventory == true,
+                        connected = commandsReady(row.key), removal = removalHost,
+                        recheck = rowRecheck(row, commandsReady(row.key),
+                            running = batchControls.quickRunning == row.key && batchControls.quickRecheck,
+                            busy = batchControls.quickRunning != null || batchControls.batchRunning ||
+                                TransferRemovals.run(row.key)?.phase == RemovalPhase.RUNNING),
+                        onRecheck = {
+                            val owner = batchIdentity
+                            ProtocolOperationReceipts.install(context)
+                            startRowRecheck(row, batchControls, batchScope, protocolProfiles, protocolAllowed, aliasScopes,
+                                protocolOwnerCurrent, server, serverId, protocolSources) {
+                                latestBatchIdentity.value == owner && TransferPrivacyPolicyStore.revision == policyRevision &&
+                                    TransferPrivacyRuntime.lifecycleRevision == privacyRevision
+                            }
+                        },
+                        notes = listOfNotNull(quickBlock(row)) + batchControls.quickResults[row.key].orEmpty(),
+                        open = { section ->
+                            DetailsShortcut.open(row.key, section)
+                            savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
+                        }) { cell -> quickStartStop(row, cell, true) }
                 }),
                 presentation = query.rowPresentation)
         }
@@ -2985,6 +3002,52 @@ private fun CombinedClientBatchTools(
         protocolOwnerCurrent, server, serverId, localUsable, labels, scope, onChanged, current)
 }
 
+/** The signed-in rTorrent as a connection, only while it is the account this list shows. */
+private fun rTorrentConnection(server: CombinedServerSource?, serverId: EnvironmentId?, aliasScopes: Map<EnvironmentId, String>):
+    ProtocolMoveTarget? {
+    val remote = (server?.authenticatedSession as? RTorrentRemote)?.takeIf { it.addAccountScope() == server.aliasScope }
+    return if (remote == null || serverId == null) null else ProtocolMoveTarget(serverId.value, "rTorrent", aliasScopes[serverId],
+        connectionWitness = remote) {
+        io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
+    }
+}
+
+/**
+ * Checks one transfer's files from its card. On this device that is the check Details runs, with its shared result; on
+ * a remote client it is the batch file check for this one transfer. One request, never repeated.
+ */
+private fun startRowRecheck(
+    row: UnifiedTransferObservation, controls: CombinedBatchViewControls, scope: kotlinx.coroutines.CoroutineScope,
+    protocolProfiles: List<CombinedReadOnlyProtocolProfile>, protocolAllowed: Set<EnvironmentId>,
+    aliasScopes: Map<EnvironmentId, String>, protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    server: CombinedServerSource?, serverId: EnvironmentId?, protocolSources: CombinedProtocolSources, current: () -> Boolean
+) {
+    if (controls.quickRunning != null || controls.batchRunning || !current()) return
+    if (row.key.environment == EnvironmentSnapshots.LOCAL) {
+        val engine = LocalEngineHolder.current() ?: return
+        localRecheckId(row)?.let { id ->
+            LocalRecheckRuns.start(id) { if (LocalEngineHolder.current() !== engine) null else engine.recheckDetail(row) }
+        }
+        return
+    }
+    val connections = (availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) +
+        listOfNotNull(rTorrentConnection(server, serverId, aliasScopes))).associateBy { it.id }
+    controls.quickRunning = row.key
+    controls.quickRecheck = true
+    controls.quickResults = controls.quickResults - row.key
+    scope.launch {
+        try {
+            val lines = BatchRequests.checkOne(row, connections, current)
+            if (current()) controls.quickResults = controls.quickResults + (row.key to lines)
+        } finally {
+            controls.quickRunning = null
+            controls.quickRecheck = false
+            if (row.key.environment == serverId) server?.refresh?.invoke()
+            else protocolSources.reload(row.key.environment)
+        }
+    }
+}
+
 /** Batch Copy/Move over every connected client that Details could use for one job. */
 @Composable
 private fun CombinedClientBatchMove(
@@ -2996,13 +3059,9 @@ private fun CombinedClientBatchMove(
     onChanged: (Set<String>) -> Unit, current: () -> Boolean
 ) {
     val context = LocalContext.current.applicationContext
-    val remote = (server?.authenticatedSession as? RTorrentRemote)?.takeIf { it.addAccountScope() == server.aliasScope }
     val connections = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) +
         addOnlyMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) + listOfNotNull(
-        if (remote == null || serverId == null) null else ProtocolMoveTarget(serverId.value,
-            "rTorrent", aliasScopes[serverId], connectionWitness = remote) {
-            io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
-        },
+        rTorrentConnection(server, serverId, aliasScopes),
         if (!localUsable) null else ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, "This device",
             aliasScopes[EnvironmentSnapshots.LOCAL]) {
             io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context, startForExplicitUse = true))

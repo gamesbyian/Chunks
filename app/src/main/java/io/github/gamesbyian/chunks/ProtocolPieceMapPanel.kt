@@ -130,7 +130,7 @@ private fun ReportedDefinitionControls(
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
     ownerCurrent: () -> Boolean
 ) {
-    InSection(DetailsSection.COPY) {
+    InSection(DetailsSection.SHARE) {
         Text("Reviewing sharing reads the private definition twice, whether or not the transfer is running. " +
             "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")
         VerifiedV2ShareReview(registration, ownerCurrent) {

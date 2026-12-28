@@ -112,7 +112,10 @@ class TransferDetailsSectionsTest {
     @Test fun theDashboardHasTheEverydayActionsAndReadsNothingMore() {
         show()
         for (action in listOf("Stop", "Files", "Recheck", "Remove")) rule.onNodeWithText(action).assertExists()
-        for (section in DetailsSection.entries) rule.onNode(hasTestTag(section.tag)).assertExists()
+        // This client reports neither a queue nor a priority, and there is no other client to copy to.
+        val absent = setOf(DetailsSection.PRIORITY, DetailsSection.COPY)
+        for (section in absent) rule.onNode(hasTestTag(section.tag)).assertDoesNotExist()
+        for (section in DetailsSection.entries - absent) rule.onNode(hasTestTag(section.tag)).assertExists()
         assertEquals("Transfer details", pane())
         assertEquals("a closed view reads nothing", emptyList<String>(), client.reads.toList())
         assertEquals(emptyList<String>(), client.writes.toList())
@@ -143,7 +146,7 @@ class TransferDetailsSectionsTest {
         at(DetailsSection.PEERS, "Trackers")
         at(DetailsSection.SPEED, "Speed history")
         at(DetailsSection.STORAGE, "Save folder reported by engine:", "New absolute folder on Seedbox")
-        at(DetailsSection.COPY, "Share magnet link")
+        at(DetailsSection.SHARE, "Share magnet link")
         at(DetailsSection.COLLECTIONS, "Collections: none")
         at(DetailsSection.NOTES, "Edit private note", "Track outcome")
         at(DetailsSection.HISTORY, "Changes seen")

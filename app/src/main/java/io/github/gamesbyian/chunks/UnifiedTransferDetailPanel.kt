@@ -15,6 +15,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -39,6 +41,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.rpc.RemoteStallEvidence
 import io.github.gamesbyian.chunks.model.TransferDetailReadState
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.text.DateFormat
 import java.util.Date
@@ -97,10 +100,13 @@ internal fun UnifiedTransferDetailPanel(
     // Binding a pending Local row starts a new review, including every remembered dialog.
     val hidden = detail.readState == TransferDetailReadState.LOCKED
     // Presentation state only. Never retain a mutation authority or stale command review.
-    val opened = rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) { mutableStateOf<String?>(null) }
+    val opened = rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) {
+        mutableStateOf(DetailsShortcut.pending?.takeIf { it.key == detail.key }?.section?.name) }
     val nav = remember(opened) { DetailsNav(opened) }
     val section = nav.open.takeUnless { hidden }
-    PartBackHandler(section != null) { nav.open = null }
+    // A view opened from the card goes back to the list. One opened from the dashboard goes back to the dashboard.
+    val leave = detailsShortcutBack(detail.key, nav, onBack)
+    PartBackHandler(section != null, leave)
     val move = TransferRowReviewRequest.pending?.takeIf { it.key == detail.key && it.review == TransferRowReview.MOVE }
     LaunchedEffect(move) { if (move != null) nav.show(DetailsSection.COPY) }
     val dashboardScroll = rememberScrollState()
@@ -117,7 +123,7 @@ internal fun UnifiedTransferDetailPanel(
                 .semantics { paneTitle = section?.let { it.label + ", transfer details" } ?: "Transfer details" },
             spacing = 12.dp
         ) {
-            if (section != null) DetailsSectionHeader(section, detail.observation?.displayName) { nav.open = null }
+            if (section != null) DetailsSectionHeader(section, detail.observation?.displayName, leave)
             TransferRowReviewNotice(detail.key)
             val transfer = detail.observation.takeUnless { hidden }
             if (transfer != null) OnDetailsDashboard(12.dp) {
@@ -151,17 +157,51 @@ internal fun UnifiedTransferDetailPanel(
             if (!hidden && exactServerOperations != null) io.github.gamesbyian.chunks.media.ProvideDetailFileEvidence(
                 detail.observation?.key, detail.observation?.originalName, exactServerOperations)
             if (!hidden) localOperations?.invoke()
+            // Below the limits, which are what a person comes to this view to change. Observed whichever view is shown.
+            if (transfer != null) InSection(DetailsSection.SPEED, always = true) {
+                TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
+                transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
+            }
             if (!hidden) InSection(DetailsSection.DIAGNOSTICS) {
                 TransferTechnicalDetails(detail, environmentLabel, exactEnvironmentLabel, copyOwner, onCheckCapabilities,
                     capabilityCheckInProgress, capabilityCheckError)
                 if (current) OwningListActions(environmentLabel, onOpenOwningList, onRefreshOwningList)
             }
             if (!hidden) OnDetailsDashboard { DetailsSectionButtons(nav) }
-            if (section != null && nav.openIsEmpty) Text("$environmentLabel has nothing to show here for this transfer now.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (section != null) EmptyDetailsView(nav, environmentLabel)
         }
     }
 }
+
+/** Opens the view a card asked for, and returns what Back does in an open view. */
+@Composable
+private fun detailsShortcutBack(key: UnifiedTransferKey, nav: DetailsNav, onBack: () -> Unit): () -> Unit {
+    var direct by rememberSaveable(key.environment.value, key.storedIdentity()) { mutableStateOf(false) }
+    val asked = DetailsShortcut.pending?.takeIf { it.key == key }
+    LaunchedEffect(asked) {
+        if (asked != null) {
+            nav.show(asked.section)
+            direct = true
+            DetailsShortcut.finish(asked)
+        }
+    }
+    return { if (direct) onBack() else nav.open = null }
+}
+
+/** Says so when a view has nothing for this transfer. A client that is still being asked gets a moment first. */
+@Composable
+private fun EmptyDetailsView(nav: DetailsNav, environmentLabel: String) {
+    val empty = nav.openIsEmpty
+    var said by remember(nav.open) { mutableStateOf(false) }
+    LaunchedEffect(nav.open, empty) {
+        if (empty) kotlinx.coroutines.delay(EMPTY_VIEW_WAIT_MS)
+        said = empty
+    }
+    if (said && empty) Text("$environmentLabel has nothing to show here for this transfer now.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+private const val EMPTY_VIEW_WAIT_MS = 1_500L
 
 /** What the transfer is, how far it is, and which client has it, with the editors for how Chunks shows it. */
 @Composable
@@ -212,10 +252,6 @@ private fun TransferDetailRecords(
         SettingsCard { SelectableDetailText(copyOwner, transfer.sizeBytes to transfer.reportedSaveFolder) { TransferStorageFacts(transfer) } }
     }
     // These keep what Details observes while it is open, whichever view is shown.
-    InSection(DetailsSection.SPEED, always = true) {
-        TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
-        transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
-    }
     InSection(DetailsSection.HISTORY, always = true) {
         TransferChangeRecordSection(detail, privateOwnerScope, copyOwner)
         TransferActionSection(transfer.key, copyOwner)

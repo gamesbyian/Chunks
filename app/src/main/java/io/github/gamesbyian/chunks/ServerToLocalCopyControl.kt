@@ -155,7 +155,7 @@ private fun PeerCopyPanel(
         onClick = { editingAddress = false; check(null) },
         enabled = !stale && !checking,
         modifier = Modifier.fillMaxWidth(),
-        icon = R.drawable.chunks_glyph_folder, stacked = false)
+        icon = R.drawable.chunks_glyph_folder, stacked = false, identity = "Copy files to this device")
 
     when (val current = plan) {
         is ServerToLocalCopy.Ready -> {

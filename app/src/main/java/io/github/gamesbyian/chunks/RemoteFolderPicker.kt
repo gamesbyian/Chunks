@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -277,7 +276,7 @@ internal fun RemoteFolderPicker(
                                     showNewFolder = false
                                     createStatus = null
                                 },
-                                enabled = !creating && !reconciling, shape = RoundedCornerShape(12.dp),
+                                enabled = !creating && !reconciling, shape = MouldedButtonShape("folder.$folder", 12.dp),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                     .semantics { contentDescription = "Open folder " + folder }
                             ) { Image(painter = painterResource(R.drawable.chunks_ic_folder_yellow),
