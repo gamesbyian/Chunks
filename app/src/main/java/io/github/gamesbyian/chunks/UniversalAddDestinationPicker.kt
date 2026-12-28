@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -102,10 +103,6 @@ internal fun UniversalAddDestinationPicker(
     authenticatedRemoteLabel: String?,
     savedOtherProfiles: List<UniversalAddSavedDestination>,
     enabled: Boolean,
-    aliasDraft: String = "",
-    onAliasChange: (String) -> Unit = {},
-    /** The current source's own name, for filename-derived display-name suggestions. */
-    sourceName: String? = null,
     incomingSourceWaiting: Boolean = false,
     canReplaceIncoming: Boolean = true,
     importingSource: Boolean = false,
@@ -120,15 +117,12 @@ internal fun UniversalAddDestinationPicker(
     selectedProtocolId: String? = null,
     localSelected: Boolean = !addingRemotely && selectedProtocolId == null,
     showDraftOptions: Boolean = true,
-    /** From the selected client's UniversalAddClientCapabilities; false explains instead of offering a name. */
-    displayNameSupported: Boolean = selectedProtocolId == null,
     onProtocol: (String) -> Unit = {},
     /** Smart Routing's proposal (label + reason); never applied without a tap. */
     routingSuggestion: Pair<String, String>? = null,
     routingSuggestionSelected: Boolean = false,
     onUseRoutingSuggestion: () -> Unit = {}
 ) {
-    var showAlias by rememberSaveable { mutableStateOf(false) }
     val (activeRemoteName, otherDestinations) = compactUniversalAddTargetLabels(
         authenticatedRemoteLabel, savedOtherProfiles)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -150,11 +144,13 @@ internal fun UniversalAddDestinationPicker(
         Text("Add to", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
         routingSuggestion?.takeIf { showDraftOptions }?.let { (label, reason) ->
-            Text("Smart Routing suggests $label · $reason", style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("chunks.add.routing.suggestion"))
-            if (!routingSuggestionSelected) OutlinedButton(onClick = onUseRoutingSuggestion, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .testTag("chunks.add.routing.use")) { Text("Use $label") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Smart Routing suggests $label · $reason", style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f).testTag("chunks.add.routing.suggestion"))
+                if (!routingSuggestionSelected) OutlinedButton(onClick = onUseRoutingSuggestion, enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.add.routing.use")) { Text("Use $label") }
+            }
         }
         var query by androidx.compose.runtime.remember { mutableStateOf("") }
         val choices = protocolChoiceLabels(protocolDestinations, listOfNotNull("Local", activeRemoteName) +
@@ -189,75 +185,11 @@ internal fun UniversalAddDestinationPicker(
                 // navigates to that exact account's connection form with the draft kept.
                 FilterChip(selected = false, enabled = enabled,
                     onClick = { onConnectSaved(profile.id) },
-                    label = { Text(profile.label) },
+                    label = { Text(profile.label + " · sign in") },
                     modifier = Modifier.heightIn(min = 48.dp).semantics {
                         contentDescription = "Connect to " + profile.label + " before adding"
                     })
             }
         }
-        typed.singleOrNull { it.id == selectedProtocolId }?.let { selected ->
-            protocolAccountReference(selected.id)?.let { reference ->
-                Text("${selected.clientName} · Account $reference", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (saved.isNotEmpty()) Text(
-            "Saved connections need authentication before Add; selecting one keeps this draft.",
-            style = MaterialTheme.typography.bodySmall)
-
-        // An offline exact account can reconnect or change target here, but
-        // its private draft stays behind its own privacy gate.
-        if (!showDraftOptions) return@Column
-        // Chunks display names exist for Local and rTorrent transfers only. A name
-        // typed for a Transmission/qBittorrent/Deluge Add would be silently dropped,
-        // so the capability is explained instead of offered.
-        if (!displayNameSupported) {
-            Text("Display names are not available for this client; Chunks shows the torrent's own name.",
-                style = MaterialTheme.typography.bodySmall)
-            return@Column
-        }
-        OutlinedButton(onClick = { showAlias = !showAlias }, enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                stateDescription = if (showAlias) "Expanded" else "Collapsed"
-            }) {
-            Text(if (showAlias) "Hide display name" else
-                if (aliasDraft.isBlank()) "Optional display name" else "Display name selected")
-        }
-        if (showAlias) {
-            OutlinedTextField(
-                value = aliasDraft,
-                onValueChange = { onAliasChange(it.take(TransferDisplayNames.MAX_ALIAS_LENGTH + 1)) },
-                label = { Text("Display name in Chunks") },
-                placeholder = { Text("Optional; leave blank for original name") },
-                singleLine = false,
-                maxLines = 3,
-                enabled = enabled,
-                isError = !validUniversalAddAlias(aliasDraft),
-                modifier = Modifier.fillMaxWidth()
-            )
-            val nameSuggestions = androidx.compose.runtime.remember(sourceName) {
-                sourceName?.let { name -> TransferDisplayNames.suggestions(name)
-                    .filter { it.name != name && validUniversalAddAlias(it.name) } }.orEmpty()
-            }
-            if (nameSuggestions.isNotEmpty()) FlowRow(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                nameSuggestions.forEach { suggestion ->
-                    androidx.compose.material3.FilterChip(selected = aliasDraft == suggestion.name,
-                        onClick = { onAliasChange(suggestion.name) }, enabled = enabled,
-                        label = { Text(suggestion.name) },
-                        modifier = Modifier.heightIn(min = 48.dp).semantics {
-                            contentDescription = "Use display-name suggestion: " + suggestion.name
-                        })
-                }
-            }
-            Text("Only the Chunks list label changes after a verified new Add. " +
-                "The torrent name, source, files and remote client remain untouched.",
-                style = MaterialTheme.typography.bodySmall)
-            if (!validUniversalAddAlias(aliasDraft)) Text(
-                "Use a visible name of at most 160 characters without control characters.",
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall)
-        }
-
     }
 }

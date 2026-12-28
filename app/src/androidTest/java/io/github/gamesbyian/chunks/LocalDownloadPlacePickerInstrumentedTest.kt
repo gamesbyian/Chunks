@@ -32,7 +32,7 @@ class LocalDownloadPlacePickerInstrumentedTest {
                     enabled = true, onChoose = { chosen += it.place.kind })
             }
         }
-        rule.onNodeWithText("Saves to: Downloads/Chunks Downloads").assertExists()
+        rule.onNodeWithText("Use default").assertDoesNotExist()
         rule.onNodeWithText("Chunks app folder").assertDoesNotExist()
         rule.onNodeWithText("Change download location").performClick()
         rule.onNodeWithText("Unavailable: card is read-only").assertExists()
@@ -96,20 +96,20 @@ class LocalDownloadPlacePickerInstrumentedTest {
             val current = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(
                 LocalAddPlacePolicy.identity(app.place)) }
             MaterialTheme {
-                LocalDownloadPlacePicker(LocalAddPlacePolicy.resolve(defaults, current.value), true,
+                LocalAddPlaceChoices(LocalAddPlacePolicy.resolve(defaults, current.value), true,
                     onChoose = { current.value = LocalAddPlacePolicy.identity(it.place) },
-                    currentAdd = true, defaultResolution = defaults,
+                    defaultResolution = defaults,
                     onUseDefault = { current.value = null; resets++ },
                     onSaveDefault = { saved++ })
             }
         }
-        rule.onNodeWithText("For this Add only. Saving a local default is a separate action.").assertExists()
+        rule.onNodeWithText("For this Add only. Default: Downloads/Chunks Downloads").assertExists()
         assertEquals(0, saved)
-        rule.onNodeWithText("Save this location as local default").performClick()
+        rule.onNodeWithText("Save as default").performClick()
         assertEquals(1, saved)
-        rule.onNodeWithText("Use local default for this Add").performClick()
+        rule.onNodeWithText("Use default").performClick()
         assertEquals(1, resets)
-        rule.onNodeWithText("Saves to: Downloads/Chunks Downloads").assertExists()
+        rule.onNodeWithText("Use default").assertDoesNotExist()
     }
 
     @Test fun realOneTimeSelectionNeverChangesPersistedDefaultOrMeasuredRoot() {

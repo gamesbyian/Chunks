@@ -77,13 +77,12 @@ class RemoteAddSessionContinuityTest {
             submitReviewedAddOnce()
             rule.waitUntil(15_000) { settled == 1 }
             reveal("Check remote state (read only)")
-            reveal("Back to transfers")
-            rule.onNodeWithText("Back to transfers").performClick()
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS))
             rule.runOnIdle { showing.value = true }
             reveal("Check remote state (read only)")
             rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertDoesNotExist()
-            reveal("Magnet or torrent link")
-            rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assertIsNotEnabled()
+            LazyComposeActions.reveal(rule, hasTestTag(ADD_CHANGE_SOURCE))
+            rule.onNodeWithTag(ADD_CHANGE_SOURCE).assertIsNotEnabled()
             reveal("Check remote state (read only)")
             assertEquals(1, attempts)
             val before = requests.toList()
@@ -121,19 +120,11 @@ class RemoteAddSessionContinuityTest {
                 },
                 finishInOrderScope = account, addStartState = start, addArtworkState = artwork, session = session)
         } } }
-        reveal("Add transfer")
-        
-        reveal("Add transfer")
         rule.runOnIdle { showing.value = false }
         rule.runOnIdle { showing.value = true }
         reveal("test.txt")
-        // The lazy form composes the submit action only when scrolled near it.
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(
-            androidx.compose.ui.test.hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertExists()
-        reveal("Add transfer")
-        
-        reveal("Destination: /srv/reviewed")
+        reveal("/srv/reviewed")
         assertEquals(1, consumed)
         assertArrayEquals(document, session.selectedBytes)
         assertFalse(start.value)
@@ -143,7 +134,7 @@ class RemoteAddSessionContinuityTest {
             source.value = "magnet:?xt=urn:btih:" + "b".repeat(40) + "&dn=EditedOnLocal"
             showing.value = true
         }
-        reveal("Magnet for: EditedOnLocal")
+        reveal("EditedOnLocal")
         assertFalse("New shared text selects the new source instead of an old file", session.useFile)
         assertArrayEquals(document, session.selectedBytes)
         // The old file is still an available explicit alternative, not default.
@@ -151,7 +142,6 @@ class RemoteAddSessionContinuityTest {
         rule.onNodeWithText(".torrent file").performClick()
         rule.runOnIdle { showing.value = false }
         rule.runOnIdle { showing.value = true }
-        reveal("Add transfer")
         assertTrue("An explicit file choice is retained on ordinary return", session.useFile)
     }
 
@@ -280,8 +270,7 @@ class RemoteAddSessionContinuityTest {
             }
             assertEquals("Recovered state cannot prove which client originally registered it", 0, verified)
             assertFalse("Late old completion must preserve the newer exclusion", artwork.value)
-            reveal("Back to transfers")
-            rule.onNodeWithText("Back to transfers").performClick()
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS))
             rule.runOnIdle { artwork.value = false; showing.value = true }
             // Session confirmation verifies exact hash/Place/Start but not
             // registration provenance. The UI must expose an independent,
@@ -368,7 +357,6 @@ class RemoteAddSessionContinuityTest {
         assertEquals("New shared source must be preserved", "cd".repeat(20),
             newSource.value.substringAfter("urn:btih:"))
         assertEquals("Explicit acknowledgement did not authorize another RPC", 0, mutationCalls)
-        reveal("Add transfer")
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -418,7 +406,7 @@ class RemoteAddSessionContinuityTest {
             submitReviewedAddOnce()
             rule.waitUntil(15_000) { settled == 1 }
             assertFalse("An existing-hash preflight sent no mutation; the user may correct the draft", session.alreadyAttempted)
-            reveal("Magnet or torrent link")
+            AddFormActions.source(rule)
             rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assertIsEnabled()
             assertFalse(calls.any { it.startsWith("load.") || it in setOf("d.start", "d.resume") })
         } finally { server.stop(0) }

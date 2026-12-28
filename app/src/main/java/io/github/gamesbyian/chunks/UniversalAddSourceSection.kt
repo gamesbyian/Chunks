@@ -62,6 +62,7 @@ internal fun UniversalAddSourceSection(
     /** Client-neutral notes under the field (clipboard prefill note, etc.). */
     belowField: @Composable ColumnScope.() -> Unit = {}
 ) {
+    val typing = LocalAddSourceTyping.current
     val magnetCheck = remember(text) { MagnetDraftCheck.inspect(text) }
     // A web link is a different source: fetched only on request, then reviewed as a .torrent.
     val linkCheck = sourceLink ?: remember(text) { TorrentLinkCheck.inspect(text, allowHttp = true) }
@@ -72,7 +73,11 @@ internal fun UniversalAddSourceSection(
             modifier = Modifier.semantics { heading() })
         OutlinedTextField(
             value = text,
-            onValueChange = onTextChange,
+            onValueChange = { next ->
+                // Letters typed one at a time are not an accepted source yet; a paste is.
+                typing?.value = next.isNotEmpty() && kotlin.math.abs(next.length - text.length) <= 1
+                onTextChange(next)
+            },
             enabled = enabled,
             label = { Text(UniversalAddSourceText.FIELD_LABEL) },
             singleLine = true,
@@ -83,6 +88,10 @@ internal fun UniversalAddSourceSection(
                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
                 autoCorrectEnabled = false,
                 imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = {
+                typing?.value = false
+                defaultKeyboardAction(androidx.compose.ui.text.input.ImeAction.Done)
+            }),
             modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.ADD_SOURCE_FIELD)
         )
         // A stable label: reading is a disabled state with its own description, so the
@@ -140,7 +149,7 @@ private fun AddSourcePair(first: @Composable (Modifier) -> Unit, second: (@Compo
 
 /**
  * The one "Start when added" choice of Universal Add, identical for every
- * client (48dp row, checkbox semantics, ChunksSemantics.ADD_START_PREFERENCE).
+ * client (48dp row, switch semantics, ChunksSemantics.ADD_START_PREFERENCE).
  * It edits the draft only; the frozen ticket carries the reviewed value.
  */
 @Composable
@@ -157,11 +166,11 @@ internal fun UniversalAddStartChoice(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.ADD_START_PREFERENCE)
             .toggleable(value = checked, enabled = canToggle,
-                role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onCheckedChange),
+                role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onCheckedChange),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
-        androidx.compose.material3.Checkbox(checked = checked, enabled = canToggle, onCheckedChange = null)
-        Text("Start when added", modifier = Modifier.padding(start = 8.dp))
+        Text("Start when added", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 8.dp))
+        ChunksSwitch(identity = "start-when-added", checked = checked, onCheckedChange = null, enabled = canToggle)
     }
     if (stoppedOnly) {
         Text(if (checked) "Turn off Start to add to this client. You can start the transfer later from Details."

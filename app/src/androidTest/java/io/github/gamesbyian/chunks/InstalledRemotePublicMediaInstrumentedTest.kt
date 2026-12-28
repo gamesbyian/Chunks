@@ -309,6 +309,7 @@ class InstalledRemotePublicMediaInstrumentedTest {
         val scroller = hasTestTag(ChunksSemantics.ADD_BODY_RTORRENT)
         rule.waitUntil(40_000) {
             runCatching {
+                AddFormActions.options(rule)
                 rule.onNode(scroller).performScrollToNode(hasText("Infohash: $hash", substring = true))
                 visible("Infohash: $hash")
             }.getOrDefault(false)

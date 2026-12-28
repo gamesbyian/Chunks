@@ -31,15 +31,15 @@ class RemoteAddPlaceOutcomeTest {
             RemoteAddAndStart.StartNotVerified(hash, LifecycleOutcome.Pending(true, true)), true))
     }
     @Test fun compactFolderSummaryStatesWhatIsKnownWithoutBlockingBlankDefault() {
-        assertEquals("Save to: /custom (this Add only)",
+        assertEquals("/custom",
             remoteAddSaveToSummary("/custom", "/stored", false, "/observed"))
-        assertEquals("Save to: /stored (saved default)",
+        assertEquals("/stored (saved default)",
             remoteAddSaveToSummary("", "/stored", true, "/observed"))
-        assertEquals("Save to: Remote default (checking; Add is available)",
+        assertEquals("Client default (checking)",
             remoteAddSaveToSummary("", null, false, null))
-        assertEquals("Save to: /observed (rTorrent default)",
+        assertEquals("/observed (default)",
             remoteAddSaveToSummary("", null, true, "/observed"))
-        assertEquals("Save to: Remote default (confirm after adding)",
+        assertEquals("Client default (confirmed after adding)",
             remoteAddSaveToSummary("", null, true, null))
     }
 

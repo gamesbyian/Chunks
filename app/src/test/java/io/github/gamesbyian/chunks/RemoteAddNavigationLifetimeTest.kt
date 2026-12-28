@@ -110,8 +110,6 @@ class RemoteAddNavigationLifetimeTest {
             }
             rule.waitUntil(15_000) {
                 runCatching {
-                    rule.onNode(hasScrollToIndexAction())
-                        .performScrollToNode(hasTestTag(ChunksSemantics.ADD_SUBMIT))
                     rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled()
                     true
                 }.getOrDefault(false)
@@ -119,13 +117,11 @@ class RemoteAddNavigationLifetimeTest {
             // The surrounding LazyColumn item can be taller than the viewport.
             // Bringing the item into composition is insufficient for a touch:
             // scroll the actual enabled button into view before clicking once.
-            rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT)
-                .performScrollTo().assertIsEnabled().performClick()
+            rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled().performClick()
             // Robolectric Compose runs its coroutine scheduler on the test-controlled UI loop.
             // Blocking on a Java latch here prevents the launched Add from starting.
             rule.waitUntil(15_000) { entered.count == 0L }
-            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Back to transfers"))
-            rule.onNodeWithText("Back to transfers").assertIsEnabled().performClick()
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS))
             rule.waitForIdle()
             assertFalse(visible.value)
             release.countDown()

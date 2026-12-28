@@ -154,6 +154,7 @@ internal class MainActivityRealMagnetJourney(
     private fun type(label: String, text: String) {
         // First interaction of the journey: the shared helper finds, reveals, re-finds and replaces
         // (idempotent), re-locating only for a row not yet composed or disposed before the focus request.
+        if (label == "Magnet or torrent link") AddFormActions.source(rule)
         LazyComposeActions.replaceText(rule, hasText(label) and hasSetTextAction(), text)
         if (label == "Magnet or torrent link" || label == "Custom remote folder (optional)") {
             // Exercise the same Done IME action available to a real local user
@@ -406,6 +407,7 @@ internal class MainActivityRealMagnetJourney(
                 }
             } else type("Magnet or torrent link", link)
             report("chunks_real_add_app_stage", "magnet-entered")
+            AddFormActions.place(rule)
             rule.waitUntil(30_000) {
                 runCatching { scroll("Custom remote folder (optional)") }
                 hasTag(ChunksSemantics.ADD_REMOTE_SAVE_TO)
@@ -429,6 +431,7 @@ internal class MainActivityRealMagnetJourney(
                 // The disclosure states its own state ("Expanded"/"Collapsed"), so read that instead
                 // of inferring it from whether the lazy option happens to be composed or visible:
                 // a blind click on an already-expanded disclosure would collapse the opt-out.
+                AddFormActions.options(rule)
                 val disclosure = "Artwork & metadata"
                 val disclosureAction = hasText(disclosure) and hasClickAction()
                 rule.waitUntil(60_000) {
@@ -541,6 +544,7 @@ internal class MainActivityRealMagnetJourney(
             // The source-first form has one explicit "Add transfer" submission action and no
             // separate review card. The exact full infohash is shown inline before Add; assert it
             // here, then verify the registered hash, tracker list and BEP9 witness after Add.
+            AddFormActions.options(rule)
             scroll("Infohash: $hash")
             assertTrue("Add form lost exact public identity", visible("Infohash: $hash"))
             if (torrentLinks && label != null && label != "magnet0") {
@@ -694,8 +698,6 @@ internal class MainActivityRealMagnetJourney(
             }
             assertTrue("Returning to Add must retain the submitted latch, even outside the viewport",
                 runCatching {
-                    rule.onNode(hasScrollToIndexAction())
-                        .performScrollToNode(hasTestTag(ChunksSemantics.ADD_SUBMIT))
                 }.isFailure)
             assertNotNull("Navigation must retain the independently registered exact job", row(hash))
             if (disposable && !publicDiscovery) {
@@ -927,7 +929,7 @@ internal class MainActivityRealMagnetJourney(
                     // Remove only the just-created exact job via production UI.
                     // A failed or uncertain removal must stop rotation.
                     stage(label, "fixture-precompleted")
-                    click("Back to transfers")
+                    LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS))
                     cleanupAttempted = true
                     remove(hash); removed = true
                     stage(label, "removed")
@@ -945,7 +947,7 @@ internal class MainActivityRealMagnetJourney(
                     }
                 } catch (_: PrecompletedFixture) {
                     stage(label, "fixture-precompleted")
-                    click("Back to transfers")
+                    LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS))
                     cleanupAttempted = true
                     remove(hash); removed = true
                     stage(label, "removed")
@@ -1117,7 +1119,7 @@ internal class MainActivityRealMagnetJourney(
             val sample = readOnly { remote.readTrafficSample(negative) }
             assertEquals(0L, sample.receivedBytes); assertEquals(0L, sample.verifiedBytes)
             assertEquals(1, (readOnly { remote.call("d.is_meta", listOf(negative)) } as Number).toInt())
-            click("Back to transfers"); inTransfers = true
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS)); inTransfers = true
             refreshAndFind(negative)
             // Canonical compact row (the exact-hash search leaves only this job): it must say
             // metadata is pending and must not claim payload progress or completion.
@@ -1128,7 +1130,7 @@ internal class MainActivityRealMagnetJourney(
             report("chunks_real_add_negative_stage", "transfers-ui-truthful")
         } finally {
             if (row(negative) != null) {
-                if (!inTransfers) click("Back to transfers")
+                if (!inTransfers) LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS))
                 remove(negative)
             }
             assertNull(readOnly { remote.lookupName(negative) })

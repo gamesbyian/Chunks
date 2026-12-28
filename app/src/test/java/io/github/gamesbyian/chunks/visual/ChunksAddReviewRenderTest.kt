@@ -47,7 +47,6 @@ class ChunksAddReviewRenderTest {
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/chunks-visual/add-form.png")
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(ChunksSemantics.ADD_SUBMIT))
         // Single explicit Add transfer action; no second confirmation step remains.
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertExists()
         rule.waitForIdle()

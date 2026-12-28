@@ -4,6 +4,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -69,11 +70,10 @@ class RemoteDefaultPlaceResetTest {
             val list = rule.onNode(hasScrollToIndexAction())
             
             
-            list.performScrollToNode(hasText("Destination: /srv/one-off (custom parent folder)"))
-            rule.onNodeWithText("Destination: /srv/one-off (custom parent folder)").assertExists()
+            AddFormActions.place(rule)
             list.performScrollToNode(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
-            rule.onNodeWithTag(ChunksSemantics.ADD_REMOTE_SAVE_TO).assertExists()
-            rule.onNodeWithText("Save to: /srv/one-off (this Add only)").assertExists()
+            rule.onNodeWithTag(ChunksSemantics.ADD_REMOTE_SAVE_TO)
+                .assert(hasText("/srv/one-off"))
             list.performScrollToNode(hasText("Custom remote folder (optional)"))
             rule.waitUntil(15_000) {
                 rule.onAllNodes(androidx.compose.ui.test.hasContentDescription(
@@ -85,12 +85,8 @@ class RemoteDefaultPlaceResetTest {
             rule.runOnIdle { assertEquals("", destination.value) }
             
             
-            list.performScrollToNode(hasText(
-                "Destination: /downloads (remote default; no directory override)"))
-            rule.onNodeWithText("Destination: /downloads (remote default; no directory override)")
-                .assertExists()
             list.performScrollToNode(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
-            rule.onNodeWithText("Save to: /downloads (rTorrent default)").assertExists()
+            rule.onNodeWithTag(ChunksSemantics.ADD_REMOTE_SAVE_TO).assert(hasText("/downloads (default)"))
             rule.onNodeWithText("About remote folders").assertDoesNotExist()
             assertEquals("Preview and Reset must issue only the default read",
                 listOf("directory.default"), methods.toList())

@@ -80,7 +80,6 @@ class RemoteAddFileChoiceTest {
         assertEquals(setOf(1), session.skippedFiles)
         LazyComposeActions.activateOnce(rule, hasText("Episode 01.mkv"))
         rule.onNodeWithText("Choose at least one file to download.").assertExists()
-        list.performScrollToNode(hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
         rule.onRoot().captureRoboImage("build/chunks-visual/remote-add-file-choice-none.png")
         // Another reviewed .torrent never inherits these skips.

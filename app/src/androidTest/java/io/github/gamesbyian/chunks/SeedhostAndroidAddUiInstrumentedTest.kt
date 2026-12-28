@@ -210,22 +210,23 @@ class SeedhostAndroidAddUiInstrumentedTest {
                 rule.onNodeWithText("Magnet or torrent link").performTextReplacement(magnet)
                 hideKeyboard()
                 checkpoint("magnet-entered")
+                AddFormActions.place(rule)
                 // The Add screen is a LazyColumn: the Place status line under the
                 // folder field is not composed until scrolled into view, and a
                 // focused field can pull the list back, so re-scroll while waiting.
                 rule.waitUntil(30_000) {
                     runCatching { scrollTo("Custom remote folder (optional)") }
-                    visible("Using rTorrent default Place:") || visible("Using the server default without a folder override.")
+                    visible(if (serverDefault != null) "$serverDefault (default)" else "Client default")
                 }
                 // The app must agree with the preflight about the server default.
-                assertEquals(serverDefault != null, visible("Using rTorrent default Place:"))
+                assertEquals(serverDefault != null, visible("$serverDefault (default)"))
                 checkpoint("place-status")
                 if (serverDefault == null) {
                     rule.onNodeWithText("Custom remote folder (optional)").performTextReplacement(parent)
                     hideKeyboard()
                     rule.waitUntil(10_000) {
                         runCatching { scrollTo("Custom remote folder (optional)") }
-                        visible("Using custom Place.")
+                        visible(parent)
                     }
                 }
             } catch (failure: Throwable) {
@@ -236,10 +237,9 @@ class SeedhostAndroidAddUiInstrumentedTest {
             }
             checkpoint("add-draft")
 
+            AddFormActions.options(rule)
             scrollTo("Infohash: $hash")
             assertTrue(visible("Infohash: $hash"))
-            assertTrue(visible(if (serverDefault != null) "(remote default; no directory override)"
-                else "(custom parent folder)"))
             capture("seedhost-android-add-ui-review")
             checkpoint("review")
 

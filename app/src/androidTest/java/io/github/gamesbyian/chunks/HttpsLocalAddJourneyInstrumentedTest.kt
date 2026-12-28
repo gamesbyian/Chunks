@@ -124,6 +124,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
         if (text == "Stop") stage("stop-clicked")
     }
     private fun type(label: String, value: String) {
+        if (label == "Magnet or torrent link") AddFormActions.source(rule)
         scroll(label)
         rule.onNodeWithText(label).performTextReplacement(value)
         instrumentation.runOnMainSync {
@@ -259,11 +260,11 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 }
                 stage("local-open")
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
-                rule.waitUntil(30_000) { visible("Saves to: Downloads/Chunks Downloads") }
-                click("Change download location")
-                click("Chunks app folder")
-                type("Optional local download subfolder", folder)
                 type("Magnet or torrent link", url)
+                rule.waitUntil(30_000) { visible("Downloads/Chunks Downloads") }
+                AddFormActions.place(rule)
+                click("Chunks app folder")
+                type("New subfolder (optional)", folder)
                 // Leaving the local device screen must not turn an explicit one-time root
                 // into the saved default when the same draft returns.
                 stage("override-set")
@@ -272,9 +273,10 @@ class HttpsLocalAddJourneyInstrumentedTest {
                     rule.onAllNodesWithTag(OptionsCategory.CONNECTIONS.tag).fetchSemanticsNodes().isNotEmpty()
                 }
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
-                rule.waitUntil(30_000) { visible("Saves to: Chunks app folder") }
-                rule.onNodeWithText("For this Add only. Saving a local default is a separate action.").assertExists()
-                rule.onNodeWithText("Optional local download subfolder").assertTextContains(folder)
+                rule.waitUntil(30_000) { visible("Chunks app folder") }
+                AddFormActions.place(rule)
+                rule.onNodeWithText("For this Add only.", substring = true).assertExists()
+                rule.onNodeWithText("New subfolder (optional)").assertTextContains(folder)
                 // Let the pending Compose/navigation frames settle before
                 // Activity recreation. The v2 rule queues continuation work
                 // instead of re-entering Android measure/layout synchronously.
@@ -284,9 +286,10 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 stage("after-recreate")
                 scenario.onActivity { activity = it }
                 instrumentation.waitForIdleSync()
-                rule.waitUntil(30_000) { visible("Saves to: Chunks app folder") }
-                rule.onNodeWithText("For this Add only. Saving a local default is a separate action.").assertExists()
-                rule.onNodeWithText("Optional local download subfolder").assertTextContains(folder)
+                rule.waitUntil(30_000) { visible("Chunks app folder") }
+                AddFormActions.place(rule)
+                rule.onNodeWithText("For this Add only.", substring = true).assertExists()
+                rule.onNodeWithText("New subfolder (optional)").assertTextContains(folder)
                 // A retained process-only Add owner must never turn recreation into an
                 // implicit write before the person explicitly confirms this source.
                 assertNull("Activity recreation cannot authorize a local Add",
@@ -305,8 +308,8 @@ class HttpsLocalAddJourneyInstrumentedTest {
                     }.getOrDefault(false)
                 }
                 assertNull(LocalEngineHolder.current()?.status(preview.infoHashV1))
-                scroll("Saves to: Chunks app folder")
-                rule.onNodeWithText("Saves to: Chunks app folder").assertExists()
+                AddFormActions.place(rule)
+                rule.onNodeWithText("For this Add only.", substring = true).assertExists()
                 assertEquals(public.place.kind.key, prefs.getString("default-kind", null))
                 stage("refusal-recovered")
                 // Source URLs stay out of instance state by the existing privacy contract.
@@ -320,18 +323,19 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 stage("fetched-review")
                 // Cancelling this source review ends its one-time destination,
                 // while leaving the saved default and native inventory alone.
-                click("Cancel")
-                rule.waitUntil(30_000) { visible("Saves to: Downloads/Chunks Downloads") }
-                rule.onNodeWithText("Optional local download subfolder").assert(
+                click("Clear")
+                type("Magnet or torrent link", url)
+                rule.waitUntil(30_000) { visible("Downloads/Chunks Downloads") }
+                AddFormActions.place(rule)
+                rule.onNodeWithText("For this Add only.", substring = true).assertDoesNotExist()
+                rule.onNodeWithText("New subfolder (optional)").assert(
                     SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText,
                         androidx.compose.ui.text.AnnotatedString("")))
                 assertNull(LocalEngineHolder.current()?.status(preview.infoHashV1))
                 assertFalse(destination.exists())
                 assertEquals(public.place.kind.key, prefs.getString("default-kind", null))
-                click("Change download location")
                 click("Chunks app folder")
-                type("Optional local download subfolder", folder)
-                type("Magnet or torrent link", url)
+                type("New subfolder (optional)", folder)
                 click("Get torrent from link")
                 awaitSourceReview(url)
                 stage("cancel-recovered")
@@ -341,6 +345,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 fun excluded() = io.github.gamesbyian.chunks.media.FileMediaAutomationPreferences(
                     File(context.filesDir, "media/automation.json")).isExcluded(mediaKey)
                 assertFalse("Preview/cancel must not persist a transfer exclusion", excluded())
+                AddFormActions.options(rule)
                 click("Artwork & metadata")
                 click("Automatically identify and fetch artwork & metadata")
                 assertFalse("The draft choice alone is not Add admission", excluded())

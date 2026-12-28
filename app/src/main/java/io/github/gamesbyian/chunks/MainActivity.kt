@@ -1311,9 +1311,6 @@ internal fun ChunksApp(
             authenticatedRemoteLabel = activeAddRemoteName,
             savedOtherProfiles = otherSavedAddTargets,
             enabled = addChoicesEnabled && !sharedTorrentReading,
-            aliasDraft = addAliasDraft.value,
-            onAliasChange = { addAliasDraft.value = it },
-            sourceName = routingSource?.name ?: routingMagnetName,
             incomingSourceWaiting = pendingSharedMagnet != null || pendingSharedDocument != null,
             canReplaceIncoming = !protocolAddAttempt.busy,
             importingSource = sharedTorrentReading,
@@ -1349,11 +1346,6 @@ internal fun ChunksApp(
             selectedProtocolId = addProtocolTargetId,
             localSelected = addDestination == UniversalAddRouteTarget.Local,
             showDraftOptions = !addTargetUnavailable,
-            displayNameSupported = when {
-                addProtocolTargetId != null -> UniversalAddClientCapabilities.protocol(null).displayName
-                addTargetIsAuthenticated -> UniversalAddClientCapabilities.RTORRENT.displayName
-                else -> UniversalAddClientCapabilities.LOCAL.displayName
-            },
             onProtocol = { id ->
                 routingPersonChoiceFor = routingSourceKey
                 if (!protocolAddAttempt.busy || protocolAddAttempt.profileId == id) {

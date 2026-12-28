@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -99,11 +100,14 @@ class VerifiedAddScreenAtlasTest {
                 }
             }
         }
+        AddFormActions.source(rule)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(
             hasText("Open .torrent"))
         val chooser = rule.onNodeWithText("Open .torrent")
         assertTrue("Open-document control must retain at least 54dp", 
             (chooser.getUnclippedBoundsInRoot().bottom - chooser.getUnclippedBoundsInRoot().top) >= 54.dp)
+        rule.onNodeWithText("Keep current source").performClick()
+        AddFormActions.options(rule)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Artwork & metadata"))
         rule.onNodeWithText("Artwork & metadata").performClick()
         val artworkChoice = "Automatically identify and fetch artwork & metadata"
@@ -114,15 +118,12 @@ class VerifiedAddScreenAtlasTest {
             (artworkToggle.getUnclippedBoundsInRoot().bottom - artworkToggle.getUnclippedBoundsInRoot().top) >= 48.dp)
         save("add-artwork-exclusion-320dp-200pct-real-compose")
 
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(
-            hasText("Add transfer"))
         assertTrue("Add control must retain at least 56dp",
             (rule.onNodeWithText("Add transfer")
                 .getUnclippedBoundsInRoot().bottom - rule.onNodeWithText("Add transfer")
                 .getUnclippedBoundsInRoot().top) >= 56.dp)
         // No compulsory review/Cancel screen: Add is the one explicit write action.
         // This test does not click it on the unauthenticated fixture.
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Add transfer"))
         rule.onNodeWithText("Add transfer").assertExists()
     }
 
@@ -143,6 +144,7 @@ class VerifiedAddScreenAtlasTest {
                     environmentLabel = "Testing server")
             }
         }
+        AddFormActions.place(rule)
         val list = rule.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("Choose remote folder suggestions", substring = true))
         rule.onNodeWithText("Choose remote folder suggestions", substring = true).assertExists()
@@ -185,16 +187,16 @@ class VerifiedAddScreenAtlasTest {
             }
         }
 
-        rule.onNodeWithTag(ChunksSemantics.ADD_BODY_RTORRENT).performScrollToNode(hasText("Add transfer"))
         rule.onNodeWithText("Add transfer").assertExists()
         // Source and effective Place are inline before Add, not a second
         // confirmation screen. Scroll each LazyColumn item into composition.
+        AddFormActions.options(rule)
         rule.onNodeWithTag(ChunksSemantics.ADD_BODY_RTORRENT).performScrollToNode(
             hasText("Infohash: " + "ab".repeat(20)))
         rule.onNodeWithText("Infohash: " + "ab".repeat(20)).assertExists()
         rule.onNodeWithTag(ChunksSemantics.ADD_BODY_RTORRENT).performScrollToNode(
-            hasText("Destination: /home/dev/chunks-public-test (custom parent folder)"))
-        rule.onNodeWithText("Destination: /home/dev/chunks-public-test (custom parent folder)")
+            hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
+        rule.onNode(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO) and hasText("/home/dev/chunks-public-test"))
             .assertExists()
         save("add-source-and-destination-real-compose")
     }
@@ -223,8 +225,7 @@ class VerifiedAddScreenAtlasTest {
                 }
             }
 
-            rule.onNodeWithTag(ChunksSemantics.ADD_BODY_RTORRENT).performScrollToNode(hasText("Add transfer"))
-            // LazyColumn composition does not guarantee its child button is
+                // LazyColumn composition does not guarantee its child button is
             // inside the touch viewport. Scroll the actual single Add control
             // and verify it is enabled before the one permitted mutation tap.
             // Do not retry the click even if the RPC reply is lost.
@@ -390,8 +391,6 @@ class VerifiedAddScreenAtlasTest {
         }
         // Requirement: an invalid folder can never be submitted. The one Add action stays
         // visible but disabled with the reason (UX: never silently omitted).
-        rule.onNodeWithTag(ChunksSemantics.ADD_BODY_RTORRENT).performScrollToNode(
-            androidx.compose.ui.test.hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
         rule.onNodeWithTag(ChunksSemantics.ADD_BODY_RTORRENT).performScrollToNode(hasText(
             "Invalid destination: remove repeated slashes, '.' and '..' path segments."

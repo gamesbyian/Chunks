@@ -87,40 +87,35 @@ class LocalEngineScreenInstrumentedTest {
             MaterialTheme {
                 Column(Modifier.fillMaxSize().padding(16.dp)) {
                     LocalAddReview(TorrentMetainfoPreview("Internet Archive public sample", "a".repeat(40), 3,
-                        734_003_200, 262_144), destination, busy = false, onCancel = {})
+                        734_003_200, 262_144), destination)
                     UniversalAddSubmitAction(onClick = { confirmed++ }, enabled = true)
                 }
             }
         }
-        rule.onNodeWithText("Saves into:", substring = true).assertExists()
+        rule.onNodeWithText("Folder:", substring = true).assertExists()
         rule.onNodeWithText("Nothing downloads until you press Start.", substring = true).assertExists()
         capture("local-engine-add-review-real-compose")
         rule.onNodeWithText("Add transfer").performClick()
         assertEquals(1, confirmed)
     }
 
-    @Test fun pendingOrStaleAddReviewDisablesSubmissionButAllowsCancellation() {
+    @Test fun aChosenSourceCanBeClearedWithoutAdding() {
         var confirmed = 0
-        var cancelled = 0
-        val destination = File("/storage/emulated/0/Android/data/io.github.gamesbyian.chunks/files/Downloads")
+        var cleared = 0
         rule.setContent {
             MaterialTheme {
                 Column {
-                    LocalAddReview(
-                        TorrentMetainfoPreview("Retained after an uncertain Add", "c".repeat(40),
-                            1, 1_024, 16_384),
-                        destination, busy = true,
-                        onCancel = { cancelled++ }
-                    )
+                    UniversalAddChosenSource(UniversalAddChosen.torrent("c", "Retained after an uncertain Add", 1_024, 1,
+                        canChange = true, onClear = { cleared++ }), onChange = {})
                     UniversalAddSubmitAction(onClick = { confirmed++ }, enabled = false)
                 }
             }
         }
         rule.onNodeWithText("Retained after an uncertain Add").assertExists()
         rule.onNodeWithText("Add transfer").assertIsNotEnabled()
-        rule.onNodeWithText("Cancel").assertIsEnabled().performClick()
+        rule.onNodeWithText("Clear").performClick()
         assertEquals(0, confirmed)
-        assertEquals(1, cancelled)
+        assertEquals(1, cleared)
     }
 
     @Test fun transferCardOffersDistinctExplicitDeleteDataWithoutSendingKeepData() {

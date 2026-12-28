@@ -940,6 +940,7 @@ internal fun LocalEngineScreen(
     var showBatchTools by rememberSaveable { mutableStateOf(false) }
     val toolReturnTargets = rememberLocalToolReturnTargets(returnFocusTool, pane, onReturnFocusConsumed)
     val addRequester = remember { BringIntoViewRequester() }
+    val addFooter = remember(scrollState) { UniversalAddFooterHost(scrollState) }
     var addNavigationRevision by remember { mutableIntStateOf(0) }
     LaunchedEffect(pane, addExpanded, addNavigationRevision) {
         if (pane == LocalPane.ADD) addRequester.bringIntoView()
@@ -1019,7 +1020,7 @@ internal fun LocalEngineScreen(
             val seedingPreview = remember(add?.preview?.identity) {
                 add?.preview?.let { localSeedingPreview(context, it) }
             }
-            val canAddTorrent = LocalAddAvailability.torrentReady(
+            val torrentUnavailable = LocalAddAvailability.torrentUnavailableReason(
                 hasReviewedTorrent = add != null, hasDestination = destination != null, busy = busy,
                 reviewedMetainfoCurrent = localReviewedMetainfoIsCurrent(magnet, sourceReading),
                 aliasValid = validUniversalAddAlias(addAliasState?.value.orEmpty()),
@@ -1027,6 +1028,7 @@ internal fun LocalEngineScreen(
                 hasVerifiedPlace = proposedAddDestination != null,
                 previousAttemptUnresolved = localAddAttemptSession?.attemptedTicket != null,
                 originalDocumentDeleting = originalAddDocument.deleting)
+            val canAddTorrent = torrentUnavailable == null
             val addMagnet: () -> Unit = addMagnet@{
                 if (sourceReadJob != null) return@addMagnet
                 // Submitting closes the keyboard, so the form's collapse is not
@@ -1577,8 +1579,51 @@ internal fun LocalEngineScreen(
                 isLink -> "Get the .torrent from this link first (Get torrent from link above)."
                 else -> "Add a magnet or torrent link, or open a .torrent, to continue."
             }
+            val peerReview: @Composable () -> Unit = {
+                if (peerSource != null) {
+                    val candidate = magnet
+                    LocalPeerMetadataReview(peerSource, sourceEnabled && !sourceReading && !dhtSaving, dht,
+                        begin = {
+                            initialTorrentUri?.let(onTorrentConsumed)
+                            beginSourceRead()
+                        },
+                        finish = { read -> if (sourceReadJob === read) sourceReadJob = null }
+                    ) { read, reviewed ->
+                        if (sourceReadJob === read && magnet == candidate && !busy &&
+                            localAddAttemptSession?.attemptedTicket == null) {
+                            if (reviewed == null) noteProblem("No complete public definition could be verified. Check discovery, Local conditions and existing transfers, or open the .torrent file.")
+                            else {
+                                pending = reviewed
+                                clipboardFilled = null
+                                magnet = ""
+                                message = if (reviewed.proposedFiles == null) "Metadata verified. Review the files and destination before adding."
+                                    else "Magnet file choices applied to this draft. Check the selected files and destination before adding."
+                            }
+                        }
+                    }
+                }
+            }
             UniversalAddForm(
                 capabilities = UniversalAddClientCapabilities.LOCAL,
+                footer = addFooter,
+                displayName = addAliasState,
+                statusKey = listOf(localAddAttemptSession?.attemptedTicket, message, busy && localAddAttemptSession?.attemptedTicket != null)
+                    .takeIf { localAddAttemptSession?.attemptedTicket != null || message != null },
+                chosen = when {
+                    add != null && magnet.isBlank() -> UniversalAddChosen.torrent(add, add.preview.name, add.preview.sizeBytes,
+                        add.preview.fileCount, sourceEnabled && !sourceReading, onClear = cancel@{
+                            if (busy || (pending !== add && sourceReadJob == null)) return@cancel
+                            cancelSourceRead()
+                            pending = null
+                            initialTorrentUri?.let(onTorrentConsumed)
+                            currentAddPlaceId = null
+                            addFolderDraft = ""
+                        })
+                    add == null && !isLink && magnetCheck is MagnetDraftCheck.Valid &&
+                        (peerSource == null || peerSource.requiredV1 != null) ->
+                        UniversalAddChosen.magnet(magnet, magnetCheck.displayName, sourceEnabled && !sourceReading)
+                    else -> null
+                },
                 source = {
                     val expected = magnet
                     val browserReview: ((PendingLocalAdd) -> Unit)? =
@@ -1653,69 +1698,61 @@ internal fun LocalEngineScreen(
                         },
                         modifier = Modifier.bringIntoViewRequester(addRequester)
                     ) {
-                        if (peerSource == null || peerSource.v1Only) LocalPendingSelectionNote(magnetCheck)
-                        if (peerSource != null) {
-                            val candidate = magnet
-                            LocalPeerMetadataReview(peerSource, sourceEnabled && !sourceReading && !dhtSaving, dht,
-                                begin = {
-                                    initialTorrentUri?.let(onTorrentConsumed)
-                                    beginSourceRead()
-                                },
-                                finish = { read -> if (sourceReadJob === read) sourceReadJob = null }
-                            ) { read, reviewed ->
-                                if (sourceReadJob === read && magnet == candidate && !busy &&
-                                    localAddAttemptSession?.attemptedTicket == null) {
-                                    if (reviewed == null) noteProblem("No complete public definition could be verified. Check discovery, Local conditions and existing transfers, or open the .torrent file.")
-                                    else {
-                                        pending = reviewed
-                                        clipboardFilled = null
-                                        magnet = ""
-                                        message = if (reviewed.proposedFiles == null) "Metadata verified. Review the files and destination before adding."
-                                            else "Magnet file choices applied to this draft. Check the selected files and destination before adding."
-                                    }
-                                }
-                            }
-                        }
-                        if (clipboardFilled != null && magnet == clipboardFilled) ClipboardPrefillNote(
-                            onClear = { magnet = ""; clipboardFilled = null },
-                            enabled = !busy && !sourceReading && localAddAttemptSession?.attemptedTicket == null)
+                        // Until a link has complete metadata it isn't an accepted source.
+                        if (peerSource?.requiredV1 == null) peerReview()
                     }
                     if (add != null && magnet.isNotBlank()) {
-                        Text("A newer torrent source is entered. Resolve or clear it before adding the previously selected .torrent.",
+                        Text("A newer torrent source is entered. Resolve or clear it to add ${add.preview.name} instead.",
                             style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (add != null) {
-                        val selection = if (magnet.isBlank()) "Selected .torrent" else "Previously selected .torrent"
-                        Text("$selection: ${add.preview.name}", fontWeight = FontWeight.Bold)
-                        add.preview.v2InfoHash?.let { v2 ->
-                            // Both verified digests, never a v2 value presented as v1. Selection and
-                            // copying follow this exact review through the shared clipboard owner.
-                            val identityClipboard = rememberInformationClipboard(add, sensitive = true) { pending === add }
-                            SelectableInformation(identityClipboard) {
-                                Text(add.preview.infoHashV1?.let { hybridAddReviewText(it, v2) }
-                                    ?: "BitTorrent v2 only · SHA-256 $v2. Local Add keeps the original document.",
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                    if (add != null && add.preview.v2InfoHash == null && canReviewOnConnectedServer &&
-                        onPrepareRemoteTorrent != null) {
-                        ReviewedTorrentTargetChooser(
-                            verifiedTorrentBytes = add.bytes,
-                            localPlaceAvailable = destination != null,
-                            enabled = !busy && !sourceReading && localAddAttemptSession?.attemptedTicket == null,
-                            onPrepareRemoteReview = prepare@{ original ->
-                                if (sourceReadJob != null || pending !== add) return@prepare
-                                // The parent only enables this action for an authenticated,
-                                // independently privacy-gated remote target.
-                                if (onPrepareRemoteTorrent(original, add)) pending = null
-                                else message = "The current Add review changed or is still in progress. Review again."
-                            }
-                        )
                     }
                 },
                 destination = { addDestinationPicker?.invoke() },
-                saveTo = {
+                warnings = {
+                        if (clipboardFilled != null && magnet == clipboardFilled) ClipboardPrefillNote(
+                            onClear = { magnet = ""; clipboardFilled = null },
+                            enabled = !busy && !sourceReading && localAddAttemptSession?.attemptedTicket == null)
+                    if (magnet.isNotEmpty() && !isLink) LocalMagnetDiscoveryPrompt(
+                        magnet = magnet,
+                        dhtEnabled = dht,
+                        applying = dhtSaving,
+                        blocked = busy || inventoryStale,
+                        onEnable = {
+                            if (onOpenOptions != null) {
+                                localOptionsSearch = "dht"
+                                onOpenOptions()
+                            } else requestDhtSetting(true)
+                        },
+                        opensOptions = onOpenOptions != null
+                    )
+                    if (add != null && magnet.isBlank()) LocalAddCautions(add.preview, addStorage,
+                        recovery = addRecovery?.takeIf { it.first == add.preview.identity.encode() }?.second,
+                        useRecovery = useRecovery, enabled = canAddTorrent, onUseRecovery = { useRecovery = it })
+                    if (add?.watchedOrigin != null && place != null && proposedAddDestination != null &&
+                        canAddTorrent && localAddAttemptSession != null && !useRecovery && !finishInOrderAfterAdd &&
+                        skippedFiles.isEmpty() && fileLevels.isEmpty() && addAliasState?.value.isNullOrEmpty()) {
+                        val start = startAfterAdd
+                        val artwork = automaticArtwork
+                        val folder = addFolderDraft
+                        WatchedAddTimer(add, place, proposedAddDestination, start, artwork, current = {
+                            isQrSourceOwnerCurrent() && pending === add && !busy && !placeSaving &&
+                                sourceReadJob == null && magnet.isBlank() && localAddAttemptSession.attemptedTicket == null &&
+                                startAfterAdd == start && automaticArtwork == artwork && addFolderDraft == folder &&
+                                !useRecovery && !finishInOrderAfterAdd && skippedFiles.isEmpty() && fileLevels.isEmpty() &&
+                                addAliasState?.value.isNullOrEmpty() &&
+                                placeResolution?.let { LocalAddPlacePolicy.resolve(it, currentAddPlaceId).selected } == place
+                        }, submit = addTorrent)
+                    }
+                },
+                place = when {
+                    addPlaceResolution == null -> UniversalAddPlaceLine("Checking where this device can save downloads…")
+                    place == null || (placeResolution != null && destination == null) ->
+                        UniversalAddPlaceLine("No local download location is available", problem = true)
+                    addFolderNameInvalid -> UniversalAddPlaceLine("Check the subfolder name", problem = true)
+                    else -> UniversalAddPlaceLine(place.title + (if (addFolderDraft.isBlank()) "" else " / " + addFolderDraft.trim()) +
+                        if (addPlaceResolution.provenance == LocalPlaceResolution.Provenance.FALLBACK)
+                            " (your saved location is unavailable)" else "")
+                },
+                changePlace = {
                     LocalAddPlaceShortcutsPicker(
                         resolution = addPlaceResolution,
                         enabled = !busy && !inventoryStale && !placeSaving &&
@@ -1761,8 +1798,7 @@ internal fun LocalEngineScreen(
                     OutlinedTextField(
                         value = addFolderDraft,
                         onValueChange = { addFolderDraft = it },
-                        label = { Text("Optional local download subfolder") },
-                        placeholder = { Text("Leave blank for Chunks default") },
+                        label = { Text("New subfolder (optional)") },
                         singleLine = true,
                         // A folder name is typed exactly: no autocorrect or auto-capitalisation.
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -1775,22 +1811,19 @@ internal fun LocalEngineScreen(
                         enabled = !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Optional. Leave blank to save directly in the download location above. " +
-                        "A nonempty folder is refused; nothing is created until Add is confirmed.",
+                    Text("Created when you add. A folder that already has files is refused.",
                         style = MaterialTheme.typography.bodySmall)
                     if (addFolderNameInvalid)
                         SelectableMessage("Use one plain folder name, without slashes, dot-prefixed names, " +
                             "control characters or path traversal.",
                             color = MaterialTheme.colorScheme.error)
                     else if (proposedAddDestination != null)
-                        Text("Planned local Place: " + proposedAddDestination.absolutePath,
+                        Text(proposedAddDestination.absolutePath,
                             style = MaterialTheme.typography.bodySmall)
-                    if (placeResolution != null && destination == null)
-                        SelectableMessage("Local device storage for Chunks is unavailable right now.",
-                            color = MaterialTheme.colorScheme.error)
                 },
                 start = UniversalAddToggle(startAfterAdd, sourceEnabled && !inventoryStale) { startAfterAdd = it },
                 files = { capabilities ->
+                    if (peerSource == null || peerSource.v1Only) LocalPendingSelectionNote(magnetCheck)
                     if (capabilities.fileChoices && magnet.isBlank() && add != null && destination != null && declaredFiles != null && declaredFiles.size >= 2)
                         AddFileChoice(declaredFiles, skippedFiles, fileChoiceOpen, snapshotSource = add, localStorage = addStorage, filterLocalFiles = true,
                             enabled = !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null,
@@ -1816,19 +1849,6 @@ internal fun LocalEngineScreen(
                         "Seeding: your device Seeding rules choose a policy when this magnet's metadata " +
                             "arrives (its trackers and private flag are known then); otherwise the local device default applies.",
                         style = MaterialTheme.typography.bodySmall)
-                    if (magnet.isNotEmpty() && !isLink) LocalMagnetDiscoveryPrompt(
-                        magnet = magnet,
-                        dhtEnabled = dht,
-                        applying = dhtSaving,
-                        blocked = busy || inventoryStale,
-                        onEnable = {
-                            if (onOpenOptions != null) {
-                                localOptionsSearch = "dht"
-                                onOpenOptions()
-                            } else requestDhtSetting(true)
-                        },
-                        opensOptions = onOpenOptions != null
-                    )
                     val ruleChoiceEnabled = !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null
                     if (magnetRuleOffered) AddSeedingRuleChoice(io.github.gamesbyian.chunks.seeding.LocalSeeding.ENVIRONMENT,
                         magnetSeedingRule, ruleChoiceEnabled) { magnetSeedingRule = it }
@@ -1839,20 +1859,19 @@ internal fun LocalEngineScreen(
                     }
                     if (magnet.isNotEmpty() && destination != null) {
                         FinishInOrderAddChoice(
-                            "Finish in Order once the file list arrives (episodes or numbered files)",
+                            "Finish in Order", detail = "Episodes or numbered files, once the file list arrives.",
                             checked = magnetFinishInOrder,
                             enabled = !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null,
                             onChecked = { magnetFinishInOrder = it },
                             defaultOn = finishInOrderDefault,
                             onDefault = { on -> if (finishInOrderStore.setDefaultForNewAdds(on)) finishInOrderDefault = on }
                         )
-                        Text("Saves into the download location shown above. Magnets first discover metadata via peers/trackers; Start after Add checks queue capacity when metadata arrives. If the queue is full, review Start in Transfers. Without peers, downloading cannot begin.",
+                        Text("Magnets first discover metadata via peers/trackers; Start after Add checks queue capacity when metadata arrives. If the queue is full, review Start in Transfers. Without peers, downloading cannot begin.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (add != null && magnet.isBlank() && destination != null && add.preview.fileCount >= 2) {
                         FinishInOrderAddChoice(
-                            "Finish in Order: prioritise the first episode or numbered file, then the next " +
-                                "(set up before downloading starts; change or turn off from Files)",
+                            "Finish in Order", detail = "Prioritises the first episode or numbered file, then the next. Change it later in Files.",
                             checked = finishInOrderAfterAdd,
                             enabled = !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null,
                             onChecked = { finishInOrderAfterAdd = it },
@@ -1869,21 +1888,6 @@ internal fun LocalEngineScreen(
                             arrangedOrder, !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null,
                             twoBands = false, sequentialSupported = true) { arrangedOrder = it }
                     }
-                    if (add?.watchedOrigin != null && place != null && proposedAddDestination != null &&
-                        canAddTorrent && localAddAttemptSession != null && !useRecovery && !finishInOrderAfterAdd &&
-                        skippedFiles.isEmpty() && fileLevels.isEmpty() && addAliasState?.value.isNullOrEmpty()) {
-                        val start = startAfterAdd
-                        val artwork = automaticArtwork
-                        val folder = addFolderDraft
-                        WatchedAddTimer(add, place, proposedAddDestination, start, artwork, current = {
-                            isQrSourceOwnerCurrent() && pending === add && !busy && !placeSaving &&
-                                sourceReadJob == null && magnet.isBlank() && localAddAttemptSession.attemptedTicket == null &&
-                                startAfterAdd == start && automaticArtwork == artwork && addFolderDraft == folder &&
-                                !useRecovery && !finishInOrderAfterAdd && skippedFiles.isEmpty() && fileLevels.isEmpty() &&
-                                addAliasState?.value.isNullOrEmpty() &&
-                                placeResolution?.let { LocalAddPlacePolicy.resolve(it, currentAddPlaceId).selected } == place
-                        }, submit = addTorrent)
-                    }
                     if (add != null && proposedAddDestination != null && magnet.isBlank()) {
                         androidx.compose.runtime.key(add.preview.identity, proposedAddDestination) {
                             PartialSuffixReview(partialSuffix, !busy, addRecovery != null) {
@@ -1893,35 +1897,46 @@ internal fun LocalEngineScreen(
                             }
                         }
                     }
+                    if (add == null && magnetCheck is MagnetDraftCheck.Valid) MagnetDraftSummary(magnetCheck)
+                    if (peerSource?.requiredV1 != null) peerReview()
+                    if (add != null && magnet.isBlank()) {
+                        add.preview.v2InfoHash?.let { v2 ->
+                            // Both verified digests, never a v2 value presented as v1. Selection and
+                            // copying follow this exact review through the shared clipboard owner.
+                            val identityClipboard = rememberInformationClipboard(add, sensitive = true) { pending === add }
+                            SelectableInformation(identityClipboard) {
+                                Text(add.preview.infoHashV1?.let { hybridAddReviewText(it, v2) }
+                                    ?: "BitTorrent v2 only · SHA-256 $v2. Local Add keeps the original document.",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                     if (add != null && destination != null && magnet.isBlank()) LocalAddReview(
-                        add.preview, proposedAddDestination ?: destination,
-                        placeTitle = place?.title,
-                        busy = !canAddTorrent,
-                        startAfterAdd = startAfterAdd,
-                        cancelEnabled = !busy && localAddAttemptSession?.attemptedTicket == null,
-                        storagePreflight = addStorage,
-                        seeding = seedingPreview,
-                        recovery = addRecovery?.takeIf { it.first == add.preview.identity.encode() }?.second,
-                        useRecovery = useRecovery,
-                        onUseRecovery = { useRecovery = it },
-                        onCancel = cancel@{
-                            if (busy || (pending !== add && sourceReadJob == null)) return@cancel
-                            cancelSourceRead()
-                            pending = null
-                            initialTorrentUri?.let(onTorrentConsumed)
-                            currentAddPlaceId = null
-                            addFolderDraft = ""
-                        })
+                        add.preview, proposedAddDestination ?: destination, startAfterAdd = startAfterAdd,
+                        storagePreflight = addStorage, seeding = seedingPreview)
+                    if (add != null && add.preview.v2InfoHash == null && canReviewOnConnectedServer &&
+                        onPrepareRemoteTorrent != null) {
+                        ReviewedTorrentTargetChooser(
+                            verifiedTorrentBytes = add.bytes,
+                            localPlaceAvailable = destination != null,
+                            enabled = !busy && !sourceReading && localAddAttemptSession?.attemptedTicket == null,
+                            onPrepareRemoteReview = prepare@{ original ->
+                                if (sourceReadJob != null || pending !== add) return@prepare
+                                // The parent only enables this action for an authenticated,
+                                // independently privacy-gated remote target.
+                                if (onPrepareRemoteTorrent(original, add)) pending = null
+                                else message = "The current Add review changed or is still in progress. Review again."
+                            }
+                        )
+                    }
+                    LocalEngineAbout()
                 },
                 submit = when {
                     hasMagnetDraft -> UniversalAddAction(magnetUnavailable == null,
                         onSubmit = addMagnet, unavailableReason = magnetUnavailable)
-                    add != null && magnet.isBlank() -> UniversalAddAction(canAddTorrent, onSubmit = { addTorrent(null) })
+                    add != null && magnet.isBlank() -> UniversalAddAction(canAddTorrent,
+                        onSubmit = { addTorrent(null) }, unavailableReason = torrentUnavailable)
                     else -> UniversalAddAction(false, onSubmit = {}, unavailableReason = disabledReason)
-                },
-                guidance = {
-                    if (!hasMagnetDraft && (add == null || magnet.isNotBlank()))
-                        Text(disabledReason, style = MaterialTheme.typography.bodySmall)
                 },
                 status = {
                     localAddAttemptSession?.attemptedTicket?.let { ticket ->
@@ -2035,8 +2050,6 @@ internal fun LocalEngineScreen(
                     OriginalAddDocumentStatus(originalAddDocument, addAttemptScope ?: scope)
                 }
             )
-            // Keep the general engine explanation below the user's Add action.
-            LocalEngineAbout()
             repairReview?.let { prepared ->
                 val (chosen, source) = prepared
                 val hash = chosen.infoHash
@@ -3982,6 +3995,7 @@ SettingsCard {
         }
     )
     } // scroll viewport
+    if (pane == LocalPane.ADD) UniversalAddFooter(addFooter.submit)
     if (showNavigationFooter) AuthenticatedTransfersFooter(
         // Standalone local tests retain their footer; ChunksApp owns the global one.
         optionsOpen = null,

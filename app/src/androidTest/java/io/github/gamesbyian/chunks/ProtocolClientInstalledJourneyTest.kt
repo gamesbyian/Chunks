@@ -208,6 +208,7 @@ class ProtocolClientInstalledJourneyTest {
     private fun showArtworkChoice() {
         val matcher = hasTestTag(ChunksSemantics.ADD_ARTWORK_CHOICE)
         if (rule.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()) {
+            AddFormActions.options(rule)
             val disclosure = hasText("Artwork & metadata")
             waitFor("artwork disclosure") {
                 runCatching { scrollToNode(disclosure); true }.getOrDefault(false)
@@ -1630,16 +1631,15 @@ class ProtocolClientInstalledJourneyTest {
                 runCatching { rule.onNodeWithTag(keptPriority).assertTextEquals("High"); true }.getOrDefault(false)
             }
             stage("choices-kept-file-high")
-            LazyComposeActions.activateOnce(rule, hasText("Change folder"))
+            AddFormActions.place(rule)
             val customFolder = decoded("chunks_protocol_custom_folder_b64")
             typeInto("Absolute folder on ${profile.label}", customFolder)
             stage("choices-custom-folder-reviewed")
             // A Chunks-only display name for this Add: stored for this exact profile only
             // after the verified NEW registration, never sent to the client.
             val choicesAlias = "Chunks alias " + kind.name.lowercase()
-            scrollToNode(hasText("Optional display name"))
-            rule.onNodeWithText("Optional display name").performSemanticsAction(SemanticsActions.OnClick)
-            typeInto("Display name in Chunks", choicesAlias)
+            AddFormActions.options(rule)
+            typeInto("Display name in Chunks (optional)", choicesAlias)
             stage("choices-display-name-entered")
             ensureStartWhenAddedOff()
             showArtworkChoice()

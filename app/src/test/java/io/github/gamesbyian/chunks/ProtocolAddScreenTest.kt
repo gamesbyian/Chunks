@@ -89,8 +89,9 @@ class ProtocolAddScreenTest {
         }
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
         rule.runOnIdle { start.value = false }
+        if (lookup) AddFormActions.options(rule)
         if (lookup) rule.onNodeWithText("Fetch metadata on Add, then stop").performScrollTo().performClick()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsEnabled().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled().performClick()
         rule.waitUntil(10_000) { attempt.outcome != null }
         rule.runOnIdle {
             assertEquals(digest, attempt.coordinator(profile).receiptIdentity?.v2)
@@ -185,7 +186,7 @@ class ProtocolAddScreenTest {
         }
         rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).performTextInput("magnet:?xt=urn:btih:$hash&dn=x")
         rule.waitForIdle()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT)
             .assertIsEnabled().performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         rule.waitForIdle()
@@ -196,7 +197,7 @@ class ProtocolAddScreenTest {
         assertFalse(fake.added!!.startNow)
         assertEquals(hash, (fake.added!!.source as ClientAddSource.Magnet).infoHash)
         // A settled attempt must be explicitly cleared; no second submission.
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitForIdle()
         assertEquals(1, fake.writes)
     }
@@ -246,7 +247,7 @@ class ProtocolAddScreenTest {
         toggle("c")
         rule.runOnIdle { start.value = true }
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsEnabled().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled().performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         assertTrue(attempt.outcome is ClientOperationOutcome.Uncertain)
         assertEquals(listOf("1,3"), writes)
@@ -289,7 +290,7 @@ class ProtocolAddScreenTest {
         one.assertTextEquals("Normal").performClick()   // never Low on this client
         rule.waitForIdle()
         one.assertTextEquals("High")
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsEnabled().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled().performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         assertEquals("one Add", 1, fake.writes)
         val sent = fake.added!!
@@ -321,18 +322,18 @@ class ProtocolAddScreenTest {
         val attempt = ProtocolAddAttempt()
         val draft = mutableStateOf("magnet:?xt=urn:btih:$hash&dn=x")
         renderMagnetAdd(fake, attempt, draft)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         rule.waitForIdle()
         assertEquals(1, fake.writes)
         // Add is unavailable while the uncertain write is unresolved: no blind second write.
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsNotEnabled().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled().performClick()
         rule.waitForIdle()
         assertEquals("no blind second write after an uncertain Add", 1, fake.writes)
         rule.onNodeWithText("Couldn't confirm Add on Box Deluge").assertExists()
         rule.onNodeWithTag(ChunksSemantics.ADD_ANOTHER).assertDoesNotExist()
         rule.runOnIdle { assertFalse(attempt.clearSettled("p")) }
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
         assertEquals("no second write after an attempted reset", 1, fake.writes)
     }
 
@@ -341,12 +342,12 @@ class ProtocolAddScreenTest {
         val attempt = ProtocolAddAttempt()
         val draft = mutableStateOf("magnet:?xt=urn:btih:$hash&dn=x")
         renderMagnetAdd(fake, attempt, draft)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome is ClientOperationOutcome.Verified }
         val other = "ef".repeat(20)
         rule.runOnIdle { draft.value = "magnet:?xt=urn:btih:$other&dn=y"; fake.added = null }
         rule.waitForIdle()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { fake.writes == 2 }
         assertEquals(other, (fake.added!!.source as ClientAddSource.Magnet).infoHash)
     }
@@ -356,7 +357,7 @@ class ProtocolAddScreenTest {
         val attempt = ProtocolAddAttempt()
         val draft = mutableStateOf("magnet:?xt=urn:btih:$hash&dn=old")
         renderMagnetAdd(fake, attempt, draft)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome is ClientOperationOutcome.Verified }
         val newer = "magnet:?xt=urn:btih:" + "ef".repeat(20) + "&dn=new"
         rule.runOnIdle { draft.value = newer }
@@ -413,7 +414,7 @@ class ProtocolAddScreenTest {
                 )
             }
         }
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(10_000) { fake.writes == 1 }
         // A genuine external Share can update the app-owned draft while
         // the previous wire call is still in flight. The new Add's opt-out
@@ -454,7 +455,7 @@ class ProtocolAddScreenTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
     }
 
     @Test fun checkStatusReadsOnceAndConfirmsALandedJobWithoutASecondWrite() {
@@ -462,7 +463,7 @@ class ProtocolAddScreenTest {
         val attempt = ProtocolAddAttempt()
         val draft = mutableStateOf("magnet:?xt=urn:btih:$hash&dn=x")
         renderMagnetAdd(fake, attempt, draft)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         rule.waitForIdle()
         rule.onNodeWithText("Couldn't confirm Add on Box Deluge").assertExists()
@@ -475,7 +476,7 @@ class ProtocolAddScreenTest {
         assertEquals("one read-only exact-hash read", readsBefore + 1, fake.reads)
         assertEquals("never a second write", 1, fake.writes)
         rule.onNodeWithTag(ChunksSemantics.ADD_CHECK_STATUS).assertDoesNotExist()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
         // Acknowledging the confirmed session retires the ticket without resending.
         rule.onNodeWithTag(ChunksSemantics.ADD_ANOTHER).performScrollTo().performClick()
         rule.waitForIdle()
@@ -489,13 +490,13 @@ class ProtocolAddScreenTest {
         val attempt = ProtocolAddAttempt()
         val draft = mutableStateOf("magnet:?xt=urn:btih:$hash&dn=x")
         renderMagnetAdd(fake, attempt, draft)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(5_000) { attempt.outcome != null }
         rule.onNodeWithTag(ChunksSemantics.ADD_CHECK_STATUS).performScrollTo().performClick()
         rule.waitUntil(5_000) { attempt.checkNote != null }
         rule.waitForIdle()
         rule.onNodeWithText("Couldn't confirm Add on Box Deluge").assertExists()
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
         assertEquals(io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.READBACK_REQUIRED,
             attempt.coordinator("p").phase)
         assertEquals(1, fake.writes)

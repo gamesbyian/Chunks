@@ -444,7 +444,6 @@ internal fun VerifiedAddScreen(
     val linkCheck = remember(sourceText) { TorrentLinkCheck.inspect(sourceText, allowHttp = true) }
     var linkFetching by remember { mutableStateOf(false) }
     // Foreground clipboard prefill, once when this Add screen opens.
-    var clipboardPrefillOn by remember { mutableStateOf<Boolean?>(null) }
     var clipboardFilled by remember { mutableStateOf<String?>(null) }
     // Android 10+ denies clipboard reads until the window has input focus.
     // Preference loading suspends: a newer typed/shared source or selected
@@ -459,7 +458,6 @@ internal fun VerifiedAddScreen(
         if (!windowFocused || clipboardChecked) return@LaunchedEffect
         clipboardChecked = true
         val on = clipboardEnabledReader(context)
-        clipboardPrefillOn = on
         if (!on || latestClipboardBlocked.value) return@LaunchedEffect
         val filled = ClipboardMagnetPrefill.decide(true, latestClipboardSource.value,
             otherSourcePresent = latestClipboardBlocked.value,
@@ -553,8 +551,20 @@ internal fun VerifiedAddScreen(
 
     UniversalAddForm(
         capabilities = UniversalAddClientCapabilities.RTORRENT,
-        modifier = Modifier.fillMaxSize().testTag(ChunksSemantics.ADD_BODY_RTORRENT),
-        lazyContentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        bodyTag = ChunksSemantics.ADD_BODY_RTORRENT, lazy = true,
+        displayName = addAliasState.takeIf { !alreadyAttempted },
+        statusKey = if (submitting || outcome != null) submitting to outcome else null,
+        chosen = run {
+            val canChange = !submitting && !choosing && !linkFetching && !alreadyAttempted
+            val file = selectedTorrent
+            when {
+                file != null && useFile && sourceText.isBlank() ->
+                    UniversalAddChosen.torrent(file, file.name, file.sizeBytes, file.fileCount, canChange)
+                file == null && !linkNeedsFetch && magnetCheck is MagnetDraftCheck.Valid ->
+                    UniversalAddChosen.magnet(sourceText, magnetCheck.displayName, canChange)
+                else -> null
+            }
+        },
         source = {
             // The one shared source-first intake (as Local and the protocol clients).
             UniversalAddSourceSection(
@@ -649,33 +659,10 @@ internal fun VerifiedAddScreen(
                     stillCurrent
                 },
                 textIsSelectedSource = !useFile
-            ) {
-                if (clipboardFilled != null && sourceText == clipboardFilled && !alreadyAttempted) ClipboardPrefillNote(
-                    onClear = { onMagnet(""); clipboardFilled = null }, enabled = !submitting)
-            }
-            clipboardPrefillOn?.let { on ->
-                ClipboardPrefillToggle(checked = on, enabled = !submitting, onChange = { next ->
-                    scope.launch {
-                        if (withContext(Dispatchers.IO) { ClipboardMagnetPrefill.setEnabled(context, next) })
-                            clipboardPrefillOn = next
-                    }
-                })
-            }
-            if (selectedTorrent != null) {
-                val preview = selectedTorrent!!
-                Text(
-                    preview.name + " · " + preview.fileCount + " files · " + preview.sizeBytes + " bytes" +
-                        "\nInfohash: " + preview.infoHashV1,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                if (fromLocal) Text("Original .torrent prepared on this device. Its " +
-                    "tracker addresses may contain private passkeys, and the definition is " +
-                    "sent to this remote client only when you confirm. The remote client downloads " +
-                    "its own payload; no downloaded files are copied from the local device.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            if (fileError != null) {
-                SelectableMessage(fileError.orEmpty(), color = MaterialTheme.colorScheme.error)
+            )
+            // Only while the file and the text compete; the chosen source is shown on its own otherwise.
+            selectedTorrent?.takeIf { sourceText.isNotBlank() }?.let {
+                Text(it.name + " · " + it.fileCount + " files · " + Units.bytes(it.sizeBytes), style = MaterialTheme.typography.bodyMedium)
             }
             if (selectedTorrent != null && sourceText.isNotBlank()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -706,9 +693,22 @@ internal fun VerifiedAddScreen(
         },
         destination = {
             if (!alreadyAttempted) addDestinationPicker?.invoke()
-            if (outcome == null && !submitting) RemoteAddScopeIntro(environmentLabel, finishInOrderScope)
         },
-        saveTo = {
+        warnings = {
+            if (fileError != null) SelectableMessage(fileError.orEmpty(), color = MaterialTheme.colorScheme.error)
+            if (clipboardFilled != null && sourceText == clipboardFilled && !alreadyAttempted) ClipboardPrefillNote(
+                onClear = { onMagnet(""); clipboardFilled = null }, enabled = !submitting)
+            if (!alreadyAttempted && plan != null) {
+                // The one-click Add must warn, before submission, that a trackerless source can only
+                // find peers by DHT/web seeds.
+                val trackers = if (useFile) selectedTorrent?.trackerCount ?: 0
+                    else TorrentMetainfoReader.magnetTrackerCount(sourceText)
+                if (trackers == 0) ChunksBanner("No tracker", trackerlessWarning(useFile), ChunksTone.ERROR)
+            }
+        },
+        place = UniversalAddPlaceLine(remoteAddSaveToSummary(destination, savedDefaultPlace, defaultReadComplete, configuredDefault),
+            problem = invalidDestination && !alreadyAttempted),
+        changePlace = {
             val placeCopy = RemoteAddPlaceCopyOwner(listOf(remote, finishInOrderScope, destination, savedDefaultPlace,
                 configuredDefault)) { isSourceOwnerCurrent() && !submitting && !alreadyAttempted }
             OutlinedTextField(
@@ -729,23 +729,45 @@ internal fun VerifiedAddScreen(
                 minLines = 1,
                 maxLines = 3
             )
-            // Only the actionable location stays in the default view.
-            // Technical rTorrent working-directory/getter details are opt-in;
-            // lack of a resolved absolute default never disables blank-place Add.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SelectableRemoteAddPlace(remoteAddSaveToSummary(destination, savedDefaultPlace,
-                    defaultReadComplete, configuredDefault), placeCopy,
-                    modifier = Modifier.weight(1f).testTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
-                TextButton(
-                    onClick = { showServerFolderPicker = true },
+            val typedValid = destination.isNotBlank() && destination != savedDefaultPlace &&
+                RecentRemotePlaceStore.isValidParent(destination)
+            var defaultSaveProblem by remember { mutableStateOf<String?>(null) }
+            ResponsiveActionGroup(maxColumns = 2) { cell ->
+                OutlinedButton(onClick = { showServerFolderPicker = true },
+                    enabled = !submitting && !alreadyAttempted, modifier = cell) { Text("Browse folders") }
+                RemoteDefaultPlaceResetControl(
+                    show = destination.isNotBlank() && (configuredDefault != null || savedDefaultPlace != null),
                     enabled = !submitting && !alreadyAttempted,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) { Text("Change") }
+                    label = if (savedDefaultPlace != null) "Use saved default" else "Use default",
+                    modifier = cell,
+                    onReset = {
+                        onDestination("")
+                        // Re-review the resolved server default; no server mutation.
+                        awaitingConfirmation = false
+                    }
+                )
+                if (typedValid && !alreadyAttempted) OutlinedButton(
+                    onClick = {
+                        defaultSaveProblem = if (onSaveDefaultPlace(destination)) null
+                            else "That folder could not be saved as this remote client's default."
+                        if (defaultSaveProblem == null) { onDestination(""); awaitingConfirmation = false }
+                    }, enabled = !submitting, modifier = cell.testTag(ChunksSemantics.ADD_REMOTE_SAVE_DEFAULT)
+                        .semantics { contentDescription = "Always use this folder on this remote client" }
+                ) { Text("Save as default") }
+                if (usingSavedDefault && !alreadyAttempted) OutlinedButton(
+                    onClick = {
+                        defaultSaveProblem = if (onSaveDefaultPlace(null)) null
+                            else "The saved default folder could not be cleared."
+                    }, enabled = !submitting, modifier = cell.semantics {
+                        contentDescription = "Stop using a saved default folder" }
+                ) { Text("Forget default") }
+                if (destination.isBlank() && !alreadyAttempted)
+                    (savedDefaultPlace ?: configuredDefault)?.takeIf { it.startsWith("/") }?.let {
+                        CopyRemoteAddDefaultPath(it, placeCopy, !submitting, cell)
+                    }
             }
+            defaultSaveProblem?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall) }
             if (showServerFolderPicker) RemoteFolderPicker(
                 remote = remote,
                 connectionName = environmentLabel ?: "rTorrent",
@@ -758,11 +780,6 @@ internal fun VerifiedAddScreen(
                 },
                 onDismiss = { showServerFolderPicker = false }
             )
-            if (destination.isBlank() && !alreadyAttempted) {
-                (savedDefaultPlace ?: configuredDefault)?.takeIf { it.startsWith("/") }?.let {
-                    CopyRemoteAddDefaultPath(it, placeCopy, !submitting)
-                }
-            }
             val unresolvedDefault = destination.isBlank() && savedDefaultPlace == null &&
                 defaultReadComplete && configuredDefault == null
             var showFolderExplanation by rememberSaveable(finishInOrderScope) {
@@ -789,44 +806,6 @@ internal fun VerifiedAddScreen(
                 onClick = { defaultReadRevision++ }, enabled = !submitting && !alreadyAttempted,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("Check the remote client's default folder again") }
-            RemoteDefaultPlaceResetControl(
-                show = destination.isNotBlank() && (configuredDefault != null || savedDefaultPlace != null),
-                enabled = !submitting && !alreadyAttempted,
-                label = if (savedDefaultPlace != null) "Use this remote client's saved default folder"
-                    else "Reset to rTorrent default folder",
-                onReset = {
-                    onDestination("")
-                    // Re-review the resolved server default; no server mutation.
-                    awaitingConfirmation = false
-                }
-            )
-            val typedValid = destination.isNotBlank() && destination != savedDefaultPlace &&
-                RecentRemotePlaceStore.isValidParent(destination)
-            var defaultSaveProblem by remember { mutableStateOf<String?>(null) }
-            if (typedValid && !alreadyAttempted) TextButton(
-                onClick = {
-                    defaultSaveProblem = if (onSaveDefaultPlace(destination)) null
-                        else "That folder could not be saved as this remote client's default."
-                    if (defaultSaveProblem == null) { onDestination(""); awaitingConfirmation = false }
-                }, enabled = !submitting,
-                modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_REMOTE_SAVE_DEFAULT)
-            ) { Text("Always use this folder on this remote client") }
-            if (usingSavedDefault && !alreadyAttempted) TextButton(
-                onClick = {
-                    defaultSaveProblem = if (onSaveDefaultPlace(null)) null
-                        else "The saved default folder could not be cleared."
-                }, enabled = !submitting, modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text("Stop using a saved default folder") }
-            defaultSaveProblem?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall) }
-            if (!alreadyAttempted && plan != null) {
-                Text("Infohash: " + plan.expectedInfoHash, style = MaterialTheme.typography.bodySmall)
-                Text("Destination: " + when {
-                    plan.destination.isEmpty() -> "Remote default; actual folder checked after Add."
-                    plan.useRemoteDefault -> plan.destination + " (remote default; no directory override)"
-                    else -> plan.destination + " (custom parent folder)"
-                }, style = MaterialTheme.typography.bodySmall)
-            }
             // Existing choices are suggestions, never permission/write probes. Keep
             // the effective default and manually editable custom Place above.
             // Disclosing or hiding a list must not invalidate an Add review or
@@ -843,8 +822,8 @@ internal fun VerifiedAddScreen(
                     val recentCount = recentPlaces.size
                     val observedCount = observedPlaces.take(8).size
                     Text(
-                        (if (showFolderShortcuts) "Hide" else "Choose") +
-                            " remote folder suggestions · $recentCount recent · $observedCount observed" +
+                        (if (showFolderShortcuts) "Hide" else "Show") +
+                            " suggestions · $recentCount recent · $observedCount observed" +
                             if (pinnedPlace == null) "" else " · 1 pinned"
                     )
                 }
@@ -946,8 +925,7 @@ internal fun VerifiedAddScreen(
                 plan != null && fioStore != null && useFile && (selectedTorrent?.fileCount ?: 0) >= 2 &&
                 skippedFiles.isEmpty()) {
                 FinishInOrderAddChoice(
-                    "Finish in Order: the first episode or numbered file gets High, then the next " +
-                        "(set before downloading starts; advances while Chunks is open and connected)",
+                    "Finish in Order", detail = "The first episode or numbered file gets High, then the next, while Chunks is open and connected.",
                     checked = finishInOrderAfterAdd, enabled = !submitting,
                     onChecked = { finishInOrderAfterAdd = it; awaitingConfirmation = false },
                     defaultOn = finishInOrderDefault,
@@ -964,8 +942,7 @@ internal fun VerifiedAddScreen(
                 }
             }
             if (!alreadyAttempted && plan != null && fioStore != null && !useFile) FinishInOrderAddChoice(
-                "Finish in Order once the file list arrives (episodes or numbered files). " +
-                    "Set up while Chunks is open and connected.",
+                "Finish in Order", detail = "Episodes or numbered files, once the file list arrives, while Chunks is open and connected.",
                 checked = draft.orderLater?.takeIf { it.first == sourceText }?.second ?: finishInOrderDefault,
                 enabled = !submitting, onChecked = { draft.orderLater = sourceText to it; awaitingConfirmation = false },
                 defaultOn = finishInOrderDefault,
@@ -980,12 +957,15 @@ internal fun VerifiedAddScreen(
             if (!alreadyAttempted && plan != null) RTorrentAddLabel(draft, seedingSourceKey, environmentLabel ?: "rTorrent", !submitting) {
                 awaitingConfirmation = false
             }
-            if (!alreadyAttempted && plan != null) {
-                // Restored from the former confirmation card: the one-click Add must still warn,
-                // before submission, that a trackerless source can only find peers by DHT/web seeds.
-                val trackers = if (useFile) selectedTorrent?.trackerCount ?: 0
-                    else TorrentMetainfoReader.magnetTrackerCount(sourceText)
-                if (trackers == 0) ChunksBanner("No tracker", trackerlessWarning(useFile), ChunksTone.ERROR)
+            if (!alreadyAttempted) {
+                if (!useFile) (magnetCheck as? MagnetDraftCheck.Valid)?.let { check ->
+                    MagnetDraftSummary(check)
+                    Text("Infohash: " + check.infoHash, style = MaterialTheme.typography.bodySmall)
+                }
+                else selectedTorrent?.let { Text("Infohash: " + it.infoHashV1, style = MaterialTheme.typography.bodySmall) }
+                if (useFile && fromLocal) Text("This .torrent was prepared on this device. Its trackers may contain private " +
+                    "passkeys; it is sent to this client only when you add it. Downloaded files are not copied.",
+                    style = MaterialTheme.typography.bodySmall)
             }
         },
         submit = if (alreadyAttempted) null else UniversalAddAction(
@@ -1259,11 +1239,6 @@ internal fun VerifiedAddScreen(
                 }
             }
         ),
-        guidance = {
-            if (!alreadyAttempted && plan == null) Text(addGuidance,
-                color = if (invalidDestination) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium)
-        },
         status = {
             if (outcome == null) {
                 if (submitting) {
@@ -1590,13 +1565,14 @@ private fun ClearRecentRemotePlaces(enabled: Boolean, onClear: suspend () -> Boo
 internal fun RemoteDefaultPlaceResetControl(
     show: Boolean,
     enabled: Boolean,
-    label: String = "Reset to rTorrent default folder",
+    label: String = "Use default",
+    modifier: Modifier = Modifier,
     onReset: () -> Unit
 ) {
-    if (show) TextButton(
+    if (show) OutlinedButton(
         onClick = onReset, enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp)
-            .semantics { contentDescription = if (label == "Reset to rTorrent default folder")
+        modifier = modifier.heightIn(min = 48.dp)
+            .semantics { contentDescription = if (label != "Use saved default")
                 "Use rTorrent default save folder for this Add"
                 else "Use this remote client's saved default folder for this Add" }
     ) { Text(label) }
@@ -1613,12 +1589,12 @@ internal fun remoteAddSaveToSummary(
     defaultReadComplete: Boolean,
     observedAbsoluteDefault: String?
 ): String = when {
-    customPlace.isNotBlank() -> "Save to: $customPlace (this Add only)"
-    savedDefaultPlace != null -> "Save to: $savedDefaultPlace (saved default)"
-    !defaultReadComplete -> "Save to: Remote default (checking; Add is available)"
+    customPlace.isNotBlank() -> customPlace
+    savedDefaultPlace != null -> "$savedDefaultPlace (saved default)"
+    !defaultReadComplete -> "Client default (checking)"
     observedAbsoluteDefault != null ->
-        "Save to: $observedAbsoluteDefault (rTorrent default)"
-    else -> "Save to: Remote default (confirm after adding)"
+        "$observedAbsoluteDefault (default)"
+    else -> "Client default (confirmed after adding)"
 }
 
 /** Explain an unknown preview without making the optional override mandatory. */
@@ -1634,28 +1610,6 @@ internal fun remoteDefaultUnavailableReason(
     is io.github.gamesbyian.chunks.rpc.RTorrentRemote.DefaultDirectoryReport.Failed ->
         "The remote client's default folder could not be read (connection or permission). You can check again."
     else -> "The remote client's default folder has not yet been observed."
-}
-
-/** Scope stays visible before someone chooses a magnet, file or destination. */
-@Composable
-internal fun RemoteAddScopeIntro(environmentLabel: String?, aliasScope: String?) {
-    // "Add a transfer" already titles the screen; the target is stated once, compactly.
-    environmentLabel?.let { label ->
-        EnvironmentBadge("Adding to: $label", server = true,
-            environment = aliasScope?.let {
-                io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(it)
-            })
-    }
-    // Facts a person could get wrong (where bytes go, who seeds), available on request
-    // rather than dominating the ordinary source → target → Save to → Start → Add flow.
-    var showAbout by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { showAbout = !showAbout }, modifier = Modifier.heightIn(min = 48.dp)
-        .semantics { stateDescription = if (showAbout) "Expanded" else "Collapsed" }) {
-        Text(if (showAbout) "Hide details about adding to a remote client" else "About adding to a remote client")
-    }
-    if (showAbout) Text("Downloads to this remote client's own folder. Nothing is copied to this device by Add. " +
-        "Saved Chunks remote seeding rules are not applied yet; rTorrent controls seeding.",
-        style = MaterialTheme.typography.bodySmall)
 }
 
 /**

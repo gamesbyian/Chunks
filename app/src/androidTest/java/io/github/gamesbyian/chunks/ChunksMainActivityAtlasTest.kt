@@ -379,13 +379,13 @@ class ChunksMainActivityAtlasTest {
         addList.performScrollToNode(hasText("Magnet or torrent link"))
         rule.onNodeWithText("Magnet or torrent link").performTextReplacement(
             "magnet:?xt=urn:btih:" + "ab".repeat(20))
+        AddFormActions.place(rule)
         replaceTextInLazyField("Custom remote folder (optional)", "/srv/one-off")
         dismissSearchKeyboard()
         // Inline source/Place proof is read-only. Never click Add transfer
         // in a synthetic inventory-only fixture.
-        addList.performScrollToNode(hasText("Destination: /srv/one-off (custom parent folder)"))
-        rule.onNodeWithText("Destination: /srv/one-off (custom parent folder)").assertExists()
-        addList.performScrollToNode(hasText("Add transfer"))
+        addList.performScrollToNode(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
+        rule.onNode(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO) and hasText("/srv/one-off")).assertExists()
         rule.onNodeWithText("Add transfer").assertExists()
 
         val reset = androidx.compose.ui.test.hasContentDescription(
@@ -400,11 +400,8 @@ class ChunksMainActivityAtlasTest {
         rule.onNode(reset).performClick()
         // Place changes replace the inline effective destination without
         // authorizing Add or making a second Review screen.
-        addList.performScrollToNode(hasText(
-            "Destination: /downloads (remote default; no directory override)"))
-        rule.onNodeWithText("Destination: /downloads (remote default; no directory override)")
-            .assertExists()
-        addList.performScrollToNode(hasText("Add transfer"))
+        addList.performScrollToNode(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
+        rule.onNode(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO) and hasText("/downloads (default)")).assertExists()
         rule.onNodeWithText("Add transfer").assertExists()
         assertTrue("Editing and re-reviewing the destination must send no mutation",
             receivedMethods.toList().all {

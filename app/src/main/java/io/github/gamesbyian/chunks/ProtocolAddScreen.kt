@@ -463,13 +463,15 @@ internal fun ProtocolAddScreen(
         it in io.github.gamesbyian.chunks.model.UniversalAddLifecycle.UNRESOLVED ||
             it == UniversalAddCoordinator.Phase.SESSION_CONFIRMED
     }
-    val canSubmit = ProtocolAddAvailability.canSubmit(
-        hasSession = session != null, hasSource = source != null || topics != null, supported = supported,
+    val unavailable = ProtocolAddAvailability.unavailableReason(
+        hasSession = session != null, sessionProblem = sessionError != null,
+        hasSource = source != null || topics != null, refusal = sourceRefusal, supported = supported,
         folderValid = folderValid, attemptBusy = attempt.busy, mine = mine,
         aliasValid = validUniversalAddAlias(aliasState?.value.orEmpty()), unresolved = unresolved,
         externalSourceReading = externalSourceReading, readingTorrent = readingTorrent || documentSelection != null,
         linkFetching = linkFetching, originalDeletionPending = attempt.originalDeletion != null,
         noFileChosen = noFileChosen)
+    val canSubmit = unavailable == null
 
     fun chooseDocument(matchMagnet: Boolean) {
         if (!currentOwner.value() || !isSourceOwnerCurrent() || sourceDraft.value.trim() != draft ||
@@ -486,8 +488,20 @@ internal fun ProtocolAddScreen(
 
     UniversalAddForm(
         capabilities = capabilities,
-        modifier = Modifier.fillMaxSize().testTag(ChunksSemantics.ADD_BODY_PROTOCOL)
-            .verticalScroll(rememberScrollState()).padding(16.dp),
+        bodyTag = ChunksSemantics.ADD_BODY_PROTOCOL,
+        displayName = aliasState,
+        statusKey = attempt.takeIf { it.busy || it.profileId == profileId }
+            ?.let { listOf(it.busy, it.outcome, it.admissionRefusal) }?.takeIf { it != listOf(false, null, null) },
+        chosen = run {
+            val canChange = !attempt.busy && !unresolved && !readingTorrent && !linkFetching && !externalSourceReading
+            when {
+                torrent != null && draft.isEmpty() && (source != null || topics != null) -> UniversalAddChosen.torrent(torrent,
+                    torrent.preview.name, torrent.preview.sizeBytes, torrent.preview.fileCount, canChange)
+                torrent == null && (source is ClientAddSource.Magnet || topics != null) ->
+                    UniversalAddChosen.magnet(draft, (magnetCheck as? MagnetDraftCheck.Valid)?.displayName, canChange)
+                else -> null
+            }
+        },
         source = {
         UniversalAddSourceSection(
             text = sourceDraft.value, reportedTopics = topics.takeIf { fullDocument == null },
@@ -539,19 +553,10 @@ internal fun ProtocolAddScreen(
             },
             textIsSelectedSource = draft.isNotEmpty() || torrent == null
         )
-        if (topics != null && fullDocument == null && qbit != null) {
-            Text("Before adding, you can check a matching public .torrent offline. This replaces the magnet draft with a verified document. " +
-                "Only the magnet’s trackers are kept. The original file stays untouched.")
-            OutlinedButton(enabled = mine && !unresolved && !attempt.busy && !readingTorrent &&
-                !linkFetching && !externalSourceReading && documentSelection == null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = { chooseDocument(matchMagnet = true) }) { Text("Check a .torrent against this magnet") }
-        }
-        torrent?.takeIf { draft.isEmpty() }?.let {
+        torrent?.takeIf { draft.isEmpty() && source == null && topics == null }?.let {
             Text("Using " + it.preview.name + " · " + it.preview.fileCount.coerceAtLeast(1) + " file(s)",
                 style = MaterialTheme.typography.bodyMedium)
         }
-        (fileError ?: SharedTorrentDocument.REMOTE_HYBRID_REFUSED.takeIf { qbit == null && torrent?.preview?.v2InfoHash != null })
-            ?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error) }
         },
         destination = {
             destinationPicker()
@@ -565,59 +570,71 @@ internal fun ProtocolAddScreen(
                         }
                     }) { Text("Check connection again") }
             }
-            if (session != null) ProtocolAddCapabilities(capabilities)
         },
-        saveTo = {
-        Text(when {
-            sessionError != null && !useCustom -> "Default folder unavailable"
-            useCustom -> "A folder you enter on $clientLabel"
-            defaultFolder != null -> "$clientLabel's default folder ($defaultFolder)"
-            session != null -> "$clientLabel's default folder could not be confirmed"
-            else -> "Checking $clientLabel's default folder…"
+        warnings = {
+        (fileError ?: SharedTorrentDocument.REMOTE_HYBRID_REFUSED.takeIf { qbit == null && torrent?.preview?.v2InfoHash != null })
+            ?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error) }
+        if (session != null && sourceRefusal != null) Text(sourceRefusal,
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
+        if ((pausedBigly || pausedAria || topics != null) && (source != null || topics != null))
+            Text("Chunks can't look for existing files on $clientLabel. Check its folder first.",
+                style = MaterialTheme.typography.bodySmall)
         },
-            style = MaterialTheme.typography.bodyMedium)
-        if (!useCustom && defaultFolder != null)
-            CopyRemoteAddDefaultPath(defaultFolder, placeOwner, !attempt.busy && mine && !unresolved)
-        if (capabilities.customFolder && !pausedBigly) OutlinedButton(onClick = { useCustom = !useCustom },
-            enabled = !attempt.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(if (useCustom) "Use the default folder" else "Change folder")
-        }
-        if (useCustom) OutlinedTextField(
-            value = customFolder, onValueChange = { customFolder = it },
+        place = when {
+            useCustom && customFolder.isBlank() -> UniversalAddPlaceLine("Enter a folder on $clientLabel", problem = true)
+            useCustom -> UniversalAddPlaceLine(customFolder, problem = !folderValid)
+            sessionError != null -> UniversalAddPlaceLine("Default folder unavailable")
+            defaultFolder != null -> UniversalAddPlaceLine("$defaultFolder (default)")
+            session != null -> UniversalAddPlaceLine("$clientLabel's default folder could not be confirmed",
+                problem = capabilities.customFolder)
+            else -> UniversalAddPlaceLine("Checking $clientLabel's default folder…")
+        },
+        changePlace = {
+        if (capabilities.customFolder || useCustom) OutlinedTextField(
+            value = if (useCustom) customFolder else "",
+            onValueChange = { customFolder = it; useCustom = pausedBigly || it.isNotEmpty() },
             label = { Text("Absolute folder on $clientLabel") },
-            isError = !folderValid, singleLine = true, enabled = !attempt.busy,
+            supportingText = if (pausedBigly) null else { { Text("Leave blank for the default folder.") } },
+            isError = useCustom && !folderValid, singleLine = true, enabled = !attempt.busy,
             modifier = Modifier.fillMaxWidth()
-        )
-        if (useCustom && capabilities.customFolder && session != null && mine && !attempt.busy && !unresolved &&
+        ) else Text("$clientLabel saves to its own default folder.", style = MaterialTheme.typography.bodySmall)
+        ResponsiveActionGroup(maxColumns = 2) { cell ->
+            if (useCustom && !pausedBigly) OutlinedButton(onClick = { useCustom = false }, enabled = !attempt.busy,
+                modifier = cell) { Text("Use default") }
+            if (capabilities.customFolder && defaultFolder != null &&
+                protocolFolderSeed(if (useCustom) customFolder else "", defaultFolder) != null) OutlinedButton(
+                enabled = !attempt.busy && mine && !unresolved, modifier = cell, onClick = {
+                    if (placeOwner.current() && !attempt.busy && mine && !unresolved)
+                        protocolFolderSeed(if (useCustom) customFolder else "", defaultFolder)?.let {
+                            customFolder = it
+                            useCustom = true
+                        }
+                }) { Text("Edit default path") }
+            if (!useCustom && defaultFolder != null)
+                CopyRemoteAddDefaultPath(defaultFolder, placeOwner, !attempt.busy && mine && !unresolved, cell)
+        }
+        if (capabilities.customFolder && session != null && mine && !attempt.busy && !unresolved &&
             operations.client.kind in setOf(io.github.gamesbyian.chunks.rpc.TorrentClientKind.TRANSMISSION,
                 io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT,
                 io.github.gamesbyian.chunks.rpc.TorrentClientKind.DELUGE,
                 io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2,
                 io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT)) {
             ReportedAddFolders(placeOwner, read = { operations.client.transferFolders() }) {
-                if (placeOwner.current() && mine && !attempt.busy && !unresolved) customFolder = it
+                if (placeOwner.current() && mine && !attempt.busy && !unresolved) { customFolder = it; useCustom = true }
             }
         }
-        if (useCustom && capabilities.customFolder && session?.browsesDirectories == true && mine &&
+        if (capabilities.customFolder && session?.browsesDirectories == true && mine &&
             !attempt.busy && !unresolved) {
-            BrowseAddFolders(placeOwner, start = folder?.takeIf { folderValid } ?: defaultFolder ?: "/",
+            BrowseAddFolders(placeOwner, start = folder?.takeIf { it.isNotEmpty() && folderValid } ?: defaultFolder ?: "/",
                 read = { operations.client.childDirectories(it) }) {
-                if (placeOwner.current() && mine && !attempt.busy && !unresolved) customFolder = it
+                if (placeOwner.current() && mine && !attempt.busy && !unresolved) { customFolder = it; useCustom = true }
             }
-        }
-        if (useCustom && capabilities.customFolder && defaultFolder != null &&
-            protocolFolderSeed(customFolder, defaultFolder) != null) {
-            OutlinedButton(enabled = !attempt.busy && mine && !unresolved,
-                modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                    if (placeOwner.current() && !attempt.busy && mine && !unresolved)
-                        protocolFolderSeed(customFolder, defaultFolder)?.let { customFolder = it }
-                }) { Text("Fill from the default folder") }
         }
         if (capabilities.customFolder && placeShortcutScope != null && shortcutStore != null &&
             (recentFolders.isNotEmpty() || favoriteFolder != null)) {
             OutlinedButton(onClick = { if (placeOwner.current()) showFolderShortcuts = !showFolderShortcuts },
                 enabled = !attempt.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (showFolderShortcuts) "Hide remote folder shortcuts" else "Choose a recent or pinned folder")
+                Text(if (showFolderShortcuts) "Hide recent and pinned" else "Recent and pinned folders")
             }
             if (showFolderShortcuts) RemoteAddFolderText(recentFolders, emptyList(), placeOwner,
                 available = !attempt.busy, pinned = favoriteFolder) {
@@ -668,8 +685,7 @@ internal fun ProtocolAddScreen(
         options = {
             if (orderOffered) {
                 FinishInOrderAddChoice(
-                    "Finish in Order: the first episode or numbered file gets High, then the next " +
-                        "(set before downloading starts; advances while Chunks is open and connected)",
+                    "Finish in Order", detail = "The first episode or numbered file gets High, then the next, while Chunks is open and connected.",
                     checked = finishInOrder, enabled = !attempt.busy && !unresolved,
                     onChecked = { finishInOrder = it },
                     defaultOn = orderDefault,
@@ -682,8 +698,7 @@ internal fun ProtocolAddScreen(
                 "Finish in Order will not be set up because you chose files or priorities yourself.",
                 style = MaterialTheme.typography.bodySmall)
             if (orderLaterOffered) FinishInOrderAddChoice(
-                "Finish in Order once the file list arrives (episodes or numbered files). " +
-                    "Set up while Chunks is open and connected.",
+                "Finish in Order", detail = "Episodes or numbered files, once the file list arrives, while Chunks is open and connected.",
                 checked = orderLater, enabled = !attempt.busy && !unresolved,
                 onChecked = { orderLater = it },
                 defaultOn = orderDefault,
@@ -724,10 +739,17 @@ internal fun ProtocolAddScreen(
                 "is confirmed paused. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
                 "in aria2 first. Chunks can verify the reported path only. It asks aria2 to skip saving uploaded metadata. " +
                 "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)
-            if (session != null && sourceRefusal != null) Text(sourceRefusal,
-                style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
+            (magnetCheck as? MagnetDraftCheck.Valid)?.takeIf { torrent == null }?.let { MagnetDraftSummary(it) }
+        if (topics != null && fullDocument == null && qbit != null) {
+            Text("Before adding, you can check a matching public .torrent offline. This replaces the magnet draft with a verified document. " +
+                "Only the magnet’s trackers are kept. The original file stays untouched.")
+            OutlinedButton(enabled = mine && !unresolved && !attempt.busy && !readingTorrent &&
+                !linkFetching && !externalSourceReading && documentSelection == null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = { chooseDocument(matchMagnet = true) }) { Text("Check a .torrent against this magnet") }
+        }
+            if (session != null) ProtocolAddCapabilities(capabilities)
         },
-        submit = UniversalAddAction(canSubmit, onSubmit = submit@{
+        submit = UniversalAddAction(canSubmit, unavailableReason = unavailable, onSubmit = submit@{
                 val frozen = source
                 if (frozen == null && topics == null) return@submit
                 if (!canSubmit || currentExternalRead.value || sourceDraft.value.trim() != draft ||

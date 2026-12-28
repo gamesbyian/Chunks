@@ -198,101 +198,70 @@ internal fun LocalIntakeDisclosure(
 internal fun LocalAddReview(
     preview: LocalMetainfoPreview,
     destination: File,
-    placeTitle: String? = null,
-    busy: Boolean,
     startAfterAdd: Boolean = false,
     storagePreflight: LocalAddStoragePreflight? = null,
     /** What Smart Seeding will apply on this device; null when no rule store is readable. */
-    seeding: io.github.gamesbyian.chunks.seeding.SeedingResolution? = null,
-    onCancel: () -> Unit,
-    cancelEnabled: Boolean = true,
+    seeding: io.github.gamesbyian.chunks.seeding.SeedingResolution? = null
+) {
+    val small = MaterialTheme.typography.bodySmall
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Torrent details", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text("Size " + Units.bytes(preview.sizeBytes), style = small,
+            modifier = Modifier.exactValues { bytes("Size", preview.sizeBytes) })
+        Text("Folder: " + destination.absolutePath, style = small)
+        seeding?.let { s ->
+            Text("Seeding: " + when (s.source) {
+                io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.RULE -> "rule"
+                else -> "default for this device"
+            } + " · " + s.policy.describe(), style = small)
+            s.reasons.firstOrNull()?.let { Text(it, style = small) }
+            if (s.conflicts.isNotEmpty()) Text("Other matching rules not used: " + s.conflicts.joinToString(), style = small)
+        }
+        val space = storagePreflight
+        if (space == null) Text("Checking the chosen download volume and folder…", style = small)
+        else {
+            Text(space.availableVolumeBytes?.let { "Free on this volume: " + Units.bytes(it) }
+                ?: "Free space on this volume could not be measured.", style = small,
+                modifier = Modifier.exactValues { space.availableVolumeBytes?.let { bytes("Available", it) } })
+            space.volumeLimit?.let { volume ->
+                Text("Volume warning limit: " + Units.bytes(volume.limit) + (volume.allocated?.let {
+                    " · " + Units.bytes(it) + " used by the listed folders" } ?: " · use is unknown"), style = small)
+            }
+            space.folderCapBytes?.let { cap ->
+                Text("Folder limit: " + Units.bytes(cap) + (space.projectedLogicalMaximum?.let {
+                    " · up to " + Units.bytes(it) + " with this torrent" } ?: " · the folder could not be fully measured"),
+                    style = small)
+            }
+            Text("Estimates only: no space is reserved, and file choices or other apps change the result.", style = small)
+        }
+        Text(if (startAfterAdd) "The transfer is added stopped, verified, then started."
+            else "It is added stopped. Nothing downloads until you press Start.", style = small)
+        browserTrackerNotice(preview.browserTrackerCount)?.let { Text(it, style = small) }
+    }
+}
+
+/** What can go wrong with this exact Add. Always visible; nothing here blocks or deletes anything by itself. */
+@Composable
+internal fun LocalAddCautions(
+    preview: LocalMetainfoPreview, storagePreflight: LocalAddStoragePreflight?,
     /** Foreign partial files next to the declared names; reuse only on explicit choice. */
     recovery: io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.Offer? = null,
-    useRecovery: Boolean = false,
-    onUseRecovery: (Boolean) -> Unit = {}
+    useRecovery: Boolean = false, enabled: Boolean = true, onUseRecovery: (Boolean) -> Unit = {}
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Torrent details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                modifier = Modifier.semantics { heading() })
-            Text(preview.name, fontWeight = FontWeight.Bold)
-            Text(preview.fileCount.toString() + (if (preview.fileCount == 1) " file, " else " files, ") +
-                Units.bytes(preview.sizeBytes), modifier = Modifier.exactValues { bytes("Size", preview.sizeBytes) })
-            Text(if (placeTitle == null)
-                "Saves into: Chunks' folder on this device storage (" + destination.absolutePath + "). Files here are removed if Chunks is uninstalled."
-            else "Saves into: " + placeTitle + " (" + destination.absolutePath + ").")
-            seeding?.let { s ->
-                Text("Seeding: " + when (s.source) {
-                    io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.RULE -> "rule"
-                    else -> "default for this device"
-                } + " · " + s.policy.describe(), style = MaterialTheme.typography.bodyMedium)
-                s.reasons.firstOrNull()?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                if (s.conflicts.isNotEmpty()) Text("Other matching rules not used: " + s.conflicts.joinToString(),
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            Text("Storage preflight (advisory; no automatic blocking or deletion)",
-                style = MaterialTheme.typography.titleSmall)
-            val space = storagePreflight
-            if (space == null) Text("Checking the chosen download volume and folder…",
-                style = MaterialTheme.typography.bodySmall)
-            else {
-                for (warning in space.customWarnings(space.torrentBytes, "the entire torrent"))
-                    Text(warning, style = MaterialTheme.typography.bodySmall)
-                space.volumeLimit?.let { volume ->
-                    Text("Combined volume warning limit · ${volume.limit} bytes", style = MaterialTheme.typography.bodySmall)
-                    when (volume.wouldExceed(space.torrentBytes)) {
-                        null -> Text("Combined allocation is unknown. Review this volume in storage settings.")
-                        true -> Text("If the entire torrent needs new space, the listed folders would exceed the volume limit.",
-                            color = MaterialTheme.colorScheme.error)
-                        false -> Text("Listed folders currently use ${volume.allocated} allocated bytes.")
-                    }
-                }
-                val cap = space.folderCapBytes
-                if (cap != null) {
-                    val projected = space.projectedLogicalMaximum
-                    if (projected == null) Text("Saved folder limit: " + Units.bytes(cap) +
-                        ". Folder inventory is incomplete; a total cannot be projected.",
-                        style = MaterialTheme.typography.bodySmall)
-                    else Text("Saved folder advisory limit: " + Units.bytes(cap) +
-                        ". Up to " + Units.bytes(projected) +
-                        " logical bytes if all torrent bytes are additional.",
-                        style = MaterialTheme.typography.bodySmall)
-                    if (space.projectedCapExceeded == true)
-                        Text("Potentially above your advisory limit. " +
-                            "Check the local device storage panel before adding.",
-                            color = MaterialTheme.colorScheme.error)
-                }
-                val free = space.availableVolumeBytes
-                if (free == null)
-                    Text("Available space on this download volume could not be measured.",
-                        style = MaterialTheme.typography.bodySmall)
-                else {
-                    Text("Currently available on this download volume: " + Units.bytes(free),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.exactValues { bytes("Available", free) })
-                    if (space.additionalBytesExceedFree == true)
-                        Text("The torrent's full declared size exceeds currently available " +
-                            "space if all bytes must be written anew. " +
-                            "Choose files carefully or free space before starting.",
-                            color = MaterialTheme.colorScheme.error)
-                }
-                Text("This is a worst-case estimate, not a disk reservation. The folder advisory limit " +
-                    "covers the chosen download root, including its child folders; available space refers to the planned target volume. Existing " +
-                    "files, sparse allocation, other apps and later file selections " +
-                    "can change actual storage needs.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            if (recovery != null) ForeignPartialRecoveryPanel(recovery, useRecovery, !busy, onUseRecovery)
-            Text(if (startAfterAdd)
-                "Chunks adds stopped, verifies the new transfer, then starts it. Download progress depends on available peers or web seeds."
-                else "It is added stopped. Nothing downloads until you press Start.",
-                style = MaterialTheme.typography.bodySmall)
-            if (preview.trackerCount == 0) Text("This torrent lists no tracker, so peers can only be found through DHT (if turned on) or its web sources.",
-                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            browserTrackerNotice(preview.browserTrackerCount)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            OutlinedButton(onClick = onCancel, enabled = cancelEnabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel") }
-        }
+    val small = MaterialTheme.typography.bodySmall
+    val error = MaterialTheme.colorScheme.error
+    storagePreflight?.let { space ->
+        if (space.additionalBytesExceedFree == true) Text("Not enough free space for the whole torrent" +
+            (space.availableVolumeBytes?.let { ": " + Units.bytes(it) + " free" } ?: "") +
+            ". Choose fewer files or free space first.", color = error)
+        space.customWarnings(space.torrentBytes, "the entire torrent").forEach { Text(it, style = small) }
+        if (space.volumeLimit?.wouldExceed(space.torrentBytes) == true)
+            Text("The whole torrent could exceed your limit for this volume.", color = error)
+        if (space.projectedCapExceeded == true) Text("The whole torrent could exceed your limit for this folder.", color = error)
     }
+    if (preview.trackerCount == 0) Text("This torrent lists no tracker, so peers can only be found through DHT " +
+        "(if turned on) or its web sources.", color = error, style = small)
+    if (recovery != null) ForeignPartialRecoveryPanel(recovery, useRecovery, enabled, onUseRecovery)
 }
 
 private fun stateLabel(transfer: LocalTransferStatus): String = when {
@@ -1082,13 +1051,16 @@ internal fun LocalSpeedLimits() {
 @Composable
 internal fun FinishInOrderAddChoice(
     label: String, checked: Boolean, enabled: Boolean, onChecked: (Boolean) -> Unit,
-    defaultOn: Boolean, onDefault: (Boolean) -> Unit
+    defaultOn: Boolean, onDefault: (Boolean) -> Unit, detail: String? = null
 ) = Column(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = checked, enabled = enabled, onCheckedChange = null)
-        Text(label, modifier = Modifier.padding(start = 8.dp))
+        Column(Modifier.padding(start = 8.dp)) {
+            Text(label)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
     }
     if (checked || defaultOn) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 32.dp)
         .toggleable(value = defaultOn, enabled = enabled, role = Role.Checkbox, onValueChange = onDefault),

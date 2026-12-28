@@ -262,11 +262,13 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
         expectedHash: String,
         optOut: Boolean
     ) {
+        AddFormActions.source(rule)
         LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD), "https://example.com/$source.torrent")
         LazyComposeActions.activateOnce(rule, hasText("Get torrent from link") and hasClickAction())
         awaitHttpsReview(scenario, source, expectedHash)
         assertNull("HTTPS review must make no native Add write", LocalEngineHolder.current()?.status(expectedHash))
         add.chooseStopped()
+        AddFormActions.options(rule)
         val disclosure = hasText("Artwork & metadata") and hasClickAction()
         if (rule.onAllNodes(disclosure and hasStateDescription("Expanded")).fetchSemanticsNodes().isEmpty()) {
             LazyComposeActions.activateOnce(rule, disclosure and hasStateDescription("Collapsed"))

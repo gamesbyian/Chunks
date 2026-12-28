@@ -121,9 +121,11 @@ class LocalDocumentReplacementTest {
         rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
     }
     private fun handoff() {
+        AddFormActions.options(rule)
         rule.onNodeWithText("Review .torrent on connected remote client").performScrollTo().assertIsEnabled().performClick()
     }
     private fun openPicker(): ShadowActivity.IntentForResult {
+        AddFormActions.source(rule)
         rule.onNodeWithText("Open .torrent").performScrollTo().assertIsEnabled().performClick()
         return requireNotNull(Shadows.shadowOf(rule.activity).nextStartedActivityForResult).also {
             assertEquals(Intent.ACTION_OPEN_DOCUMENT, it.intent.action)
@@ -169,8 +171,9 @@ class LocalDocumentReplacementTest {
         rule.runOnIdle { source.value = uri("slow-second") }
         rule.waitUntil(15_000) { SourceProvider.opened.count == 0L }
         rule.onNodeWithText("kept.txt", substring = true).performScrollTo().assertExists()
+        AddFormActions.options(rule)
         rule.onNodeWithText("Review .torrent on connected remote client").performScrollTo().assertIsNotEnabled()
-        rule.onNodeWithText("Open .torrent").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(ADD_CHANGE_SOURCE).assertIsNotEnabled()
         SourceProvider.release.countDown()
         waitFor("next.txt")
         handoff()
@@ -250,6 +253,7 @@ class LocalDocumentReplacementTest {
 
 
     private fun requestHttpsReplacement(url: String) {
+        AddFormActions.source(rule)
         rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).performScrollTo()
             .performTextInput(url)
         rule.onNodeWithText("Get torrent from link").performScrollTo().assertIsEnabled()
@@ -268,7 +272,10 @@ class LocalDocumentReplacementTest {
         // newer typed URL cannot silently leave them as a live Add source.
         rule.onNodeWithText("A newer torrent source is entered", substring = true).assertExists()
         assertArrayEquals(metainfo("kept.txt"), draft.value?.bytes)
-        rule.onNodeWithText("kept.txt", substring = true).performScrollTo().assertExists()
+        rule.onNodeWithTag(ADD_CHOSEN_SOURCE).assertDoesNotExist()
+        rule.onNodeWithText("Review .torrent on connected remote client").assertDoesNotExist()
+        LazyComposeActions.replaceText(rule, androidx.compose.ui.test.hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD), "")
+        rule.onNodeWithTag(ADD_CHOSEN_SOURCE).performScrollTo().assertExists()
         handoff()
         assertArrayEquals(metainfo("kept.txt"), prepared.get())
     }

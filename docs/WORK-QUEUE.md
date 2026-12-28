@@ -120,7 +120,7 @@ First hands-on usability batch, recorded separately from the fixed functional an
 | Name, Identification, Artwork | One row of three equal buttons | `TransferMediaDetailSection` |
 | Unified Collections | One entry with current membership and one editor | `TransferCollectionEditor` |
 
-## Pending owner review feedback — Add Transfer refinement (2026-12-27, subsequent batch)
+## Owner review feedback — Add Transfer refinement (2026-12-27, second batch)
 
 **Owner-directed follow-up, dispatched 2026-12-28.** This is a usability refinement of existing functionality, not new functional scope or a scoring change. The following requirements supersede conflicting older presentation requirements when dispatched. Reconcile affected UX/specification and acceptance criteria with the integrated implementation; no build, atlas or release for recording this feedback alone.
 
@@ -129,6 +129,8 @@ First hands-on usability batch, recorded separately from the fixed functional an
 - **Progressive disclosure:** Additional options collapsed by default; retain optional display name, artwork/metadata, Finish in Order, applicable TV episode policy, remote label and other supported optional settings. Reveal subordinate fields only when the relevant option is selected. Consolidate custom folder entry, default folder and recent/observed suggestions into one Change destination interaction, preserving authenticated capabilities and truthful unknown/default path semantics. Keep global original-torrent archive policy in Options; preserve any required source-retirement consent. Replace routine implementation explanations with concise contextual help; surface material limitations and warnings when relevant.
 - **Persistent primary action:** Add transfer must remain visible without scrolling, anchored immediately above the bottom navigation (and coordinated with the shared Activity Strip when present). Only the configuration content scrolls; expanding options must not push the action offscreen or obscure controls. Handle keyboard/insets and large text safely. Keep action enabled only when existing submission requirements are met; preserve truthful progress and failure feedback. Default journey: open torrent → verify destination → tap Add.
 - **Acceptance:** Exercise direct Android file and magnet intake, manual source selection and Change source, Local and applicable remote variants, default and customized destinations, file selection, optional settings, expanded content and large text. Verify persistent action visibility, correct draft/client/source binding, no lost functionality, no unintended writes, existing duplicate/wrong-profile/uncertain-receipt safeguards and no blind replay. Reuse Universal Add owners rather than creating parallel workflows. Record implementation and evidence separately from the historical functional score.
+
+**Implemented 2026-12-28.** Layout and rules are in [UX → Universal Add](UX.md#universal-add-source-first-single-screen-form-binding). One form (`UniversalAddForm`) still serves Local, rTorrent and the other clients; submission, duplicate, wrong-profile and uncertain-receipt owners are unchanged. Checked by JVM tests with native renders at normal size and at 320 dp with 200% text. The installed (emulator) journeys were updated and compile, but have not been run; not yet checked on a phone or against live clients.
 
 ## Second hands-on usability batch (dispatched 2026-12-28)
 

@@ -19,8 +19,8 @@ class LocalAddAvailabilityTest {
         review: Boolean = true, destination: Boolean = true, busy: Boolean = false, current: Boolean = true,
         alias: Boolean = true, inventory: Boolean = true, placeSaving: Boolean = false, place: Boolean = true,
         unresolved: Boolean = false, deleting: Boolean = false
-    ) = LocalAddAvailability.torrentReady(review, destination, busy, current, alias, inventory, placeSaving,
-        place, unresolved, deleting)
+    ) = LocalAddAvailability.torrentUnavailableReason(review, destination, busy, current, alias, inventory, placeSaving,
+        place, unresolved, deleting) == null
 
     @Test fun localSelectionProblemsAreVisibleBeforeTheWriteBoundary() {
         val source = "magnet:?xt=urn:btih:" + "a".repeat(40) + "&tr=https://example.invalid/private"

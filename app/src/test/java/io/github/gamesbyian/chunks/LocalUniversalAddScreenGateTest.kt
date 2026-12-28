@@ -82,8 +82,7 @@ class LocalUniversalAddScreenGateTest {
             rule.onAllNodes(hasText("Couldn't confirm Add on Local", substring = true))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assertIsNotEnabled()
-        rule.onNodeWithText("Open .torrent").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(ADD_CHANGE_SOURCE).assertIsNotEnabled()
         rule.onNodeWithTag(ChunksSemantics.ADD_ANOTHER).assertDoesNotExist()
         assertNotNull(session.attemptedTicket)
         assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED, session.coordinator.phase)
@@ -110,7 +109,7 @@ class LocalUniversalAddScreenGateTest {
             rule.onAllNodes(hasText("Couldn't confirm Add on Local", substring = true))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assertIsNotEnabled()
+        rule.onNodeWithTag(ADD_CHANGE_SOURCE).assertIsNotEnabled()
         rule.onNodeWithTag(ChunksSemantics.ADD_ANOTHER).assertDoesNotExist()
         assertSame("Contrary inventory keeps the exact attempted ticket", ticket, session.attemptedTicket)
         assertNull("No new engine Add is authorized by contrary readback",
@@ -153,7 +152,7 @@ class LocalUniversalAddScreenGateTest {
             rule.onAllNodes(hasText("Couldn't confirm Add on Local",
                 substring = true)).fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assertIsNotEnabled()
+        rule.onNodeWithTag(ADD_CHANGE_SOURCE).assertIsNotEnabled()
         rule.onNodeWithTag(ChunksSemantics.ADD_ANOTHER).assertDoesNotExist()
         assertSame("Exact attempted ticket remains fenced", ticket, session.attemptedTicket)
         assertNull("Contrary readback never authorizes a new engine Add",

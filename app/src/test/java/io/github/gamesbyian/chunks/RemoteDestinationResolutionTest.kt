@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -85,11 +86,12 @@ class RemoteDestinationResolutionTest {
         val destination = mutableStateOf("")
         show(saved, destination)
         rule.waitUntil(15_000) {
-            rule.onAllNodesWithText("Save to: Remote default (confirm after adding)")
+            rule.onAllNodesWithText("Client default (confirmed after adding)")
                 .fetchSemanticsNodes().isNotEmpty()
         }
         // The complete diagnostic reason is still available on request,
         // without dominating every default-Place Add draft.
+        AddFormActions.place(rule)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("About remote folders"))
         rule.onNodeWithText("About remote folders").performClick()
         reveal(ChunksSemantics.ADD_REMOTE_SAVE_TO)
@@ -98,7 +100,6 @@ class RemoteDestinationResolutionTest {
         rule.onNodeWithText("rTorrent has no default download folder configured",
             substring = true).assertExists()
         // Unknown default is an explicit native selection; optional means optional.
-        reveal(ChunksSemantics.ADD_SUBMIT)
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled()
 
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Custom remote folder (optional)"))
@@ -109,8 +110,7 @@ class RemoteDestinationResolutionTest {
         assertEquals("/home/ian/torrents", saved.value)
         assertEquals("The per-Add field is released to the saved default", "", destination.value)
         reveal(ChunksSemantics.ADD_REMOTE_SAVE_TO)
-        rule.onNodeWithText("Save to: /home/ian/torrents (saved default)").assertExists()
-        reveal(ChunksSemantics.ADD_SUBMIT)
+        rule.onNodeWithText("/home/ian/torrents (saved default)").assertExists()
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled()
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.waitUntil(15_000) { server.jobs.containsKey("c".repeat(40)) }
@@ -126,11 +126,10 @@ class RemoteDestinationResolutionTest {
         show(mutableStateOf(null), mutableStateOf(""))
         reveal(ChunksSemantics.ADD_REMOTE_SAVE_TO)
         rule.waitUntil(15_000) {
-            rule.onAllNodesWithText("Save to: Remote default (confirm after adding)")
+            rule.onAllNodesWithText("Client default (confirmed after adding)")
                 .fetchSemanticsNodes().isNotEmpty()
         }
         rule.onRoot().captureRoboImage("build/chunks-visual/remote-native-default-unknown.png")
-        reveal(ChunksSemantics.ADD_SUBMIT)
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled().performClick()
         rule.waitUntil(15_000) {
             rule.onAllNodesWithText("Verified: added and started", substring = true)
@@ -231,15 +230,15 @@ class RemoteDestinationResolutionTest {
     @Test fun anUnopenedHashFailureExplainsStorageRecoveryOnTheActualAddResult() {
         server.activationBlocked = true
         show(mutableStateOf(null), mutableStateOf("/srv/blocked"))
+        AddFormActions.place(rule)
         // Wait for the applied default-directory report, which adds the reset
         // row and can relayout the lazy review while scrolling to Submit.
         rule.waitUntil(15_000) {
             runCatching {
                 rule.onNode(hasScrollToIndexAction()).performScrollToNode(
-                    hasText("Reset to rTorrent default folder"))
+                    hasText("Use default"))
             }.isSuccess
         }
-        reveal(ChunksSemantics.ADD_SUBMIT)
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled().performClick()
         rule.waitUntil(15_000) {
             runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToNode(
@@ -257,25 +256,25 @@ class RemoteDestinationResolutionTest {
         val saved = mutableStateOf<String?>(null)
         val destination = mutableStateOf("/srv/chosen")
         show(saved, destination)
+        AddFormActions.place(rule)
         rule.waitUntil(15_000) { server.methods.contains("directory.default") }
         // The fixture receiving the read is not the screen having APPLIED its
         // reply. Reset appears only once the discovered default is applied, so
         // wait for it: only then does "never overwritten" test late discovery.
         rule.waitUntil(15_000) {
             runCatching {
-                rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Reset to rTorrent default folder"))
+                rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Use default"))
             }.isSuccess
         }
         rule.waitForIdle()
         assertEquals("/srv/chosen", destination.value)
         reveal(ChunksSemantics.ADD_REMOTE_SAVE_TO)
-        rule.onNodeWithText("Save to: /srv/chosen (this Add only)").assertExists()
+        rule.onNodeWithTag(ChunksSemantics.ADD_REMOTE_SAVE_TO).assertTextEquals("/srv/chosen")
         // Clearing the field falls back to rTorrent's own absolute default.
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Reset to rTorrent default folder"))
-        rule.onNodeWithText("Reset to rTorrent default folder").performClick()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Use default"))
+        rule.onNodeWithText("Use default").performClick()
         reveal(ChunksSemantics.ADD_REMOTE_SAVE_TO)
-        rule.onNodeWithText("Save to: /srv/default (rTorrent default)").assertExists()
-        reveal(ChunksSemantics.ADD_SUBMIT)
+        rule.onNodeWithText("/srv/default (default)").assertExists()
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled()
     }
 
@@ -285,9 +284,10 @@ class RemoteDestinationResolutionTest {
         val destination = mutableStateOf("")
         show(saved, destination)
         rule.waitUntil(15_000) {
-            rule.onAllNodesWithText("Save to: Remote default (confirm after adding)")
+            rule.onAllNodesWithText("Client default (confirmed after adding)")
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        AddFormActions.place(rule)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("About remote folders"))
         rule.onNodeWithText("About remote folders").performClick()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(
@@ -298,7 +298,7 @@ class RemoteDestinationResolutionTest {
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Check the remote client's default folder again"))
         rule.onNodeWithText("Check the remote client's default folder again").performClick()
         rule.waitUntil(15_000) {
-            rule.onAllNodesWithText("Save to: /srv/recovered (rTorrent default)")
+            rule.onAllNodesWithText("/srv/recovered (default)")
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }

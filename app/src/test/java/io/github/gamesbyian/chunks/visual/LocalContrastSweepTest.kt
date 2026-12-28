@@ -88,7 +88,13 @@ class LocalContrastSweepTest {
         sweep("local")
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         sweep("add-top")
-        rule.onNode(hasText("Optional local download subfolder")).performScrollTo()
+        io.github.gamesbyian.chunks.LazyComposeActions.replaceText(rule,
+            androidx.compose.ui.test.hasTestTag(io.github.gamesbyian.chunks.ChunksSemantics.ADD_SOURCE_FIELD),
+            "magnet:?xt=urn:btih:" + "a".repeat(40) + "&dn=Contrast")
+        rule.waitForIdle()
+        sweep("add-chosen")
+        io.github.gamesbyian.chunks.AddFormActions.place(rule)
+        rule.onNode(hasText("New subfolder (optional)")).performScrollTo()
         sweep("add-place")
         rule.onNodeWithContentDescription("Options").performClick()
         sweep("options")

@@ -43,15 +43,7 @@ internal fun LocalDownloadPlacePicker(
     onChoose: (LocalPlaceChoice) -> Unit,
     onRequestStoragePermission: () -> Unit = {},
     /** Forget a saved choice; shown only while one is saved. */
-    onUseAutomatic: (() -> Unit)? = null,
-    /** Add changes are ephemeral; changing the saved default requires its own action. */
-    currentAdd: Boolean = false,
-    defaultResolution: LocalPlaceResolution? = null,
-    onUseDefault: (() -> Unit)? = null,
-    onSaveDefault: ((LocalPlaceChoice) -> Unit)? = null,
-    shortcuts: LocalPlaceShortcuts = LocalPlaceShortcuts(),
-    onPin: ((LocalPlaceChoice?) -> Unit)? = null,
-    onClearRecent: (() -> Unit)? = null
+    onUseAutomatic: (() -> Unit)? = null
 ) {
     var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -90,27 +82,6 @@ internal fun LocalDownloadPlacePicker(
                 }
             }
         }
-        if (currentAdd) {
-            Text("Local default: " + when {
-                defaultResolution == null -> "Checking availability…"
-                defaultResolution.selected == null -> "Unavailable"
-                else -> defaultResolution.selected.title
-            },
-                style = MaterialTheme.typography.bodySmall)
-            if (resolution?.provenance == LocalPlaceResolution.Provenance.CURRENT_ADD) {
-                if (defaultResolution?.provenance == LocalPlaceResolution.Provenance.FALLBACK)
-                    Text("The local default is using a temporary fallback. Your saved default is preserved.",
-                        style = MaterialTheme.typography.bodySmall)
-                if (onUseDefault != null) TextButton(onClick = onUseDefault, enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Use local default for this Add") }
-                val chosen = resolution.choices.singleOrNull {
-                    it.place == resolution.selected && it.verified
-                }
-                if (chosen != null && onSaveDefault != null) TextButton(
-                    onClick = { onSaveDefault(chosen) }, enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Save this location as local default") }
-            }
-        }
         resolution?.notice?.let {
             SelectableMessage(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
@@ -123,8 +94,7 @@ internal fun LocalDownloadPlacePicker(
                 Text("Allow storage access for Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
             }
         }
-        if (resolution != null && (resolution.choices.size > 1 || shortcuts.pinned != null ||
-                shortcuts.recent.isNotEmpty())) {
+        if (resolution != null && resolution.choices.size > 1) {
             TextButton(onClick = { expanded = !expanded }, enabled = enabled,
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (expanded) "Done choosing location" else "Change download location")
@@ -139,61 +109,84 @@ internal fun LocalDownloadPlacePicker(
             }
         }
         if (expanded && resolution != null) {
-            val pinnedChoice = shortcuts.pinned?.let { shortcuts.available(it, resolution.choices) }
-            if (shortcuts.pinned != null) {
-                if (pinnedChoice == null) {
-                    Text("Pinned download location is unavailable.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    TextButton(onClick = { onChoose(pinnedChoice); expanded = false }, enabled = enabled,
-                        modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Use pinned location: ${pinnedChoice.place.title}")
-                    }
-                }
-                if (onPin != null) TextButton(onClick = { onPin(null) }, enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Unpin download location") }
-            }
-            val selectedChoice = resolution.choices.singleOrNull { it.place == selected && it.verified }
-            if (onPin != null && selectedChoice != null &&
-                LocalPlaceShortcuts.key(selectedChoice.place) != shortcuts.pinned) {
-                TextButton(onClick = { onPin(selectedChoice) }, enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (shortcuts.pinned == null) "Pin this download location" else "Replace pin with this location")
-                }
-            }
-            val recent = shortcuts.recent.mapNotNull { shortcuts.available(it, resolution.choices) }
-            for (choice in recent) {
-                TextButton(onClick = { onChoose(choice); expanded = false }, enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Use recently chosen location: ${choice.place.title}") }
-            }
-            if (shortcuts.recent.isNotEmpty() && onClearRecent != null) {
-                TextButton(onClick = onClearRecent, enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear recently chosen locations") }
-            }
-            Column(Modifier.fillMaxWidth().selectableGroup()) {
-                resolution.choices.forEach { choice ->
-                    val isSelected = choice.place == selected
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
-                            selected = isSelected,
-                            enabled = enabled && choice.verified,
-                            role = Role.RadioButton,
-                            onClick = { onChoose(choice); expanded = false }
-                        ).padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = isSelected, onClick = null,
-                            enabled = enabled && choice.verified)
-                        Column(Modifier.padding(start = 8.dp)) {
-                            Text(choice.place.title)
-                            Text(choice.failure?.let { "Unavailable: $it" } ?: choice.place.detail,
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
-            Text(if (currentAdd) "Choose a location for this Add only. Existing transfers keep their files where they are."
-                else "Your choice is remembered for new local Adds only. Existing transfers keep their files where they are.",
+            LocalPlaceList(resolution, enabled) { onChoose(it); expanded = false }
+            Text("Your choice is remembered for new local Adds only. Existing transfers keep their files where they are.",
                 style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun LocalPlaceList(resolution: LocalPlaceResolution, enabled: Boolean, pinned: String? = null, recent: List<String> = emptyList(),
+    onChoose: (LocalPlaceChoice) -> Unit) {
+    // A pinned place comes first, then the ones used most recently.
+    fun rank(choice: LocalPlaceChoice) = LocalPlaceShortcuts.key(choice.place).let { key ->
+        if (key == pinned) -1 else recent.indexOf(key).let { if (it < 0) Int.MAX_VALUE else it } }
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
+        resolution.choices.sortedBy(::rank).forEach { choice ->
+            val isSelected = choice.place == resolution.selected
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = isSelected, enabled = enabled && choice.verified,
+                role = Role.RadioButton, onClick = { onChoose(choice) }).padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = isSelected, onClick = null, enabled = enabled && choice.verified)
+                Column(Modifier.padding(start = 8.dp)) {
+                    Text(choice.place.title + if (rank(choice) == -1) " · pinned" else "")
+                    Text(choice.failure?.let { "Unavailable: $it" } ?: choice.place.detail, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Where this one Add saves. Picking a place changes this Add only; saving a default is its own action.
+ * The form's Save to line already names the current place, so this doesn't repeat it.
+ */
+@Composable
+internal fun LocalAddPlaceChoices(
+    resolution: LocalPlaceResolution?, enabled: Boolean, defaultResolution: LocalPlaceResolution?,
+    onChoose: (LocalPlaceChoice) -> Unit, onUseDefault: () -> Unit = {}, onSaveDefault: (LocalPlaceChoice) -> Unit = {},
+    onUseAutomatic: () -> Unit = {}, onRequestStoragePermission: () -> Unit = {},
+    shortcuts: LocalPlaceShortcuts = LocalPlaceShortcuts(), onPin: ((LocalPlaceChoice?) -> Unit)? = null, onClearRecent: () -> Unit = {}
+) {
+    if (resolution == null) return
+    val small = MaterialTheme.typography.bodySmall
+    val oneTime = resolution.provenance == LocalPlaceResolution.Provenance.CURRENT_ADD
+    val chosen = resolution.choices.singleOrNull { it.place == resolution.selected && it.verified }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LocalPlaceList(resolution, enabled, shortcuts.pinned, shortcuts.recent, onChoose)
+        if (shortcuts.pinned != null && shortcuts.available(shortcuts.pinned, resolution.choices) == null)
+            Text("Pinned download location is unavailable.", style = small)
+        resolution.notice?.let {
+            SelectableMessage(it, style = small, color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+        }
+        if (oneTime) Text(when {
+            defaultResolution?.provenance == LocalPlaceResolution.Provenance.FALLBACK ->
+                "For this Add only. Your saved default is unavailable, so new Adds use a temporary location."
+            defaultResolution?.selected != null -> "For this Add only. Default: " + defaultResolution.selected.title
+            else -> "For this Add only."
+        }, style = small)
+        val clipboard = rememberInformationClipboard(resolution.selected ?: "", sensitive = true) { enabled }
+        ResponsiveActionGroup(maxColumns = 2) { cell ->
+            if (oneTime) OutlinedButton(onUseDefault, cell, enabled = enabled) { Text("Use default") }
+            if (oneTime && chosen != null) OutlinedButton({ onSaveDefault(chosen) }, cell, enabled = enabled) { Text("Save as default") }
+            if (resolution.provenance == LocalPlaceResolution.Provenance.SAVED_CHOICE ||
+                resolution.provenance == LocalPlaceResolution.Provenance.FALLBACK)
+                OutlinedButton(onUseAutomatic, cell, enabled = enabled) { Text("Forget default") }
+            if (onPin != null && chosen != null && LocalPlaceShortcuts.key(chosen.place) != shortcuts.pinned)
+                OutlinedButton({ onPin(chosen) }, cell, enabled = enabled) { Text(if (shortcuts.pinned == null) "Pin" else "Pin instead") }
+            else if (onPin != null && shortcuts.pinned != null)
+                OutlinedButton({ onPin(null) }, cell, enabled = enabled) { Text("Unpin") }
+            if (resolution.selected != null)
+                OutlinedButton({ clipboard.copy(resolution.selected.title) }, cell, enabled = enabled) { Text("Copy name") }
+            if (shortcuts.recent.isNotEmpty() && onPin != null)
+                OutlinedButton(onClearRecent, cell, enabled = enabled) { Text("Clear recent") }
+        }
+        // Android 10 only: an explicit, user-started request; the regular write check still decides.
+        if (resolution.choices.any { it.needsStoragePermission }) TextButton(onClick = onRequestStoragePermission, enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Allow storage access for Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
         }
     }
 }
@@ -234,8 +227,8 @@ internal fun LocalAddPlaceShortcutsPicker(
             }
         }
     }
-    LocalDownloadPlacePicker(
-        resolution = resolution, enabled = enabled && !saving, currentAdd = true,
+    LocalAddPlaceChoices(
+        resolution = resolution, enabled = enabled && !saving,
         defaultResolution = defaultResolution,
         onChoose = { choice ->
             onChoose(choice)

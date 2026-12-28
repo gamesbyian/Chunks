@@ -206,16 +206,14 @@ class SeedhostAndroidRealTransferAddInstrumentedTest {
             }
             if (file) {
                 rule.waitUntil(30_000) {
-                    runCatching { scroll("Infohash: $hash") }
+                    runCatching { AddFormActions.options(rule); scroll("Infohash: $hash") }
                     visible("Infohash: $hash")
                 }
             }
-            rule.waitUntil(30_000) {
-                runCatching { scroll("Custom remote folder (optional)") }
-                visible("Using custom Place.")
-            }
-            scroll("Add transfer")
-            assertTrue("Review must show exact public fixture hash", visible("Infohash: $hash"))
+            AddFormActions.options(rule)
+            rule.waitUntil(30_000) { visible("Infohash: $hash") }
+            AddFormActions.place(rule)
+            scroll("Custom remote folder (optional)")
             report("$stage-review")
             submitted = true
             rule.onNodeWithText("Add transfer").performClick()

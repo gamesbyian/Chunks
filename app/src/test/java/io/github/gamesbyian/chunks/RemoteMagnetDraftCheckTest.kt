@@ -87,7 +87,6 @@ class RemoteMagnetDraftCheckTest {
                     } }
                 }
             }
-            reveal("Add transfer")
             // The remote default Place is read asynchronously. The first
             // composition can display Add before the reviewed plan becomes
             // eligible to submit. Wait for that *read-only* precondition,
@@ -103,9 +102,8 @@ class RemoteMagnetDraftCheckTest {
             rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
             rule.waitUntil(15_000) { settled == 1 }
             reveal("The artwork exclusion could not be saved. Nothing was added. Try again or change Artwork & metadata.")
-            reveal("Magnet or torrent link")
+            AddFormActions.source(rule)
             rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).assertIsEnabled()
-            reveal("Add transfer")
             rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled()
             org.junit.Assert.assertFalse("Refusal retains the opt-out", automatic.value)
             org.junit.Assert.assertTrue("Preflight looked for the exact existing hash", "d.name" in methods)
@@ -173,10 +171,11 @@ class RemoteMagnetDraftCheckTest {
             } }
         }
         rule.runOnIdle { onRemoteClient.value = true }
-        reveal("Magnet for: LocalDraft")
-        rule.onNodeWithText("Magnet for: LocalDraft").assertExists()
+        reveal("LocalDraft")
+        rule.onNodeWithText("LocalDraft").assertExists()
         reveal("Start when added")
         rule.onNodeWithText("Start when added").performClick()
+        AddFormActions.options(rule)
         reveal("Artwork & metadata")
         rule.onNodeWithText("Artwork & metadata").performClick()
         reveal("Automatically identify and fetch artwork & metadata")
@@ -188,18 +187,18 @@ class RemoteMagnetDraftCheckTest {
             source.value = "magnet:?xt=urn:btih:" + "b".repeat(40) + "&dn=EditedOnLocal"
         }
         rule.runOnIdle { onRemoteClient.value = true }
-        reveal("Magnet for: EditedOnLocal")
-        rule.onNodeWithText("Magnet for: EditedOnLocal").assertExists()
+        reveal("EditedOnLocal")
+        rule.onNodeWithText("EditedOnLocal").assertExists()
         rule.runOnIdle { org.junit.Assert.assertFalse("Unmount must not reset Start intent", startChoice.value) }
         rule.runOnIdle { org.junit.Assert.assertFalse("Unmount must not reset the artwork opt-out", artworkChoice.value) }
     }
 
     @Test fun base32MagnetIsReviewedAsItsStandardHashAtLargeText() {
         show("magnet:?xt=urn:btih:3WBFL3G4PSSV7MF37AJSHWDQMLNR63I4&dn=Sintel")
+        reveal("Sintel")
+        AddFormActions.options(rule)
         reveal("Magnet for: Sintel")
-        rule.onNodeWithText("Magnet for: Sintel").assertExists()
-        reveal("Infohash: dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c")
-        rule.onNodeWithText("Infohash: dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c").assertExists()
+        rule.onNodeWithText("Hash dd8255ec…db1f6d1c", substring = true).assertExists()
     }
 
     @Test fun mistypedMagnetIsExplainedBeforeReview() {
@@ -208,8 +207,6 @@ class RemoteMagnetDraftCheckTest {
         rule.onNodeWithText(MagnetDraftCheck.BAD_HASH).assertExists()
         // Requirement: no submission from an invalid source. The one Add action stays
         // visible but disabled (UX: never silently omitted).
-        rule.onNode(androidx.compose.ui.test.hasScrollToIndexAction())
-            .performScrollToNode(androidx.compose.ui.test.hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
     }
 
@@ -226,7 +223,7 @@ class RemoteMagnetDraftCheckTest {
             // Wait for the foreground-only clipboard state machine to
             // actually admit the draft before scrolling the lazy list.
             rule.waitUntil(10_000) { magnet.value.contains("e".repeat(40)) }
-            reveal("Magnet for: Copied")
+            reveal("Copied")
             rule.onNodeWithText("Filled from your clipboard. Nothing is added until you confirm.").assertExists()
         } finally {
             org.junit.Assert.assertTrue(ClipboardMagnetPrefill.setEnabled(context, originalPrefill))
@@ -241,8 +238,6 @@ class RemoteMagnetDraftCheckTest {
         rule.onNodeWithText("Get torrent from link").assertExists()
         rule.onNodeWithText(MagnetDraftCheck.NOT_A_MAGNET).assertDoesNotExist()
         // A link must be fetched and validated on this device before it can be added.
-        rule.onNode(androidx.compose.ui.test.hasScrollToIndexAction())
-            .performScrollToNode(androidx.compose.ui.test.hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
         rule.onNodeWithText("Get the .torrent from this link first", substring = true).assertExists()
     }
@@ -269,15 +264,13 @@ class RemoteMagnetDraftCheckTest {
         rule.waitForIdle()
         org.junit.Assert.assertEquals("The fetched URL is no longer the editable text source", "", source.value)
         org.junit.Assert.assertTrue("Fetched metainfo must remain the selected source", session.useFile)
-        reveal("Add transfer")
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
+        AddFormActions.options(rule)
         reveal("Infohash: e531c7ca2cca262ea75a3496a7bdbb53de90abed")
         rule.onNodeWithText("Infohash: e531c7ca2cca262ea75a3496a7bdbb53de90abed").assertExists()
         reveal("Source: Selected .torrent file")
-        reveal("Back to transfers")
-        rule.onNodeWithText("Back to transfers").performClick()
+        LazyComposeActions.activateOnce(rule, androidx.compose.ui.test.hasTestTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS))
         rule.runOnIdle { showing.value = true }
-        reveal("Add transfer")
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         reveal("Source: Selected .torrent file")
 
@@ -313,6 +306,6 @@ class RemoteMagnetDraftCheckTest {
         focused.value = true
         rule.waitForIdle()
         rule.waitUntil(5_000) { magnet.value.contains("c".repeat(40)) }
-        reveal("Magnet for: Focused")
+        reveal("Focused")
     }
 }

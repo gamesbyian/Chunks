@@ -31,11 +31,7 @@ internal fun LocalMagnetDiscoveryPrompt(
             style = MaterialTheme.typography.bodySmall)
     }
     if (!LocalMagnetDiscoveryAdvice.warn(magnet, dhtEnabled)) return
-    Text("This magnet has no usable tracker address and DHT is off. " +
-        "Chunks may be unable to find peers and fetch its metadata. " +
-        (if (opensOptions) "Configure DHT in Options" else "Enable DHT") +
-        " or use a .torrent file with tracker information. " +
-        "Without metadata or peers, downloading cannot begin.",
+    Text("This magnet has no tracker and DHT is off, so Chunks may not find anyone to download from.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.error)
     OutlinedButton(
@@ -46,7 +42,6 @@ internal fun LocalMagnetDiscoveryPrompt(
         Text(if (opensOptions) "Configure DHT in Options" else if (applying) "Enabling DHT…" else
             "Enable DHT to help this magnet find peers")
     }
-    Text("Opt-in: DHT shares this device's IP address with public DHT nodes. " +
-        "This does not guarantee peers, metadata or download progress.",
+    Text("DHT shares this device's IP address with public DHT nodes.",
         style = MaterialTheme.typography.bodySmall)
 }

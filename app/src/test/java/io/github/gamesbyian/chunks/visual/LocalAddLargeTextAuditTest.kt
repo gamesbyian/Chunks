@@ -63,6 +63,7 @@ class LocalAddLargeTextAuditTest {
 
         field.performTextReplacement("magnet:?xt=urn:btih:" + "a".repeat(40) +
             "&dn=" + "A%20very%20long%20display%20name%20that%20must%20wrap%20on%20a%20narrow%20local".repeat(2))
+        io.github.gamesbyian.chunks.AddFormActions.options(rule)
         rule.onNodeWithText("Magnet for:", substring = true).performScrollTo()
         assertFitsAndTargets("valid magnet")
         rule.onRoot().captureRoboImage("build/chunks-visual/local-add-320-200-valid.png")

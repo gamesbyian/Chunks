@@ -51,6 +51,7 @@ class LocalAddDraftContinuityTest {
     private fun openArtworkChoice() {
         // The control reads local disk settings asynchronously. Keep the real
         // visibility gate and wait for actual UI rather than clicking early.
+        io.github.gamesbyian.chunks.AddFormActions.options(rule)
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("Artwork & metadata").fetchSemanticsNodes().isNotEmpty()
         }
@@ -68,6 +69,7 @@ class LocalAddDraftContinuityTest {
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         // The app-owned disclosure stays open. Clicking its heading again
         // would close it and hide an otherwise unchanged opt-out.
+        io.github.gamesbyian.chunks.AddFormActions.options(rule)
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText(choice).fetchSemanticsNodes().isNotEmpty()
         }
@@ -85,6 +87,6 @@ class LocalAddDraftContinuityTest {
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         rule.waitForIdle()
-        rule.onNode(hasSetTextAction() and hasText(draft)).assertExists()
+        rule.onNodeWithText("draft").assertExists()
     }
 }

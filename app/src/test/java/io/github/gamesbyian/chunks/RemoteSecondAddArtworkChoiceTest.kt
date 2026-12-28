@@ -97,6 +97,7 @@ class RemoteSecondAddArtworkChoiceTest {
     }
 
     private fun openArtworkDisclosure() {
+        AddFormActions.options(rule)
         // The choice is offered only after local settings load off the main thread.
         rule.waitUntil(15_000) {
             runCatching { list().performScrollToNode(hasText("Artwork & metadata")) }.isSuccess
@@ -108,7 +109,6 @@ class RemoteSecondAddArtworkChoiceTest {
     }
 
     private fun submit() {
-        list().performScrollToNode(hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
     }
 
@@ -143,7 +143,7 @@ class RemoteSecondAddArtworkChoiceTest {
         // Scroll far enough to evict the selected artwork item, then bring
         // it back. It must keep its own expansion and checked state rather
         // than inheriting a retired first-Add item's saveable slot (#1838).
-        list().performScrollToNode(hasText("Magnet or torrent link"))
+        list().performScrollToNode(hasTestTag(ADD_CHANGE_SOURCE))
         rule.waitForIdle()
         assertEquals("Scrolling away cannot detach the second draft's choice",
             ToggleableState.Off, artworkChoice())

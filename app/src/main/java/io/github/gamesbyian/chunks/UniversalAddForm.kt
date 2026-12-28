@@ -10,7 +10,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import android.net.Uri
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
@@ -22,7 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
@@ -39,86 +52,125 @@ internal data class UniversalAddAction(
 )
 
 /**
- * Shared ordering and primary action for all Add destinations. Client content
- * supplies the reviewed source and client-specific inputs and evidence. The
- * form never creates, executes or resets an attempt.
+ * The one Add form. With an accepted source it opens on what will be added, where, and Add transfer; the source
+ * controls appear only without one or on Change source. Rarely needed choices wait under Additional options.
+ * Client content supplies the reviewed source and client-specific inputs and evidence. The form never creates,
+ * executes or resets an attempt.
  */
 @Composable
 internal fun UniversalAddForm(
     capabilities: UniversalAddClientCapabilities,
+    /** The source Add would use now; null while there is none, or while two compete. */
+    chosen: UniversalAddChosen?,
     source: @Composable () -> Unit,
     destination: @Composable () -> Unit,
-    saveTo: @Composable ColumnScope.() -> Unit,
+    place: UniversalAddPlaceLine?,
+    changePlace: @Composable ColumnScope.() -> Unit,
     start: UniversalAddToggle?,
     files: @Composable (UniversalAddClientCapabilities) -> Unit,
     artwork: UniversalAddToggle?,
+    /** Never hidden: what can go wrong with this exact Add. */
+    warnings: @Composable () -> Unit,
     options: @Composable () -> Unit,
     submit: UniversalAddAction?,
     status: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    lazyContentPadding: PaddingValues? = null,
-    guidance: @Composable () -> Unit = {},
+    /** Changes when a new outcome is worth reading; null while there is none. */
+    statusKey: Any? = null,
+    bodyTag: String? = null,
+    lazy: Boolean = false,
+    /** Names the transfer in Chunks; null hides the choice. */
+    displayName: MutableState<String>? = null,
     artworkExpandedState: MutableState<Boolean>? = null,
     originalHandling: OriginalTorrentHandling? = null,
     onBack: (() -> Unit)? = null,
-    backEnabled: Boolean = true
+    backEnabled: Boolean = true,
+    /** Set by a screen that scrolls this form itself and shows [UniversalAddFooter] outside that scrolling. */
+    footer: UniversalAddFooterHost? = null
 ) {
     val artworkOffered = capabilities.artworkChoice && rememberAddArtworkChoiceOffered()
     // Owned outside all LazyColumn items. A temporary change of Add status
-    // or lazy disposal must never collapse the checkbox the person is using.
+    // or lazy disposal must never collapse what the person is using.
     val artworkDisclosure = artworkExpandedState ?: rememberSaveable { mutableStateOf(false) }
+    var moreOptions by rememberSaveable { mutableStateOf(false) }
+    var changingPlace by rememberSaveable { mutableStateOf(false) }
+    val typing = remember { mutableStateOf(false) }
+    // A newly accepted source closes the source controls.
+    var changingSource by remember(chosen?.key) { mutableStateOf(false) }
+    val nameProblem = displayName != null && !validUniversalAddAlias(displayName.value)
+    val scroll = footer?.scroll ?: rememberScrollState()
+    val list = rememberLazyListState()
+    // What happened to an Add is shown first, wherever the person had scrolled to.
+    LaunchedEffect(statusKey) {
+        if (statusKey != null) { if (lazy) list.scrollToItem(0) else scroll.scrollTo(0) }
+    }
+    if (footer != null) {
+        SideEffect { footer.submit = submit }
+        DisposableEffect(footer) { onDispose { footer.submit = null } }
+    }
     fun section(id: String, content: @Composable () -> Unit) = id to content
-    val sections = listOf(
-        section("title") {
-            Text("Add a transfer", style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { heading() })
+    val sections = listOfNotNull(
+        section("title") { UniversalAddHeader(onBack, backEnabled) },
+        section("status", status),
+        section("source") {
+            if (chosen != null && !changingSource && !typing.value) UniversalAddChosenSource(chosen) { changingSource = true }
+            else {
+                CompositionLocalProvider(LocalAddSourceTyping provides typing) { source() }
+                if (chosen != null) OutlinedButton(onClick = { changingSource = false; typing.value = false },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(ADD_KEEP_SOURCE)) {
+                    Text(if (typing.value) "Use this source" else "Keep current source")
+                }
+            }
         },
-        section("source", source),
+        section("warnings", warnings),
         section("destination", destination),
-        section("save-to") { UniversalAddSaveToSection(content = saveTo) },
-        section("start") {
-            start?.let { UniversalAddStartChoice(it.checked, it.enabled, it.onChange, stoppedOnly = capabilities.stoppedOnly) }
-        },
-        section("files") { files(capabilities) },
-        section("artwork") {
-            artwork?.let {
-                AddArtworkChoice(it.checked, it.enabled, artworkOffered,
-                    expandedState = artworkDisclosure, onAutomatic = it.onChange)
+        place?.takeIf { chosen != null }?.let { line -> section("save-to") { UniversalAddPlace(line, changingPlace, { changingPlace = it }, changePlace) } },
+        start?.takeIf { chosen != null }?.let { section("start") {
+            UniversalAddStartChoice(it.checked, it.enabled, it.onChange, stoppedOnly = capabilities.stoppedOnly) } },
+        section("files") { if (chosen != null) files(capabilities) },
+        if (chosen == null || submit == null) null else section("options") {
+            OutlinedButton(onClick = { moreOptions = !moreOptions },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ADD_MORE_OPTIONS).semantics {
+                    stateDescription = if (moreOptions) "Expanded" else "Collapsed" }) {
+                Text(if (moreOptions) "Hide additional options" else "Additional options")
             }
-        },
-        section("options") {
-            if (capabilities.originalSourcePolicy && originalHandling != null)
-                OriginalTorrentHandlingSummary(originalHandling)
-            options()
-        },
-        section("submit") {
-            submit?.let {
-                UniversalAddSubmitAction(it.onSubmit, it.enabled, unavailableReason = it.unavailableReason)
-            }
-            guidance()
-        },
-        section("status") {
-            status()
-            if (onBack != null) UniversalAddBackAction(onBack, enabled = backEnabled)
+            if (moreOptions) {
+                displayName?.let { UniversalAddDisplayName(it.value, { text -> it.value = text }, chosen?.name, start?.enabled != false) }
+                artwork?.let { AddArtworkChoice(it.checked, it.enabled, artworkOffered,
+                    expandedState = artworkDisclosure, onAutomatic = it.onChange) }
+                if (capabilities.originalSourcePolicy && originalHandling != null)
+                    OriginalTorrentHandlingSummary(originalHandling)
+                options()
+            } else if (nameProblem) Text("Check the display name in Additional options.",
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     )
-    if (lazyContentPadding != null) {
-        LazyColumn(modifier, contentPadding = lazyContentPadding,
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            sections.forEach { (id, content) ->
-                item(key = id) { UniversalAddFormSection(content) }
-            }
-        }
-    } else {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (footer != null) {
+        Column(modifier) {
             sections.forEach { (id, content) -> key(id) { UniversalAddFormSection(content) } }
         }
+        return
+    }
+    val body = Modifier.fillMaxWidth().let { if (bodyTag == null) it else it.testTag(bodyTag) }
+    Column(modifier.fillMaxSize()) {
+        if (lazy) LazyColumn(Modifier.weight(1f).then(body), state = list,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp)) {
+            sections.forEach { (id, content) -> item(key = id) { UniversalAddFormSection(content) } }
+        } else Column(Modifier.weight(1f).then(body).verticalScroll(scroll)
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+            sections.forEach { (id, content) -> key(id) { UniversalAddFormSection(content) } }
+        }
+        UniversalAddFooter(submit)
     }
 }
 
 @Composable
 private fun UniversalAddFormSection(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // A section with nothing to say takes no room, not even a gap.
+    Column(Modifier.fillMaxWidth().layout { measurable, constraints ->
+        val placed = measurable.measure(constraints)
+        layout(placed.width, if (placed.height == 0) 0 else placed.height + 12.dp.roundToPx()) { placed.place(0, 0) }
+    }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         content()
     }
 }
