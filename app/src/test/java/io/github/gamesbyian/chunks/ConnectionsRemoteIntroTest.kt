@@ -29,14 +29,14 @@ class ConnectionsRemoteIntroTest {
         rule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
-                ChunksTheme { ConnectionScreen(endpoint = "", username = "", password = "", error = null,
+                ChunksTheme { ConnectionScreen(endpoint = "", username = "", secret = io.github.gamesbyian.chunks.SecretDraft(), error = null,
                     loading = false, rememberLogin = true, savedLoginPresent = profiles.isNotEmpty(),
                     savedProfiles = profiles, credentialNotice = null, onRememberLogin = {}, onForgetLogin = {},
                     onSelectProfile = onProfile, onOpenProfileTransfers = onView,
                     connectedProfileId = profiles.firstOrNull()?.id, connectedSessionName = connected,
                     onViewConnectedTransfers = onCurrent, onDisconnectCurrent = onDisconnect,
                     onRenameProfile = { _, _ -> false }, onForgetProfile = {}, onLocalZipReview = {},
-                    onInspectSnapshot = {}, onLocalEngine = {}, onEndpoint = {}, onUsername = {}, onPassword = {}, onConnect = {}) }
+                    onInspectSnapshot = {}, onLocalEngine = {}, onEndpoint = {}, onUsername = {}, onConnect = {}) }
             }
         }
     }

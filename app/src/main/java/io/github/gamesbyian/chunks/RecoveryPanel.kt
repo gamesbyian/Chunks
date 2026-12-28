@@ -32,6 +32,7 @@ import io.github.gamesbyian.chunks.discovery.FeedSubscription
 import io.github.gamesbyian.chunks.exports.SaveFile
 import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.privacy.rememberDisclosureGate
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -92,7 +93,7 @@ internal fun RecoveryPanel(enabled: Boolean, onRestored: suspend () -> Unit) {
 private fun MakeRecovery(enabled: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val gate = rememberSensitiveActionGate(null)
+    val gate = rememberDisclosureGate()
     val signIns = remember { RecoverySignIns(context.applicationContext) }
     val available by produceState<RecoverySignIns.Available?>(null) { value = withContext(Dispatchers.IO) { signIns.available() } }
     var chosen by remember { mutableStateOf<Set<Any>>(emptySet()) }
@@ -112,7 +113,7 @@ private fun MakeRecovery(enabled: Boolean) {
     if (found.omitted > 0) Text("${found.omitted} more cannot go in: the sign-in is a web cookie, the address is not plain HTTPS, " +
         "or it cannot be read here.", style = MaterialTheme.typography.bodySmall)
     if (!found.contents.isEmpty) {
-        Text("Anyone with the file and the passphrase can use these sign-ins. Chunks does not keep the passphrase: if you lose it, the file is " +
+        Text("Android asks for your fingerprint, face or screen lock first. Anyone with the file and the passphrase can use these sign-ins. Chunks does not keep the passphrase: if you lose it, the file is " +
             "lost too. If a copy gets out, change the passwords on the servers. That is the only way to end its access.",
             style = MaterialTheme.typography.bodySmall)
         SecurePasswordInput(first, { first = it.take(RecoveryFile.MAX_PASSPHRASE + 1); message = null },

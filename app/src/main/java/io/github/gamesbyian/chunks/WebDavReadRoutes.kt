@@ -165,26 +165,26 @@ internal fun WebDavReadSetup(enabled: Boolean, address: String, account: String,
     }
     var folder by remember { mutableStateOf(address) }
     var user by remember { mutableStateOf(account) }
-    var password by remember { mutableStateOf("") }
+    val secret = remember { SecretDraft() }
     val route = WebDavReadRoutes.route(folder, user)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("WebDAV", style = MaterialTheme.typography.titleSmall)
         Text("Chunks only reads, unless you later confirm an upload. HTTPS with a certificate this device trusts is required.",
             style = MaterialTheme.typography.bodySmall)
         RestoredServerChoice(webDav = true, enabled) { restored ->
-            LocalFolderDeliveries.DavRoute.of(restored.route)?.let { folder = it.folder; user = it.user; password = restored.password }
+            LocalFolderDeliveries.DavRoute.of(restored.route)?.let { folder = it.folder; user = it.user; secret.useSaved(restored.password) }
         }
-        OutlinedTextField(folder, { if (it.length <= 1400) { password = ""; folder = it } }, enabled = enabled, singleLine = true,
+        OutlinedTextField(folder, { if (it.length <= 1400) { secret.clear(); folder = it } }, enabled = enabled, singleLine = true,
             label = { Text("The same folder's HTTPS address") },
             modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.folder"))
         HomeServiceAccess(folder, HomeServices.Use.WEBDAV, enabled)
-        OutlinedTextField(user, { if (it.length <= 128) { password = ""; user = it } }, enabled = enabled, singleLine = true,
+        OutlinedTextField(user, { if (it.length <= 128) { secret.clear(); user = it } }, enabled = enabled, singleLine = true,
             label = { Text("WebDAV account") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.user"))
-        SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "WebDAV password", enabled = enabled)
+        SecretInput(secret, label = "WebDAV password", enabled = enabled, max = 512)
         OutlinedButton(onClick = {
-            if (route != null && WebDavReadRoutes.signIn(route, password)) test(route, password)
-            password = ""
-        }, enabled = enabled && route != null && password.isNotEmpty(),
+            if (route != null && WebDavReadRoutes.signIn(route, secret.use())) test(route, secret.use())
+            secret.clear()
+        }, enabled = enabled && route != null && !secret.isEmpty,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.webdav.test")) {
             Text("Test & save")
         }

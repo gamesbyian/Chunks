@@ -46,8 +46,10 @@ internal object SensitiveActionConfirmation {
 
     private var waiting: Activity? = null
 
-    fun request(context: Context, title: String, scope: String?, action: () -> Unit) {
+    /** [always] asks even with no transfer lock on: for the one action that lets saved passwords leave the app. */
+    fun request(context: Context, title: String, scope: String?, always: Boolean = false, action: () -> Unit) {
         val needed = TransferPrivacyPolicyStore(context).sensitiveMethods(scope)
+            .ifEmpty { if (always) setOf(TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK) else emptySet() }
         if (needed.isEmpty()) return action()
         val activity = context.activityOrNull()
         if (activity == null || !TransferDeviceAuthenticator.hasSecureLock(activity)) {
@@ -106,6 +108,13 @@ internal object SensitiveActionConfirmation {
 /** Runs an action, after a fresh Android confirmation when the lock asks for one. */
 internal typealias SensitiveActionGate = (title: String, action: () -> Unit) -> Unit
 
+/** A fresh Android confirmation every time, also on an unlocked device without a transfer lock. Without a screen lock it refuses. */
+@Composable
+internal fun rememberDisclosureGate(): SensitiveActionGate {
+    val context = LocalContext.current
+    return remember(context) { { title, action -> SensitiveActionConfirmation.request(context, title, null, always = true, action) } }
+}
+
 /** A change to [SensitiveActionConfirmation.BROAD_BATCH] or more transfers asks first; a smaller one runs at once. */
 @Composable
 internal fun rememberBroadChangeGate(): (count: Int, action: () -> Unit) -> Unit {
@@ -119,7 +128,7 @@ internal fun rememberBroadChangeGate(): (count: Int, action: () -> Unit) -> Unit
 @Composable
 internal fun rememberSensitiveActionGate(scope: String? = LocalPrivacyScope.current): SensitiveActionGate {
     val context = LocalContext.current
-    return remember(context, scope) { { title, action -> SensitiveActionConfirmation.request(context, title, scope, action) } }
+    return remember(context, scope) { { title, action -> SensitiveActionConfirmation.request(context, title, scope, action = action) } }
 }
 
 /**

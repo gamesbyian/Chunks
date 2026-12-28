@@ -42,14 +42,14 @@ class UniversalConnectionProtocolPickerTest {
             var daemon by remember { mutableStateOf("") }
             ChunksTheme {
                 ConnectionScreen(
-                    endpoint = endpoint, username = "", password = if (daemonIds.isEmpty()) "" else "fixture",
+                    endpoint = endpoint, username = "", secret = SecretDraft().apply { if (daemonIds.isNotEmpty()) type("fixture") },
                     error = null, loading = false,
                     rememberLogin = true, savedLoginPresent = false,
                     savedProfiles = emptyList(), credentialNotice = null,
                     onRememberLogin = {}, onForgetLogin = {}, onSelectProfile = {},
                     onRenameProfile = { _, _ -> false }, onForgetProfile = {},
                     onLocalZipReview = {}, onInspectSnapshot = {}, onLocalEngine = {},
-                    onEndpoint = { endpoint = it }, onUsername = {}, onPassword = {},
+                    onEndpoint = { endpoint = it }, onUsername = {},
                     onConnect = { rTorrentAttempts++ },
                     addLogin = reconnect,
                     readOnlyConnectedProfileId = if (reconnect != null) "other-client" else null,

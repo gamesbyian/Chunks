@@ -107,6 +107,23 @@ class SensitiveActionConfirmationTest {
         assertTrue(asked.isEmpty())
     }
 
+    /** Making a recovery file: the one way saved passwords leave the app. */
+    @Test fun lettingSavedPasswordsOutAsksEveryTimeAndNeverWithoutAScreenLock() {
+        fun discloses(): Boolean {
+            var ran = false
+            rule.runOnUiThread { SensitiveActionConfirmation.request(rule.activity, "Make a recovery file", null, always = true) { ran = true } }
+            return ran
+        }
+        assertTrue(discloses()); assertTrue(discloses())
+        assertEquals("asked each time, with no transfer lock on", 2, asked.size)
+        answer = false
+        assertFalse("cancelled or failed", discloses())
+        asked.clear(); answer = true
+        secure(false)
+        assertFalse("no screen lock", discloses())
+        assertTrue(asked.isEmpty())
+    }
+
     @Test fun aSecondRequestWhileOneIsShownRunsNothing() {
         lock(a)
         SensitiveActionConfirmation.prompt = { _: Activity, _, _, finished -> held = finished }

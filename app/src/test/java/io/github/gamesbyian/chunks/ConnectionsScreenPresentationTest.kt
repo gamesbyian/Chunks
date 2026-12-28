@@ -62,7 +62,7 @@ class ConnectionsScreenPresentationTest {
         rule.setContent {
             ChunksTheme {
                 ConnectionScreen(
-                    endpoint = "", username = "", password = "",
+                    endpoint = "", username = "", secret = io.github.gamesbyian.chunks.SecretDraft(),
                     error = null, loading = loading,
                     rememberLogin = true, savedLoginPresent = profiles.isNotEmpty(),
                     savedProfiles = profiles, credentialNotice = null,
@@ -82,7 +82,7 @@ class ConnectionsScreenPresentationTest {
                     onInspectSnapshot = {},
                     onLocalEngine = {},
                     onEndpoint = {}, onUsername = {},
-                    onPassword = {}, onConnect = {},
+                    onConnect = {},
                     openClientSettings = openClientSettings,
                     readOnlySavedProfiles = savedProtocols,
                     onViewReadOnlyProfile = onView,
