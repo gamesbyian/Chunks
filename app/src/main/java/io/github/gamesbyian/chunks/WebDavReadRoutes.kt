@@ -154,7 +154,7 @@ internal fun signInServerRoute(value: String, password: String): Boolean = when 
 }
 
 @Composable
-internal fun WebDavReadSetup(enabled: Boolean, proof: String, address: String, account: String, test: (String, String) -> Unit) {
+internal fun WebDavReadSetup(enabled: Boolean, address: String, account: String, test: (String, String) -> Unit) {
     var open by remember { mutableStateOf(address.isNotEmpty()) }
     if (!open) {
         OutlinedButton(onClick = { open = true }, enabled = enabled,
@@ -186,7 +186,7 @@ internal fun WebDavReadSetup(enabled: Boolean, proof: String, address: String, a
             password = ""
         }, enabled = enabled && route != null && password.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.webdav.test")) {
-            Text("Sign in, test $proof and save")
+            Text("Test & save")
         }
     }
 }

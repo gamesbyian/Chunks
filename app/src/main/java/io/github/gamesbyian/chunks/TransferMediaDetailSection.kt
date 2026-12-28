@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.media.MediaTransferKey
 import io.github.gamesbyian.chunks.media.ui.TransferArtworkDialog
 import io.github.gamesbyian.chunks.media.ui.TransferIdentificationDialog
-import io.github.gamesbyian.chunks.media.ui.TransferMediaDetailsRoute
 import io.github.gamesbyian.chunks.media.ui.TransferMediaSummaryRoute
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 
@@ -71,7 +70,6 @@ internal fun TransferMediaDetailSection(
         TransferMediaSummaryRoute(key = key, originalName = originalName)
         identity?.invoke()
         TransferEditRow(naming, key) { editing = it }
-        TransferMediaDetailsRoute(key, originalName)
     }
     // Remote listings never get a read callback: an rTorrent listing does not establish
     // device-side permission to read a payload. Local cards pass only verified completed files.

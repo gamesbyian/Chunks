@@ -135,7 +135,7 @@ private fun PasswordField(value: String, enabled: Boolean, change: (String) -> U
     enabled = enabled, label = "SFTP password", modifier = Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"))
 
 @Composable
-internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, proof: String, saved: SftpReadPlace?, test: (String, String) -> Unit) {
+internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpReadPlace?, test: (String, String) -> Unit) {
     var open by remember { mutableStateOf(saved != null) }
     if (!open) {
         OutlinedButton(onClick = { open = true }, enabled = enabled,
@@ -166,7 +166,7 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, proof: String, 
             password = ""
         }, enabled = enabled && place != null && password.isNotEmpty() && remoteRoot.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp.test")) {
-            Text("Sign in, test $proof and save")
+            Text("Test & save")
         }
     }
 }

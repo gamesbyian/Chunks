@@ -136,6 +136,37 @@ class TransferDetailsSectionsTest {
         assertEquals("opening a view never changes the transfer", emptyList<String>(), client.writes.toList())
     }
 
+    @Test fun severalPartsStayOpenUnderTheirOwnHeadingsInOrder() {
+        show()
+        for (section in listOf(DetailsSection.STORAGE, DetailsSection.PEERS, DetailsSection.HISTORY)) {
+            rule.onNode(hasTestTag(section.tag)).performScrollTo().performClick()
+            rule.waitForIdle()
+        }
+        wait("Save folder:"); wait("Changes seen"); wait("Trackers")
+        fun top(matcher: SemanticsMatcher) = rule.onAllNodes(matcher)[0].fetchSemanticsNode().positionInRoot.y
+        val order = listOf(top(hasTestTag(DetailsSection.PEERS.tag)), top(hasText("Trackers", substring = true) and !hasTestTag(DetailsSection.PEERS.tag)),
+            top(hasTestTag(DetailsSection.PIECES.tag)), top(hasTestTag(DetailsSection.STORAGE.tag)), top(hasText("Save folder:", substring = true)),
+            top(hasTestTag(DetailsSection.HISTORY.tag)), top(hasText("Changes seen", substring = true)))
+        assertEquals(order.sorted(), order)
+        for (section in DetailsSection.entries.filter { it.inline && it != DetailsSection.PRIORITY })
+            assertEquals(section.label, section in setOf(DetailsSection.STORAGE, DetailsSection.PEERS, DetailsSection.HISTORY), DetailsActions.open(rule, section))
+        // Folding one leaves the others.
+        rule.onNode(hasTestTag(DetailsSection.STORAGE.tag)).performScrollTo().performClick()
+        rule.waitForIdle()
+        assertTrue(rule.onAllNodes(hasText("Save folder:", substring = true)).fetchSemanticsNodes().isEmpty())
+        assertTrue(DetailsActions.open(rule, DetailsSection.PEERS))
+    }
+
+    @Test fun copyAndShareStandUnderTheEverydayActionsAndPiecesSaysWhatItKnows() {
+        show()
+        rule.onNode(hasTestTag(DetailsSection.SHARE.tag)).performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals("Share, transfer details", pane())
+        DetailsActions.section(rule, DetailsSection.PIECES)
+        wait("which pieces it has")
+        assertEquals(emptyList<String>(), client.writes.toList())
+    }
+
     @Test fun everyFormerFunctionHasItsView() {
         show()
         fun at(section: DetailsSection, vararg texts: String) {
@@ -145,7 +176,7 @@ class TransferDetailsSectionsTest {
         at(DetailsSection.FILES, "Filter files by path", "Apply 0 priority changes")
         at(DetailsSection.PEERS, "Trackers")
         at(DetailsSection.SPEED, "Speed history")
-        at(DetailsSection.STORAGE, "Save folder reported by engine:", "New absolute folder on Seedbox")
+        at(DetailsSection.STORAGE, "Save folder:", "New absolute folder on Seedbox")
         at(DetailsSection.SHARE, "Share magnet link")
         at(DetailsSection.COLLECTIONS, "Collections: none")
         at(DetailsSection.NOTES, "Edit private note", "Track outcome")
@@ -154,16 +185,18 @@ class TransferDetailsSectionsTest {
             "Capabilities in this client")
     }
 
-    @Test fun backLeavesTheViewAndItsDraftIsStillThere() {
+    @Test fun aFoldedPartAndAViewThatWasLeftKeepTheirDrafts() {
         show()
         DetailsActions.section(rule, DetailsSection.NOTES)
-        assertEquals("Notes & goals, transfer details", pane())
+        assertEquals("it unfolds in place", "Transfer details", pane())
         wait("Edit private note")
         rule.onNodeWithText("Edit private note").performScrollTo().performClick()
         rule.onNode(hasTestTag("private-transfer-note-input")).performScrollTo().performTextInput("half a thought")
+        // Folded, and another view opened and left.
+        DetailsActions.section(rule, DetailsSection.SHARE)
+        assertEquals("Share, transfer details", pane())
         rule.runOnIdle { requireNotNull(back).onBackPressed() }
         rule.waitForIdle()
-        if (pane() != "Transfer details") { rule.runOnIdle { requireNotNull(back).onBackPressed() }; rule.waitForIdle() }
         assertEquals("Transfer details", pane())
         rule.onAllNodes(hasText("half a thought")).fetchSemanticsNodes().let { assertTrue("a left view is not read aloud", it.isEmpty()) }
         DetailsActions.section(rule, DetailsSection.NOTES)
@@ -173,7 +206,7 @@ class TransferDetailsSectionsTest {
     @Test fun lockingHidesAnOpenViewAndAnotherTransferStartsAtItsDashboard() {
         show()
         DetailsActions.section(rule, DetailsSection.STORAGE)
-        wait("Save folder reported by engine:")
+        wait("Save folder:")
         rule.runOnIdle { shown.value = detail(availability = EnvironmentAvailability.LOCKED) }
         rule.waitForIdle()
         assertEquals("Transfer details", pane())
@@ -214,6 +247,7 @@ class TransferDetailsSectionsTest {
         store.save("sections", client.hash, null, TransferOutcome.start(1L))
         rule.setContent { ChunksTheme { androidx.compose.runtime.CompositionLocalProvider(
             LocalDetailsNav provides androidx.compose.runtime.remember { DetailsNav(mutableStateOf(null)) }) {
+            DetailsInlineSections(requireNotNull(LocalDetailsNav.current), "Local")
             DetailsCollections("sections", client.hash, "Field recordings",
                 outcome = OutcomeObservation(true, 1_000_000, false, false, false, OutcomeEvidenceSource.LOCAL_ENGINE))
         } } }

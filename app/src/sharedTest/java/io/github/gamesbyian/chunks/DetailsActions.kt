@@ -1,20 +1,25 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 
-/** Moves between the focused views of Transfer Details the way a person does, with its own buttons. */
+/** Moves between the parts of Transfer Details the way a person does, with its own buttons. */
 internal object DetailsActions {
     private fun ComposeTestRule.has(tag: String): Boolean = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
 
-    /** Back to the compact first view. Nothing happens if it is shown already. */
+    /** Back to the compact first page, with every part folded. Nothing happens if it is shown already. */
     fun dashboard(rule: ComposeTestRule) {
         rule.waitForIdle()
         if (rule.has(DETAILS_SECTION_BACK)) press(rule, DETAILS_SECTION_BACK)
+        DetailsSection.entries.filter { it.inline }.forEach { if (open(rule, it)) press(rule, it.tag) }
     }
+
+    fun open(rule: ComposeTestRule, section: DetailsSection): Boolean = rule.onAllNodes(hasTestTag(section.tag)).fetchSemanticsNodes()
+        .any { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.StateDescription) == "Expanded" }
 
     fun section(rule: ComposeTestRule, section: DetailsSection) {
         dashboard(rule)

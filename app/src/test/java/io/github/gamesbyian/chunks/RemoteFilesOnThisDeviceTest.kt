@@ -329,6 +329,7 @@ class RemoteFilesOnThisDeviceTest {
         }
         rule.onNodeWithTag("$tag.find").assertIsNotEnabled()
         rule.onNodeWithTag("$tag.setup").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag("$tag.others").performClick()
         rule.waitUntil(5_000) { client.reads.get() == 1 }
         rule.onNodeWithTag("$tag.test").assertIsNotEnabled()
         rule.onNodeWithTag("$tag.root").performTextReplacement("/downloads")

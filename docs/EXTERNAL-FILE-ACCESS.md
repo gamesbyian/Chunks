@@ -41,13 +41,16 @@ This clarifies the existing O156 external-file-access journey and O059 mapped ac
 
 **Passwords** stay in memory unless the person chooses to keep one. A kept one is in the encrypted store of the automatic deliveries' passwords and follows the same "remember sign-ins" setting. A refused sign-in drops it, and it is not tried again. Removing the folder, signing out or forgetting the client erases it. It is not part of an exported settings file.
 
-**File menu.** Every file row in Details → Files has the same menu: Open, Open with…, Download to this device, Copy web link, Share file and Properties. Device files have no download or link. A file known to be unfinished offers only Properties. For now only rTorrent and qBittorrent give out the original torrent that files are checked with; on other clients the menu says so.
+**File menu.** Every file row in Details → Files has the same menu: Open, Open with… (Stream and Stream with… for a video or sound file elsewhere), Download to device, Copy web link, Share file and Properties. Device files have no download or link. A file known to be unfinished offers only Properties. For now only rTorrent and qBittorrent give out the original torrent that files are checked with; on other clients the menu says so.
 
 - Opening a remote file first checks that one file: its size and its middle piece, plus shared pieces where the finished neighbours are there too. Nothing is downloaded whole.
 - Open uses Android's own choice, or the app that the person chose to always use for that kind of file. Kinds are videos, music and audio, pictures, and otherwise the exact file type. When that app is gone, Android's choice applies again.
 - The other app gets the web address itself only when the folder needs no account or key, the server is public, Chunks uses no proxy for it, the client's transfers are not protected and an app here opens that address. Otherwise it gets the checked, seekable content address from `LocalPayloadAccess`, whose limits, revocation and privacy checks are unchanged. There is no second grant store or cache.
 - Copy web link is offered for web folders without a key, after the same check. It never contains the account.
-- When file access is missing, or its sign-in ended, the editor opens over the file. "Try again" then repeats the chosen action.
+- When file access is missing, or its sign-in ended, the editor opens over the file. Once a folder is saved after its test, or signed in to, the chosen action goes on once. Closing the editor, another transfer or a lock ends the request.
+- Setup proposes the folder above this transfer that most of the client's transfers are in. It can be changed.
+- The client's own saved sign-in is offered only when the folder's address is on exactly the same https host and port. It is used only when the person chooses it there, and a changed address takes that choice back. It is never tried by itself or put in an address.
+- "Open with" shows each app's own icon and name, read from the installed app after a query for that one kind of file. There is no list of installed apps, no bundled logo and no download. An app that is gone gets no icon and no launch.
 - Properties has "Stop access for other apps", which ends every open file.
 
 **Not applicable:** Places lists the folders of transfers, not files, so it has no file menu.

@@ -1879,7 +1879,7 @@ internal fun CombinedTransfersScreen(
                                 current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         }
                         if (!operationsStale && copyOwner != null) {
-                            InSection(DetailsSection.DIAGNOSTICS) {
+                            InSection(DetailsSection.PIECES) {
                                 RTorrentPieceMapPanel(boundRemote, boundRow.hash, boundRow.started) { copyOwner.current() }
                             }
                         }

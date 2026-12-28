@@ -95,7 +95,7 @@ class QBittorrentRegistrationPanelTest {
             "torrents/setLocation?hashes=$locator&location=%2Fnew"), writes)
     }
 
-    /** In Details every control of a hybrid job stands in one view, and none of its private reads starts by itself. */
+    /** In Details every control of a hybrid job stands in one part, and none of its private reads starts by itself. */
     @Test fun detailsSplitsTheControlsAndReadsNothingUnasked() {
         val identity = TorrentIdentity("ef".repeat(20), "0a".repeat(32))
         val locator = requireNotNull(identity.v2).take(40)
@@ -116,6 +116,7 @@ class QBittorrentRegistrationPanelTest {
                     nav.actions.values.forEach { it(Modifier) }
                     QBittorrentRegistrationPanel(profile, registration, active = false, documentPicker = null, metadataPending = false,
                         lookupActive = false, refresh = {}) { true }
+                    DetailsInlineSections(nav, "studio")
                 }
             }
         }
@@ -127,10 +128,11 @@ class QBittorrentRegistrationPanelTest {
         val homes = mapOf("Review sequential download" to DetailsSection.SPEED, "Queue order needs" to DetailsSection.PRIORITY,
             "Move files to another folder…" to DetailsSection.STORAGE, "Review file priorities on" to DetailsSection.FILES,
             "Read files" to DetailsSection.FILES, "Review existing data" to DetailsSection.FILES,
-            "Review piece states…" to DetailsSection.DIAGNOSTICS)
+            "Review piece states…" to DetailsSection.PIECES)
         for (section in DetailsSection.entries) {
             open(section)
             for ((text, home) in homes) assertEquals("$text in ${section.label}", home == section, has(text))
+            if (section.inline) compose.runOnIdle { nav.fold(section) } else compose.runOnIdle { nav.close() }
         }
         assertEquals("the private definition waits for the person", emptyList<String>(), asked.filter { "export" in it })
     }

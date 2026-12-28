@@ -4,6 +4,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -39,20 +40,24 @@ class MediaManagerDetailsHandoffTest {
 
     @Test fun aCompleteRemoteTransferOffersBothManagersWithTheReviewNote() {
         render(EnvironmentId("media-handoff-remote"), 1_000_000)
-        rule.onNodeWithText("Ask Sonarr to import this download").performScrollTo().assertExists()
-        rule.onNodeWithText("Ask Radarr to import this download").performScrollTo().assertExists()
-        rule.onNodeWithText("The suggested folder joins", substring = true).performScrollTo().assertExists()
-        // Offering the action sends nothing; the dialog (not opened here) owns the one request.
+        rule.onNodeWithText("Import to Sonarr").performScrollTo().assertExists()
+        rule.onNodeWithText("Import to Radarr").performScrollTo().assertExists()
+        val pair = listOf("Import to Sonarr", "Import to Radarr").map { rule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+        assertEquals("side by side", pair[0].top, pair[1].top)
+        // Offering the action sends nothing. The dialog owns the one request, and says where its folder comes from.
         assertEquals(0, rule.onAllNodesWithText("Send one import request").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Import to Sonarr").performClick()
+        rule.onNodeWithText("Suggested from the folder the client reports", substring = true).assertExists()
+        rule.onNodeWithText("/downloads/complete/Show S01").assertExists()
     }
 
     @Test fun aLocalTransferOffersNoHandoff() {
         render(EnvironmentSnapshots.LOCAL, 1_000_000)
-        assertEquals(0, rule.onAllNodesWithText("Ask Sonarr to import this download").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Import to Sonarr").fetchSemanticsNodes().size)
     }
 
     @Test fun anIncompleteRemoteTransferOffersNoHandoff() {
         render(EnvironmentId("media-handoff-partial"), 999_999)
-        assertEquals(0, rule.onAllNodesWithText("Ask Sonarr to import this download").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Import to Sonarr").fetchSemanticsNodes().size)
     }
 }

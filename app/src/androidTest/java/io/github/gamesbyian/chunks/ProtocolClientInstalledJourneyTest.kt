@@ -674,7 +674,7 @@ class ProtocolClientInstalledJourneyTest {
             waitFor("exact piece fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
             assertFalse(visible("qBittorrent reported 2 of 3 pieces downloaded."))
-            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
+            DetailsActions.section(rule, DetailsSection.PIECES)
             activate("Review piece states…")
             val summary = "qBittorrent reported 2 of 3 pieces downloaded."
             val rows = listOf(
@@ -731,7 +731,7 @@ class ProtocolClientInstalledJourneyTest {
             val details = hasContentDescription("Details for chunks-transmission-three-piece-fixture.bin", substring = true)
             waitFor("exact piece fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
-            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
+            DetailsActions.section(rule, DetailsSection.PIECES)
             val summary = "Transmission reported 2 of 3 verified pieces."
             val rows = listOf("Piece 1 · 1 reported verified · 0 absent", "Piece 2 · 0 reported verified · 1 absent",
                 "Piece 3 · 1 reported verified · 0 absent")
@@ -840,7 +840,7 @@ class ProtocolClientInstalledJourneyTest {
                 }.getOrDefault(false)
             }
             LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
-            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
+            DetailsActions.section(rule, DetailsSection.PIECES)
             awaitPieceClipboardFocus(scenario)
             scenario.onActivity {
                 val clipboard = it.getSystemService(ClipboardManager::class.java)
@@ -957,10 +957,11 @@ class ProtocolClientInstalledJourneyTest {
                     return focused
                 }
                 picker.requireForeground("before-launch", ::activityFocused)
+                activate("others")
                 activate("choose")
                 picker.choose()
                 picker.requireForeground("after-confirmation", ::activityFocused)
-                val chosen = hasTestTag("$REMOTE_PATHS_TAG.choose") and hasText("Folder chosen; choose another")
+                val chosen = hasTestTag("$REMOTE_PATHS_TAG.choose") and hasText("Change folder")
                 try {
                     waitFor("Details shows the real chooser result", 20_000) {
                         runCatching { scrollToNode(chosen); true }.getOrDefault(false)

@@ -38,6 +38,8 @@ internal object ChunksMoulds {
     /** Very restrained, with the straight left edge that the client's colour band follows. */
     val Card = FrameMould(13.dp, .6f, 1.9f, .12f, 1.2.dp, .9.dp, straightLeft = true)
     val Artwork = FrameMould(9.dp, .7f, 1.9f, .16f, 1.8.dp, 1.8.dp)
+    /** Another app's icon at 40dp or less. Between a button and artwork, so a logo near a corner stays whole. */
+    val App = FrameMould(10.dp, .85f, 1.4f, .12f, 1.4.dp, 1.4.dp)
     /** Corners carry the character. The long sides stay almost level. */
     val Banner = FrameMould(14.dp, .65f, 1.9f, .12f, 1.2.dp, .7.dp)
     /** The curve ends before a floating label begins. */

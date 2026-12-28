@@ -821,7 +821,7 @@ internal class MainActivityRealMagnetJourney(
                 visible("Exact infohash: $hash"))
             DetailsActions.section(rule, DetailsSection.STORAGE)
             assertTrue("Combined Details changed the observed remote Place",
-                visible("Save folder reported by engine: $expectedPlace"))
+                visible("Save folder: $expectedPlace"))
             // Reading a transfer never grants a Start/Stop/Remove authority,
             // changes its target, or performs any write.
             clickTag(ChunksSemantics.FOOTER_TRANSFERS)

@@ -114,7 +114,7 @@ class CombinedDetailIdentityInstrumentedTest {
         val matching = colourPixels()
         assertTrue("The chosen client colour must survive opening details", matching >= 32)
         save("combined-detail-identity-$width-200pct", rule.onNodeWithTag("combined-detail-viewport").captureToImage().asAndroidBitmap())
-        val place = rule.onNodeWithText("Save folder reported by engine: $path").performScrollTo()
+        val place = rule.onNodeWithText("Save folder: $path").performScrollTo()
         place.assertExists()
         val layouts = mutableListOf<TextLayoutResult>()
         place.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }

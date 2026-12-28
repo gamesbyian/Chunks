@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -40,15 +41,12 @@ internal fun MediaManagerConnectionPanel() {
     var manager by remember { mutableStateOf<MediaManagerKind?>(null) }
     var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
     ToolGroup("Sonarr and Radarr") {
-        MediaManagerKind.entries.forEach { kind ->
-            OutlinedButton(onClick = { manager = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                GlyphLabel(R.drawable.chunks_glyph_scan, "Check a ${kind.title} connection")
+        ResponsiveActionGroup(maxColumns = 2) { cell ->
+            MediaManagerKind.entries.forEach { kind ->
+                OutlinedButton(onClick = { manager = kind }, modifier = cell) { GlyphLabel(R.drawable.chunks_glyph_scan, "Check ${kind.title}") }
             }
-        }
-        MediaManagerKind.entries.forEach { kind ->
-            OutlinedButton(onClick = { importer = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                contentPadding = CompactButtonPadding) {
-                GlyphLabel(R.drawable.chunks_glyph_transfers, "Ask ${kind.title} to import a completed download")
+            MediaManagerKind.entries.forEach { kind ->
+                OutlinedButton(onClick = { importer = kind }, modifier = cell) { GlyphLabel(R.drawable.chunks_glyph_transfers, "Import to ${kind.title}") }
             }
         }
         Text("Rules that do this by themselves are in each client's settings.", style = MaterialTheme.typography.bodySmall)
@@ -68,17 +66,13 @@ internal fun MediaManagerDetailsHandoff(reportedFolder: String, torrentName: Str
     var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
     val suggestion = remember(reportedFolder, torrentName) { mediaManagerPathSuggestion(reportedFolder, torrentName) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Media import", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         ResponsiveActionGroup(maxColumns = 2) { cell ->
             MediaManagerKind.entries.forEach { kind ->
                 OutlinedButton(onClick = { importer = kind }, modifier = cell,
-                    contentPadding = CompactButtonPadding) {
-                    Text("Ask ${kind.title} to import this download")
-                }
+                    contentPadding = CompactButtonPadding) { Text("Import to ${kind.title}") }
             }
         }
-        Text("The suggested folder joins the folder this client reports with the torrent name. " +
-            "Check it matches the path the media manager sees before sending.",
-            style = MaterialTheme.typography.bodySmall)
     }
     importer?.let { MediaManagerImportDialog(it, initialPath = suggestion, infoHash = infoHash) { importer = null } }
 }
@@ -160,6 +154,8 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
                 OutlinedTextField(path, { if (it.length <= 4096) { path = it; outcome = null } },
                     label = { Text("Completed folder as $name sees it") }, singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                if (initialPath.isNotEmpty()) Text("Suggested from the folder the client reports and the torrent's name. " +
+                    "Check that it is the path $name sees.", style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { run(check = true) }, modifier = Modifier.heightIn(min = 48.dp),
                     enabled = job == null && address.isNotBlank() && key.isNotBlank() && path.isNotBlank()) {
                     Text("Check the earlier request")

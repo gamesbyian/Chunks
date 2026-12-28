@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlin.math.ceil
 
 /** Less room than this, counted at ordinary text size, is too narrow for two long labels. */
 private val LongLabelRow = 220.dp
@@ -39,10 +40,10 @@ internal fun ResponsiveActionGroup(
         val columns = if (stackNarrow && maxColumns == 2 && maxWidth / fontScale < LongLabelRow) 1
             else minOf(maxColumns, if (maxWidth < 380.dp || fontScale >= 1.5f) 2 else 3)
         val gap = 8.dp
-        // Whole pixels, rounded down: rounding each cell up would overflow the row by a pixel at odd
-        // widths and drop the last button onto a line of its own.
+        // Whole pixels, with the cells rounded down and the gap rounded up, which is how FlowRow counts it. One
+        // pixel more at some width and pixel density drops the last button onto a line of its own.
         val buttonWidth = with(LocalDensity.current) {
-            ((maxWidth.roundToPx() - gap.roundToPx() * (columns - 1)) / columns).toDp()
+            ((maxWidth.roundToPx() - ceil(gap.toPx()).toInt() * (columns - 1)) / columns).toDp()
         }
         FlowRow(
             modifier = Modifier.fillMaxWidth(),

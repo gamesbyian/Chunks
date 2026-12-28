@@ -125,15 +125,15 @@ private fun RevokeArchiveApprovals(settings: LocalArchiveAutomaticSettings, visi
     if (confirm) {
         Text("Clear automatic extraction approvals for all Local transfers, including hidden transfers, and every saved rule. " +
             "This leaves timing settings and existing outputs in place. Work already publishing may finish.")
-        OutlinedButton(onClick = {
-            if (visible() && confirm) {
-                confirm = false
-                revoked = null
-                scope.launch { revoked = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { settings.revokeAll() } }
-            }
-        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear all Local extraction approvals") }
-        OutlinedButton(onClick = { confirm = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Keep approvals")
+        ResponsiveActionGroup(maxColumns = 2) { cell ->
+            OutlinedButton(onClick = {
+                if (visible() && confirm) {
+                    confirm = false
+                    revoked = null
+                    scope.launch { revoked = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { settings.revokeAll() } }
+                }
+            }, modifier = cell) { Text("Clear all Local extraction approvals") }
+            OutlinedButton(onClick = { confirm = false }, modifier = cell) { Text("Keep approvals") }
         }
     } else {
         OutlinedButton(onClick = { confirm = true }, modifier = Modifier.heightIn(min = 48.dp)) {

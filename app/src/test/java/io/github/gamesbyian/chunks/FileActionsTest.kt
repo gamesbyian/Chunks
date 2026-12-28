@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
@@ -120,9 +121,8 @@ class FileActionsTest {
     }
 
     private fun fill(address: String, user: String = "", password: String = "") {
-        awaitTag("$tag.web")
-        rule.onNodeWithTag("$tag.web").performScrollTo().performClick()
-        rule.onNodeWithTag("$tag.web.folder").performTextReplacement(address)
+        awaitTag("$tag.web.folder")
+        rule.onNodeWithTag("$tag.web.folder").performScrollTo().performTextReplacement(address)
         if (user.isEmpty()) return
         rule.onNodeWithTag("$tag.web.user").performTextReplacement(user)
         rule.onNodeWithTag("$tag.web.password").performTextReplacement(password)
@@ -171,18 +171,18 @@ class FileActionsTest {
         assertEquals(emptyList<RemotePathRule>(), rules())
     }
 
-    private fun files(protect: Boolean = false) {
+    private fun files(protect: Boolean = false, label: String = "Seedbox", text: Float = 1f, theme: AppTheme = AppTheme.DARK) {
         if (protect) assertTrue(TransferPrivacyPolicyStore(context).setMode(privacy, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = true))
-        rule.setContent { ChunksTheme(AppTheme.DARK) { Surface(color = ChunksColors.Background) {
+        rule.setContent { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, text)) { ChunksTheme(theme) { Surface(color = ChunksColors.Background) {
             val client = remember { Client() }
-            RemoteFileActions("box", "Seedbox", fx.infoHashV1, client, current = true, owner = remember { DetailCopyOwner(Any(), privacyScope = privacy) { true } }) {
+            RemoteFileActions("box", label, fx.infoHashV1, client, current = true, owner = remember { DetailCopyOwner(Any(), privacyScope = privacy) { true } }) {
                 Column(Modifier.padding(12.dp)) {
                     names.entries.forEachIndexed { i, (path, b) -> androidx.compose.foundation.layout.Row {
                         Text(path, Modifier.weight(1f)); FileActionsButton(ListedFile(i, "Film/$path", b.size.toLong(), if (i == 0) null else b.size.toLong())) } }
                     FileActionsButton(ListedFile(9, "Film/later.mkv", 100, 5))
                 }
             }
-        } } }
+        } } } }
     }
     private fun use(index: Int, use: FileUse) {
         rule.onNodeWithTag("$FILE_ACTIONS_TAG.$index").assertHeightIsAtLeast(48.dp).performClick()
@@ -192,6 +192,8 @@ class FileActionsTest {
         rule.waitUntil(10_000) { app.peekNextStartedActivity() != null }
         return app.nextStartedActivity
     }
+    private fun icon(app: String, icon: android.graphics.drawable.Drawable) =
+        shadowOf(context.packageManager).addActivityIcon(ComponentName("com.example.$app", "com.example.$app.Play"), icon)
     private fun player(label: String, name: String, mime: String, scheme: String = "content") {
         val component = ComponentName("com.example.$name", "com.example.$name.Play")
         shadowOf(context.packageManager).apply {
@@ -205,22 +207,107 @@ class FileActionsTest {
     @Test fun openingBeforeSetupAsksForItOnceAndReturnsToTheFile() {
         files()
         use(0, FileUse.OPEN)
-        await("no way to read its files yet")
-        rule.onNodeWithTag("$tag.setup").performClick()
+        await("Set up streaming")
+        await("Chunks needs to reach its downloads folder")
         await("/home/me/downloads")
         fill("https://box.example/me/")
         shoot(rule.onNode(isDialog()), "setup-over-file")
         rule.onNodeWithTag("$tag.web.test").performScrollTo().performClick()
-        await("Saved.")
-        assertNull(app.peekNextStartedActivity())
-        rule.onNodeWithTag("$FILE_ACTIONS_TAG.again").performClick()
         val opened = started()
+        rule.waitForIdle()
+        assertNull("the request is carried out once", app.peekNextStartedActivity())
+        assertTrue("its setup is gone", rule.onAllNodesWithTag("$FILE_ACTIONS_TAG.setup").fetchSemanticsNodes().isEmpty())
         assertEquals(Intent.ACTION_VIEW, opened.action)
         assertEquals("no app reads the web address itself, so Chunks reads it", "content", opened.data!!.scheme)
         assertTrue(opened.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         assertEquals("video/x-matroska", opened.type)
         assertEquals(null, opened.component)
         assertTrue("nothing was downloaded whole", web.sent < 300_000)
+    }
+
+    @Test @Config(sdk = [35], qualifiers = "w392dp-h800dp-xhdpi")
+    fun aLongAddressNeverFillsTheSetupAndEveryActionCanBeReached() {
+        files(label = "Remote · reader @ https://seedbox-17.a-rather-long-provider-name.example:8443/reader/rutorrent/plugins/httprpc/action.php")
+        use(0, FileUse.OPEN)
+        await("seedbox-17.a-rather-long-provider-name.example")
+        assertFalse("the control address stays out of it", shows("action.php"))
+        apart("setup-long-address")
+        rule.onNodeWithTag("$tag.others").performScrollTo().performClick()
+        for (each in listOf("$tag.sftp", "$tag.webdav", "$tag.choose")) rule.onNodeWithTag(each).performScrollTo().assertHeightIsAtLeast(48.dp)
+        apart("setup-others")
+    }
+
+    @Test @Config(sdk = [35], qualifiers = "w320dp-h640dp-xhdpi")
+    fun setupAndChooserStayUsableOnASmallScreenWithVeryLargeText() {
+        player("Good player", "good", "video/*")
+        files(text = 2f, theme = AppTheme.LIGHT)
+        use(0, FileUse.OPEN_WITH)
+        await("/home/me/downloads")
+        apart("setup-320-200pct")
+        fill("https://box.example/me/")
+        rule.onNodeWithTag("$tag.web.test").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        await("Stream with")
+        await("Good player")
+        assertNull("the chooser that was asked for, not a launch", app.peekNextStartedActivity())
+        apart("stream-with-320-200pct")
+    }
+
+    /** The dialog's own actions neither cover each other nor its content. */
+    private fun apart(name: String) {
+        rule.waitForIdle()
+        shoot(rule.onNode(isDialog()), name)
+        val actions = listOf("Select text", "Not now", "Close", "Try again").flatMap { rule.onAllNodesWithText(it).fetchSemanticsNodes() }.map { it.boundsInRoot }
+        assertTrue(actions.size >= 2)
+        for ((i, a) in actions.withIndex()) for (b in actions.drop(i + 1)) assertFalse("$a over $b", a.overlaps(b))
+        val body = rule.onAllNodes(hasScrollAction()).fetchSemanticsNodes().map { it.boundsInRoot }.first { it.height > 100 }
+        for (a in actions) assertTrue("$body over $a", body.bottom <= a.top + 1)
+    }
+
+    @Test fun aClientsOwnSignInIsOfferedOnlyForItsOwnServerAndOnlyWhenChosen() {
+        val login = io.github.gamesbyian.chunks.rpc.RemoteCredentials("https://box.example/RPC2", "me", "pw")
+        fun at(address: String) = (WebFolder.review(address, "") as WebFolder.Review.Folder).folder
+        assertTrue(sameServer(login, at("https://box.example/me/")))
+        assertTrue(sameServer(login, at("https://BOX.example:443/")))
+        for (other in listOf("https://box.example:8443/me/", "https://files.box.example/me/", "https://example/me/")) assertFalse(other, sameServer(login, at(other)))
+        assertFalse("never from a client reached without encryption",
+            sameServer(io.github.gamesbyian.chunks.rpc.RemoteCredentials("http://box.example/RPC2", "me", "pw"), at("https://box.example/me/")))
+        val sent = ArrayList<Pair<String?, String>>()
+        rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+            WebFolderReadSetup(true, "", "", "Seedbox", login) { route, secret -> sent += WebFolder.of(route)?.user to secret }
+        } } }
+        rule.onNodeWithTag("$tag.web.folder").performTextReplacement("https://elsewhere.example/me/")
+        rule.onNodeWithTag("$tag.web.own").assertDoesNotExist()
+        rule.onNodeWithTag("$tag.web.folder").performTextReplacement("https://box.example/me/")
+        rule.onNodeWithTag("$tag.web.test").performClick()
+        rule.onNodeWithTag("$tag.web.own").performClick()
+        rule.onNodeWithTag("$tag.web.test").performClick()
+        // Another address starts without it again.
+        rule.onNodeWithTag("$tag.web.folder").performTextReplacement("https://box.example/other/")
+        rule.onNodeWithTag("$tag.web.test").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf<Pair<String?, String>>("" to "", "me" to "pw", "" to ""), sent)
+    }
+
+    @Test fun clientsAreNamedShortly() {
+        assertEquals("Wood", shortClientName("Remote · Wood"))
+        assertEquals("Wood", shortClientName("Wood"))
+        assertEquals("box.example", shortClientName("Remote · me @ https://box.example/RPC2"))
+        assertEquals("box.example", shortClientName("https://box.example/RPC2"))
+    }
+
+    @Test fun anotherAppsIconKeepsItsColoursAndProportionsInsideOneSteadyOutline() {
+        val red = android.graphics.drawable.ColorDrawable(android.graphics.Color.RED)
+        val adaptive = AppIcons.draw(android.graphics.drawable.AdaptiveIconDrawable(red, null), 80)!!
+        assertEquals("an adaptive icon fills its outline", android.graphics.Color.RED, adaptive.getPixel(1, 1))
+        val wide = android.graphics.drawable.GradientDrawable().apply { setColor(android.graphics.Color.BLUE); setSize(200, 100) }
+        val legacy = AppIcons.draw(wide, 80)!!
+        assertEquals("another one is whole, with room round it", 0, legacy.getPixel(2, 40))
+        assertEquals(android.graphics.Color.BLUE, legacy.getPixel(40, 40))
+        assertEquals("and is not stretched", 0, legacy.getPixel(40, 20))
+        assertNull(AppIcons.read(context, ComponentName("gone.app", "gone.app.Play"), 80))
+        val one = AppIcons.outline(ComponentName("a.b", "a.b.Play"))
+        assertEquals("one app, one outline", one, AppIcons.outline(ComponentName("a.b", "a.b.Other")))
+        assertFalse(one == AppIcons.outline(ComponentName("a.c", "a.b.Play")))
     }
 
     private fun setUp(user: String = "", password: String = "") {
@@ -259,16 +346,21 @@ class FileActionsTest {
 
     @Test fun aChosenAppIsUsedForItsKindUntilItIsGone() {
         player("Good player", "good", "video/*"); player("Reader", "reader", "text/*")
+        icon("good", android.graphics.drawable.AdaptiveIconDrawable(android.graphics.drawable.ColorDrawable(0xFFFF8800.toInt()), null))
         setUp()
         files()
         use(0, FileUse.OPEN_WITH)
         await("Good player")
         assertFalse("only apps for this kind", shows("Reader"))
+        assertEquals("the app's own icon beside its name", 1, rule.onAllNodesWithTag("app-mark", useUnmergedTree = true).fetchSemanticsNodes().size)
         shoot(rule.onNode(isDialog()), "open-with")
         rule.onNodeWithTag("$FILE_ACTIONS_TAG.always").performClick()
         rule.onNodeWithText("Good player").performClick()
         assertEquals("com.example.good", started().component!!.packageName)
-        use(0, FileUse.OPEN)
+        rule.onNodeWithTag("$FILE_ACTIONS_TAG.0").performClick()
+        await("Stream in Good player")
+        shoot(rule.onNodeWithTag("$FILE_ACTIONS_TAG.OPEN"), "stream-in")
+        rule.onNodeWithTag("$FILE_ACTIONS_TAG.OPEN").performClick()
         assertEquals("com.example.good", started().component!!.packageName)
         use(1, FileUse.OPEN)
         assertEquals("other kinds are not affected", null, started().component)
