@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -127,10 +128,6 @@ internal fun localOnlyEmptyInventoryMessage(confirmedCurrent: Boolean): String =
 /** Unconditional leading items: header (0), Add destinations (1), batch (2), view (3). */
 internal const val COMBINED_ADD_ITEM_KEY = "combined-add-destinations"
 internal const val COMBINED_ADD_ITEM_INDEX = 1
-// The first item is the heading; the second is Add choices. The filter
-// disclosure is the *third* item (zero-based index 2), before search.
-// Scrolling to 3 can leave the just-opened filters clipped at 320dp/200%.
-internal const val COMBINED_VIEW_ITEM_INDEX = 2
 
 /**
  * Save only the exact read-only detail identity across rotation/process recreation.
@@ -401,17 +398,14 @@ internal fun CombinedTransferRow(
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(frame).background(ChunksColors.Surface)) {
         // Colour is supplementary: the exact environment name is always present.
         Box(Modifier.width(6.dp).fillMaxHeight().background(accent))
-        if (selection != null) Checkbox("CombinedTransfersParts.1", checked = selection, onCheckedChange = onSelect,
-            modifier = Modifier.padding(start = 4.dp).align(Alignment.CenterVertically).semantics {
-                contentDescription = "Select ${row.displayName} on $environmentLabel"
-            })
         val toggle = onToggleExpanded ?: onDetails
         val detailsTag = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${row.key.environment.value}.${row.key.infoHash}"
         val rowDetailsTag = if (onToggleExpanded == null) Modifier.testTag(detailsTag) else Modifier
         Column(Modifier.weight(1f).heightIn(min = 48.dp)
             .padding(start = 10.dp, end = 10.dp, top = spacing + 4.dp, bottom = spacing + 4.dp)
-            .then(rowDetailsTag)
-            .clickable(role = Role.Button,
+            .then(if (selection != null) Modifier.toggleable(selection, role = Role.Checkbox, onValueChange = onSelect)
+                .semantics { contentDescription = "Select ${row.displayName} on $environmentLabel" }
+            else rowDetailsTag.clickable(role = Role.Button,
                 onClickLabel = if (onToggleExpanded == null) "Open full transfer details"
                     else if (expanded) "Collapse transfer" else "Expand transfer controls",
                 onClick = toggle)
@@ -420,7 +414,7 @@ internal fun CombinedTransferRow(
                     "Details for ${row.displayName} on $environmentLabel"
                     else "${row.displayName} on $environmentLabel"
                 if (onToggleExpanded != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
-            }.then(actions),
+            }).then(actions),
             verticalArrangement = Arrangement.spacedBy(spacing)) {
             // Intrinsic-height rows cannot query a BoxWithConstraints/SubcomposeLayout.
             // Observe only the available horizontal size, leaving the source-colour rail
@@ -435,11 +429,15 @@ internal fun CombinedTransferRow(
                     measuredWidth = with(density) { it.width.toDp() }
                 }, verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!presentation.textOnly) TransferRowArtwork(row.privateRecordKey, row.originalName,
-                        modifier = Modifier.testTag("combined-card-artwork"),
-                        hidden = source?.availability == EnvironmentAvailability.LOCKED,
-                        height = if (expanded) 100.dp else collapsedArtworkHeight,
-                        maxWidth = artMaxWidth)
+                    // The tick lies over the picture's corner, so nothing on the card moves when selecting begins.
+                    if (!presentation.textOnly) Box {
+                        TransferRowArtwork(row.privateRecordKey, row.originalName,
+                            modifier = Modifier.testTag("combined-card-artwork"),
+                            hidden = source?.availability == EnvironmentAvailability.LOCKED,
+                            height = if (expanded) 100.dp else collapsedArtworkHeight,
+                            maxWidth = artMaxWidth)
+                        if (selection != null) SelectionMark(selection, Modifier.align(Alignment.TopStart).padding(2.dp))
+                    }
                     Column(Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(spacing)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -453,7 +451,9 @@ internal fun CombinedTransferRow(
                     maxLines = if (density.fontScale >= 1.3f) 2 else 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = 6.dp))
-                if (onToggleExpanded == null) Text("Details", style = MaterialTheme.typography.labelSmall,
+                if (selection != null) {
+                    if (presentation.textOnly) SelectionMark(selection, Modifier.overhangHeight(16.dp))
+                } else if (onToggleExpanded == null) Text("Details", style = MaterialTheme.typography.labelSmall,
                     color = ChunksColors.TextSecondary)
             }
             // The title has the whole column: nothing shares its line.
@@ -698,8 +698,6 @@ internal suspend fun serverCapabilities(
 
 @Composable
 internal fun CombinedBatchSection(
-    selecting: Boolean,
-    onSelecting: (Boolean) -> Unit,
     selected: Set<UnifiedTransferKey>,
     visible: Set<UnifiedTransferKey>,
     labels: Map<EnvironmentId, String>,
@@ -714,10 +712,8 @@ internal fun CombinedBatchSection(
         mutableStateOf<Boolean?>(null)
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { onSelecting(!selecting); confirming = null }, enabled = !running,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text(if (selecting) "Done selecting" else "Select…") }
         CombinedBatchFeedback(running = running, outcomes = result)
-        if (!selecting || selected.isEmpty()) return@Column
+        if (selected.isEmpty()) return@Column
         val hidden = (selected - visible).size
         Text("${selected.size} selected" + (if (hidden > 0) ", $hidden not shown by the current view" else ""),
             style = MaterialTheme.typography.titleSmall)

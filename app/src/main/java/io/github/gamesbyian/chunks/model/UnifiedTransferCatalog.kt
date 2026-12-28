@@ -229,7 +229,7 @@ enum class TransferRowDensity { COMPACT, STANDARD, ROOMY }
 data class TransferRowPresentation(
     val textOnly: Boolean = false,
     val fields: Set<TransferRowField> = emptySet(),
-    val density: TransferRowDensity = TransferRowDensity.STANDARD
+    val density: TransferRowDensity = TransferRowDensity.COMPACT
 )
 
 data class UnifiedTransferQuery(

@@ -21,6 +21,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
+import io.github.gamesbyian.chunks.model.TransferRowDensity
 import io.github.gamesbyian.chunks.model.TransferSortOrdering
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 
@@ -35,9 +36,16 @@ internal object PortableTransferDisplay {
         if (input.length > MAX_CHARS) return null
         val text = input.trim().replace("\r\n", "\n")
         if (!text.startsWith(HEADER)) return null
-        val proposed = CombinedViewPreferences.decode(text.removePrefix(HEADER))
-        // Exact round-trip accepts only the published version and strips no unrecognized fields.
-        return proposed.takeIf { export(it) == text }
+        val proposed = CombinedViewPreferences.decode(text.removePrefix(HEADER), TransferRowDensity.STANDARD)
+        // Exact round-trip accepts only the published forms and strips no unrecognized fields.
+        return proposed.takeIf { export(it) == text || exportWithoutStandardSize(it) == text }
+    }
+
+    /** What earlier versions wrote: no card size when it was Standard, and no display at all when it was plain. */
+    private fun exportWithoutStandardSize(query: UnifiedTransferQuery): String? {
+        if (query.rowPresentation.density != TransferRowDensity.STANDARD) return null
+        val text = export(query).removeSuffix(";" + TransferRowDensity.STANDARD.name)
+        return if (query.rowPresentation.textOnly || query.rowPresentation.fields.isNotEmpty()) text else text.removeSuffix(";0;")
     }
 
     fun applyTo(current: UnifiedTransferQuery, preview: UnifiedTransferQuery): UnifiedTransferQuery =
@@ -117,26 +125,27 @@ private fun RemapTransferView(template: PortableViewScope, current: UnifiedTrans
 internal fun PortableTransferDisplayControls(query: UnifiedTransferQuery,
     labels: Map<EnvironmentId, String> = emptyMap(), available: (EnvironmentViewScope) -> Boolean = { false },
     onApply: (UnifiedTransferQuery) -> Unit) {
-    var open by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var scoped by remember { mutableStateOf<PortableViewScope?>(null) }
     var preview by remember { mutableStateOf<UnifiedTransferQuery?>(null) }
     var outcome by remember { mutableStateOf<String?>(null) }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
 
-    OutlinedButton(onClick = {
-        open = !open
-        exporting = false
-        input = ""
-        preview = null
-        outcome = null
-    }, modifier = target) { Text(if (open) "Hide display preferences transfer" else "Transfer display preferences") }
-    if (!open) return
-
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { exporting = !exporting }, modifier = target) {
-            Text(if (exporting) "Hide display export" else "Review display export")
+        Text("Another device", style = MaterialTheme.typography.labelLarge)
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { exporting = !exporting; importing = false }, modifier = place) {
+                Text(if (exporting) "Hide copy" else "Copy from here")
+            }
+            OutlinedButton(onClick = {
+                importing = !importing
+                exporting = false
+                input = ""
+                preview = null
+                outcome = null
+            }, modifier = place) { Text(if (importing) "Hide paste" else "Paste to here") }
         }
         if (exporting) {
             val template = PortableViewScope.from(query)?.takeIf { available(query.scope) }
@@ -149,7 +158,7 @@ internal fun PortableTransferDisplayControls(query: UnifiedTransferQuery,
             } else Text("Choose an available client subset to include its scope and filter.")
             val exact = if (includeScope && template != null) template.encode() else PortableTransferDisplay.export(query)
             val clipboard = rememberInformationClipboard(exact, sensitive = includeScope) {
-                open && exporting && (!includeScope || available(query.scope))
+                exporting && (!includeScope || available(query.scope))
             }
             Text("Copy the current sorting, grouping and row display to another device.",
                 style = MaterialTheme.typography.bodySmall)
@@ -160,12 +169,12 @@ internal fun PortableTransferDisplayControls(query: UnifiedTransferQuery,
                 Text("Copy display preferences")
             }
         }
-        OutlinedTextField(value = input, onValueChange = {
+        if (importing) OutlinedTextField(value = input, onValueChange = {
             input = it.take(PortableTransferDisplay.MAX_CHARS + 1)
             preview = null
             outcome = null
         }, label = { Text("Display preferences text") }, modifier = Modifier.fillMaxWidth())
-        OutlinedButton(onClick = {
+        if (importing) OutlinedButton(onClick = {
             scoped = PortableViewScope.parse(input)
             preview = scoped?.display ?: PortableTransferDisplay.parse(input)
             outcome = if (preview == null) "These display preferences could not be read." else null
@@ -181,12 +190,12 @@ internal fun PortableTransferDisplayControls(query: UnifiedTransferQuery,
             }) {
                 onApply(it)
                 preview = null
-                outcome = "Client scope, filter and display preferences applied."
+                outcome = "Clients, filter and display are ready to apply."
             } else OutlinedButton(onClick = {
                 onApply(PortableTransferDisplay.applyTo(query, reviewed))
                 preview = null
-                outcome = "Display preferences applied."
-            }, modifier = target) { Text("Apply display preferences") }
+                outcome = "Display preferences are ready to apply."
+            }, modifier = target) { Text("Use display preferences") }
             TextButton(onClick = { preview = null }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Cancel display import")
             }
@@ -199,8 +208,8 @@ internal fun describeDisplay(query: UnifiedTransferQuery): String {
     val sort = CombinedSortChoices.first { it.first == query.sortKey }.second
     val ordering = TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction)
     val presentation = query.rowPresentation
-    val kind = if (presentation.textOnly) "Text-only rows" else "Rows with artwork"
+    val kind = if (presentation.textOnly) "Text only" else "With artwork"
     val fields = presentation.fields.sortedBy { it.ordinal }.joinToString(", ") { it.label() }
-    return listOfNotNull(sort, ordering, combinedGroupingLabel(query), presentation.density.label(),
+    return listOfNotNull(sort, ordering, combinedGroupingLabel(query), presentation.density.label() + " cards",
         kind, fields.takeIf(String::isNotEmpty)).joinToString(" · ")
 }

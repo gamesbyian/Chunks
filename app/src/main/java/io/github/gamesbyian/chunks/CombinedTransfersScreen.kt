@@ -153,23 +153,34 @@ private class CombinedBatchViewControls {
     var quickRecheck by mutableStateOf(false)
     var quickResults by mutableStateOf<Map<UnifiedTransferKey, List<String>>>(emptyMap())
     val filePriority = SelectedFilePriorityRun()
+    val idle get() = !batchRunning && quickRunning == null
+
+    /** Leaves both ways of choosing cards. Runs nothing. */
+    fun leave() {
+        selecting = false
+        selected = emptySet()
+        findingFiles = false
+        fileSelection = emptySet()
+    }
+
+    /** The toolbar's one tap in and out. Going out drops the selection and the last result, and runs nothing. */
+    fun toggleSelecting() {
+        val on = !selecting
+        leave()
+        selecting = on
+        batchResult = emptyList()
+    }
 }
 
-private class CombinedBrowseDisclosures(
-    view: Boolean = false,
-    batch: Boolean = false,
-    sort: Boolean = false,
-    source: Boolean = false
-) {
+private class CombinedBrowseDisclosures(view: Boolean = false, tool: TransferTool = TransferTool.NONE, source: Boolean = false) {
     var showingViewOptions by mutableStateOf(view)
-    var showingBatchTools by mutableStateOf(batch)
-    var showingSortOptions by mutableStateOf(sort)
+    var tool by mutableStateOf(tool)
     var showingSourceStatus by mutableStateOf(source)
 
     companion object {
-        val Saver = androidx.compose.runtime.saveable.listSaver<CombinedBrowseDisclosures, Boolean>(
-            save = { listOf(it.showingViewOptions, it.showingBatchTools, it.showingSortOptions, it.showingSourceStatus) },
-            restore = { CombinedBrowseDisclosures(it[0], it[1], it[2], it[3]) }
+        val Saver = androidx.compose.runtime.saveable.listSaver<CombinedBrowseDisclosures, Any>(
+            save = { listOf(it.showingViewOptions, it.tool.name, it.showingSourceStatus) },
+            restore = { CombinedBrowseDisclosures(it[0] as Boolean, TransferTool.valueOf(it[1] as String), it[2] as Boolean) }
         )
     }
 }
@@ -2202,49 +2213,20 @@ internal fun CombinedTransfersScreen(
                         },
                         refreshing = listRefresh.active,
                         onRefresh = listRefresh::start,
-                        filtersExpanded = disclosures.showingViewOptions,
-                        batchExpanded = disclosures.showingBatchTools,
-                        filtersActive = query.filter != UnifiedTransferFilter.ALL ||
-                            query.sortKey != UnifiedSortKey.NAME ||
-                            query.direction != TransferSortOrdering.naturalDirection(query.sortKey.orderingKind()) ||
-                            query.groupingEnabled || sessionView.byType || sessionView.narrowing,
-                        onFilters = {
-                            disclosures.showingViewOptions = !disclosures.showingViewOptions
-                            if (!disclosures.showingViewOptions) disclosures.showingSortOptions = false
-                        },
-                        onBatch = {
-                            batchControls.findingFiles = false
-                            batchControls.fileSelection = emptySet()
-                            disclosures.showingBatchTools = !disclosures.showingBatchTools
-                        }
+                        filtersActive = transferFiltersActive(query, sessionView),
+                        onFilters = { disclosures.showingViewOptions = true },
+                        selecting = batchControls.selecting,
+                        selected = batchControls.selected.size,
+                        selectingEnabled = batchControls.idle,
+                        onSelecting = batchControls::toggleSelecting
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            batchControls.findingFiles = !batchControls.findingFiles
-                            batchControls.fileSelection = emptySet()
-                            batchControls.selecting = false
-                            batchControls.selected = emptySet()
-                            disclosures.showingBatchTools = false
-                        }, enabled = !batchControls.batchRunning && batchControls.quickRunning == null,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-find-files")) {
-                            GlyphLabel(R.drawable.chunks_glyph_scan, if (batchControls.findingFiles) "Done finding files" else "Find files…")
-                        }
-                        if (onDiscover != null) {
-                            var moreTools by remember { mutableStateOf(false) }
-                            Box {
-                                OutlinedButton(onClick = { moreTools = true },
-                                    modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-more-tools")) {
-                                    GlyphLabel(R.drawable.chunks_glyph_settings, "More tools")
-                                }
-                                androidx.compose.material3.DropdownMenu(expanded = moreTools,
-                                    onDismissRequest = { moreTools = false }) {
-                                    androidx.compose.material3.DropdownMenuItem(text = { Text("Discover torrents") },
-                                        onClick = { moreTools = false; onDiscover() },
-                                        modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-discover"))
-                                }
-                            }
-                        }
-                    }
+                    TransferToolButtons(batchControls.findingFiles, enabled = batchControls.idle,
+                        onFindFiles = { val on = !batchControls.findingFiles; batchControls.leave(); batchControls.findingFiles = on },
+                        onDiscover = onDiscover, onShortcuts = { disclosures.tool = TransferTool.SHORTCUTS },
+                        onSelectText = if (!batchControls.idle || result.transfers.isEmpty()) null
+                            else ({ batchControls.leave(); disclosures.tool = TransferTool.NONE; textSelection.value = true }),
+                        onNames = { disclosures.tool = if (disclosures.tool == TransferTool.NAMES) TransferTool.NONE else TransferTool.NAMES },
+                        onDevice = onOpenLocal)
                 }
             }
         }
@@ -2259,120 +2241,11 @@ internal fun CombinedTransfersScreen(
                 }
             }
         }
-        // Explain a nondefault view and expose recovery inside its disclosure,
-        // never as a banner or oversized CTA above every transfer card.
-        if (disclosures.showingViewOptions &&
-            (query.scope != EnvironmentViewScope.All ||
-                query.filter != UnifiedTransferFilter.ALL || sessionView.narrowing)) item {
-            val scopeName = when (val scope = query.scope) {
-                EnvironmentViewScope.All -> "All clients"
-                is EnvironmentViewScope.Only ->
-                    if (scope.ids.isEmpty()) "No clients"
-                    else if (scope.ids.size == 1) labels[scope.ids.first()] ?: "One client"
-                    else "${scope.ids.size} clients"
-            }
-            val filterName = query.filter.label()
-            Text(combinedViewingLabel(scopeName, filterName, sessionView.type, sessionView.collection, sessionView.label),
-                style = MaterialTheme.typography.bodySmall)
-            if (!addedHidden && result.transfers.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = { showAllTransfers() },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Show all transfers") }
-                Text("A new download may be hidden by your filters. Resetting filters won't change where downloads are saved.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (disclosures.showingViewOptions && query.search.isNotBlank() &&
-            query.filter == UnifiedTransferFilter.ALL &&
-            query.scope == EnvironmentViewScope.All) item {
-            Text("A new download may be hidden by this search. Clear it to see all transfers.",
-                style = MaterialTheme.typography.bodySmall)
-        }
-        if (disclosures.showingViewOptions) item {
-            Text("Filter transfers", style = MaterialTheme.typography.labelLarge)
-            FlowRow(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                UnifiedTransferFilter.entries.forEach { filter ->
-                    FilterChip(selected = query.filter == filter,
-                        onClick = { if (query.filter != filter) update(query.copy(filter = filter)) },
-                        label = { Text(filter.label()) }, modifier = Modifier.heightIn(min = 48.dp))
-                }
-            }
-            CombinedTypeChips(mediaTypes, sessionView.type) { sessionView.type = it }
-            CombinedCollectionChips(collectionMemberships, sessionView.collection) { sessionView.collection = it }
-            CombinedLabelChips(result.sources, sessionView.label) { sessionView.label = it }
-        }
-        if (disclosures.showingViewOptions) item {
-            OutlinedButton(
-                onClick = { disclosures.showingSortOptions = !disclosures.showingSortOptions },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) {
-                val name = CombinedSortChoices.firstOrNull { it.first == query.sortKey }?.second ?: "Name"
-                Text((if (disclosures.showingSortOptions) "Hide" else "Change") + " sort & grouping · " +
-                    name + " · " + TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction) +
-                    " · " + combinedGroupingLabel(query, sessionView.byType))
-            }
-            CombinedRowPresentationControls(query.rowPresentation) { presentation ->
-                update(query.copy(rowPresentation = presentation))
-            }
-            UnreportedFactsNote(result.sources, labels, query)
-            CombinedNamedViewControls(query, scopeAvailable = ::namedViewAvailable, onUse = ::update)
-            PortableTransferDisplayControls(query, labels, ::namedViewAvailable, onApply = ::update)
-            TransferShortcutControls(
-                resolve = { key ->
-                    if (key.environment !in aliasScopes ||
-                        privacyVisibilityRevision != TransferPrivacyRuntime.visibilityRevision ||
-                        privacyEvidence?.current(requestedPrivacyScopes,
-                            TransferPrivacyPolicyStore.revision) != true) null
-                    else TransferShortcuts.resolve(key, sources, System.currentTimeMillis())
-                },
-                label = { environment -> labels[environment] ?: "Client" },
-                onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) }
-            )
-            if (!textSelection.value && !batchControls.batchRunning && batchControls.quickRunning == null && result.transfers.isNotEmpty()) {
-                TransferTextSelectionButton(active = false) {
-                    batchControls.selecting = false
-                    batchControls.selected = emptySet()
-                    batchControls.findingFiles = false
-                    batchControls.fileSelection = emptySet()
-                    disclosures.showingBatchTools = false
-                    disclosures.showingViewOptions = false
-                    disclosures.showingSortOptions = false
-                    textSelection.value = true
-                }
-            }
-        }
-        if (disclosures.showingViewOptions && disclosures.showingSortOptions) item {
-            Text("Sort by", style = MaterialTheme.typography.labelLarge)
-            FlowRow(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                CombinedSortChoices.forEach { (key, label) ->
-                    FilterChip(selected = query.sortKey == key, onClick = {
-                        if (query.sortKey != key) update(query.copy(sortKey = key,
-                            direction = TransferSortOrdering.naturalDirection(key.orderingKind())))
-                    }, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
-                }
-            }
-            val sortName = CombinedSortChoices.firstOrNull { it.first == query.sortKey }?.second ?: "Name"
-            TransferSortDirectionButton(sortName,
-                TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction),
-                onReverse = {
-                    val current = query
-                    update(current.copy(direction = TransferSortOrdering.reversed(current.direction)))
-                })
-            CombinedGroupingControls(query, ::update, sessionView.byType) { sessionView.byType = it }
-        }
-        // Batch controls appear immediately upon request, ahead of rows only
-        // for that explicit task. They never consume the initial first fold.
-        if (disclosures.showingBatchTools) {
-        item {
+        // What a selection offers stands ahead of the rows, and only while selecting.
+        if (batchControls.selecting) {
+        item(key = SELECTION_ACTIONS_KEY) {
             key(batchIdentity) {
             CombinedBatchSection(
-                selecting = batchControls.selecting,
-                onSelecting = { batchControls.selecting = it; if (!it) batchControls.selected = emptySet(); batchControls.batchResult = emptyList() },
                 selected = batchControls.selected,
                 visible = result.transfers.map { it.key }.toSet(),
                 labels = labels,
@@ -2455,7 +2328,7 @@ internal fun CombinedTransfersScreen(
             }
         }
         }
-        if (disclosures.showingBatchTools && !textSelection.value) item(key = "client-batch-move") {
+        if ((batchControls.selecting || clientMove.working) && !textSelection.value) item(key = "client-batch-move") {
             key(batchIdentity) {
                 CombinedClientBatchTools(protocolSources, clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
                     protocolOwnerCurrent, server.takeIf { serverPrivacy?.mayShow == true && !it.staleOrMissing() }, serverId,
@@ -2480,7 +2353,7 @@ internal fun CombinedTransfersScreen(
                         RoutingInventoryPreview(chosen, result.transfers, sourcesByEnvironment, labels)
                         MultiJobTasksPanel(chosen, result.transfers, sourcesByEnvironment, aliasScopes, rowLabels,
                             current = {
-                                batchControls.findingFiles && !disclosures.showingBatchTools &&
+                                batchControls.findingFiles && !batchControls.selecting &&
                                     !batchControls.batchRunning && batchControls.quickRunning == null &&
                                     chosen == batchControls.fileSelection && query == viewed &&
                                     latestBatchIdentity.value == batchIdentity &&
@@ -2520,7 +2393,7 @@ internal fun CombinedTransfersScreen(
                     protocolListings = protocolSources.listings,
                     viewWitness = listOf(batchIdentity, searchQuery, policyRevision, privacyVisibilityRevision),
                     viewStillCurrent = {
-                        batchControls.findingFiles && !disclosures.showingBatchTools && !batchControls.batchRunning && batchControls.quickRunning == null &&
+                        batchControls.findingFiles && !batchControls.selecting && !batchControls.batchRunning && batchControls.quickRunning == null &&
                             batchControls.fileSelection == searchSelection && query == searchQuery &&
                             latestBatchIdentity.value == batchIdentity &&
                             TransferPrivacyPolicyStore.revision == policyRevision &&
@@ -2543,7 +2416,7 @@ internal fun CombinedTransfersScreen(
                 )
             }
         }
-        if (disclosures.showingBatchTools && !textSelection.value) combinedNameReviews(
+        if (disclosures.tool == TransferTool.NAMES && !textSelection.value) combinedNameReviews(
             result.sources.filter { it.environment != EnvironmentSnapshots.LOCAL && it.environment != serverId },
             aliasScopes, labels, nameReviews, batchScope, snapshotRevision = privacyVisibilityRevision.toLong()) {
             latestBatchIdentity.value == batchIdentity && TransferPrivacyPolicyStore.revision == policyRevision &&
@@ -2773,14 +2646,7 @@ internal fun CombinedTransfersScreen(
         }
         // Colour choices live under Connections (each saved profile) and
         // Options > Appearance (Local and global display preference).
-        // The client chips above are the only list-scope controls. Keep the
-        // local-engine maintenance route under advanced Filters, not after rows.
-        if (disclosures.showingViewOptions) item {
-            OutlinedButton(onClick = onOpenLocal,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Device transfer controls")
-            }
-        }
+        // The client chips above are the only list-scope controls.
         } // genuine Welcome/probe has no management chrome or list actions
         }
         TransferListReturnToTopControl(
@@ -2794,6 +2660,7 @@ internal fun CombinedTransfersScreen(
             }
         }, modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked))
     } // scroll viewport
+    SelectionSummary(batchControls.selected.size, listState) { batchScope.launch { listState.scrollToItem(COMBINED_ADD_ITEM_INDEX) } }
     ActivityStrip(activityItems)
     if (showNavigationFooter) AuthenticatedTransfersFooter(
         optionsOpen = disclosures.showingViewOptions,
@@ -2806,12 +2673,28 @@ internal fun CombinedTransfersScreen(
         onAdd = { batchScope.launch { listState.scrollToItem(COMBINED_ADD_ITEM_INDEX) } },
         onOptions = {
             textSelection.value = false
-            disclosures.showingViewOptions = !disclosures.showingViewOptions
-            batchScope.launch { listState.scrollToItem(COMBINED_VIEW_ITEM_INDEX) }
+            disclosures.showingViewOptions = true
         },
         onConnections = onConnections,
         addDescription = "Choose where to add a torrent"
     )
+    if (disclosures.showingViewOptions) TransferViewModal(query, sessionView, mediaTypes, collectionMemberships, result.sources, labels,
+        ::namedViewAvailable, onDismiss = { disclosures.showingViewOptions = false }) {
+        disclosures.showingViewOptions = false
+        update(it)
+    }
+    if (disclosures.tool == TransferTool.SHORTCUTS) TransferShortcutsModal(
+        resolve = { key ->
+            if (key.environment !in aliasScopes ||
+                privacyVisibilityRevision != TransferPrivacyRuntime.visibilityRevision ||
+                privacyEvidence?.current(requestedPrivacyScopes, TransferPrivacyPolicyStore.revision) != true) null
+            else TransferShortcuts.resolve(key, sources, System.currentTimeMillis())
+        },
+        label = { environment -> labels[environment] ?: "Client" },
+        onDismiss = { disclosures.tool = TransferTool.NONE }) { key ->
+        disclosures.tool = TransferTool.NONE
+        savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity())
+    }
     } // measured footer + viewport
     }
 }

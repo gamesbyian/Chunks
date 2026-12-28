@@ -98,8 +98,6 @@ internal fun CombinedTypeChips(
                     modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-type-chip"))
             }
         }
-        Text("From the category you chose or the confirmed match, otherwise from the transfer's files or name.",
-            style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -129,7 +127,6 @@ internal fun CombinedLabelChips(sources: List<EnvironmentTransferSnapshot>, sele
             if (shown.size < listed.size) FilterChip(selected = false, onClick = { all = true },
                 label = { Text("Show ${listed.size - shown.size} more") }, modifier = button)
         }
-        Text("Labels, categories and tags that the remote clients keep themselves.", style = MaterialTheme.typography.bodySmall)
     }
 }
 

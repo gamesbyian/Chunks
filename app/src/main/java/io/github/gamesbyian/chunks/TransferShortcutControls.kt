@@ -98,14 +98,12 @@ internal fun TransferShortcutControls(
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val currentResolve by rememberUpdatedState(resolve)
-    var opened by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var library by remember { mutableStateOf<TransferShortcuts.Snapshot?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var unavailableReview by remember { mutableStateOf<List<UnifiedTransferKey>>(emptyList()) }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    LaunchedEffect(opened) {
-        if (!opened) return@LaunchedEffect
+    LaunchedEffect(Unit) {
         busy = true
         library = withContext(Dispatchers.IO) { TransferShortcuts(context).read() }
         busy = false
@@ -128,11 +126,6 @@ internal fun TransferShortcutControls(
         }
     }
 
-    OutlinedButton(onClick = { opened = !opened; unavailableReview = emptyList() },
-        enabled = !busy, modifier = target) {
-        Text(if (opened) "Hide transfer shortcuts" else "Pinned and recent transfers")
-    }
-    if (!opened) return
     val items = library
     if (items == null) {
         Text(if (busy) "Reading transfer shortcuts…" else "Transfer shortcuts are unavailable.")

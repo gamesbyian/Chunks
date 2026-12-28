@@ -26,61 +26,10 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import java.text.DateFormat
 import java.util.Date
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun CombinedRowPresentationControls(
-    presentation: TransferRowPresentation,
-    onChange: (TransferRowPresentation) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Transfer row display", style = MaterialTheme.typography.labelLarge)
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            val touchTarget = Modifier.heightIn(min = 48.dp)
-            FilterChip(
-                selected = presentation.textOnly,
-                onClick = { onChange(presentation.copy(textOnly = !presentation.textOnly)) },
-                label = { Text("Text-only rows") },
-                modifier = touchTarget
-            )
-            TransferRowField.entries.forEach { field ->
-                val shown = field in presentation.fields
-                FilterChip(
-                    selected = shown,
-                    onClick = {
-                        val fields = if (shown) presentation.fields - field else presentation.fields + field
-                        onChange(presentation.copy(fields = fields))
-                    },
-                    label = { Text(field.label()) },
-                    modifier = touchTarget
-                )
-            }
-        }
-        Text("Row spacing", style = MaterialTheme.typography.labelLarge)
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            TransferRowDensity.entries.forEach { density ->
-                FilterChip(
-                    selected = presentation.density == density,
-                    onClick = { if (presentation.density != density) onChange(presentation.copy(density = density)) },
-                    label = { Text(density.label()) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
-        }
-    }
-}
-
 internal fun TransferRowDensity.label() = when (this) {
-    TransferRowDensity.COMPACT -> "Compact rows"
-    TransferRowDensity.STANDARD -> "Standard rows"
-    TransferRowDensity.ROOMY -> "Roomy rows"
+    TransferRowDensity.COMPACT -> "Compact"
+    TransferRowDensity.STANDARD -> "Standard"
+    TransferRowDensity.ROOMY -> "Roomy"
 }
 
 @Composable

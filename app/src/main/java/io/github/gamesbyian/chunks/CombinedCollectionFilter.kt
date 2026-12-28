@@ -96,7 +96,5 @@ internal fun CombinedCollectionChips(
                     modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-collection-chip"))
             }
         }
-        Text("Collections are kept on this device. A name with \" / \" sits inside the collection before it.",
-            style = MaterialTheme.typography.bodySmall)
     }
 }
