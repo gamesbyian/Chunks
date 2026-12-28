@@ -27,6 +27,7 @@ import io.github.gamesbyian.chunks.storage.encodedSegment
 import io.github.gamesbyian.chunks.storage.rangedBody
 import java.io.IOException
 import java.io.InputStream
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import java.net.InetAddress
 import java.net.URI
 import java.util.Locale
@@ -275,38 +276,42 @@ internal object KeptServerSignIns {
 }
 
 @Composable
-internal fun WebFolderReadSetup(enabled: Boolean, proof: String, address: String, account: String, test: (String, String) -> Unit) {
-    var open by remember { mutableStateOf(address.isNotEmpty()) }
-    if (!open) {
-        OutlinedButton(onClick = { open = true }, enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.web")) { Text("Use a web address…") }
-        return
-    }
+internal fun WebFolderReadSetup(enabled: Boolean, address: String, account: String, client: String,
+                                /** The client's own sign-in, offered only for a folder on its own server. */
+                                login: RemoteCredentials?, test: (String, String) -> Unit) {
     var folder by remember { mutableStateOf(address) }
     var user by remember { mutableStateOf(account) }
     var password by remember { mutableStateOf("") }
+    var own by remember { mutableStateOf(false) }
     // A changed address or account never goes with a password typed for another one.
-    val review = if (folder.isBlank()) null else WebFolder.review(folder, user)
+    val plain = if (folder.isBlank()) null else WebFolder.review(folder, "")
+    val offered = login?.takeIf { it.username.isNotBlank() && it.password.isNotEmpty() &&
+        plain is WebFolder.Review.Folder && plain.access == null && sameServer(it, plain.folder) }
+    val clientLogin = offered.takeIf { own }
+    val review = if (folder.isBlank()) null else WebFolder.review(folder, clientLogin?.username ?: user)
     val ready = review as? WebFolder.Review.Folder
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Web address", style = MaterialTheme.typography.titleSmall)
-        Text("Open the same folder in a browser and copy its https address. Chunks only reads.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(folder, { if (it.length <= 2000) { password = ""; folder = it } }, enabled = enabled, singleLine = true,
-            label = { Text("The same folder's web address") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.web.folder"))
+        OutlinedTextField(folder, { if (it.length <= 2000) { password = ""; own = false; folder = it } }, enabled = enabled, singleLine = true,
+            label = { Text("Web address of that folder") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.web.folder"))
+        if (folder.isBlank()) Text("Open the folder in a browser and copy the address, such as https://seedbox.example/downloads/. " +
+            "It is not the client's own address.", style = MaterialTheme.typography.bodySmall)
         HomeServiceAccess(folder, HomeServices.Use.WEBDAV, enabled)
         (review as? WebFolder.Review.Refused)?.let { Text(it.why, style = MaterialTheme.typography.bodySmall) }
-        if (ready?.access == null) {
+        if (offered != null) FilterChip(own, { own = !own; password = "" }, { Text("Use $client's sign-in for this folder") }, enabled = enabled,
+            modifier = Modifier.testTag("$REMOTE_PATHS_TAG.web.own"))
+        if (clientLogin != null) Text("Chunks signs in as ${clientLogin.username} at this folder's address, to read files only.", style = MaterialTheme.typography.bodySmall)
+        else if (ready?.access == null) {
             OutlinedTextField(user, { if (it.length <= 128) { password = ""; user = it } }, enabled = enabled, singleLine = true,
                 label = { Text("Account, if it asks for one") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.web.user"))
             if (user.isNotBlank()) SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "Password", enabled = enabled,
                 modifier = Modifier.testTag("$REMOTE_PATHS_TAG.web.password"))
         } else Text("This address has an access key. Chunks treats it as a password and never shows or shares it.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = {
-            val secret = ready?.access ?: password
+            val secret = ready?.access ?: clientLogin?.password ?: password
             ready?.folder?.encode()?.let { if (WebFolderReadRoutes.signIn(it, secret)) test(it, secret) }
             password = ""
-        }, enabled = enabled && ready != null && (!ready.folder.needsSecret || ready.access != null || password.isNotEmpty()),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.web.test")) { Text("Test $proof and save") }
+        }, enabled = enabled && ready != null && (!ready.folder.needsSecret || ready.access != null || clientLogin != null || password.isNotEmpty()),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.web.test")) { Text("Test & save") }
     }
 }
 

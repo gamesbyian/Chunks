@@ -450,7 +450,7 @@ class CombinedTwoRealServersInstrumentedTest {
                     visible("Exact infohash: $sharedHash"))
                 DetailsActions.section(rule, DetailsSection.STORAGE)
                 assertTrue("Details borrowed another server's reported Place on $port",
-                    visible("Save folder reported by engine: ${expected.directory}"))
+                    visible("Save folder: ${expected.directory}"))
                 if (port == portB) {
                     // The remote file/policy panel has migrated into the SAME
                     // canonical Details; opening it may only READ, not mutate.

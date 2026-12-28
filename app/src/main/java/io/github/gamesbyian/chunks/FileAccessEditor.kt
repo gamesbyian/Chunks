@@ -32,6 +32,7 @@ import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -67,10 +68,16 @@ internal sealed interface FileProofs {
 internal fun FileAccessEditor(
     clientId: String, clientLabel: String, current: Boolean, access: FileAccessState, store: RemotePathRuleStore,
     treeFactory: (Context, String) -> MappedTree, clock: () -> Long, folderPicker: RemotePathFolderPicker,
-    /** What a new folder is tested with, as in "Test with this transfer". */
+    /** What a new folder is tested with, as in "checked with this transfer". */
     proof: String,
     suggestRoot: suspend () -> String?, proofs: suspend (root: String) -> FileProofs,
-    changed: () -> Unit = {}, testable: Boolean = false, verified: (RemotePathRule, FileProof, MappingCheck.Verified) -> Unit
+    changed: () -> Unit = {}, testable: Boolean = false,
+    /** The client's own saved sign-in. It is only ever offered, and only for a folder on the client's own server. */
+    login: suspend () -> RemoteCredentials? = { null },
+    /** Starts at the first field when nothing is set up yet. */
+    begin: Boolean = false,
+    /** Files can be read now: a folder was saved or signed in to. */
+    ready: () -> Unit = {}, verified: (RemotePathRule, FileProof, MappingCheck.Verified) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -135,7 +142,7 @@ internal fun FileAccessEditor(
             Text(if (server == null) "$clientLabel's ${rule.remoteRoot} is a folder on this device, checked with ${rule.proof.pieces} pieces."
                 else "$clientLabel's ${rule.remoteRoot} is read over ${serverRouteKind(rule.treeUri).let { if (it == "Web address") "the web" else it }} " +
                     "from $server, checked with ${rule.proof.pieces} pieces.", style = MaterialTheme.typography.bodySmall)
-            if (server != null) ServerRouteSignIn(rule.treeUri, enabled)
+            if (server != null) ServerRouteSignIn(rule.treeUri, enabled, ready)
             ResponsiveActionGroup(maxColumns = 3) { cell ->
                 if (testable) OutlinedButton(onClick = {
                     work("") {
@@ -187,6 +194,7 @@ internal fun FileAccessEditor(
                     if (editing != null && editing.treeUri != tree) release(editing.treeUri)
                     draft.expanded = false; draft.editing = null
                     verified(rule, ok.first, ok.second); access.generation++
+                    ready()
                     "Saved. $root on $clientLabel is this folder; ${ok.second.pieces} pieces match."
                 }
             } finally {
@@ -197,39 +205,76 @@ internal fun FileAccessEditor(
         }
     }
 
-    if (!draft.expanded) OutlinedButton(onClick = {
+    fun start() {
         draft.expanded = true
         scope.launch {
             try { suggestRoot()?.let { if (draft.remoteRoot.isEmpty()) draft.remoteRoot = it } }
             catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { }
         }
-    }, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
+    }
+    LaunchedEffect(access.rules) { if (begin && !draft.expanded && (access.rules as? RemotePathRuleStore.Read.Rules)?.rules?.isEmpty() == true) start() }
+
+    if (!draft.expanded) OutlinedButton(onClick = ::start, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
         Text(if (saved.isEmpty()) "Set up file access…" else "Add another folder…")
     } else key(draft.editing) {
         val editing = draft.editing
-        Text((if (editing != null) "Change how ${editing.remoteRoot} is reached. " else "") +
-            "Name a folder on $clientLabel and one way to the same folder. It is saved only after a finished transfer's pieces match there.",
-            style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Folder on $clientLabel") }, singleLine = true,
+        if (editing != null) Text("Changing how ${editing.remoteRoot} is reached.", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Downloads folder on the client") }, singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.root"))
         val named = enabled && draft.remoteRoot.isNotBlank()
         val route = editing?.treeUri.orEmpty()
         val web = WebFolder.of(route)
-        WebFolderReadSetup(named, proof, web?.base.orEmpty(), web?.user.orEmpty(), ::testAndSave)
-        SftpReadSetup(draft.remoteRoot, enabled, proof, SftpReadRoutes.place(route), ::testAndSave)
-        val dav = if (WebDavReadRoutes.isWebDav(route)) LocalFolderDeliveries.DavRoute.of(route) else null
-        WebDavReadSetup(named, proof, dav?.folder.orEmpty(), dav?.user.orEmpty(), ::testAndSave)
-        KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
-        Text("Folder on this device", style = MaterialTheme.typography.titleSmall)
-        ResponsiveActionGroup(maxColumns = 2) { cell ->
-            OutlinedButton(onClick = folderPicker.choose, enabled = !access.busy, modifier = cell.testTag("$REMOTE_PATHS_TAG.choose")) {
-                Text(if (draft.tree == null) "Choose the same folder on this device" else "Folder chosen; choose another")
-            }
-            OutlinedButton(onClick = { draft.tree?.let { testAndSave(it.toString(), null) } }, enabled = named && draft.tree != null,
-                modifier = cell.testTag("$REMOTE_PATHS_TAG.test")) { Text("Test $proof and save") }
+        val credentials by produceState<RemoteCredentials?>(null, clientId) {
+            value = try { withContext(Dispatchers.IO) { login() } } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
         }
-        TextButton(onClick = { if (editing != null) draft.clear() else draft.expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        // A setup that already uses another way starts there. So does one that chose a folder and came back.
+        var others by remember { mutableStateOf((editing != null && web == null) || draft.tree != null) }
+        if (editing == null || web != null || !others) WebFolderReadSetup(named, web?.base.orEmpty(), web?.user.orEmpty(), clientLabel, credentials, ::testAndSave)
+        KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
+        DisclosureHeading("Other connection methods", others, Modifier.testTag("$REMOTE_PATHS_TAG.others")) { others = !others }
+        if (others) {
+            SftpReadSetup(draft.remoteRoot, enabled, SftpReadRoutes.place(route), ::testAndSave)
+            val dav = if (WebDavReadRoutes.isWebDav(route)) LocalFolderDeliveries.DavRoute.of(route) else null
+            WebDavReadSetup(named, dav?.folder.orEmpty(), dav?.user.orEmpty(), ::testAndSave)
+            Text("Folder on this device", style = MaterialTheme.typography.titleSmall)
+            ResponsiveActionGroup(maxColumns = 2) { cell ->
+                OutlinedButton(onClick = folderPicker.choose, enabled = !access.busy, modifier = cell.testTag("$REMOTE_PATHS_TAG.choose")) {
+                    Text(if (draft.tree == null) "Choose folder" else "Change folder")
+                }
+                OutlinedButton(onClick = { draft.tree?.let { testAndSave(it.toString(), null) } }, enabled = named && draft.tree != null,
+                    modifier = cell.testTag("$REMOTE_PATHS_TAG.test")) { Text("Test & save") }
+            }
+        }
+        Text("Saved only after $proof's pieces match there. Chunks only reads.", style = MaterialTheme.typography.bodySmall)
+        if (!begin || saved.isNotEmpty()) TextButton(onClick = { if (editing != null) draft.clear() else draft.expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
     }
+}
+
+/** Off main. A saved client's own sign-in, or null when it is not kept on this device. */
+internal fun savedLogin(context: Context, id: String): RemoteCredentials? =
+    RemoteBackgroundMonitor.savedClients(context).singleOrNull { it.id == id }?.credentials
+
+/** Whether [folder] is on the very server that [login] signs in to. A client's sign-in is offered nowhere else. */
+internal fun sameServer(login: RemoteCredentials, folder: WebFolder): Boolean = try {
+    val client = java.net.URI(login.endpoint.trim())
+    val web = java.net.URI(folder.base)
+    fun port(uri: java.net.URI) = if (uri.port == -1) 443 else uri.port
+    client.scheme.equals("https", ignoreCase = true) && client.rawUserInfo == null && !client.host.isNullOrBlank() &&
+        client.host.equals(web.host, ignoreCase = true) && port(client) == port(web)
+} catch (_: Exception) { false }
+
+/** The name of a client without its kind, account or address. */
+internal fun shortClientName(label: String): String = label.substringAfterLast(" · ").let { name ->
+    if ("://" !in name) name else try { java.net.URI(name.substringAfterLast(" @ ").trim()).host } catch (_: Exception) { null } ?: "this client"
+}.trim().ifEmpty { "this client" }
+
+/** The folder above this transfer that most of the client's transfers are in, or this transfer's own. */
+internal suspend fun downloadsRoot(client: TorrentClient, hash: String, transfer: suspend (String) -> ClientTorrent?): String? {
+    fun above(row: ClientTorrent) = row.downloadDirectory?.trimEnd('/')?.removeSuffix("/" + row.name)?.ifEmpty { null }
+    val here = transfer(hash) ?: return null
+    val all = try { client.torrents() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { emptyList() }
+    return all.mapNotNull(::above).filter { root -> here.downloadDirectory?.let { RemotePaths.below(root, it) } != null }
+        .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: above(here)
 }
 
 /** A saved client as file access uses it. It only reads. */
@@ -306,7 +351,7 @@ internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> U
                     style = MaterialTheme.typography.bodySmall)
                 val picker = key(profileId) { rememberRemotePathFolderPicker() }
                 FileAccessEditor(profileId, client.label, true, access, store, treeFactory, System::currentTimeMillis, picker,
-                    "with a finished transfer", client::usualFolder, client::proofs, testable = true) { _, _, _ -> }
+                    "a finished transfer", client::usualFolder, client::proofs, testable = true, login = { savedLogin(context, profileId) }) { _, _, _ -> }
                 FileAccessStatus(access)
             }
         }

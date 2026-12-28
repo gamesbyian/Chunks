@@ -546,7 +546,7 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 
 **Media.** The first press of Artwork opens the picker: a grid that fills from every permitted provider and from saved images, with images from the device, the transfer's files or a link. Only **Use this image** changes anything. Posters are for the list and wide images for the Details banner; choosing one leaves the other alone. When candidates share a title and year, records of the same production are merged. If one clearly leads, its artwork is used provisionally and labelled **Probable match**; otherwise the person chooses from candidates with their own images. Manual choices always win.
 
-**Details.** Order: compact media line, transfer name, progress with the percentage on the same row, then controls. Media details is collapsed by default. A line under the bar appears only for an error, missing metadata, a stopped transfer, unknown progress or an old reading. Whether sharing is confirmed stays in the facts below.
+**Details.** Order: compact media line, transfer name, progress with the percentage on the same row, then controls. Media details is collapsed by default and stands to the right of the media type and year; its contents unfold directly below that line, before the transfer name. With large text or little width it stands below the type and year. A line under the bar appears only for an error, missing metadata, a stopped transfer, unknown progress or an old reading. Whether sharing is confirmed stays in the facts below.
 
 ### Transfer cards (2026-12-28)
 
@@ -595,26 +595,31 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 
 ### Opening files (2026-12-28)
 
-- Every file in Details → Files has one ⋮ menu, the same for this device and for remote clients: **Open**, **Open with…**, **Download to this device…**, **Copy web link**, **Share file…** and **Properties**. It replaces the separate "Open or share a completed file" panel.
-- The menu never asks for setup in advance. If the client's file access is missing or signed out, the editor opens over the file, and one button then tries the file again.
+- Every file in Details → Files has one ⋮ menu, the same for this device and for remote clients: **Open**, **Open with…**, **Download to device…**, **Copy web link**, **Share file…** and **Properties**. It replaces the separate "Open or share a completed file" panel. A video or sound file on a remote client says **Stream** and **Stream with…** instead of Open. One line under the menu says that nothing is downloaded whole.
+- The menu never asks for setup in advance. If the client's file access is missing or signed out, the editor opens over the file ("Set up streaming" or "Set up file access"). As soon as a folder is saved or signed in to, the chosen action goes on by itself, once.
+- Setup starts at the web address of the downloads folder. SFTP, WebDAV and a folder on this device are under **Other connection methods**. The client is named shortly. Its control address is never shown there.
+- Another app is shown with its own icon and name wherever Chunks offers it: in "Open with", and in the menu ("Stream in VLC") when the person chose to always use it. The icon has a near-square Chunks outline that is always the same for one app. Android's own chooser stays as Android draws it.
 - **File access** has its own section in each client's settings. The rules are in [Implemented file opening and web folders](EXTERNAL-FILE-ACCESS.md#implemented-file-opening-and-web-folders-2026-12-28).
 - Finding a file shows a window with Cancel only when it takes longer than a moment.
 
-**Details dashboard and views (2026-12-28).** Details opens on a compact dashboard: the header above, the name of the client, Start or Stop, Files, Recheck and Remove where this client offers them, a small Pin control, and buttons to the other views. Views open inside Details and Back returns to the dashboard:
+**Details page and its parts (2026-12-28, seventh batch).** Details opens with the header above, the name of the client, a small Pin control, and Start or Stop, Files, Recheck and Remove where this client offers them. **Copy & move** and **Share** stand side by side under those. Files, Copy & move and Share open a view inside Details, and Back returns to the page.
 
-| View | Holds |
+Every other part unfolds in place under a full-width heading with a small triangle, like Media details. All are folded at first and any number may be open. A folded part that was never opened reads nothing. What was opened, the drafts in it and the scroll position stay while the person goes to another view and back. The card's shortcuts open Details with that part unfolded and in sight. This replaces the earlier separate views for these parts:
+
+| Part | Holds |
 | --- | --- |
 | Files | Dense file rows with a small priority button each |
 | Collections & labels | Collections in Chunks; the client's own label, kept separate |
 | Peers & trackers | Peers, trackers, peer discovery, swarm health, bans |
+| Pieces | The piece map of this exact transfer, where its client reports one. Otherwise why there is none: details still arriving, an old list, signed out, or not reported. It is never drawn from the percentage. qBittorrent's map is read only when asked, because that read uses the private torrent |
 | Speed & limits | Limits, seeding rules, sequential download, speed history |
 | Priority & queue | Queue order, and the client's own transfer priority where it has one |
-| Storage & delivery | Save location, files on this device, SFTP/WebDAV, Sonarr/Radarr |
+| Storage & delivery | Save folder (what Chunks does not know about it is behind the "i"), files on this device, SFTP/WebDAV, Sonarr/Radarr |
 | Copy & move | Copy or move the job to another client |
 | Share | Magnet, torrent file and reported address, each behind the existing private-tracker review |
 | Notes & goals | Private note, annotations, outcomes |
 | History | Changes, commands and events seen by Chunks |
-| Diagnostics | Inactivity, piece states, capabilities, technical details |
+| Diagnostics | Inactivity, capabilities, technical details |
 
 - A view is offered only when it has something for this transfer. An open view with nothing left to show says so.
 - Opening a view starts its ordinary reads. Changes, reads that send private data to another service, and costly reads still need their own button.

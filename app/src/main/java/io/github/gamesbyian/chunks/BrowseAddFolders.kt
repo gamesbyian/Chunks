@@ -71,10 +71,12 @@ private fun BrowseAddFolderList(
     val shown = listing?.takeIf { it.path == path }
     val feedback = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     Text("Browsing $path", modifier = feedback)
-    OutlinedButton(onClick = { if (live()) { choose(path); target = null } }, modifier = touch,
-        enabled = shown?.children != null) { Text("Use this folder") }
-    parentFolder(path)?.let { up -> OutlinedButton(onClick = { open(up) }, modifier = touch) { Text("Up one folder") } }
-    OutlinedButton(onClick = { target = null }, modifier = touch) { Text("Close folder browser") }
+    ResponsiveActionGroup { cell ->
+        OutlinedButton(onClick = { if (live()) { choose(path); target = null } }, modifier = cell,
+            enabled = shown?.children != null) { Text("Use this folder") }
+        parentFolder(path)?.let { up -> OutlinedButton(onClick = { open(up) }, modifier = cell) { Text("Up one folder") } }
+        OutlinedButton(onClick = { target = null }, modifier = cell) { Text("Close") }
+    }
     if (shown == null) {
         Text("Reading folders…", modifier = feedback)
         return

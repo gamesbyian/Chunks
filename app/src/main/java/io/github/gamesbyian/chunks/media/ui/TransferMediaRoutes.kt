@@ -213,14 +213,6 @@ fun TransferMediaSummaryRoute(key: MediaTransferKey, originalName: String, files
     MediaMetadataSummary(state, modifier, onRequestBanner = { controller.requestBanner(key) })
 }
 
-@Composable
-internal fun TransferMediaDetailsRoute(key: MediaTransferKey, originalName: String, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val controller = LocalTransferMediaController.current ?: remember(context) { ChunksMedia.get(context).controller }
-    val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, controller = controller)
-    MediaDetailsDisclosure(state, modifier)
-}
-
 /** Options → Media artwork & info, wired to [ChunksMedia]. */
 @Composable
 fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = true) {

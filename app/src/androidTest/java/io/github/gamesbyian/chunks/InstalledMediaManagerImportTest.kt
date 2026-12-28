@@ -100,7 +100,7 @@ class InstalledMediaManagerImportTest {
                 rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
             }
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
-            press("Ask $manager to import a completed download")
+            press("Import to $manager")
             set("$manager HTTPS address", "https://192.0.2.1")
             set("$manager API key", fixtureKey)
             set("Completed folder as $manager sees it", folder)

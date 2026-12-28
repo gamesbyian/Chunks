@@ -127,10 +127,13 @@ class TransferCardInteractionTest {
                 rule.onNodeWithContentDescription("$control Small Episode").performClick()
                 rule.waitForIdle()
                 rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertExists()
-                assertTrue("$section", rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).fetchSemanticsNode()
+                if (section.inline) {
+                    assertTrue("$section", DetailsActions.open(rule, section))
+                    rule.onNodeWithTag(section.tag).assertIsDisplayed()
+                } else assertTrue("$section", rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).fetchSemanticsNode()
                     .config[androidx.compose.ui.semantics.SemanticsProperties.PaneTitle].startsWith(section.label))
                 assertNull(DetailsShortcut.pending)
-                rule.onNodeWithTag(DETAILS_SECTION_BACK).performClick()
+                if (section.inline) androidx.test.espresso.Espresso.pressBack() else rule.onNodeWithTag(DETAILS_SECTION_BACK).performClick()
                 rule.waitForIdle()
                 rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertDoesNotExist()
             }

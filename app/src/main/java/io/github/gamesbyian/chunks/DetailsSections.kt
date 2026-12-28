@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,6 +26,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,10 +53,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
-/** The focused views of Transfer Details. Each existing control belongs to exactly one, or to the dashboard. */
+/**
+ * The parts of Transfer Details. Files, Copy & move and Share open a view of their own. The others unfold in place on
+ * the first page. Each control belongs to exactly one of them, or to the page itself.
+ */
 internal enum class DetailsSection(val label: String, @DrawableRes val icon: Int) {
     FILES("Files", R.drawable.chunks_glyph_file),
     PEERS("Peers & trackers", R.drawable.chunks_glyph_peers),
+    PIECES("Pieces", R.drawable.chunks_glyph_info),
     SPEED("Speed & limits", R.drawable.chunks_glyph_speed),
     PRIORITY("Priority & queue", R.drawable.chunks_glyph_queue),
     STORAGE("Storage & delivery", R.drawable.chunks_glyph_storage),
@@ -64,6 +71,8 @@ internal enum class DetailsSection(val label: String, @DrawableRes val icon: Int
     HISTORY("History", R.drawable.chunks_glyph_restore),
     DIAGNOSTICS("Diagnostics", R.drawable.chunks_glyph_info);
 
+    /** Unfolds in place, and stays open beside others. */
+    val inline get() = this != FILES && this != COPY && this != SHARE
     val tag get() = "chunks.details.section." + name.lowercase()
 }
 
@@ -71,35 +80,70 @@ internal enum class DetailsSection(val label: String, @DrawableRes val icon: Int
 internal enum class DetailsAction { START_STOP, FILES, RECHECK }
 
 /**
- * Which view of one transfer's Details is shown. It holds presentation only: no transfer data, consent or
- * command. A view that was opened stays composed when it is left, so its draft, open review and running request
- * are kept exactly as they were when everything stood in one long page. A view never opened reads nothing.
+ * Which parts of one transfer's Details are shown. It holds presentation only: no transfer data, consent or
+ * command. A part that was opened stays composed when it is left or folded, so its draft, open review and running
+ * request are kept exactly as they were when everything stood in one long page. A part never opened reads nothing.
  */
-internal class DetailsNav(private val opened: MutableState<String?>) {
+internal class DetailsNav(private val opened: MutableState<String?>, private val unfolded: MutableState<String> = mutableStateOf("")) {
     private val visited = mutableStateMapOf<DetailsSection, Unit>()
     private val parts = mutableStateMapOf<DetailsSection, Int>()
     val actions = mutableStateMapOf<DetailsAction, @Composable (Modifier) -> Unit>()
 
+    /** The view shown in place of the first page. */
     var open: DetailsSection?
         get() = opened.value?.let { name -> DetailsSection.entries.firstOrNull { it.name == name } }
-        set(value) { opened.value = value?.name }
+        private set(value) { opened.value = value?.name }
 
-    init { open?.let { visited[it] = Unit } }
+    /** The part to bring into sight, because something other than its own heading opened it. */
+    var bring by mutableStateOf<DetailsSection?>(null)
 
-    fun show(section: DetailsSection) { visited[section] = Unit; open = section }
+    init {
+        open?.let { visited[it] = Unit }
+        DetailsSection.entries.filter(::isUnfolded).forEach { visited[it] = Unit }
+    }
+
+    fun close() { open = null }
+    fun show(section: DetailsSection) {
+        visited[section] = Unit
+        if (!section.inline) { open = section; return }
+        open = null
+        if (!isUnfolded(section)) fold(section)
+        bring = section
+    }
+
+    private val names get() = unfolded.value.split(' ').filter { it.isNotEmpty() }
+    fun isUnfolded(section: DetailsSection) = section.name in names
+    /** Folds or unfolds [section] in place. */
+    fun fold(section: DetailsSection) {
+        visited[section] = Unit
+        unfolded.value = (if (isUnfolded(section)) names - section.name else names + section.name).joinToString(" ")
+    }
+
     fun wasOpened(section: DetailsSection) = section in visited
     fun offers(section: DetailsSection) = (parts[section] ?: 0) > 0
     fun join(section: DetailsSection, by: Int) { parts[section] = (parts[section] ?: 0) + by }
+
+    /** Contents of the parts that unfold in place, in the order Details offers them. */
+    internal val inline = DetailsSection.entries.associateWith { androidx.compose.runtime.mutableStateListOf<InlinePart>() }
 
     private val heights = mutableStateMapOf<Any, Pair<DetailsSection, Int>>()
     fun measured(part: Any, section: DetailsSection, height: Int?) {
         if (height == null) heights.remove(part) else heights[part] = section to height
     }
-    /** Every part of the open view has been laid out, and none of them has anything to show for this transfer now. */
-    val openIsEmpty: Boolean get() = open?.let { section ->
+    /** Every piece of [section] has been laid out, and none of them has anything to show for this transfer now. */
+    fun isEmpty(section: DetailsSection): Boolean {
         val shown = heights.values.filter { it.first == section }
-        shown.size >= (parts[section] ?: 0) && shown.all { it.second == 0 }
-    } == true
+        return shown.size >= (parts[section] ?: 0) && shown.all { it.second == 0 }
+    }
+    val openIsEmpty: Boolean get() = open?.let(::isEmpty) == true
+}
+
+/** What one place in Details contributes to a part. It is composed under that part's heading, not where it stands. */
+internal class InlinePart(val id: Int, val spacing: Dp, val always: Boolean) {
+    /** Tells parts from one repeated place apart. */
+    var nth = 0
+    var content by mutableStateOf<(@Composable () -> Unit)?>(null)
+    var surroundings by mutableStateOf<androidx.compose.runtime.CompositionLocalContext?>(null)
 }
 
 /** Null wherever a control is shown outside Transfer Details. Everything below then stands in place, unchanged. */
@@ -109,13 +153,25 @@ internal val LocalDetailsNav = staticCompositionLocalOf<DetailsNav?> { null }
 internal val LocalDetailsPartShown = compositionLocalOf { true }
 
 /**
- * Puts [content] in one view of Transfer Details. Outside Details it is simply the content. [always] composes it
+ * Puts [content] in one part of Transfer Details. Outside Details it is simply the content. [always] composes it
  * before its view is opened, only for parts that keep a history from observations Details already has.
  */
 @Composable
 internal fun InSection(section: DetailsSection, spacing: Dp = 10.dp, always: Boolean = false, content: @Composable () -> Unit) {
     val nav = LocalDetailsNav.current ?: return content()
     DisposableEffect(nav, section) { nav.join(section, 1); onDispose { nav.join(section, -1) } }
+    if (section.inline) {
+        // Stable over recreation, so what the part saves is found again.
+        val id = androidx.compose.runtime.currentCompositeKeyHash
+        val part = remember(nav, section, id) { InlinePart(id, spacing, always) }
+        val surroundings = androidx.compose.runtime.currentCompositionLocalContext
+        SideEffect { part.content = content; part.surroundings = surroundings }
+        DisposableEffect(nav, part) {
+            nav.inline.getValue(section).let { parts -> part.nth = parts.count { it.id == part.id }; parts.add(part) }
+            onDispose { nav.inline.getValue(section).remove(part); nav.measured(part, section, null) }
+        }
+        return
+    }
     if (always || nav.wasOpened(section)) {
         val part = remember { Any() }
         DisposableEffect(nav, part) { onDispose { nav.measured(part, section, null) } }
@@ -283,14 +339,81 @@ internal fun DetailsSectionHeader(section: DetailsSection, transferName: String?
         }
     }
 
-/** Two across: every view this transfer's own client offers. Files stands with the everyday actions instead. */
+/** Copy & move and Share, beside each other under the everyday actions. */
 @Composable
-internal fun DetailsSectionButtons(nav: DetailsNav) = ResponsiveActionGroup(maxColumns = 2) { cell ->
-    DetailsSection.entries.filter { it != DetailsSection.FILES && nav.offers(it) }.forEach { section ->
-        OutlinedButton(onClick = { nav.show(section) }, modifier = cell.testTag(section.tag), shape = MouldedButtonShape(section.tag),
-            contentPadding = CompactButtonPadding) { GlyphLabel(section.icon, section.label) }
+internal fun DetailsMoreActions(nav: DetailsNav) {
+    val offered = listOf(DetailsSection.COPY, DetailsSection.SHARE).filter(nav::offers)
+    if (offered.isNotEmpty()) ResponsiveActionGroup(maxColumns = 2) { cell ->
+        offered.forEach { section ->
+            OutlinedButton(onClick = { nav.show(section) }, modifier = cell.testTag(section.tag), shape = MouldedButtonShape(section.tag),
+                contentPadding = CompactButtonPadding) { GlyphLabel(section.icon, section.label) }
+        }
     }
 }
+
+/** Every part this transfer's own client offers, folded at first. Any number may be open. */
+@Composable
+internal fun DetailsInlineSections(nav: DetailsNav, environmentLabel: String) {
+    DetailsSection.entries.filter { it.inline && nav.offers(it) }.forEach { section ->
+        key(section) {
+            val open = nav.isUnfolded(section)
+            val sight = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+            val density = LocalDensity.current
+            val tall = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .6f
+            LaunchedEffect(nav.bring) {
+                if (nav.bring != section) return@LaunchedEffect
+                // Its contents are laid out a moment after it is opened.
+                repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+                sight.bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, 1f, tall * density.density))
+                nav.bring = null
+            }
+            DetailsColumn(spacing = 8.dp) {
+                DisclosureHeading(section.label, open, Modifier.testTag(section.tag)
+                    .bringIntoViewRequester(sight)) { nav.fold(section) }
+                nav.inline.getValue(section).forEach { part ->
+                    key(part.id, part.nth) {
+                        InlinePartContent(nav, section, part, open)
+                    }
+                }
+                if (open) EmptyPart(nav, section, environmentLabel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlinePartContent(nav: DetailsNav, section: DetailsSection, part: InlinePart, open: Boolean) {
+    val content = part.content ?: return
+    val surroundings = part.surroundings ?: return
+    if (!part.always && !nav.wasOpened(section)) return
+    val shown = open && LocalDetailsPartShown.current
+    CompositionLocalProvider(surroundings) {
+        DetailsPart(shown, part.spacing, if (shown) Modifier.onSizeChanged { nav.measured(part, section, it.height) } else Modifier, content)
+    }
+}
+
+/** Says so when an open part has nothing for this transfer. A client that is still being asked gets a moment first. */
+@Composable
+internal fun EmptyPart(nav: DetailsNav, section: DetailsSection, environmentLabel: String) {
+    val empty = nav.isEmpty(section)
+    var said by remember(section) { mutableStateOf(false) }
+    LaunchedEffect(section, empty) {
+        if (empty) delay(EMPTY_PART_WAIT_MS)
+        said = empty
+    }
+    if (said && empty) Text("$environmentLabel has nothing to show here for this transfer now.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** A full-width heading that folds or unfolds what stands under it. */
+@Composable
+internal fun DisclosureHeading(title: String, open: Boolean, modifier: Modifier = Modifier, toggle: () -> Unit) =
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = toggle)
+        .semantics(mergeDescendants = true) { heading(); stateDescription = if (open) "Expanded" else "Collapsed" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(if (open) "▾" else "▸", Modifier.clearAndSetSemantics {}, color = ChunksColors.TextSecondary, style = MaterialTheme.typography.titleMedium)
+        Text(title, Modifier.weight(1f), color = ChunksColors.Text, style = MaterialTheme.typography.titleSmall)
+    }
 
 /**
  * Start or Stop, Files, Recheck and Remove in one row, or two by two on a narrow screen or with large text.
@@ -323,3 +446,4 @@ internal fun DetailsActionRow(nav: DetailsNav, removing: Boolean, removal: (@Com
 internal const val DETAILS_MORE_TOOLS = "chunks.details.tools"
 internal const val DETAILS_SECTION_BACK = "chunks.details.section.back"
 private const val AUTOMATIC_READ_GAP_MS = 30_000L
+private const val EMPTY_PART_WAIT_MS = 1_500L

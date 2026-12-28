@@ -65,7 +65,7 @@ class InstalledRTorrentPieceMapTest {
                 }.getOrDefault(false)
             }
             LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
-            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
+            DetailsActions.section(rule, DetailsSection.PIECES)
             val device = UiDevice.getInstance(instrumentation)
             var recovered = false
             rule.waitUntil(15_000) {

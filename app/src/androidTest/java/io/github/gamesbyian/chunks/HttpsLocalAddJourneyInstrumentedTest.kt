@@ -496,7 +496,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                     visible("Local transfer ID: ${preview.infoHashV1}"))
                 DetailsActions.section(rule, DetailsSection.STORAGE)
                 assertTrue("Local Details lost its exact one-time destination",
-                    visible("Save folder reported by engine: ${destination.canonicalPath}"))
+                    visible("Save folder: ${destination.canonicalPath}"))
                 assertTrue("Read-only Details must not restart the native job",
                     local.status(preview.infoHashV1)?.stopped == true)
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).performClick()

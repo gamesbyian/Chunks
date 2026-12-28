@@ -156,7 +156,8 @@ internal const val DETAIL_BANNER_RATIO = 3.2f
 /**
  * The small media header above the transfer's own name: a wide image when there is one, then one line with the
  * recognized title, type and year. Without a wide image a small cover stands beside that line instead; a
- * poster is never stretched into the banner. Everything else is in [MediaDetailsDisclosure].
+ * poster is never stretched into the banner. "Media details" stands to the right of the type and year, and
+ * unfolds everything else directly below them.
  */
 @Composable
 fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modifier,
@@ -169,17 +170,21 @@ fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modif
         if (real && wide.isNotEmpty() && state.banner == null) onRequestBanner()
     }
     val banner = state.banner?.takeIf { real && match != null }
+    val facts = recognizedFacts(state)
+    val more = match != null || facts != null || state.recognition.title != null || state.automaticMessage != null || state.assignment != null
+    var open by rememberSaveable(state.key.value) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (banner != null) MediaDetailBanner(banner, state.assignment?.bannerFocus, state.key.value)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (banner == null) TransferMediaArtwork(state, 56.dp, showArtwork = showArtwork)
-            MediaTitleLine(state, Modifier.weight(1f))
+            MediaTitleLine(state, Modifier.weight(1f), disclosure = if (more) ({ MediaDetailsToggle(open) { open = !open } }) else null)
         }
+        if (open && more) MediaDetailsBody(state, match, facts)
     }
 }
 
 @Composable
-private fun MediaTitleLine(state: TransferMediaUiState, modifier: Modifier) {
+private fun MediaTitleLine(state: TransferMediaUiState, modifier: Modifier, disclosure: (@Composable () -> Unit)?) {
     val match = state.artMatch
     val r = state.recognition
     // Unidentified, the only title is a guess from the name that stands just below.
@@ -198,7 +203,7 @@ private fun MediaTitleLine(state: TransferMediaUiState, modifier: Modifier) {
         Column {
             if (title != null) Text(title, style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            MediaFactsRow(disclosure) { if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary) }
         }
     }
     Box(modifier.testTag("media-title-line")) {
@@ -214,22 +219,32 @@ private fun candidateFacts(c: MediaCandidate): String = listOfNotNull(c.kind.lab
     if (c.season != null && c.episode != null) "S%02dE%02d".format(c.season, c.episode) else c.season?.let { "Season $it" },
     c.episodeTitle?.let { "“$it”" }).joinToString(" · ")
 
-/** Synopsis, credits, genres, source and links of the match, collapsed until asked for. */
+/** [facts] at the left and the disclosure at the right, or below them where one line has no room for both. */
 @Composable
-fun MediaDetailsDisclosure(state: TransferMediaUiState, modifier: Modifier = Modifier) {
-    val match = state.artMatch
-    val facts = recognizedFacts(state)
-    if (match == null && facts == null && state.recognition.title == null && state.automaticMessage == null && state.assignment == null) return
-    var open by rememberSaveable(state.key.value) { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TextButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .testTag(io.github.gamesbyian.chunks.ChunksSemantics.DETAILS_MEDIA)
-            .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }) {
-            Text((if (open) "▾ " else "▸ ") + "Media details", color = ChunksColors.Text, modifier = Modifier.fillMaxWidth())
+private fun MediaFactsRow(disclosure: (@Composable () -> Unit)?, facts: @Composable () -> Unit) {
+    if (disclosure == null) return facts()
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale < 220.dp) Column { facts(); disclosure() }
+        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { facts() }
+            disclosure()
         }
-        if (open) MediaDetailsBody(state, match, facts)
     }
 }
+
+/** Synopsis, credits, genres, source and links of the match, collapsed until asked for. */
+@Composable
+private fun MediaDetailsToggle(open: Boolean, toggle: () -> Unit) =
+    // Not part of the title and facts that can be selected and copied.
+    androidx.compose.foundation.text.selection.DisableSelection {
+        Row(Modifier.heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = toggle)
+            .testTag(io.github.gamesbyian.chunks.ChunksSemantics.DETAILS_MEDIA)
+            .semantics(mergeDescendants = true) { stateDescription = if (open) "Expanded" else "Collapsed" },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (open) "▾" else "▸", Modifier.clearAndSetSemantics {}, color = ChunksColors.Cyan, style = MaterialTheme.typography.titleMedium)
+            Text("Media details", color = ChunksColors.Text, style = MaterialTheme.typography.labelLarge)
+        }
+    }
 
 @Composable
 private fun MediaDetailsBody(state: TransferMediaUiState, match: MediaCandidate?, facts: String?) {

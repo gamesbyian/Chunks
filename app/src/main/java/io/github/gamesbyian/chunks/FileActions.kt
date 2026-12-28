@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
@@ -60,10 +62,21 @@ internal data class ListedFile(val index: Int, val path: String, val size: Long,
     val unfinished get() = done != null && done < size
 }
 
-internal enum class FileUse(val label: String, val doing: String) {
-    OPEN("Open", "Opening"), OPEN_WITH("Open with…", "Opening"), DOWNLOAD("Download to this device…", "Finding"),
-    LINK("Copy web link", "Finding"), SHARE("Share file…", "Preparing"), PROPERTIES("Properties", "")
+internal enum class FileUse(private val label: String, private val doing: String) {
+    OPEN("Open", "Opening"), OPEN_WITH("Open with…", "Opening"), DOWNLOAD("Download to device…", "Finding"),
+    LINK("Copy web link", "Finding"), SHARE("Share file…", "Preparing"), PROPERTIES("Properties", "");
+
+    /** [stream] for a file that plays from its server. [app] is the one it always goes to. */
+    fun label(stream: Boolean, app: String? = null) = when {
+        this == OPEN -> (if (stream) "Stream" else label) + app?.let { " in $it" }.orEmpty()
+        this == OPEN_WITH && stream -> "Stream with…"
+        else -> label
+    }
+    fun doing(stream: Boolean) = if (stream && (this == OPEN || this == OPEN_WITH)) "Streaming" else doing
 }
+
+/** Played from the server as it is read. Other files there open the same way, but nobody calls that streaming. */
+internal fun streams(remote: Boolean, name: String) = remote && LocalPayloadAccess.mimeOf(name).substringBefore('/').lowercase(Locale.ROOT) in setOf("video", "audio")
 
 /** A file that was just found and checked, and every way it can be used from here. */
 internal class ReadyFile(
@@ -80,8 +93,8 @@ internal class ReadyFile(
 
 internal sealed interface FileReading {
     class Ready(val file: ReadyFile) : FileReading
-    /** The person can settle this in the client's file access. */
-    class Setup(val why: String) : FileReading
+    /** The person can settle this in the client's file access. [why] is null when nothing is set up yet. */
+    class Setup(val why: String?) : FileReading
     class Refused(val why: String) : FileReading
 }
 
@@ -91,8 +104,8 @@ internal class FileSource(
     /** Files are elsewhere, so they can be downloaded and can have a web link. */
     val remote: Boolean,
     val read: suspend (ListedFile) -> FileReading,
-    /** The client's file access, shown over the file that needed it. */
-    val setup: (@Composable () -> Unit)? = null
+    /** The client's file access, shown over the file that needed it. It calls its argument once files can be read. */
+    val setup: (@Composable (ready: () -> Unit) -> Unit)? = null
 )
 
 /** The app a person chose to always open one kind of file with. Kinds are broad for media and exact for anything else. */
@@ -111,6 +124,9 @@ internal object FileApps {
 
     /** Android's own "every file" kind says nothing about a file, so no app is remembered for it. */
     fun rememberable(mime: String) = mime != "application/octet-stream"
+
+    /** Names a kind of file to Android without naming a file. */
+    fun probe(context: Context, mime: String) = view(Uri.Builder().scheme("content").authority(LocalPayloadAccess.authority(context)).build(), mime)
 
     /** The remembered app, if it is still here and still opens this kind. */
     fun remembered(context: Context, view: Intent): App? {
@@ -152,6 +168,11 @@ internal const val FILE_ACTIONS_TAG = "chunks.file_actions"
 internal fun FileActionsButton(file: ListedFile, modifier: Modifier = Modifier) {
     val actions = LocalFileActions.current ?: return
     var open by remember(file.path) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val stream = streams(actions.remote, file.name)
+    val always by produceState<FileApps.App?>(null, open, file.name) {
+        value = if (!open) value else withContext(Dispatchers.IO) { FileApps.remembered(context, FileApps.probe(context, LocalPayloadAccess.mimeOf(file.name))) }
+    }
     Box(modifier) {
         OutlinedButton(onClick = { open = true }, enabled = actions.enabled, contentPadding = PaddingValues(0.dp),
             modifier = Modifier.size(48.dp).testTag("$FILE_ACTIONS_TAG.${file.index}").semantics { contentDescription = "Actions for ${file.name}" }) {
@@ -161,10 +182,13 @@ internal fun FileActionsButton(file: ListedFile, modifier: Modifier = Modifier) 
             if (file.unfinished) Text("Not finished yet, so it can't be opened.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
             for (use in FileUse.entries) {
                 if (!actions.remote && (use == FileUse.DOWNLOAD || use == FileUse.LINK)) continue
-                DropdownMenuItem({ Text(use.label) }, onClick = { open = false; actions.run(file, use) },
+                val app = always?.takeIf { use == FileUse.OPEN }
+                DropdownMenuItem({ Text(use.label(stream, app?.label)) }, leadingIcon = app?.let { { AppMark(it.component, 28.dp) } }, onClick = { open = false; actions.run(file, use) },
                     enabled = use == FileUse.PROPERTIES || !file.unfinished,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("$FILE_ACTIONS_TAG.${use.name}"))
             }
+            if (actions.remote && !file.unfinished) Text((if (stream) "Plays" else "Opens") + " from where it is. Nothing is downloaded whole.",
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 240.dp), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -180,7 +204,7 @@ internal fun FileActionsHost(source: FileSource?, owner: Any, enabled: Boolean =
     var working by remember(owner) { mutableStateOf<Pending?>(null) }
     var task by remember(owner) { mutableStateOf<Job?>(null) }
     var notice by remember(owner) { mutableStateOf<Pair<Pending, String>?>(null) }
-    var needsSetup by remember(owner) { mutableStateOf<Pair<Pending, String>?>(null) }
+    var needsSetup by remember(owner) { mutableStateOf<Pair<Pending, String?>?>(null) }
     var choosing by remember(owner) { mutableStateOf<Pair<Pending, ReadyFile>?>(null) }
     var downloading by remember(owner) { mutableStateOf<RemoteHandoffFile?>(null) }
     var properties by remember(owner) { mutableStateOf<ListedFile?>(null) }
@@ -221,8 +245,7 @@ internal fun FileActionsHost(source: FileSource?, owner: Any, enabled: Boolean =
 
     suspend fun use(pending: Pending, file: ReadyFile) {
         when (pending.use) {
-            FileUse.OPEN -> hand(pending, file, withContext(Dispatchers.IO) {
-                FileApps.remembered(context, FileApps.view(Uri.Builder().scheme("content").authority(LocalPayloadAccess.authority(context)).build(), file.mime)) }
+            FileUse.OPEN -> hand(pending, file, withContext(Dispatchers.IO) { FileApps.remembered(context, FileApps.probe(context, file.mime)) }
                 ?.component, chooser = false)
             FileUse.OPEN_WITH -> choosing = pending to file
             FileUse.DOWNLOAD -> if (file.copy != null) downloading = file.copy
@@ -253,7 +276,7 @@ internal fun FileActionsHost(source: FileSource?, owner: Any, enabled: Boolean =
             when (val read = from.read(pending.file)) {
                 is FileReading.Ready -> use(pending, read.file)
                 is FileReading.Refused -> notice = pending to read.why
-                is FileReading.Setup -> if (from.setup == null) notice = pending to read.why else needsSetup = pending to read.why
+                is FileReading.Setup -> if (from.setup == null) notice = pending to (read.why ?: "Chunks cannot read files on ${from.place} yet.") else needsSetup = pending to read.why
             }
         }
     }
@@ -263,21 +286,28 @@ internal fun FileActionsHost(source: FileSource?, owner: Any, enabled: Boolean =
         FileActions(now.remote, enabled) { file, use -> begin(Pending(file, use)) } } }, content = content)
     if (source == null) return
 
-    working?.let { WorkingDialog(it, source.place) { task?.cancel(); working = null } }
+    working?.let { WorkingDialog(it, source.place, streams(source.remote, it.file.name)) { task?.cancel(); working = null } }
     notice?.let { (pending, text) -> FileDialog(pending.file.name, { notice = null }) { Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$FILE_ACTIONS_TAG.notice")) } }
     needsSetup?.let { (pending, why) ->
-        ReviewableAlertDialog(onDismissRequest = { needsSetup = null }, title = { Text("File access for ${source.place}") },
+        val stream = streams(source.remote, pending.file.name)
+        val goOn = { if (needsSetup?.first === pending) { needsSetup = null; begin(pending) } }
+        ReviewableAlertDialog(onDismissRequest = { needsSetup = null },
+            title = { Text(when { why != null -> "File access"; stream -> "Set up streaming"; else -> "Set up file access" }) },
             modifier = Modifier.testTag("$FILE_ACTIONS_TAG.setup"),
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(why)
-                source.setup?.invoke()
+                Text(why ?: ("To ${if (stream) "stream" else "open"} files on ${source.place}, Chunks needs to reach its downloads folder. " +
+                    "You set this up once."))
+                Text(pending.file.name, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary, maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                source.setup?.invoke(goOn)
             } },
             dismissButton = { TextButton(onClick = { needsSetup = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") } },
-            confirmButton = { TextButton(onClick = { needsSetup = null; begin(pending) },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("$FILE_ACTIONS_TAG.again")) { Text("Try ${pending.file.name} again") } })
+            // Setting it up goes on by itself. This is for a person who changed something elsewhere.
+            confirmButton = { if (why != null) TextButton(onClick = goOn,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$FILE_ACTIONS_TAG.again")) { Text("Try again") } })
     }
     choosing?.let { (pending, file) ->
-        AppChoice(pending.file, file.mime, { choosing = null }, { choosing = null; launch(pending) { hand(pending, file, null, chooser = true) } }) { app ->
+        AppChoice(pending.file, file.mime, streams(source.remote, pending.file.name), { choosing = null }, { choosing = null; launch(pending) { hand(pending, file, null, chooser = true) } }) { app ->
             choosing = null
             launch(pending) { hand(pending, file, app, chooser = false) }
         }
@@ -298,30 +328,35 @@ private fun FileDialog(title: String, close: () -> Unit, content: @Composable ()
 
 /** Not shown for a moment, so a file on this device opens without a flash of it. */
 @Composable
-private fun WorkingDialog(pending: Pending, place: String, cancel: () -> Unit) {
+private fun WorkingDialog(pending: Pending, place: String, stream: Boolean, cancel: () -> Unit) {
     val slow by produceState(false, pending) { delay(400); value = true }
-    if (slow) ReviewableAlertDialog(onDismissRequest = cancel, title = { Text("${pending.use.doing} ${pending.file.name}") },
-        text = { Text("Finding it on $place and checking it against the torrent…", Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
+    if (slow) ReviewableAlertDialog(onDismissRequest = cancel, title = { Text(pending.use.doing(stream) + "…") },
+        text = { Text("Finding ${pending.file.name} on $place and checking it against the torrent.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
         confirmButton = { TextButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } })
 }
 
 @Composable
-private fun AppChoice(file: ListedFile, mime: String, close: () -> Unit, more: () -> Unit, choose: (ComponentName) -> Unit) {
+private fun AppChoice(file: ListedFile, mime: String, stream: Boolean, close: () -> Unit, more: () -> Unit, choose: (ComponentName) -> Unit) {
     val context = LocalContext.current
-    val view = remember(mime) { FileApps.view(Uri.Builder().scheme("content").authority(LocalPayloadAccess.authority(context)).build(), mime) }
+    val view = remember(mime) { FileApps.probe(context, mime) }
     var always by remember { mutableStateOf(false) }
     var forgotten by remember { mutableStateOf(false) }
     val apps by produceState<List<FileApps.App>?>(null, view) { value = withContext(Dispatchers.IO) { FileApps.apps(context, view) } }
     val kept by produceState<FileApps.App?>(null, view, forgotten) { value = withContext(Dispatchers.IO) { FileApps.remembered(context, view) } }
     val kind = FileApps.kindLabel(file.name, mime)
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    FileDialog("Open ${file.name} with", close) {
+    FileDialog(if (stream) "Stream with" else "Open with", close) {
+        Text(file.name, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary, maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         val shown = apps
         if (shown == null) Text("Looking for apps…")
         else if (shown.isEmpty()) Text("No app here says it opens this kind of file.")
         else {
             kept?.let { app ->
-                Text("Open uses ${app.label} for $kind.", style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppMark(app.component, 28.dp)
+                    Text("${app.label} always gets $kind.", style = MaterialTheme.typography.bodySmall)
+                }
                 TextButton(onClick = { FileApps.forget(context, mime); forgotten = !forgotten }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop always using ${app.label}") }
             }
             if (FileApps.rememberable(mime)) FilterChip(always, { always = !always }, { Text("Always use it for $kind") }, modifier = Modifier.testTag("$FILE_ACTIONS_TAG.always"))
@@ -329,7 +364,12 @@ private fun AppChoice(file: ListedFile, mime: String, close: () -> Unit, more: (
                 OutlinedButton(onClick = {
                     if (always) FileApps.remember(context, mime, app.component)
                     choose(app.component)
-                }, modifier = button) { Text(app.label) }
+                }, modifier = button, contentPadding = CompactButtonPadding) {
+                    Row(Modifier.weight(1f), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AppMark(app.component)
+                        Text(app.label, Modifier.weight(1f))
+                    }
+                }
             }
         }
         OutlinedButton(onClick = more, modifier = button) { Text("Android's own list") }
@@ -378,7 +418,7 @@ internal fun remoteFileSource(
     context: Context, clientId: String, clientLabel: String, hash: String, client: TorrentClient, privacyScope: String?,
     metainfo: suspend (String) -> ByteArray? = { client.metainfo(it) }, registered: TorrentIdentity? = null,
     transfer: suspend (String) -> ClientTorrent? = { client.torrent(it) },
-    treeFactory: (Context, String) -> MappedTree = ::mappedTree, setup: (@Composable () -> Unit)? = null
+    treeFactory: (Context, String) -> MappedTree = ::mappedTree, setup: (@Composable (ready: () -> Unit) -> Unit)? = null
 ): FileSource {
     val app = context.applicationContext
     val store = RemotePathRuleStore(app)
@@ -387,7 +427,7 @@ internal fun remoteFileSource(
         withContext(Dispatchers.IO) {
             if (!client.reportsMetainfo && client.kind != TorrentClientKind.RTORRENT) return@withContext FileReading.Refused(
                 "$clientLabel does not give Chunks the original torrents, which files are checked with. Its files cannot be opened from here.")
-            if (rules().isEmpty()) return@withContext FileReading.Setup("Chunks controls $clientLabel, but has no way to read its files yet. Set one up once, and every file there can be opened.")
+            if (rules().isEmpty()) return@withContext FileReading.Setup(null)
             val torrent = transfer(hash)?.takeIf { it.hash.equals(hash, ignoreCase = true) } ?: return@withContext FileReading.Refused("$clientLabel no longer lists this transfer.")
             val directory = torrent.downloadDirectory
             val rule = directory?.let { d -> rules().firstOrNull { RemotePaths.below(it.remoteRoot, d) != null } }
@@ -439,18 +479,19 @@ internal fun RemoteFileActions(clientId: String, clientLabel: String, hash: Stri
     // A refresh briefly has no owner. Whether other apps may read is asked again each time a file is handed over.
     var scope by remember(clientId, hash) { mutableStateOf(owner?.privacyScope) }
     if (owner?.privacyScope != null) androidx.compose.runtime.SideEffect { scope = owner.privacyScope }
+    val place = shortClientName(clientLabel)
     val source = if (scope == null) null
-        else remember(clientId, clientLabel, hash, client, scope) {
-            remoteFileSource(context, clientId, clientLabel, hash, client, scope, metainfo, registered, transfer, treeFactory) {
+        else remember(clientId, place, hash, client, scope) {
+            remoteFileSource(context, clientId, place, hash, client, scope, metainfo, registered, transfer, treeFactory) { ready ->
                 FileAccessRules(access, clientId, store)
-                FileAccessEditor(clientId, clientLabel, true, access, store, treeFactory, System::currentTimeMillis, picker, "with this transfer",
-                    suggestRoot = { withContext(Dispatchers.IO) { transfer(hash)?.downloadDirectory } },
+                FileAccessEditor(clientId, place, true, access, store, treeFactory, System::currentTimeMillis, picker, "this transfer",
+                    suggestRoot = { withContext(Dispatchers.IO) { downloadsRoot(client, hash, transfer) } },
                     proofs = { withContext(Dispatchers.IO) {
                         val row = transfer(hash)
-                        if (row == null) FileProofs.None("$clientLabel no longer lists this transfer.")
+                        if (row == null) FileProofs.None("$place no longer lists this transfer.")
                         else FileProofs.Some(listOf(FileProof(row, metainfo(hash),
                             try { client.finishedFiles(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }, registered)))
-                    } }) { _, _, _ -> }
+                    } }, login = { savedLogin(context, clientId) }, begin = true, ready = ready) { _, _, _ -> }
                 FileAccessStatus(access)
             }
         }

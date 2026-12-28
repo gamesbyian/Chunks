@@ -154,7 +154,7 @@ private fun ReportedDefinitionControls(
             }
         }
     }
-    InSection(DetailsSection.DIAGNOSTICS) {
+    InSection(DetailsSection.PIECES) {
         Text("For paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0, 5.1.2, 5.1.4 and 5.3.1, review piece states to check the exported definition. " +
             "The private definition is read for this check and is not saved.")
         RemotePieceMapReport(PieceSource.QBITTORRENT, registration.locator, ownerCurrent) {
@@ -175,7 +175,11 @@ internal fun ProtocolPieceMapPanel(
         client is QBittorrentClient && sessionVersion in QBittorrentClient.reportVersions -> PieceSource.QBITTORRENT
         client is TransmissionClient && sessionVersion in TransmissionClient.pieceMapVersions -> PieceSource.TRANSMISSION
         client is DelugeClient && sessionVersion in DelugePieceStates.versions -> PieceSource.DELUGE
-        else -> return
+        else -> {
+            if (LocalDetailsNav.current != null) Text("This client or its version doesn't tell Chunks which pieces it has.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            return
+        }
     }
     key(client, sessionVersion, exactHash, generation) {
         RemotePieceMapReport(source, exactHash, ownerCurrent) {

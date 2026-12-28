@@ -101,8 +101,9 @@ internal fun UnifiedTransferDetailPanel(
     val hidden = detail.readState == TransferDetailReadState.LOCKED
     // Presentation state only. Never retain a mutation authority or stale command review.
     val opened = rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) {
-        mutableStateOf(DetailsShortcut.pending?.takeIf { it.key == detail.key }?.section?.name) }
-    val nav = remember(opened) { DetailsNav(opened) }
+        mutableStateOf(DetailsShortcut.pending?.takeIf { it.key == detail.key }?.section?.takeIf { !it.inline }?.name) }
+    val unfolded = rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) { mutableStateOf("") }
+    val nav = remember(opened, unfolded) { DetailsNav(opened, unfolded) }
     val section = nav.open.takeUnless { hidden }
     // A view opened from the card goes back to the list. One opened from the dashboard goes back to the dashboard.
     val leave = detailsShortcutBack(detail.key, nav, onBack)
@@ -130,6 +131,7 @@ internal fun UnifiedTransferDetailPanel(
                 TransferDetailHeader(detail, transfer, environmentLabel, environmentHue, copyOwner, naming?.invoke(transfer))
                 if (startStop != null) DashboardAction(DetailsAction.START_STOP, Modifier) { startStop(transfer, it) }
                 DetailsActionRow(nav, removing, removal?.let { control -> { cell -> control(transfer, cell) } })
+                DetailsMoreActions(nav)
                 TransferRemovalResult(detail.key)
                 startStopResult.forEach { Text(it, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -167,8 +169,9 @@ internal fun UnifiedTransferDetailPanel(
                     capabilityCheckInProgress, capabilityCheckError)
                 if (current) OwningListActions(environmentLabel, onOpenOwningList, onRefreshOwningList)
             }
-            if (!hidden) OnDetailsDashboard { DetailsSectionButtons(nav) }
-            if (section != null) EmptyDetailsView(nav, environmentLabel)
+            if (transfer != null) InSection(DetailsSection.PIECES, always = true) { PiecesNotRead(nav, detail, transfer, environmentLabel, onOpenOwningList != null) }
+            if (!hidden) OnDetailsDashboard(4.dp) { DetailsInlineSections(nav, environmentLabel) }
+            if (section != null) EmptyPart(nav, section, environmentLabel)
         }
     }
 }
@@ -181,27 +184,27 @@ private fun detailsShortcutBack(key: UnifiedTransferKey, nav: DetailsNav, onBack
     LaunchedEffect(asked) {
         if (asked != null) {
             nav.show(asked.section)
-            direct = true
+            direct = !asked.section.inline
             DetailsShortcut.finish(asked)
         }
     }
-    return { if (direct) onBack() else nav.open = null }
+    return { if (direct) onBack() else nav.close() }
 }
 
-/** Says so when a view has nothing for this transfer. A client that is still being asked gets a moment first. */
+/** Why there is no piece map. Nothing is guessed from the percentage. */
 @Composable
-private fun EmptyDetailsView(nav: DetailsNav, environmentLabel: String) {
-    val empty = nav.openIsEmpty
-    var said by remember(nav.open) { mutableStateOf(false) }
-    LaunchedEffect(nav.open, empty) {
-        if (empty) kotlinx.coroutines.delay(EMPTY_VIEW_WAIT_MS)
-        said = empty
-    }
-    if (said && empty) Text("$environmentLabel has nothing to show here for this transfer now.",
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun PiecesNotRead(nav: DetailsNav, detail: UnifiedTransferDetail, transfer: UnifiedTransferObservation, environmentLabel: String,
+                          signedIn: Boolean) {
+    // The map itself stands here as another piece of this part.
+    if (nav.inline.getValue(DetailsSection.PIECES).size > 1) return
+    Text(when {
+        transfer.metadataPending == true -> "The pieces are known once the torrent's details have arrived."
+        detail.readState != TransferDetailReadState.CURRENT -> "Refresh $environmentLabel to read its pieces. An old answer is not shown."
+        !signedIn -> "Connect to $environmentLabel to read its pieces."
+        // An out-of-date list, or a client that never reports them.
+        else -> "$environmentLabel gave no piece information. Refresh Transfers and look again. For aria2 and BiglyBT, read them under Diagnostics."
+    }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
-
-private const val EMPTY_VIEW_WAIT_MS = 1_500L
 
 /** What the transfer is, how far it is, and which client has it, with the editors for how Chunks shows it. */
 @Composable
@@ -449,11 +452,10 @@ private fun TransferStorageFacts(transfer: UnifiedTransferObservation) {
         Text(detailFact("Size: ", (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
             ?: "unknown")), style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.exactValues { bytes("Size", transfer.sizeBytes) })
-        Text(detailFact("Save folder reported by engine: ",
-            (transfer.reportedSaveFolder ?: "not reported")),
-            style = MaterialTheme.typography.bodyMedium)
-        Text("A reported folder does not confirm those files exist, are accessible, or may be deleted.",
-            style = MaterialTheme.typography.bodySmall)
+        WithHelp("the save folder", "This is where the client says the files are. Chunks has not checked that they are there, " +
+            "can be read or may be deleted.") {
+            Text(detailFact("Save folder: ", (transfer.reportedSaveFolder ?: "not reported")), style = MaterialTheme.typography.bodyMedium)
+        }
         // A remote client's own completed payload can be handed to Sonarr or Radarr as a Copy-only scan.
         val reportedFolder = transfer.reportedSaveFolder?.takeIf { it.isNotBlank() }
         if (reportedFolder != null && transfer.progressPpm == 1_000_000 &&

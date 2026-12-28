@@ -431,14 +431,14 @@ internal fun RemoteFilesOnThisDevice(
             }
         }
 
-        FileAccessEditor(clientId, clientLabel, current, access, store, treeFactory, clock, folderPicker, "with this transfer",
+        FileAccessEditor(clientId, clientLabel, current, access, store, treeFactory, clock, folderPicker, "this transfer",
             suggestRoot = { readTransfer().first?.downloadDirectory },
             proofs = {
                 val (torrent, metainfo) = readTransfer()
                 if (torrent == null) FileProofs.None("$clientLabel no longer lists this transfer.")
                 else FileProofs.Some(listOf(FileProof(torrent, metainfo, readFiles(), registered)))
             },
-            changed = { found = emptyList() }) { rule, proof, check ->
+            changed = { found = emptyList() }, login = { savedLogin(context, clientId) }) { rule, proof, check ->
             checkedRoot = proof.torrent.downloadDirectory?.let { rule to it }
             found = check.files; whole = check.others == 0
         }

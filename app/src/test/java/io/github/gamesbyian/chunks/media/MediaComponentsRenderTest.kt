@@ -171,7 +171,7 @@ class MediaComponentsRenderTest {
             creatorRefs = listOf(MediaCreatorRef("tmdb:writer:5", "Hampton Fancher"), MediaCreatorRef("tmdb:cast:3", "Harrison Ford"),
                 MediaCreatorRef("tmdb:cast:585", "Rutger Hauer")), franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"))
         rule.setContent { ChunksTheme { Surface { Column(Modifier.background(ChunksColors.Background).padding(12.dp)) {
-            io.github.gamesbyian.chunks.media.ui.MediaDetailsDisclosure(matched(5, "Blade.Runner.1982.mkv", m, MediaAssignmentState.CHOSEN_BY_USER))
+            MediaMetadataSummary(matched(5, "Blade.Runner.1982.mkv", m, MediaAssignmentState.CHOSEN_BY_USER))
         } } } }
         rule.onNodeWithText("Genres: Science Fiction, Drama").assertDoesNotExist()
         rule.onNodeWithText("Media details", substring = true).assertHeightIsAtLeast(48.dp).performClick()
@@ -186,15 +186,40 @@ class MediaComponentsRenderTest {
         rule.onRoot().captureRoboImage("build/chunks-visual/media-details-open.png")
     }
 
+    /** Type and year at the left, "Media details" at the right of the same line, its contents directly below both. */
+    private fun detailsBesideTheYear(name: String, theme: io.github.gamesbyian.chunks.AppTheme, oneLine: Boolean) {
+        val m = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "10023"), MediaKind.MOVIE, "Critters", 1986,
+            attribution = MediaAttribution("TMDB", "TMDB", null), genres = listOf("Comedy", "Horror"), overview = "Small, hungry visitors land on a farm.")
+        rule.setContent { ChunksTheme(theme) { Surface(color = ChunksColors.Background) { Column(Modifier.padding(12.dp)) {
+            MediaMetadataSummary(matched(5, "Critters.1986.1080p.mkv", m))
+            Text("Critters.1986.1080p.mkv")
+        } } } }
+        fun box(text: String) = rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+        val facts = box("Movie · 1986"); val toggle = box("Media details")
+        if (oneLine) { assertTrue(toggle.left > facts.left); assertEquals(facts.center.y, toggle.center.y, 2f) }
+        else assertTrue(toggle.top >= facts.bottom - 1f)
+        rule.onRoot().captureRoboImage("build/chunks-visual/media-row-$name-closed.png")
+        rule.onNodeWithText("Media details").assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue(box("Genres: Comedy, Horror").top >= toggle.bottom - 1f)
+        assertTrue(box("Genres: Comedy, Horror").bottom <= box("Critters.1986.1080p.mkv").top)
+        assertEquals("Expanded", rule.onNodeWithText("Media details").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        rule.onRoot().captureRoboImage("build/chunks-visual/media-row-$name-open.png")
+    }
+
+    @Test fun mediaDetailsStandBesideTheYear() = detailsBesideTheYear("dark", io.github.gamesbyian.chunks.AppTheme.DARK, true)
+    @Test fun mediaDetailsStandBesideTheYearInLight() = detailsBesideTheYear("light", io.github.gamesbyian.chunks.AppTheme.LIGHT, true)
+    @Test @Config(qualifiers = "w320dp-h1600dp-xxhdpi", fontScale = 2f)
+    fun mediaDetailsWrapBelowTheYearWithLargeText() = detailsBesideTheYear("320-200pct", io.github.gamesbyian.chunks.AppTheme.DARK, false)
+
     @Test fun identifiedFactsAndSummaryAreSelectableAndCopy() {
         val m = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE, "Blade Runner", 1982,
             attribution = MediaAttribution("TMDB", "TMDB", null), overview = "Deckard hunts replicants.", genres = listOf("Drama"))
-        rule.setContent { ChunksTheme { Surface { io.github.gamesbyian.chunks.media.ui.MediaDetailsDisclosure(matched(5, "Blade.Runner.1982.mkv", m)) } } }
+        rule.setContent { ChunksTheme { Surface { MediaMetadataSummary(matched(5, "Blade.Runner.1982.mkv", m)) } } }
         rule.onNodeWithText("Media details", substring = true).performClick()
         fun action(label: String) = rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("has $label") { n ->
             n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.CustomActions)?.any { it.label == label } == true
         })
-        val facts = action("Select all text").fetchSemanticsNodes().single()
+        val facts = action("Select all text").fetchSemanticsNodes().last()
         rule.runOnIdle { assertTrue(facts.config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].single { it.label == "Select all text" }.action()) }
         rule.waitForIdle()
         rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
@@ -219,7 +244,7 @@ class MediaComponentsRenderTest {
         assertEquals(emptyList<Pair<String, String>>(), io.github.gamesbyian.chunks.media.ui.matchLinks(m.copy(
             attribution = MediaAttribution("TVmaze", "CC", "https://evil.example/x"), crossReferences = emptyList())))
         assertEquals(emptyList<Pair<String, String>>(), io.github.gamesbyian.chunks.media.ui.matchLinks(m.copy(kind = MediaKind.ADULT)))
-        rule.setContent { ChunksTheme { Surface { io.github.gamesbyian.chunks.media.ui.MediaDetailsDisclosure(matched(6, "Babylon.5.S02E07.mkv", m)) } } }
+        rule.setContent { ChunksTheme { Surface { MediaMetadataSummary(matched(6, "Babylon.5.S02E07.mkv", m)) } } }
         rule.onNodeWithText("Media details", substring = true).performClick()
         rule.onNodeWithText("Open on TVmaze").assertHeightIsAtLeast(48.dp)
         rule.onNodeWithText("Open on IMDb").assertHeightIsAtLeast(48.dp)
@@ -244,7 +269,7 @@ class MediaComponentsRenderTest {
         val guessed = state(9, "Hackers.1995.1080p.BluRay.mkv")
             .copy(automaticMessage = "Online identification needs your consent in Options")
         rule.setContent { ChunksTheme { Surface {
-            Column { MediaMetadataSummary(guessed); io.github.gamesbyian.chunks.media.ui.MediaDetailsDisclosure(guessed) }
+            Column { MediaMetadataSummary(guessed) }
         } } }
         rule.onNodeWithText("Hackers").assertDoesNotExist()
         rule.onNodeWithText("Movie · 1995 · Not identified").assertExists()

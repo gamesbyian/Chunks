@@ -51,6 +51,23 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
     return LocalV2Diagnostics(row, sections, counters)
 }
 
+/** The verified pieces of a transfer known by its whole identity. The registration is read again when they are shown. */
+@Composable
+internal fun LocalV2Pieces(expected: UnifiedTransferObservation, engine: () -> LocalDetailsPort?) {
+    var row by remember { mutableStateOf<LocalTransferStatus?>(null) }
+    var read by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        row = withContext(Dispatchers.IO) {
+            try { engine()?.readV2Diagnostics(expected)?.row }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+        read = true
+    }
+    row?.let { LocalPieceMapPanel(it, engine) }
+    if (read && row == null) Text("Could not verify this transfer. Refresh Transfers and try again.")
+}
+
 @Composable
 internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engine: () -> LocalDetailsPort?,
                                      owner: DetailCopyOwner?) {
@@ -78,7 +95,7 @@ internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engin
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     OutlinedButton({ request++ }, touch, enabled = !reading) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh v2 diagnostics") }
     report?.let { sample ->
-        key(sample) { LocalPieceMapPanel(sample.row, engine) }
+        if (LocalDetailsNav.current == null) key(sample) { LocalPieceMapPanel(sample.row, engine) }
         if (owner != null) LocalCompletionNoticePanel(sample.row, owner.current()) {
             engine()?.observeCompletion(sample.row.infoHash, sample.row.nativeReviewToken)
         }
