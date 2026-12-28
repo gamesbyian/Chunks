@@ -612,6 +612,7 @@ internal fun ConnectionScreen(
         }
         items(savedProfiles.filter { it.id == managedProfileId }, key = { "manage-more-" + it.id }) { profile ->
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FileAccessSection(profile.id, openSection == "files", { toggleSection("files") })
                 ClientAutomationSections(profile.id, openSection, toggleSection)
                 SettingsCard {
                     // Saved profile colour belongs with the exact connection, not
@@ -749,6 +750,7 @@ internal fun ConnectionScreen(
                             (readOnlyConnectedProfileId != profile.id &&
                                 (settingsOpenFor as? NativeClientSettingsTarget.Saved)?.profileId == profile.id),
                         reconnect = readOnlyConnectedProfileId != profile.id)
+                FileAccessSection(profile.id, openSection == "files", { toggleSection("files") })
                 ClientAutomationSections(profile.id, openSection, toggleSection)
                 SettingsCard {
                     EnvironmentColourPreference(

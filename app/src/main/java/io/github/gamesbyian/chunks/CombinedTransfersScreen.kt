@@ -1818,7 +1818,9 @@ internal fun CombinedTransfersScreen(
                             onMutationStarted = mutation.begin,
                             onSettled = mutation.settled,
                             retainDuringRefresh = details.readState == TransferDetailReadState.CURRENT ||
-                                details.readState == TransferDetailReadState.STALE
+                                details.readState == TransferDetailReadState.STALE,
+                            files = serverId?.let { RemoteFilesOwner(it.value,
+                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent", copyOwner) }
                         )
                         // F08.07: the same exact adapter and lease, one read-only peer read on request.
                         val peerClient = remember(boundRemote) {

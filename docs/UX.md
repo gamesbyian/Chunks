@@ -587,11 +587,18 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 
 - Connections is a short list of clients. Under **Add connection** and the search field, **Torrent clients** heads the list. A client shows its name, kind, account reference and state, with two actions side by side: **Transfers** (or **Connect**, for an rTorrent client without a session) and **Settings**.
 - State is only what is known. An rTorrent client is connected, not connected, or needs attention. Another client is "Recently verified" or "Not connected", because nothing stays open between its reads.
-- **Settings** is the one place for a client: connection and login, the client's own settings, download folder, background checks, what happens when downloads finish, colour and server tools. Each subject opens in place, one at a time.
+- **Settings** is the one place for a client: connection and login, the client's own settings, download folder, file access, background checks, what happens when downloads finish, colour and server tools. Each subject opens in place, one at a time.
 - Background checks and completion rules belong to one client and are edited only there. What no client's settings can show stays reachable: rules of a removed client under Media managers, and checks left on for a removed client on Connections itself.
 - **Services and tools** holds what is not about one saved client: media managers, other clients, Android's local network permission and offline tools. Each opens a page of its own, and Back returns to the list.
 - Long explanations are behind an **About** button. The full terms are still shown when a background or automatic choice is turned on.
 - **Add connection** stays pinned at the very top while the list scrolls, with nothing visible above it.
+
+### Opening files (2026-12-28)
+
+- Every file in Details → Files has one ⋮ menu, the same for this device and for remote clients: **Open**, **Open with…**, **Download to this device…**, **Copy web link**, **Share file…** and **Properties**. It replaces the separate "Open or share a completed file" panel.
+- The menu never asks for setup in advance. If the client's file access is missing or signed out, the editor opens over the file, and one button then tries the file again.
+- **File access** has its own section in each client's settings. The rules are in [Implemented file opening and web folders](EXTERNAL-FILE-ACCESS.md#implemented-file-opening-and-web-folders-2026-12-28).
+- Finding a file shows a window with Cancel only when it takes longer than a moment.
 
 **Details dashboard and views (2026-12-28).** Details opens on a compact dashboard: the header above, the name of the client, Start or Stop, Files, Recheck and Remove where this client offers them, a small Pin control, and buttons to the other views. Views open inside Details and Back returns to the dashboard:
 

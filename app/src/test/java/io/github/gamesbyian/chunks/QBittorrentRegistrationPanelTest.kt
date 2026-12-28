@@ -126,7 +126,7 @@ class QBittorrentRegistrationPanelTest {
         assertEquals("nothing is read on the dashboard", emptyList<String>(), asked.toList())
         val homes = mapOf("Review sequential download" to DetailsSection.SPEED, "Queue order needs" to DetailsSection.PRIORITY,
             "Move files to another folder…" to DetailsSection.STORAGE, "Review file priorities on" to DetailsSection.FILES,
-            "Read file names to rename" to DetailsSection.FILES, "Review existing data" to DetailsSection.FILES,
+            "Read files" to DetailsSection.FILES, "Review existing data" to DetailsSection.FILES,
             "Review piece states…" to DetailsSection.DIAGNOSTICS)
         for (section in DetailsSection.entries) {
             open(section)

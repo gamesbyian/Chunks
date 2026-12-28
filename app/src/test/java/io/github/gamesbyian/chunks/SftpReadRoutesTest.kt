@@ -44,7 +44,7 @@ class SftpReadRoutesTest {
 
     @Test fun setupTestsTheExactPlaceAndForgetsTheTypedPassword() {
         val tested = ArrayList<String>()
-        rule.setContent { ChunksTheme { SftpReadSetup("/downloads", true) { tested += it } } }
+        rule.setContent { ChunksTheme { SftpReadSetup("/downloads", true, "with this transfer", null) { to, _ -> tested += to } } }
         fun field(tag: String) = rule.onNodeWithTag("$REMOTE_PATHS_TAG.sftp$tag")
         field("").performClick()
         field(".folder").assert(hasText("/downloads"))

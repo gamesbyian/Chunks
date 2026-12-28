@@ -203,33 +203,7 @@ internal class WebDavDelivery(
         val response = transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
         try {
             refuse(response.status)
-            val exact = response.status == 206 &&
-                response.header("Content-Range")?.startsWith("bytes $offset-$last/") == true
-            // A server ignoring Range answers from the start, which only serves a read from the start.
-            if (!exact && response.status == 200 && offset > 0) throw MappedTree.NonSeekable()
-            if (!exact && response.status != 200) throw IOException("The server did not return the file (${response.status}).")
-            val body = response.body()
-            return object : InputStream() {
-                private var left = length
-                private var open = true
-                override fun read(): Int {
-                    val one = ByteArray(1)
-                    return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
-                }
-                override fun read(target: ByteArray, at: Int, count: Int): Int {
-                    if (count == 0) return 0
-                    if (left == 0L) return -1
-                    if (!current()) throw IOException("The sign-in ended")
-                    val read = body.read(target, at, minOf(count.toLong(), left).toInt())
-                    if (read > 0) left -= read
-                    return read
-                }
-                override fun close() {
-                    if (!open) return
-                    open = false
-                    try { runCatching { body.close() } } finally { response.close() }
-                }
-            }
+            return rangedBody(response, offset, length, current)
         } catch (failure: Exception) {
             response.close()
             throw failure
@@ -441,13 +415,7 @@ internal class WebDavDelivery(
     private fun below(place: WebDavPlace, path: List<String>, folder: Boolean): URI {
         if (path.any { it.isEmpty() || it == "." || it == ".." || '/' in it || '\\' in it || it.any(Char::isISOControl) })
             throw SftpFolderDelivery.Conflict("A file or folder name cannot be used on a WebDAV server.")
-        val encoded = path.joinToString("/") { segment ->
-            segment.toByteArray(Charsets.UTF_8).joinToString("") {
-                val char = (it.toInt() and 0xff).toChar()
-                if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "-._~") char.toString()
-                else "%%%02X".format(it.toInt() and 0xff)
-            }
-        }
+        val encoded = path.joinToString("/", transform = ::encodedSegment)
         return URI(place.collection.toASCIIString() + encoded + if (folder && path.isNotEmpty()) "/" else "")
     }
 
@@ -736,6 +704,44 @@ internal class WebDavDelivery(
                 (if (actual.port == -1) 443 else actual.port) == (if (expected.port == -1) 443 else expected.port) &&
                 actual.rawUserInfo == null && actual.rawQuery == null && actual.rawFragment == null &&
                 actual.rawPath?.trimEnd('/') == expected.rawPath.trimEnd('/')
+    }
+}
+
+/** One name as one URL segment. Every byte outside the unreserved set is escaped, so a name is never read as URL syntax. */
+internal fun encodedSegment(name: String) = name.toByteArray(Charsets.UTF_8).joinToString("") {
+    val char = (it.toInt() and 0xff).toChar()
+    if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "-._~") char.toString()
+    else "%%%02X".format(it.toInt() and 0xff)
+}
+
+/** The answer to a request for exactly [length] bytes from [offset], closed with its connection. */
+internal fun rangedBody(response: io.github.gamesbyian.chunks.TorrentLinkHop, offset: Long, length: Long, current: () -> Boolean): InputStream {
+    val exact = response.status == 206 &&
+        response.header("Content-Range")?.startsWith("bytes $offset-${offset + length - 1}/") == true
+    // A server ignoring Range answers from the start, which only serves a read from the start.
+    if (!exact && response.status == 200 && offset > 0) throw MappedTree.NonSeekable()
+    if (!exact && response.status != 200) throw IOException("The server did not return the file (${response.status}).")
+    val body = response.body()
+    return object : InputStream() {
+        private var left = length
+        private var open = true
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+        }
+        override fun read(target: ByteArray, at: Int, count: Int): Int {
+            if (count == 0) return 0
+            if (left == 0L) return -1
+            if (!current()) throw IOException("The sign-in ended")
+            val read = body.read(target, at, minOf(count.toLong(), left).toInt())
+            if (read > 0) left -= read
+            return read
+        }
+        override fun close() {
+            if (!open) return
+            open = false
+            try { runCatching { body.close() } } finally { response.close() }
+        }
     }
 }
 

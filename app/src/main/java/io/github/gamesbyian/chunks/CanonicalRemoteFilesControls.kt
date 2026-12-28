@@ -75,7 +75,9 @@ internal fun CanonicalRemoteFilesControls(
      * The owner reports only a transient out-of-date read (an ordinary refresh). An offline,
      * locked, missing or no-longer-listed job never keeps a previously read file list.
      */
-    retainDuringRefresh: Boolean = false
+    retainDuringRefresh: Boolean = false,
+    /** Whose saved file access the list's file menu uses; null leaves the menu out. */
+    files: RemoteFilesOwner? = null
 ) {
     val identityMatches = canonicalRemoteFilesIdentityMatches(remote, transfer, aliasScope, mainView)
     val permitted = !snapshotStale && identityMatches
@@ -92,10 +94,16 @@ internal fun CanonicalRemoteFilesControls(
         RTorrentPeerExchangeControl(remote, transfer, permitted, onMutationStarted, onSettled)
     }
     InSection(DetailsSection.FILES) {
-        CanonicalRemoteFileList(remote, transfer, aliasScope, snapshotRevision, mainView, permitted, identityMatches,
-            retainDuringRefresh, onMutationStarted, onSettled)
+        val list = @Composable { CanonicalRemoteFileList(remote, transfer, aliasScope, snapshotRevision, mainView, permitted, identityMatches,
+            retainDuringRefresh, onMutationStarted, onSettled) }
+        val client = remember(remote) { io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote) }
+        if (files == null) list() else RemoteFileActions(files.clientId, files.label, transfer.hash, client, permitted, files.owner,
+            metainfo = { remote.readOriginalMetainfo(it) }) { list() }
     }
 }
+
+/** The saved client whose files are listed, and the Details view that lists them. */
+internal class RemoteFilesOwner(val clientId: String, val label: String, val owner: DetailCopyOwner?)
 
 /** The bounded, read-only file inventory of one exact job, with the reviewed priority controls. */
 @Composable

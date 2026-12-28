@@ -6,7 +6,7 @@
 
 ## Implemented Local slices
 
-**Completed-file handoff (#2187):** canonical Local Details > Files & priorities > Open or share a completed file. Wanted, completed files of a fully complete Local transfer, 0–64 GiB, privacy mode NEVER only. Exact native review and cache flush, scoped opaque content URI, seekable read-only proxy descriptor, 10-minute process-memory grant, eight grants/four readers, explicit revoke-all. API29 and API35 installed tests including separate UID denial/grant/revocation and seek passed; native campaign 46059354674 (441 executed, zero failed; all selected integration lanes green), R8/foundation/docs green.
+**Completed-file handoff (#2187):** the [file menu](#implemented-file-opening-and-web-folders-2026-12-28) in Local Details > Files (until 2026-12-28 a separate panel). Wanted, completed files of a fully complete Local transfer, 0–64 GiB, privacy mode NEVER only. Exact native review and cache flush, scoped opaque content URI, seekable read-only proxy descriptor, process-memory grant that ends 10 minutes after the last read and at most 6 hours after issue (until 2026-12-28 a fixed 10 minutes), eight grants/four readers (a ninth ends the grant that has not been read for the longest), explicit revoke-all. API29 and API35 installed tests including separate UID denial/grant/revocation and seek passed; native campaign 46059354674 (441 executed, zero failed; all selected integration lanes green), R8/foundation/docs green.
 
 For verified Local pure-v2 and hybrid jobs, the completed-file and checksum reviews require the same full identity, native registration and Place as Details. The file grant checks the registration again before issue and checks file identity and ownership around each proxy read. A checksum describes the bytes read from the file. It does not grant permission to reuse them for another job.
 
@@ -27,6 +27,32 @@ This clarifies the existing O156 external-file-access journey and O059 mapped ac
 - **Unified file actions:** in Transfer Details > Files and accessible local/remote Place browsing, expose compact contextual Open, Open with…, Download to device, Copy remote link (only when a verified appropriate authorized link can safely be disclosed), Share file, and Properties actions, as applicable. Open honors an explicit remembered compatible app preference or Android's normal resolver; Open with… lets the user choose another app. Offer optional remembered app choices by file type without requiring VLC or a Chunks media player. Do not expose the same operation through competing settings or force the user through a separate file-access panel on every open. If setup is missing, offer an in-context route to that client's file-access settings and return to the selected file.
 - **Preferred remote opening:** when a complete eligible file has a verified directly usable URL and the receiving app can safely obtain access, hand off that individual network URI for streaming (e.g. VLC). If direct access would disclose passwords, private tokens, RPC credentials or broader directory rights, use the existing authenticated, scoped seekable content URI bridge where capable; add authorized ranged HTTPS reading to its provider-specific reader seam rather than a second grant/cache owner. Honor existing byte-identity, completeness, revocation and privacy requirements. No password-in-URL default, implicit full download, forced local staging or assumption that an Android intent proves playback. A receiver that cannot stream can offer the existing explicit save-first fallback. Preserve original seeding files, remote registration, path and priority.
 - **Acceptance of the revised journey:** configure and verify one exact client's mapped web root using a permitted fixture, open a selected completed MKV from its transfer's file list in VLC without a browser/copy/paste or full local download, seek forwards/backwards and near EOF, confirm actual bytes/cache usage and unchanged source. Exercise paths containing spaces, Unicode and reserved URL characters, multiple clients sharing file names, changed paths, missing/incomplete files, wrong roots, rejected credentials, unsafe redirects, absent Range support and incompatible apps. Verify existing local/SFTP/WebDAV/folder actions through the same menu, chooser/preferences, explicit download fallback and configuration return. Run proportionate software checks during batch implementation; actual owner Seedhost/VLC device acceptance remains separately authorized. No live account probing or private credential disclosure in development.
+
+### Implemented file opening and web folders (2026-12-28)
+
+**File access** is a section of every saved client's settings and the only editor for it. The same editor appears over a file that needs it and in Details → Files on this device. It pairs a folder on the client with a web address, a folder on this device, SFTP or WebDAV. A folder is saved, or put in the place of another, only after pieces of a finished transfer match there. Settings also offer Test, Edit and Remove. The collapsed section says which way is set up and whether a sign-in is needed. A client that never gives out the original torrent says that its files cannot be checked.
+
+**Web addresses** (`WebFolderReadRoutes`):
+
+- The address of a folder as a browser shows it. Parameters that only sort or filter the page are dropped. Any other parameter is an access key: it is a secret, is added only to requests to that server and is never in the saved rule or a label.
+- HTTPS only. The existing transport policy never sends ranged or signed requests over plain HTTP, so there is no HTTP option.
+- Each folder and file name becomes one encoded path segment. Dot segments, encoded slashes, doubly encoded names, accounts in the address and pages that name a folder in a parameter are refused with a reason.
+- A folder is never listed. Each file is asked for by its exact name with a one-byte range, which gives its size and proves ranged reading. Redirects are never followed. A server that ignores ranges is refused with a pointer to other ways.
+
+**Passwords** stay in memory unless the person chooses to keep one. A kept one is in the encrypted store of the automatic deliveries' passwords and follows the same "remember sign-ins" setting. A refused sign-in drops it, and it is not tried again. Removing the folder, signing out or forgetting the client erases it. It is not part of an exported settings file.
+
+**File menu.** Every file row in Details → Files has the same menu: Open, Open with…, Download to this device, Copy web link, Share file and Properties. Device files have no download or link. A file known to be unfinished offers only Properties. For now only rTorrent and qBittorrent give out the original torrent that files are checked with; on other clients the menu says so.
+
+- Opening a remote file first checks that one file: its size and its middle piece, plus shared pieces where the finished neighbours are there too. Nothing is downloaded whole.
+- Open uses Android's own choice, or the app that the person chose to always use for that kind of file. Kinds are videos, music and audio, pictures, and otherwise the exact file type. When that app is gone, Android's choice applies again.
+- The other app gets the web address itself only when the folder needs no account or key, the server is public, Chunks uses no proxy for it, the client's transfers are not protected and an app here opens that address. Otherwise it gets the checked, seekable content address from `LocalPayloadAccess`, whose limits, revocation and privacy checks are unchanged. There is no second grant store or cache.
+- Copy web link is offered for web folders without a key, after the same check. It never contains the account.
+- When file access is missing, or its sign-in ended, the editor opens over the file. "Try again" then repeats the chosen action.
+- Properties has "Stop access for other apps", which ends every open file.
+
+**Not applicable:** Places lists the folders of transfers, not files, so it has no file menu.
+
+**Still open:** real players, Android's own app choice, throughput and a real seedbox. These were checked only with fixtures.
 
 ## Read-only inspection consumer
 

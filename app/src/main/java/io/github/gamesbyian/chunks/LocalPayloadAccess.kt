@@ -27,8 +27,8 @@ import java.util.UUID
 internal object LocalPayloadAccess {
     const val MAX_BYTES = 64L * 1024 * 1024 * 1024
     const val TTL_MS = 10 * 60 * 1000L
-    /** A remote file stays readable while an app keeps reading it, up to this long. */
-    const val REMOTE_MAX_MS = 6 * 60 * 60 * 1000L
+    /** A file stays readable while an app keeps reading it, such as a film, up to this long. */
+    const val READING_MAX_MS = 6 * 60 * 60 * 1000L
     private const val MAX_GRANTS = 8
     private const val MAX_READERS = 4
 
@@ -43,7 +43,7 @@ internal object LocalPayloadAccess {
         abstract fun issuable(): Boolean
     }
 
-    private fun mimeOf(name: String) = MimeTypeMap.getSingleton()
+    internal fun mimeOf(name: String) = MimeTypeMap.getSingleton()
         .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.ROOT)) ?: "application/octet-stream"
 
     /**
@@ -103,6 +103,9 @@ internal object LocalPayloadAccess {
             revision == TransferPrivacyPolicyStore.revision
     } catch (_: Exception) { false }
 
+    /** Whether files of [scope] may be given to other apps at all. */
+    fun unprotected(context: Context, scope: String) = privacyAllows(context, TransferPrivacyPolicyStore.revision, scope)
+
     fun available(context: Context) = privacyAllows(context, TransferPrivacyPolicyStore.revision)
 
     private fun reviewed(engine: LocalTorrentEngine, review: LocalFileInspection.Review,
@@ -153,7 +156,9 @@ internal object LocalPayloadAccess {
         if (!prepared.issuable() || !privacyAllows(context, prepared.revision, prepared.privacyScope)) return null
         val now = SystemClock.elapsedRealtime()
         grants.entries.removeAll { now >= it.value.expires }
-        if (grants.size >= MAX_GRANTS) return null
+        // Opening another file ends the one that no app has read for the longest, never one that is being read.
+        if (grants.size >= MAX_GRANTS)
+            grants.remove((grants.entries.filter { it.value.readers == 0 }.minByOrNull { it.value.expires } ?: return null).key)
         val token = UUID.randomUUID().toString()
         grants[token] = Grant(prepared, now)
         return Uri.Builder().scheme("content").authority(authority(context)).appendPath(token).build()
@@ -254,11 +259,11 @@ internal object LocalPayloadAccess {
         return null
     }
 
-    /** Reading a remote file keeps its grant alive. Local grants keep their fixed ten minutes. */
+    /** Reading a file keeps its grant alive. Every other check still runs on each read. */
     @Synchronized
     fun renew(grant: Grant) {
-        if (grant.source is Remote && SystemClock.elapsedRealtime() < grant.expires)
-            grant.expires = minOf(SystemClock.elapsedRealtime() + TTL_MS, grant.issuedAt + REMOTE_MAX_MS)
+        if (SystemClock.elapsedRealtime() < grant.expires)
+            grant.expires = minOf(SystemClock.elapsedRealtime() + TTL_MS, grant.issuedAt + READING_MAX_MS)
     }
 
     /** Narrow temporary Android read grant, never a file:// URI or write grant. */

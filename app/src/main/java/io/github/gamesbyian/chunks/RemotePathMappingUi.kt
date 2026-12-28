@@ -148,6 +148,14 @@ internal class RemotePathRuleStore(context: Context) {
         prefs.edit().putString(key(clientId), encode(current + rule)).commit()
     }
 
+    /** Puts [rule] in the place of [old], after its proof. Nothing changes when it overlaps another saved root. */
+    fun replace(clientId: String, old: RemotePathRule, rule: RemotePathRule): Boolean = synchronized(lock) {
+        if (RemotePaths.normalRoot(rule.remoteRoot) != rule.remoteRoot) return false
+        val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
+        if (old !in current || (current - old).any { RemotePaths.overlaps(it.remoteRoot, rule.remoteRoot) }) return false
+        prefs.edit().putString(key(clientId), encode(current - old + rule)).commit()
+    }
+
     fun remove(clientId: String, remoteRoot: String): Boolean = synchronized(lock) {
         val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules
         val edit = prefs.edit()
@@ -198,6 +206,8 @@ internal class RemotePathFolderDraft {
     var expanded by mutableStateOf(false)
     var remoteRoot by mutableStateOf("")
     var tree by mutableStateOf<Uri?>(null)
+    /** The saved folder that the next one replaces. */
+    var editing by mutableStateOf<RemotePathRule?>(null)
     var pickerPending = false
     var admitPickerResult = false
 
@@ -206,6 +216,7 @@ internal class RemotePathFolderDraft {
         expanded = false
         remoteRoot = ""
         tree = null
+        editing = null
     }
 }
 
@@ -255,10 +266,9 @@ internal fun RemoteFilesOnThisDevice(
     val context = LocalContext.current
     val store = remember(context) { storeFactory(context) }
     val scope = rememberCoroutineScope()
-    var rules by remember(clientId) { mutableStateOf<RemotePathRuleStore.Read?>(null) }
-    var generation by remember(clientId) { mutableStateOf(0) }
-    var busy by remember(hash, clientId) { mutableStateOf(false) }
-    var status by remember(hash, clientId) { mutableStateOf<String?>(null) }
+    val access = remember(hash, clientId) { FileAccessState() }
+    var busy by access::busy
+    var status by access::status
     var found by remember(hash, clientId) { mutableStateOf<List<MappingCheck.Found>>(emptyList()) }
     // Whether [found] is every file of the transfer.
     var whole by remember(hash, clientId) { mutableStateOf(false) }
@@ -267,8 +277,7 @@ internal fun RemoteFilesOnThisDevice(
     val latestCurrent by rememberUpdatedState(current)
     val latestOwner by rememberUpdatedState(copyOwner)
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val draft = folderPicker.draft
-    LaunchedEffect(clientId, generation) { rules = withContext(Dispatchers.IO) { store.read(clientId) } }
+    FileAccessRules(access, clientId, store)
 
     /** One exact read of this transfer and its torrent from the client; the check itself runs on IO too. */
     suspend fun readTransfer(): Pair<ClientTorrent?, ByteArray?> = withContext(Dispatchers.IO) {
@@ -285,7 +294,7 @@ internal fun RemoteFilesOnThisDevice(
 
     Column(Modifier.fillMaxWidth().testTag(REMOTE_PATHS_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Files on this device", style = MaterialTheme.typography.titleSmall)
-        val saved = (rules as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+        val saved = access.saved
         fun find(allPieces: Boolean, member: MappingCheck.Found? = null) {
             val binding = checkedRoot
             val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
@@ -362,7 +371,7 @@ internal fun RemoteFilesOnThisDevice(
             }
             var handingOff by remember { mutableStateOf<RemoteHandoffFile?>(null) }
             handingOff?.let { RemoteFileHandoffDialog(it,
-                binding?.first?.treeUri?.let { SftpReadRoutes.place(it)?.label ?: WebDavReadRoutes.label(it) }
+                binding?.first?.treeUri?.let(::serverRouteLabel)
                     ?: "your folder for $clientLabel") { handingOff = null } }
             val privacyScope = copyOwner?.privacyScope
             val handOff: ((MappingCheck.Found) -> Unit)? = if (binding == null || privacyScope == null) null else ({ file ->
@@ -422,113 +431,29 @@ internal fun RemoteFilesOnThisDevice(
             }
         }
 
-        if (rules is RemotePathRuleStore.Read.Unreadable) {
-            Text("Saved folders for $clientLabel could not be read, so none is used.", style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = {
-                scope.launch { withContext(Dispatchers.IO) { store.remove(clientId, "") }; generation++ }
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear saved folders") }
-        }
-        saved.forEach { rule ->
-            val sftp = SftpReadRoutes.place(rule.treeUri)
-            val webDav = WebDavReadRoutes.label(rule.treeUri)
-            Text(when {
-                sftp != null -> "$clientLabel's ${rule.remoteRoot} is read over SFTP from ${sftp.label}, checked with ${rule.proof.pieces} pieces."
-                webDav != null -> "$clientLabel's ${rule.remoteRoot} is read over WebDAV from $webDav, checked with ${rule.proof.pieces} pieces."
-                else -> "$clientLabel's ${rule.remoteRoot} is a folder on this device, checked with ${rule.proof.pieces} pieces."
-            }, style = MaterialTheme.typography.bodySmall)
-            if (sftp != null) SftpReadSignIn(rule.treeUri, sftp, enabled = current && !busy)
-            if (webDav != null) WebDavReadSignIn(rule.treeUri, enabled = current && !busy)
-            TextButton(onClick = {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        store.remove(clientId, rule.remoteRoot)
-                        if (!isServerRoute(rule.treeUri)) AndroidTreeReadGrants.releaseUnused(context, Uri.parse(rule.treeUri))
-                        else if (!store.treeInUse(rule.treeUri)) signOutServerRoute(rule.treeUri)
-                    }
-                    found = emptyList(); status = "${rule.remoteRoot} is no longer mapped."; generation++
-                }
-            }, modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.remove")) { Text("Remove ${rule.remoteRoot}") }
-        }
-
-        fun testAndSave(tree: String) {
-            val root = RemotePaths.normalRoot(draft.remoteRoot.trim())
-            // A server setup signs in first; a setup that cannot be tested must not keep that sign-in.
-            fun abandon() { if (isServerRoute(tree) && saved.none { it.treeUri == tree }) signOutServerRoute(tree) }
-            if (busy) return abandon()
-            if (root == null) { status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return abandon() }
-            if (saved.any { RemotePaths.overlaps(it.remoteRoot, root) }) {
-                status = "$root overlaps a folder already set up. Remove that one first."; return abandon()
-            }
-            busy = true; status = null
-            scope.launch {
-                try {
-                    val (torrent, metainfo) = readTransfer()
-                    status = if (torrent == null) "$clientLabel no longer lists this transfer." else {
-                        suspend fun test(): Pair<MappingCheck, RemotePathRule?> {
-                            val result = RemotePathMapper.check(root, treeFactory(context, tree), torrent, metainfo, registered = registered, files = readFiles())
-                            return result to if (result is MappingCheck.Verified) RemotePathRule(root, tree,
-                                RemotePathRule.Proof(hash.lowercase(), result.pieces, result.files.size, clock()))
-                                .takeIf { store.add(clientId, it) } else null
-                        }
-                        val (check, stored) = withContext(Dispatchers.IO) {
-                            if (isServerRoute(tree)) test()
-                            else AndroidTreeReadGrants.whileUsing(context, Uri.parse(tree)) { test() }
-                        }
-                        when (check) {
-                            is MappingCheck.Verified -> if (stored != null) {
-                                checkedRoot = torrent.downloadDirectory?.let { stored to it }
-                                draft.expanded = false; found = check.files; whole = check.others == 0; generation++
-                                "Saved. $root on $clientLabel is this folder; ${check.pieces} pieces match."
-                            } else "The pieces matched, but the folder could not be saved."
-                            is MappingCheck.Refused -> "Not saved. " + RemotePathMapper.explain(check)
-                        }
-                    }
-                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel
-                } catch (error: Exception) { status = "Not saved. " + clientFailure(error) }
-                if (isServerRoute(tree)) withContext(Dispatchers.IO) {
-                    if (!store.treeInUse(tree)) signOutServerRoute(tree)
-                }
-                busy = false
-            }
-        }
-
-        if (!draft.expanded) OutlinedButton(onClick = {
-            draft.expanded = true
-            scope.launch {
-                try { readTransfer().first?.downloadDirectory?.let { if (draft.remoteRoot.isEmpty()) draft.remoteRoot = it } }
-                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { }
-            }
-        }, enabled = current, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.setup")) {
-            Text("Set up a folder, SFTP or WebDAV…")
-        } else {
-            Text("If $clientLabel's files are also reachable here, through a shared folder, SFTP or WebDAV, Chunks can find them. " +
-                "Names are matched exactly, and the folder is only saved after this transfer's pieces match.",
-                style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Folder on $clientLabel") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.root"))
-            Text("Folder on this device", style = MaterialTheme.typography.titleSmall)
-            ResponsiveActionGroup(maxColumns = 2) { cell ->
-                OutlinedButton(onClick = folderPicker.choose, enabled = !busy,
-                    modifier = cell.testTag("$REMOTE_PATHS_TAG.choose")) {
-                    Text(if (draft.tree == null) "Choose the same folder on this device" else "Folder chosen; choose another")
-                }
-                OutlinedButton(onClick = { draft.tree?.let { testAndSave(it.toString()) } },
-                    enabled = current && !busy && draft.tree != null && draft.remoteRoot.isNotBlank(),
-                    modifier = cell.testTag("$REMOTE_PATHS_TAG.test")) {
-                    Text("Test with this transfer and save")
-            }
-            }
-            SftpReadSetup(draft.remoteRoot, enabled = current && !busy) { testAndSave(it) }
-            WebDavReadSetup(enabled = current && !busy && draft.remoteRoot.isNotBlank()) { testAndSave(it) }
-            TextButton(onClick = { draft.expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        FileAccessEditor(clientId, clientLabel, current, access, store, treeFactory, clock, folderPicker, "with this transfer",
+            suggestRoot = { readTransfer().first?.downloadDirectory },
+            proofs = {
+                val (torrent, metainfo) = readTransfer()
+                if (torrent == null) FileProofs.None("$clientLabel no longer lists this transfer.")
+                else FileProofs.Some(listOf(FileProof(torrent, metainfo, readFiles(), registered)))
+            },
+            changed = { found = emptyList() }) { rule, proof, check ->
+            checkedRoot = proof.torrent.downloadDirectory?.let { rule to it }
+            found = check.files; whole = check.others == 0
         }
     }
 }
 
-internal fun mappedTree(context: Context, uri: String): MappedTree = when {
-    SftpReadRoutes.isSftp(uri) -> SftpReadRoutes.tree(uri)
-    WebDavReadRoutes.isWebDav(uri) -> WebDavReadRoutes.tree(uri)
-    else -> SafMappedTree(context, Uri.parse(uri))
+/** Off main. A server whose password is kept here is signed in to first. */
+internal fun mappedTree(context: Context, uri: String): MappedTree {
+    KeptServerSignIns.resume(context, uri)
+    return when {
+        SftpReadRoutes.isSftp(uri) -> SftpReadRoutes.tree(uri)
+        WebDavReadRoutes.isWebDav(uri) -> WebDavReadRoutes.tree(uri)
+        WebFolderReadRoutes.isWebFolder(uri) -> WebFolderReadRoutes.tree(uri)
+        else -> SafMappedTree(context, Uri.parse(uri))
+    }
 }
 
 /** The found files whose bytes can be checked while they are read, without the transfer's own top folder. */

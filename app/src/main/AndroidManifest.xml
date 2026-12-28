@@ -5,6 +5,11 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="text/plain" />
         </intent>
+        <!-- Apps that open files, to offer them for a file and to remember a choice. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="*/*" />
+        </intent>
     </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Direct connections to user-configured LAN clients on Android 17 and later. -->

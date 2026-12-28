@@ -171,7 +171,7 @@ internal object RecoveryFile {
                 row.maybe("daemon", 1..512), row.maybe("certificate", 1..200_000))
         }
         val servers = rows("servers", MAX_SERVERS) { row ->
-            Server(row.text("route", 1..4096).also { require(isServerRoute(it) && serverRouteLabel(it) != null) }, row.secret(1..512))
+            Server(row.text("route", 1..4096).also { require(isAccountRoute(it) && serverRouteLabel(it) != null) }, row.secret(1..512))
         }
         val sources = rows("sources", MAX_SOURCES) { row ->
             Source(row.text("name", 1..80), row.text("address", 1..4096), FeedSubscription.Kind.valueOf(row.getString("type")),

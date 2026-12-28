@@ -455,17 +455,17 @@ class LocalEngineScreenInstrumentedTest {
                 }
             }
         }
-        rule.onNodeWithText("Priority: Normal").assertExists()
+        rule.onNodeWithContentDescription("Priority: Normal").assertExists()
         rule.onNodeWithText("Skipped.mkv").assertExists()
         assertEquals(0, changes.size)
-        rule.onNodeWithText("Priority: Normal").performClick()
+        rule.onNodeWithContentDescription("Priority: Normal").performClick()
         rule.onNodeWithText("Change download priority for Feature.mkv", substring = true)
             .assertExists()
         rule.onNodeWithText("High").performScrollTo().performClick()
         assertEquals(listOf(0 to 7), changes)
         // The skipped file has no priority editor, so it cannot be
         // unintentionally selected or scheduled by this control.
-        rule.onNodeWithText("Priority: Normal").assertExists()
+        rule.onNodeWithContentDescription("Priority: Normal").assertExists()
         assertEquals(1, changes.size)
     }
 
@@ -481,7 +481,7 @@ class LocalEngineScreenInstrumentedTest {
                     onFilePriority = { _, _ -> changes++ })
             }
         }
-        rule.onNodeWithText("Priority: Low").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Priority: Low").assertIsNotEnabled()
         assertEquals(0, changes)
     }
 

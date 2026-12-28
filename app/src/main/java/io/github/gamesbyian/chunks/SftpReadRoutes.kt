@@ -134,38 +134,23 @@ internal object SftpReadRoutes {
 private fun PasswordField(value: String, enabled: Boolean, change: (String) -> Unit) = SecurePasswordInput(value, change,
     enabled = enabled, label = "SFTP password", modifier = Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"))
 
-/** A saved SFTP folder needs its password again after Chunks restarts. */
 @Composable
-internal fun SftpReadSignIn(route: String, place: SftpReadPlace, enabled: Boolean) {
-    var password by remember(route) { mutableStateOf("") }
-    if (SftpReadRoutes.signedIn(route)) {
-        OutlinedButton(onClick = { Thread { SftpReadRoutes.signOut(route) }.start() },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Sign out of ${place.label}") }
-        return
-    }
-    PasswordField(password, enabled) { password = it }
-    OutlinedButton(onClick = { SftpReadRoutes.signIn(route, password); password = "" }, enabled = enabled && password.isNotEmpty(),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Sign in to ${place.label}") }
-}
-
-@Composable
-internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, test: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, proof: String, saved: SftpReadPlace?, test: (String, String) -> Unit) {
+    var open by remember { mutableStateOf(saved != null) }
     if (!open) {
         OutlinedButton(onClick = { open = true }, enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp")) { Text("Use SFTP instead…") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp")) { Text("Use SFTP…") }
         return
     }
-    var server by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
-    var pin by remember { mutableStateOf("") }
+    var server by remember { mutableStateOf(saved?.let { "${it.host}:${it.port}" }.orEmpty()) }
+    var user by remember { mutableStateOf(saved?.user.orEmpty()) }
+    var pin by remember { mutableStateOf(saved?.pin.orEmpty()) }
     var password by remember { mutableStateOf("") }
-    var folder by remember(remoteRoot) { mutableStateOf(remoteRoot) }
+    var folder by remember(remoteRoot) { mutableStateOf(saved?.root ?: remoteRoot) }
     val place = SftpReadPlace.of(server, user.trim(), pin.trim(), folder.trim())
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("SFTP", style = MaterialTheme.typography.titleSmall)
-        Text("Chunks only reads. It keeps the server, account and fingerprint. The password stays in memory until you sign " +
-            "out or Chunks closes. Get the host fingerprint from your provider.", style = MaterialTheme.typography.bodySmall)
+        Text("Chunks only reads. Get the host fingerprint from your provider.", style = MaterialTheme.typography.bodySmall)
         RestoredServerChoice(webDav = false, enabled) { restored ->
             SftpReadRoutes.place(restored.route)?.let {
                 server = "${it.host}:${it.port}"; user = it.user; pin = it.pin; folder = it.root; password = restored.password }
@@ -177,11 +162,11 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, test: (String) 
         PasswordField(password, enabled) { password = it }
         OutlinedButton(onClick = {
             val route = place?.let(SftpReadRoutes::encode)
-            if (route != null && SftpReadRoutes.signIn(route, password)) test(route)
+            if (route != null && SftpReadRoutes.signIn(route, password)) test(route, password)
             password = ""
         }, enabled = enabled && place != null && password.isNotEmpty() && remoteRoot.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp.test")) {
-            Text("Sign in, test with this transfer and save")
+            Text("Sign in, test $proof and save")
         }
     }
 }

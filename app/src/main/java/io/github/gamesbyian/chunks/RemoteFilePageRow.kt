@@ -50,6 +50,8 @@ internal fun RemoteFilePageRow(
             end - file.path.substringAfterLast('/').length, end)
     }
     val fontScale = LocalDensity.current.fontScale
+    // This list does not say which files are finished. That is read when one is used.
+    val listed = ListedFile(index, file.path, file.sizeBytes, null)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = maxWidth < 300.dp || fontScale >= 1.5f
         if (stacked) {
@@ -59,8 +61,10 @@ internal fun RemoteFilePageRow(
                     Text(styledFacts, modifier = Modifier.weight(1f)
                         .exactValues { bytes("Size", file.sizeBytes) }, style = MaterialTheme.typography.bodySmall)
                 }
-                RemoteFilePriorityToggle(index, file, expanded, actionEnabled, onToggle,
-                    modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RemoteFilePriorityToggle(index, file, expanded, actionEnabled, onToggle, modifier = Modifier.weight(1f))
+                    FileActionsButton(listed)
+                }
             }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -82,6 +86,7 @@ internal fun RemoteFilePageRow(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 RemoteFilePriorityToggle(index, file, expanded, actionEnabled, onToggle)
+                FileActionsButton(listed)
             }
         }
     }

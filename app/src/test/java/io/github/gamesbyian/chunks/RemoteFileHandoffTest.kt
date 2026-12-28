@@ -99,7 +99,7 @@ class RemoteFileHandoffTest {
             assertNotNull(LocalPayloadAccess.lookup(context, uri))
             LocalPayloadAccess.renew(grant)
         }
-        assertTrue(grant.expires <= grant.issuedAt + LocalPayloadAccess.REMOTE_MAX_MS)
+        assertTrue(grant.expires <= grant.issuedAt + LocalPayloadAccess.READING_MAX_MS)
         ShadowSystemClock.advanceBy(Duration.ofMinutes(11))
         assertNull(LocalPayloadAccess.lookup(context, uri))
         LocalPayloadAccess.renew(grant)
@@ -116,6 +116,18 @@ class RemoteFileHandoffTest {
         assertTrue(TransferPrivacyPolicyStore(context).setMode(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = true))
         assertNull(LocalPayloadAccess.lookup(context, third))
         assertNull("a protected client is refused", prepare())
+    }
+
+    @Test fun aNinthFileEndsTheOneLongestUnreadAndNeverOneBeingRead() {
+        fun open() = requireNotNull(LocalPayloadAccess.issue(context, requireNotNull(LocalPayloadAccess.prepareRemote(context, "b.mkv", 10, "handoff-many", { true }) {
+            throw IOException("unused") })))
+        val files = List(8) { open().also { ShadowSystemClock.advanceBy(Duration.ofSeconds(1)) } }
+        val reading = requireNotNull(LocalPayloadAccess.acquire(context, files[0]))
+        open()
+        assertNotNull(LocalPayloadAccess.lookup(context, files[0]))
+        assertNull(LocalPayloadAccess.lookup(context, files[1]))
+        assertNotNull(LocalPayloadAccess.lookup(context, files[2]))
+        LocalPayloadAccess.release(reading)
     }
 
     @Test fun savedNamesStayTypedAndSafe() {

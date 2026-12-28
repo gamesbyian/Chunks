@@ -119,7 +119,7 @@ class TransferDetailsRenderTest {
                     ProtocolClientOperationsPanel(hash = hash, clientLabel = "Seedbox", sourceClientId = "render", observedStarted = true,
                         current = true, sourceGeneration = "render", receiptOwner = ProtocolOperationReceiptOwner(),
                         createOperations = { ClientOperations(client, 3, 1) }, onChanged = {}, removeHosted = true,
-                        observedDownloadDirectory = "/d", transferName = "Field recordings", copyOwner = DetailCopyOwner(Unit) { true })
+                        observedDownloadDirectory = "/d", transferName = "Field recordings", copyOwner = DetailCopyOwner(Unit, "remote-render") { true })
                 })
         } } }
         rule.waitForIdle()
