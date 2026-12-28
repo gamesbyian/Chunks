@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 internal fun MediaManagerConnectionPanel() {
     var manager by remember { mutableStateOf<MediaManagerKind?>(null) }
     var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
-    ToolGroup("Media managers") {
+    ToolGroup("Sonarr and Radarr") {
         MediaManagerKind.entries.forEach { kind ->
             OutlinedButton(onClick = { manager = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 GlyphLabel(R.drawable.chunks_glyph_scan, "Check a ${kind.title} connection")
@@ -51,6 +51,7 @@ internal fun MediaManagerConnectionPanel() {
                 GlyphLabel(R.drawable.chunks_glyph_transfers, "Ask ${kind.title} to import a completed download")
             }
         }
+        Text("Rules that do this by themselves are in each client's settings.", style = MaterialTheme.typography.bodySmall)
         MediaCompletionHandoffSection()
     }
     manager?.let { MediaManagerCheckDialog(it) { manager = null } }

@@ -337,7 +337,7 @@ internal class MainActivityRealMagnetJourney(
         // The acknowledgement is a dialog (its own window), not an item in the Connections
         // list, so it is clicked directly rather than through the list-scrolling helper.
         rule.onNodeWithText("Continue to Connections").performClick()
-        rule.waitUntil(60_000) { visible("View transfers") }
+        rule.waitUntil(60_000) { rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS)).fetchSemanticsNodes().isNotEmpty() }
         // Connections lists the current server's button AND one per saved profile; only the
         // current verified server's exact accessibility name is unambiguous.
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS))

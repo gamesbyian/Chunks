@@ -156,7 +156,7 @@ class RemoteOriginalTorrentHandlingInstalledInstrumentedTest {
                 stage("connect-dispatched")
                 waitFor("verified connection acknowledgment", 90_000) { visible("Continue to Connections") }
                 rule.onNodeWithText("Continue to Connections").performClick()
-                waitFor("connected server in Connections") { visible("View transfers") }
+                waitFor("connected server in Connections") { rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS)).fetchSemanticsNodes().isNotEmpty() }
                 stage("connected")
 
                 instrumentation.runOnMainSync {

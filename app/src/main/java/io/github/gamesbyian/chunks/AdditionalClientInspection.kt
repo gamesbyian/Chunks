@@ -148,7 +148,7 @@ internal fun AdditionalClientInspection(
 ) {
     var open by remember { mutableStateOf(false) }
     var queueClient by remember { mutableStateOf<InspectableRemoteClient?>(null) }
-    ToolGroup("Other clients") {
+    ToolGroup("Read-only checks") {
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = { open = true }, modifier = place) {
                 GlyphLabel(R.drawable.chunks_glyph_scan, "Inspect an additional client")

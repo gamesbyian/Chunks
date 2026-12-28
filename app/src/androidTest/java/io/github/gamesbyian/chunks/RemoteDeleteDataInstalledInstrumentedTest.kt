@@ -126,7 +126,7 @@ class RemoteDeleteDataInstalledInstrumentedTest {
             }
             rule.onNodeWithText("Continue to Connections").performClick()
             waitFor("connected server in Connections", 60_000) {
-                visible("View transfers")
+                rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS)).fetchSemanticsNodes().isNotEmpty()
             }
             // The control's own click action, not a coordinate tap right after a scroll
             // (the canonical-Transfers timeouts on 82cf987, c4a3624 and 6ddbda8).

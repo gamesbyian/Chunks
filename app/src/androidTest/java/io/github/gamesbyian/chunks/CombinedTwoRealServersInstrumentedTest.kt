@@ -264,7 +264,7 @@ class CombinedTwoRealServersInstrumentedTest {
             // profiles from an earlier step (two profiles are saved here); bring
             // the connected card back into composition before reading it.
             runCatching { scrollTo("Connected") }
-            visible("Connected") && visible("View transfers")
+            visible("Connected") && rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS)).fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS).performSemanticsAction(SemanticsActions.OnClick)
         enterConnectedCanonicalTransfers(url, user)
@@ -357,14 +357,14 @@ class CombinedTwoRealServersInstrumentedTest {
             rule.onNodeWithText("Disconnect").performClick()
             waitFor("explicit Disconnect remains on manual Connect form") {
                 runCatching {
-                    scrollTo("Disconnected · saved profile")
-                    visible("Disconnected · saved profile") && !visible("Connected")
+                    scrollTo("Not connected")
+                    visible("Not connected") && !visible("Connected")
                 }.getOrDefault(false)
             }
             rule.waitForIdle()
             assertTrue(
                 "A saved verified login must not silently reconnect after explicit Disconnect",
-                visible("Disconnected · saved profile") && !visible("Connected")
+                visible("Not connected") && !visible("Connected")
             )
             stage("disconnected-a")
             // Explicit Disconnect is a navigation decision, not a request to
@@ -373,8 +373,8 @@ class CombinedTwoRealServersInstrumentedTest {
             scenario.recreate()
             waitFor("manual Connect remains after Disconnect + Activity recreation") {
                 runCatching {
-                    scrollTo("Disconnected · saved profile")
-                    visible("Disconnected · saved profile") && !visible("Connected")
+                    scrollTo("Not connected")
+                    visible("Not connected") && !visible("Connected")
                 }.getOrDefault(false)
             }
             stage("explicit-disconnect-restored")
@@ -609,8 +609,8 @@ class CombinedTwoRealServersInstrumentedTest {
             // saved login is not silently reused, and connect() opens a new form.
             waitFor("A disconnected back on the Connections roster") {
                 runCatching {
-                    scrollTo("Disconnected · saved profile")
-                    visible("Disconnected · saved profile")
+                    scrollTo("Not connected")
+                    visible("Not connected")
                 }.getOrDefault(false)
             }
             connect(urlB)

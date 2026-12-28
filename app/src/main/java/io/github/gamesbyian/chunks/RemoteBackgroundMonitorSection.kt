@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,9 +43,12 @@ private class MonitorRow(val id: String, val label: String, val binding: String?
 
 private class MonitorView(val rows: List<MonitorRow>, val readable: Boolean, val notificationsAllowed: Boolean)
 
-/** O097: per-client consent and status for background monitoring. */
+/**
+ * O097: consent and status for background monitoring of one saved client. Without [client] it shows only what no saved
+ * client's settings can: choices that cannot be read, and monitoring left on for a client that is no longer listed.
+ */
 @Composable
-internal fun RemoteBackgroundMonitorSection() {
+internal fun RemoteBackgroundMonitorSection(client: String? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -54,7 +58,7 @@ internal fun RemoteBackgroundMonitorSection() {
     var confirming by remember { mutableStateOf<MonitorRow?>(null) }
     var automating by remember { mutableStateOf<MonitorRow?>(null) }
     var notice by remember { mutableStateOf("") }
-    LaunchedEffect(refresh) {
+    LaunchedEffect(refresh, client) {
         view = withContext(Dispatchers.IO) {
             val entries = RemoteBackgroundMonitor.Store(context).entriesOrNull()
             // Keep the schedule in step with the saved choices, including after an app update.
@@ -69,11 +73,11 @@ internal fun RemoteBackgroundMonitorSection() {
                         p.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT,
                         perJob = p.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2)
                 }
-            } catch (_: Exception) { emptyList() }
+            } catch (_: Exception) { null }
             // Monitoring left on for a client that is no longer listed stays visible so it can be turned off.
-            val orphans = entries.orEmpty().filter { e -> saved.none { it.id == e.profileId } }
+            val orphans = entries.orEmpty().filter { e -> saved != null && saved.none { it.id == e.profileId } }
                 .map { MonitorRow(it.profileId, "Client no longer available", null, it) }
-            MonitorView(saved + orphans, entries != null, RemoteBackgroundMonitor.notificationsAllowed(context))
+            MonitorView(if (client == null) orphans else saved.orEmpty().filter { it.id == client }, entries != null, RemoteBackgroundMonitor.notificationsAllowed(context))
         }
     }
     fun set(row: MonitorRow, on: Boolean) {
@@ -129,10 +133,15 @@ internal fun RemoteBackgroundMonitorSection() {
         set(row, true)
     }
     val current = view ?: return
-    if (current.rows.isEmpty() && current.readable) return
+    if (current.rows.isEmpty() && current.readable) {
+        if (client != null) Text("Sign in to this client once to allow background checks.", style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    var about by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Background monitoring", style = MaterialTheme.typography.titleSmall)
-        Text("Off by default. Android checks a chosen client about every 30 minutes when a network is available, and " +
+        if (client == null) Text("Background checks", style = MaterialTheme.typography.titleSmall)
+        else AboutToggle("background checks", about) { about = !about }
+        if (about) Text("Off by default. Android checks a chosen client about every 30 minutes when a network is available, and " +
             "may delay or skip checks to save battery. A check only reads the transfer list and notifies you of finished " +
             "transfers, and of new errors where the client lists them. It never changes a transfer unless you also allow automatic intake and handoffs " +
             "for that client in the background.", style = MaterialTheme.typography.bodySmall)
@@ -158,7 +167,7 @@ internal fun RemoteBackgroundMonitorSection() {
                     if (it) confirming = row else set(row, false)
                 },
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(row.label, Modifier.weight(1f))
+                Text(if (client == null) row.label else "Check this client about every 30 minutes", Modifier.weight(1f))
                 ChunksSwitch(identity = "background-client", checked = on, onCheckedChange = null)
             }
             row.entry?.let { entry ->

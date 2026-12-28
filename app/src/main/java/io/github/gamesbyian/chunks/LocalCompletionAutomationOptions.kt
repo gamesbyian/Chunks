@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
+internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?, openConnections: (() -> Unit)? = null) {
     val context = LocalContext.current.applicationContext
     val visible = remember(context, TransferPrivacyPolicyStore.revision) {
         LocalCompletionNotices.activityVisible(context)
@@ -51,7 +51,12 @@ SettingsCard {
 }
     SettingsCard { StandingDownloadNoticeOptions(context) }
     SettingsCard { MediaCompletionHandoffSection(deviceOnly = true) }
-    SettingsCard { MediaCompletionHandoffSection() }
+    if (openConnections != null) SettingsCard {
+        Text("Rules for one client's finished downloads are in that client's settings.")
+        OutlinedButton(onClick = openConnections, modifier = Modifier.heightIn(min = 48.dp)) {
+            GlyphLabel(R.drawable.chunks_glyph_connections, "Client settings")
+        }
+    }
     SettingsCard { StandingFolderDeliverySection() }
     SettingsCard { RemoteStandingCopySection() }
     SettingsCard { DurableNoticeList(context) }

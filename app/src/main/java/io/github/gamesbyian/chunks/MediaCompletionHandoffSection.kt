@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,10 +56,12 @@ private class HandoffClient(val id: String, val label: String, val binding: Stri
 
 /**
  * O093: automatic copy-only handoff of completed transfers on one saved client to Sonarr or Radarr. With [deviceOnly]
- * it shows only the webhooks for this device's own downloads (O113), which the other view leaves out.
+ * it shows only the webhooks for this device's own downloads (O113), which the other views leave out.
  */
 @Composable
-internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
+internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false,
+    /** One saved client's own rules. Without it, only what no saved client's settings can show. */
+    client: String? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -66,17 +69,24 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
     var notice by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf<CompletionHandoff.Rule?>(null) }
-    LaunchedEffect(refresh) {
+    LaunchedEffect(refresh, client) {
         view = withContext(Dispatchers.IO) {
             val store = CompletionHandoff.Store(context)
-            val clients = if (deviceOnly) listOf(HandoffClient(CompletionHandoff.DEVICE, "This device", CompletionHandoff.DEVICE)) else try {
+            val saved = if (deviceOnly) listOf(HandoffClient(CompletionHandoff.DEVICE, "This device", CompletionHandoff.DEVICE)) else try {
                 RemoteBackgroundMonitor.savedClients(context).map {
                     HandoffClient(it.id, "${it.label} · ${RemoteProtocolLabels.kind(it.backend)}", CompletionHandoff.clientBinding(it),
                         onlyFailedChecks = it.backend == RemoteBackendKind.RTORRENT,
                         labels = it.backend != RemoteBackendKind.ARIA2 && it.backend != RemoteBackendKind.BIGLYBT)
                 }
-            } catch (_: Exception) { emptyList() }
-            HandoffView(store.rules().filter { it.device == deviceOnly }, store.journal().filter { it.device == deviceOnly }, store.readable(), clients, store.fullHistories())
+            } catch (_: Exception) { null }
+            // Clients that cannot be read are not removed clients, so their rules are not listed as such.
+            fun shown(rule: CompletionHandoff.Rule) = rule.device == deviceOnly && (deviceOnly ||
+                if (client != null) rule.profileId == client else saved != null && saved.none { it.id == rule.profileId })
+            val (mine, others) = store.rules().partition(::shown)
+            val elsewhere = others.map { it.id }.toSet()
+            HandoffView(mine, store.journal().filter { record -> record.device == deviceOnly && (deviceOnly ||
+                if (client != null) mine.any { it.id == record.ruleId } else record.ruleId !in elsewhere) },
+                store.readable(), saved.orEmpty().filter { deviceOnly || it.id == client }, store.fullHistories())
         }
     }
     fun save(action: () -> Boolean, failure: String) {
@@ -86,9 +96,16 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
         }
     }
     val current = view ?: return
+    if (!deviceOnly && client == null && current.readable && current.rules.isEmpty() && current.journal.isEmpty()) return
+    var about by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (deviceOnly) "Rules for every download or error" else "Automatic rules for a client", style = MaterialTheme.typography.titleSmall)
-        Text(if (deviceOnly) "While Chunks is downloading or seeding, each newly finished and verified download on this device " +
+        if (client == null) Text(if (deviceOnly) "Rules for every download or error" else "Rules of removed clients", style = MaterialTheme.typography.titleSmall)
+        if (client != null) {
+            Text(if (current.rules.isEmpty()) "Tell Sonarr, Radarr, Plex or a webhook, get a notification, or add to a Collection."
+                else "Rules run once for each transfer.", style = MaterialTheme.typography.bodySmall)
+            AboutToggle("completion rules", about) { about = !about }
+        }
+        if (deviceOnly || about) Text(if (deviceOnly) "While Chunks is downloading or seeding, each newly finished and verified download on this device " +
             "can be announced once to a webhook or by a notification, or added to a Collection, also after a restart. Other rules can do the same for transfers that stop with an error. " +
             "No name, file or address of a download is sent."
             else "While Chunks is open, a saved client's newly completed transfers inside a folder you choose are sent to " +
@@ -126,7 +143,8 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false) {
         if (current.journal.isNotEmpty()) {
             Text("Recent results", style = MaterialTheme.typography.titleSmall)
             HandoffReceipts(current, { view === current }, { view = null; refresh++ })
-            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).clear(includeUnconfirmed = true, device = deviceOnly) },
+            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).clear(includeUnconfirmed = true, device = deviceOnly,
+                rules = if (deviceOnly) null else current.journal.map { it.ruleId }.toSet()) },
                 "Could not clear records.") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear handoff records") }
         }
         if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error,

@@ -131,18 +131,18 @@ class ConnectionsScreenPresentationTest {
         var selectedId: String? = null
         render(profiles = listOf(profile), onProfile = { selectedId = it.id })
         // The button's accessible name carries the exact saved profile (label and address).
-        rule.onNodeWithText("Manage").performClick()
+        rule.onNodeWithText("Settings").performClick()
         rule.onNodeWithText("View available inventory (read only)").performClick()
         assertEquals(profile.id, selectedId)
     }
 
-    @Test fun verifiedCurrentSessionIsShownAsManagementWithViewAction() {
+    @Test fun verifiedCurrentSessionIsShownWithTransfersAction() {
         var views = 0
         var disconnects = 0
         render(connected = "Studio", onViewCurrent = { views++ },
             onDisconnect = { disconnects++ })
         rule.onNodeWithText("Connected · login not remembered").assertExists()
-        rule.onNodeWithText("View transfers").performClick()
+        rule.onNodeWithText("Transfers").performClick()
         assertEquals(1, views)
         assertEquals(0, disconnects)
     }
@@ -150,9 +150,9 @@ class ConnectionsScreenPresentationTest {
     @Test fun connectedClientSettingsReadBandwidthOnlyAfterOpening() {
         withBandwidthFixture { remote, reads ->
             render(connected = "Studio", remote = remote)
-            rule.onNodeWithText("Manage").performClick()
+            rule.onNodeWithText("Settings").performClick()
             assertEquals(0, reads.get())
-            rule.onNodeWithText("Client settings").performScrollTo().performClick()
+            rule.onNodeWithText("Speed, queue and network").performScrollTo().performClick()
             rule.waitUntil(15_000) {
                 rule.onAllNodes(androidx.compose.ui.test.hasText("Download limit · 71.0 KiB/s"))
                     .fetchSemanticsNodes().isNotEmpty()
@@ -254,9 +254,9 @@ class ConnectionsScreenPresentationTest {
             val public = RTorrentRemote(RemoteCredentials("http://127.0.0.1:9090/RPC2", "", ""))
             assertEquals(null, currentRTorrentSettingsTarget(public, null, true, null))
             render(connected = "Studio", remote = remote)
-            rule.onNodeWithText("Review client settings").assertExists()
+            rule.onNodeWithText("Settings").performClick()
             assertEquals(0, reads.get())
-            rule.onNodeWithText("Review client settings").performScrollTo().performClick()
+            rule.onNodeWithText("Speed, queue and network").performScrollTo().performClick()
             rule.waitUntil(15_000) {
                 rule.onAllNodes(androidx.compose.ui.test.hasText("Download limit · 71.0 KiB/s"))
                     .fetchSemanticsNodes().isNotEmpty()
@@ -275,7 +275,7 @@ class ConnectionsScreenPresentationTest {
                 rule.onAllNodes(androidx.compose.ui.test.hasText("Download limit · 71.0 KiB/s"))
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            rule.onNodeWithText("Close client settings").assertExists()
+            rule.onNodeWithText("Close speed, queue and network").assertExists()
             assertEquals(1, reads.get())
             assertEquals("the one-shot request is consumed", 1, consumed)
         }
@@ -292,9 +292,9 @@ class ConnectionsScreenPresentationTest {
             onClientSettingsOpened = { consumed++ })
         rule.waitForIdle()
         assertEquals(1, consumed)
-        rule.onNodeWithText("Manage").assertExists()
-        rule.onNodeWithText("Client settings").assertDoesNotExist()
-        rule.onNodeWithText("Close client settings").assertDoesNotExist()
+        rule.onNodeWithText("Settings").assertExists()
+        rule.onNodeWithText("Speed, queue and network").assertDoesNotExist()
+        rule.onNodeWithText("Close speed, queue and network").assertDoesNotExist()
     }
 
     @Test fun optionsSearchForASavedDisconnectedProfileOpensOnlyThatProfileAndReadsNothing() {
@@ -317,11 +317,11 @@ class ConnectionsScreenPresentationTest {
         assertEquals(1, consumed)
         // That exact profile's Manage panel is open without a tap, and nothing connected or read.
         rule.onNodeWithText("View available inventory (read only)").assertExists()
-        rule.onNodeWithText("Close client settings").assertDoesNotExist()
+        rule.onNodeWithText("Close speed, queue and network").assertDoesNotExist()
         assertEquals(0, opened)
     }
 
-    @Test fun savedTypedSettingsRequireAnExplicitReconnectInsideManage() {
+    @Test fun savedTypedSettingsRequireAnExplicitReconnectInsideSettings() {
         val kind = RemoteBackendKind.QBITTORRENT
         val profiles = listOf("one", "two").map { user ->
             val credentials = RemoteCredentials("https://example.test/tenant/", user, "example-only")
@@ -334,7 +334,7 @@ class ConnectionsScreenPresentationTest {
         rule.onNodeWithText("Reconnect for settings").performScrollTo().assertIsEnabled()
         rule.onNodeWithText("Account · ${protocolAccountReference(selected.id)}").assertExists()
         rule.onNodeWithText("Checking saved account…").assertDoesNotExist()
-        rule.onNodeWithText("Close client settings").performScrollTo().performClick()
+        rule.onNodeWithText("Close speed, queue and network").performScrollTo().performClick()
         rule.onNodeWithText("Reconnect for settings").assertDoesNotExist()
     }
 
@@ -366,7 +366,7 @@ class ConnectionsScreenPresentationTest {
             onClientSettingsOpened = { consumed++ })
         rule.waitForIdle()
         assertEquals(1, consumed)
-        rule.onNodeWithText("Manage").assertExists()
+        rule.onNodeWithText("Settings").assertExists()
         rule.onNodeWithText("View available inventory (read only)").assertDoesNotExist()
     }
 
@@ -404,7 +404,7 @@ class ConnectionsScreenPresentationTest {
                     onClientSettingsOpened = { consumed++ })
                 rule.waitForIdle()
                 assertEquals(1, consumed)
-                rule.onNodeWithText("Close client settings").assertDoesNotExist()
+                rule.onNodeWithText("Close speed, queue and network").assertDoesNotExist()
                 assertEquals(0, firstReads.get())
                 assertEquals(0, replacementReads.get())
             }
@@ -427,7 +427,7 @@ class ConnectionsScreenPresentationTest {
         rule.waitForIdle()
         assertEquals(1, consumed)
         rule.onNodeWithText("Connected without saving this login.").assertExists()
-        rule.onNodeWithText("Close client settings").assertExists()
+        rule.onNodeWithText("Close speed, queue and network").assertExists()
         rule.onNodeWithText("Rename").assertDoesNotExist()
         rule.onNodeWithText("Forget").assertDoesNotExist()
     }

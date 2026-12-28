@@ -253,6 +253,21 @@ class StandingDownloadNoticesTest {
         rule.waitUntil(5_000) { CompletionHandoff.Store(context).rules().isEmpty() }
     }
 
+    @Test fun aClientsSettingsShowAndClearOnlyItsOwnRules() {
+        val store = CompletionHandoff.Store(context)
+        fun rule(id: String, client: String) = CompletionHandoff.Rule(id, client, client, null, "", "", "", label = "Rule $id",
+            here = CompletionHandoff.Here.NOTICE)
+        assertTrue(store.add(rule("one", "client-a"), "") && store.add(rule("two", "client-b"), ""))
+        for (id in listOf("one", "two")) assertTrue(store.begin(CompletionHandoff.Record("key-$id", id, "ab".repeat(20),
+            CompletionHandoff.State.SENDING, 1)))
+        rule.setContent { Column { MediaCompletionHandoffSection(client = "client-a") } }
+        fun shows(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        rule.waitUntil(5_000) { shows("Rule one") }
+        assertFalse(shows("Rule two"))
+        assertTrue(store.clear(includeUnconfirmed = true, rules = setOf("one")))
+        assertEquals(listOf("two"), store.journal().map { it.ruleId })
+    }
+
     @Test fun aClientRulePutsTheTransferInTheCollectionThatItsOwnListShows() {
         val credentials = io.github.gamesbyian.chunks.rpc.RemoteCredentials("https://box.example/", "me", "pass")
         val id = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
