@@ -67,6 +67,7 @@ internal class RememberedRemoteLogin(
         /** Persisted since the first release; changing it strands the saved login. */
         const val KEY_ALIAS = "io.github.gamesbyian.chunks.remembered-remote-login-v1"
         const val PREFS = "remembered-remote-login-v1"
+        private const val SIGNED_OUT = "signed_out"
     }
 
     private val appContext = context.applicationContext
@@ -125,6 +126,11 @@ internal class RememberedRemoteLogin(
         }
         return true
     }
+
+    /** The person's own Disconnect outlasts the process, until they connect again. No credential is involved. */
+    fun signedOut(): Boolean = try { prefs.getBoolean(SIGNED_OUT, false) } catch (_: ClassCastException) { false }
+
+    fun setSignedOut(value: Boolean) { if (signedOut() != value) prefs.edit().putBoolean(SIGNED_OUT, value).apply() }
 
     fun hasSavedLogin(): Boolean = synchronized(RemoteCredentialLock.monitor) {
         rememberingEnabled() && prefs.contains("ciphertext")

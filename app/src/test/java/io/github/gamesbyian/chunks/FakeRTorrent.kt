@@ -37,6 +37,12 @@ internal class FakeRTorrent(
     /** Hold a real observed registration's response for a deterministic intake race. */
     @Volatile var loadReplyGate: java.util.concurrent.CountDownLatch? = null
     @Volatile var loadReplyTimedOut = false
+    /** "name:password" to require, as a server with Basic sign-in does. Null accepts everyone. */
+    @Volatile var login: String? = null
+    /** Drop every connection without an answer, as when the network or the server is away. */
+    @Volatile var away = false
+    val dropped = java.util.concurrent.atomic.AtomicInteger()
+    val refused = java.util.concurrent.atomic.AtomicInteger()
     val calls = CopyOnWriteArrayList<Pair<String, List<String>>>()
     private val socket = ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
     val endpoint = "http://127.0.0.1:${socket.localPort}/RPC2"
@@ -167,13 +173,16 @@ internal class FakeRTorrent(
         // A canceled or truncated fixture request must not monopolize the
         // single socket-serving thread and starve every subsequent preflight.
         it.soTimeout = 5_000
+        if (away) { dropped.incrementAndGet(); return }
         val reader = BufferedReader(InputStreamReader(it.getInputStream(), Charsets.UTF_8))
         val request = reader.readLine() ?: return
         var length = 0
+        var authorization: String? = null
         while (true) {
             val line = reader.readLine() ?: return
             if (line.isEmpty()) break
             if (line.startsWith("Content-Length:", true)) length = line.substringAfter(":").trim().toInt()
+            if (line.startsWith("Authorization: Basic ", true)) authorization = line.substringAfter("Basic ").trim()
         }
         if (request.startsWith("HEAD")) {
             it.getOutputStream().apply { write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray()); flush() }
@@ -186,6 +195,14 @@ internal class FakeRTorrent(
                 if (count <= 0) return
                 read += count
             }
+        }
+        val expected = login
+        if (expected != null && authorization != Base64.getEncoder().encodeToString(expected.toByteArray())) {
+            if (authorization != null) refused.incrementAndGet()
+            it.getOutputStream().apply {
+                write(("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"rtorrent\"\r\nContent-Length: 0\r\n" +
+                    "Connection: close\r\n\r\n").toByteArray()); flush() }
+            return
         }
         val result = answer(String(body)).toByteArray()
         it.getOutputStream().apply {

@@ -48,7 +48,7 @@ class UniversalAddDestinationPickerInstrumentedTest {
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_DEVICE).assertIsSelected()
         rule.onNodeWithText("rTorrent instance 2").performClick().assertIsSelected()
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_DEVICE).performClick().assertIsSelected()
-        rule.onNodeWithText("rTorrent instance 3 · sign in").performClick()
+        rule.onNodeWithText("rTorrent instance 3").performClick()
         rule.runOnIdle { assertEquals("offline-3", savedSelection.value) }
         rule.runOnIdle {
             assertEquals("magnet:?xt=urn:btih:" + "a".repeat(40), source.value)
@@ -120,7 +120,7 @@ class UniversalAddDestinationPickerInstrumentedTest {
         }
         rule.onNodeWithText("Local").assertIsSelected()
         rule.onNodeWithText("Wood (1)").assertExists()
-        rule.onNodeWithText("Wood (2) · sign in").performClick()
+        rule.onNodeWithText("Wood (2)").performClick()
         rule.runOnIdle { assertEquals("remote-2", selected.value) }
         rule.onNodeWithText("Local").assertIsSelected()
     }

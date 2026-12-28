@@ -578,6 +578,8 @@ internal fun CombinedTransfersScreen(
     onManualSearchEdited: () -> Unit = {},
     addReceipts: List<UniversalAddTransferReceipt> = emptyList(),
     onReviewAdd: (EnvironmentId) -> Unit = {},
+    /** What the app itself is doing or has just done, for the strip above the footer. */
+    appActivity: List<StripItem> = emptyList(),
     /**
      * Caller-owned last read-only listings of other saved profiles, so returning
      * from Add/Connections/Options shows last-known counts and rows instead of
@@ -1215,7 +1217,7 @@ internal fun CombinedTransfersScreen(
         }
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
-    val activityItems = transferActivity(listRefresh, TransferRemovals.runs.toList(), sources,
+    val activityItems = appActivity + transferActivity(listRefresh, TransferRemovals.runs.toList(), sources,
         // The scopes authorized for this view. A locked client has none, so its work is never named here.
         visible = { it in aliasScopes }, batchRunning = batchControls.batchRunning,
         quickName = batchControls.quickRunning?.let { key ->

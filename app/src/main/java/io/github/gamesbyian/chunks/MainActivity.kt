@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -122,6 +123,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -377,8 +379,8 @@ internal fun ChunksApp(
     val vault = remember(context) { RememberedRemoteLogin(context) }
     val profileRoster = remember(context) { RememberedRemoteProfileRoster(context) }
     val protocolProfileRoster = remember(context) { RememberedRemoteProtocolProfiles(context) }
-    val remembered = remember(vault, profileRoster) {
-        vault.load() ?: profileRoster.list().firstOrNull()?.credentials
+    var remembered by remember(vault, profileRoster) {
+        mutableStateOf(vault.load() ?: profileRoster.list().firstOrNull()?.credentials)
     }
     var savedProfiles by remember(profileRoster) {
         mutableStateOf(if (vault.rememberingEnabled()) profileRoster.list() else emptyList())
@@ -422,7 +424,8 @@ internal fun ChunksApp(
     // Explicit Disconnect survives Activity recreation within this task.
     // A separate saved flag is essential: saving the startup-attempt flag
     // would disable legitimate read-only reconnect after ordinary process death.
-    var explicitDisconnectSuppressed by rememberSaveable { mutableStateOf(false) }
+    var explicitDisconnectSuppressed by rememberSaveable { mutableStateOf(vault.signedOut()) }
+    val reconnect = remoteSession.reconnect
     var savedLoginPresent by remember {
         mutableStateOf(remembered != null || savedProfiles.isNotEmpty() ||
             savedProtocolProfiles.isNotEmpty())
@@ -451,24 +454,6 @@ internal fun ChunksApp(
     val inventoryOwner = inventoryAccount
     val catalogUi = remember { CatalogNavigationState() }
     val requestedClientSetting = LocalRequestedClientSetting.current
-    // Restored canonical Transfers cannot itself run an authenticated Connect.
-    // Delegate exactly one eligible cold-start attempt to existing Connections,
-    // preserving its identity/credential epoch, cancel and read-only contracts.
-    LaunchedEffect(section, remembered, rememberLogin, connectionUi.startupReconnectAttempted,
-        explicitDisconnectSuppressed, connectionDraftEdited, server) {
-        if (NavigationRestorePolicy.requiresColdReconnectHandoff(
-                section = section.name,
-                savedCredentialPresent = remembered != null,
-                rememberingEnabled = rememberLogin,
-                alreadyAttempted = connectionUi.startupReconnectAttempted ||
-                    explicitDisconnectSuppressed || connectionDraftEdited,
-                authenticated = server != null
-            )) {
-            connectionUi.returnFromStartupConnectToCanonical = true
-            section = Section.SERVER
-        }
-    }
-
     // Keep the exact selection through configuration changes, without saving credentials
     // or letting a different authenticated session inherit the previous account's draft.
     var addDestination by retainedAddOwner.addDestination
@@ -479,7 +464,12 @@ internal fun ChunksApp(
     }
     LaunchedEffect(section) {
         if (section != Section.ADD_CHOOSE) localSnapshotAddReview = false
-        if (section != Section.SERVER) connectionUi.addLogin.abandon()
+        if (section != Section.SERVER) {
+            connectionUi.addLogin.abandon()
+            // A form left empty, or as it was filled in from a saved login, isn't a draft that anything has to wait for.
+            if (server == null && ((endpoint.isBlank() && password.isBlank()) || savedProfiles.any {
+                    it.credentials == RemoteCredentials(endpoint, username, password) })) connectionDraftEdited = false
+        }
     }
     val addDisclosures = retainedAddOwner.disclosures
     // The Transmission/qBittorrent/Deluge attempt lives in the same app-owned owner as
@@ -1093,8 +1083,11 @@ internal fun ChunksApp(
     fun disconnectCurrentRemote(restoreSavedLogin: Boolean = true) {
         // Retire pending automatic restoration BEFORE server becomes null.
         // No Compose effect may turn a deliberate Disconnect into reconnect.
-        connectionUi.startupReconnectAttempted = true
-        explicitDisconnectSuppressed = true
+        // Making room for a new connection is not a wish to stay signed out.
+        if (restoreSavedLogin) {
+            explicitDisconnectSuppressed = true
+            vault.setSignedOut(true)
+        }
         remoteFence.invalidate()
         RemoteCredentialLock.invalidate()
         inspectionFence.invalidate()
@@ -1115,7 +1108,6 @@ internal fun ChunksApp(
         currentView = "main"
         requestedView = "main"
         connectionUi.verifiedConnectionNotice = null
-        connectionUi.returnFromStartupConnectToCanonical = false
         connectionName = ""
         section = Section.SERVER
         if (!restoreSavedLogin) return
@@ -1307,6 +1299,249 @@ internal fun ChunksApp(
         connectionDraftEdited = true
         error = null
     }
+    /** The one read-only rTorrent sign-in: for the form, or for the [saved] login of an account that was verified before. */
+    fun connectRTorrent(saved: RemoteCredentials? = null) {
+        // An advanced RPC path makes this one exact address: no discovery.
+        val target = if (saved != null) saved.endpoint else try { RemoteSmartConnect.withExactPath(endpoint, rpcPath) }
+            catch (invalid: IllegalArgumentException) {
+                error = invalid.message
+                connectionUi.connectDiagnostics = ConnectionDiagnostics()
+                null
+            }
+        if (!loading && target != null && server == null) {
+            loading = true
+            error = null
+            val ticket = remoteFence.begin("main")
+            // Invalidate every earlier pending Connect's right to
+            // remember credentials, before any network suspension.
+            RemoteCredentialLock.invalidate()
+            // Freeze credentials for this one connection attempt.
+            // A later edit or lifecycle reset cannot redirect it.
+            val settings = saved ?: RemoteCredentials(target, username, password)
+            val savedScope = saved?.let(RemoteVerifiedUiIdentity::aliasScopeOf)
+            if (savedScope != null) reconnect.connecting(savedScope)
+            val preferredConnectionName = connectionName.trim()
+                .takeIf { it.isNotEmpty() && saved == null }
+            connectionUi.connectDiagnostics = ConnectionDiagnostics()
+            connectionUi.connectJob = scope.launch {
+                try {
+                    // A previously requested OFF→ON/Forget must
+                    // commit in tap order before this Connect
+                    // claims fresh credential-saving authority.
+                    credentialChanges.awaitSettled()
+                    if (!remoteFence.current(ticket)) return@launch
+                    // Human Forget/Remember taps occurring during the
+                    // ensuing RPC or saved-profile IO must own the
+                    // notice and profile UI, even on a successful Connect.
+                    val connectedUiRevision = credentialChanges.snapshotRevision()
+                    val saveThisLogin = rememberLogin
+                    val credentialTicket = RemoteCredentialLock.beginConnection()
+                    val discovered = RemoteSmartConnect.connect(
+                        settings.endpoint, settings.username, settings.password,
+                        onAttempt = { index, total, candidate ->
+                            if (remoteFence.current(ticket)) connectionUi.connectDiagnostics =
+                                ConnectionDiagnostics(ConnectionDiagnostics.progress(index, total, candidate))
+                        }
+                    ) { credentials ->
+                        val connection = RTorrentRemote(credentials)
+                        val verifiedVersion = connection.version()
+                        val verifiedList = connection.listTransfersWithMetadata(ticket.view)
+                        // Public version/inventory must not verify a typed login or
+                        // authorize remembering it. Anonymous connections remain opt-in
+                        // by leaving both credential fields empty.
+                        requireRemoteConnectIdentityEvidence(credentials, connection)
+                        Triple(connection, verifiedVersion, verifiedList)
+                    }
+                    val (candidate, v, list) = discovered.response
+                    // The verified RPC endpoint may differ from
+                    // the pasted browser URL or a hostname with a
+                    // single candidate. Never scope a verified
+                    // principal to an unverified draft address.
+                    val verifiedSettings = discovered.credentials
+                    if (remoteFence.current(ticket) && server == null) {
+                        inspectionFence.invalidate()
+                        mutationGate.reset()
+                        transfers = list
+                        transfersObservedAt = System.currentTimeMillis()
+                        snapshotRevision++
+                        version = v
+                        aliasScope = RemoteVerifiedUiIdentity.aliasScopeOf(verifiedSettings)
+                        // A local-prepared magnet may have waited through login.
+                        // Apply its source-mode selection once to this exact account.
+                        remoteAddSessions.forAccount(aliasScope)
+                        // A form that is being filled in for another client is left alone.
+                        if (saved == null || (!connectionDraftEdited && chosenBackend == RemoteBackendKind.RTORRENT)) {
+                            endpoint = verifiedSettings.endpoint
+                            // The fields stay aligned with the authenticated
+                            // probe even if edited while Connect was running.
+                            // Otherwise Disconnect could offer a reconnect
+                            // to an unverified different account.
+                            username = verifiedSettings.username
+                            // The full address now carries the path.
+                            rpcPath = ""
+                        }
+                        server = candidate
+                        // Only an authenticated, positively verified
+                        // manual/new session clears deliberate Disconnect.
+                        // A failed login cannot re-enable auto retry.
+                        explicitDisconnectSuppressed = false
+                        vault.setSignedOut(false)
+                        stale = false
+                        // A local-origin .torrent can be prepared before a
+                        // remote login. Keep its reviewed Add draft visible
+                        // after connecting, without submitting any RPC.
+                        when {
+                            // Signed in again without leaving Add: the waiting source goes to the chosen client.
+                            section == Section.ADD_CHOOSE -> {
+                                connectionUi.addLogin.abandon()
+                                if (addDestination == UniversalAddRouteTarget.RTorrent(aliasScope)) selectAuthenticatedAddTarget()
+                            }
+                            connectionUi.addLogin.consumeAuthenticated(aliasScope) && saved == null &&
+                                section == Section.SERVER ->
+                                selectAuthenticatedAddTarget()
+                            saved == null -> {
+                                section = Section.SERVER
+                                val verifiedId = io.github.gamesbyian.chunks.model
+                                    .EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
+                                connectionUi.verifiedConnectionNotice = VerifiedConnectionNotice(
+                                    preferredConnectionName
+                                        ?: savedProfiles.firstOrNull { it.id == verifiedId }?.label
+                                        ?: RememberedRemoteProfileRoster.addressOf(verifiedSettings.endpoint),
+                                    saved = null // persistence has not been observed yet
+                                )
+                            }
+                            // Signing in again never moves the current screen.
+                        }
+                        currentView = ticket.view
+                        requestedView = ticket.view
+                        // A successful authenticated Connect is the only time
+                        // the default-on vault may save fresh credentials.
+                        // Failures never persist an unverified password.
+                        val retained = withContext(Dispatchers.IO) {
+                            try {
+                                if (saveThisLogin) {
+                                    RemoteCredentialLock.saveVerifiedPairIfCurrent(
+                                        vault, profileRoster, verifiedSettings,
+                                        credentialTicket, preferredConnectionName
+                                    )
+                                } else {
+                                    // A superseded or canceled Connect must not
+                                    // erase a newer account's saved credentials.
+                                    // Hold the same monitor across the epoch
+                                    // check and the destructive opt-out.
+                                    RemoteRememberChoice.declineIfCurrent(
+                                        vault, credentialTicket
+                                    )
+                                }
+                            } catch (_: Exception) { false }
+                        }
+                        // IO can outlive a UI session change. Never write a
+                        // stale Connect's notice/profile state over a new
+                        // authenticated session or a disconnected form.
+                        if (remoteFence.current(ticket) && server === candidate &&
+                            credentialChanges.isLatest(connectedUiRevision)) {
+                            val refreshed = withContext(Dispatchers.IO) { profileRoster.list() }
+                            // Either IO may suspend; do not let this
+                            // Connect overwrite a subsequent Forget or
+                            // another authenticated screen's state.
+                            if (remoteFence.current(ticket) && server === candidate &&
+                                credentialChanges.isLatest(connectedUiRevision)) {
+                                savedProfiles = refreshed
+                                // Only a confirmed paired save makes this draft safe
+                                // to refill/reconnect after recreation. A full roster,
+                                // failed vault commit or in-flight IO may leave the
+                                // previous account in the vault.
+                                if (saved == null || !connectionDraftEdited) connectionDraftEdited = !(retained && saveThisLogin)
+                                if (retained && saveThisLogin) remembered = verifiedSettings
+                                savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
+                                connectionUi.credentialNotice = when {
+                                    !retained -> "Connected, but login remembering settings could not be saved. " +
+                                        "Confirm the preference before restarting."
+                                    !saveThisLogin -> "Connected without remembering credentials. Your opt-out persists across restarts."
+                                    else -> null
+                                }
+                                // Do not retain another copy in the screen field.
+                                if (saved == null || !connectionDraftEdited) password = ""
+                                val verifiedId = io.github.gamesbyian.chunks.model
+                                    .EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
+                                val savedName = refreshed.firstOrNull {
+                                    it.id == verifiedId
+                                }?.label
+                                // Never resurrect a dismissed acknowledgement,
+                                // and never call a pending save "saved".
+                                connectionUi.verifiedConnectionNotice?.let { existing ->
+                                    connectionUi.verifiedConnectionNotice = existing.copy(
+                                        label = savedName ?: existing.label,
+                                        saved = retained && saveThisLogin && savedName != null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    savedScope?.let(reconnect::interrupted)
+                    throw cancel
+                } catch (failure: Exception) {
+                    if (remoteFence.current(ticket) && server == null) {
+                        error = readableFailure(failure)
+                        if (savedScope != null) reconnect.failed(savedScope, failure, error.orEmpty())
+                        connectionUi.connectDiagnostics = if (failure is RemoteSmartConnect.ConnectionFailed)
+                            ConnectionDiagnostics(attempts = failure.attempts,
+                                advice = RemoteSmartConnect.repairAdvice(failure, settings.endpoint))
+                        else ConnectionDiagnostics()
+                    }
+                } finally {
+                    if (remoteFence.current(ticket) && server == null) loading = false
+                    // On success, the session is no longer in the connection UI,
+                    // but the busy indicator must also return to idle.
+                    if (remoteFence.current(ticket) && server != null) loading = false
+                }
+            }
+        }
+    }
+    // The account that is wanted now: the one chosen in Add, otherwise the last one that was signed in to.
+    val chosenAddScope = (addDestination as? UniversalAddRouteTarget.RTorrent)?.accountScope
+    val chosenAddProfile = savedProfiles.firstOrNull { RemoteVerifiedUiIdentity.aliasScopeOf(it.credentials) == chosenAddScope }
+    val wantedLogin = if (chosenAddProfile != null) chosenAddProfile.credentials else remembered
+    val wantedScope = wantedLogin?.let(RemoteVerifiedUiIdentity::aliasScopeOf)
+    val wantedName = savedProfiles.firstOrNull { it.credentials == wantedLogin }?.label
+    RememberedReconnectEffect(reconnect, wantedLogin,
+        allowed = rememberLogin && !explicitDisconnectSuppressed && !connectionDraftEdited,
+        connected = server != null, use = section == Section.ADD_CHOOSE,
+        connect = { login ->
+            // Another check, such as adding a second client, goes first.
+            androidx.compose.runtime.snapshotFlow { loading }.first { !it }
+            // The check that was running may have settled it. A refused login is never sent twice.
+            if (server != null || reconnect.phaseFor(wantedScope) == RememberedReconnect.Phase.NEEDS_PERSON) return@RememberedReconnectEffect
+            connectRTorrent(login)
+            connectionUi.connectJob?.join()
+        })
+    LaunchedEffect(connectionDraftEdited) {
+        // Someone filling in another client must not find themselves signed in to this one.
+        if (connectionDraftEdited && reconnect.phase == RememberedReconnect.Phase.CONNECTING) connectionUi.connectJob?.cancel()
+    }
+    RevalidateForAdd(section == Section.ADD_CHOOSE && addDestination == UniversalAddRouteTarget.RTorrent(aliasScope), server,
+        stale = { stale }, observedAt = { transfersObservedAt }, loading = { loading },
+        refused = { connectionUi.loginRefusedError != null }, refresh = { latestRefresh() })
+    /** The person chose this saved account for Add. Its saved login is checked here, and a different account that is
+     *  connected now makes way for it. Nothing is sent but that check. */
+    fun connectSavedForAdd(profile: RememberedRemoteProfileRoster.Profile) {
+        detachAuthenticatedRemoteSession()
+        explicitDisconnectSuppressed = false
+        vault.setSignedOut(false)
+        connectionDraftEdited = false
+        addDestination = UniversalAddRouteTarget.RTorrent(RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
+        section = Section.ADD_CHOOSE
+        reconnect.ask()
+    }
+    /** To the form with this saved account filled in, for what only the person can put right. Add's source is kept. */
+    fun openSavedLogin(profile: RememberedRemoteProfileRoster.Profile) {
+        detachAuthenticatedRemoteSession()
+        connectionUi.addLogin.requestAuthentication(RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
+        selectSavedRTorrentForm(profile)
+        connectionUi.credentialNotice = "Sign in to ${profile.label} to go on with your Add. Your torrent is kept."
+        section = Section.SERVER
+    }
     val addDestinationPicker: @Composable () -> Unit = {
         UniversalAddDestinationPicker(
             addingRemotely = addTargetIsAuthenticated,
@@ -1346,6 +1581,7 @@ internal fun ChunksApp(
             routingSuggestionSelected = routingSuggestionIsSelected,
             onUseRoutingSuggestion = { useRoutingSuggestion() },
             selectedProtocolId = addProtocolTargetId,
+            chosenSavedId = chosenAddProfile?.id?.takeIf { !addTargetIsAuthenticated },
             localSelected = addDestination == UniversalAddRouteTarget.Local,
             showDraftOptions = !addTargetUnavailable,
             onProtocol = { id ->
@@ -1366,20 +1602,7 @@ internal fun ChunksApp(
                         connectionUi.addLogin.abandon()
                         selectAuthenticatedAddTarget()
                     } else {
-                        // A saved label is not an authenticated Add target. An
-                        // already connected different account must be detached,
-                        // or Section.SERVER would still display its old server
-                        // screen while the new credentials sat in text fields.
-                        connectionUi.addLogin.requestAuthentication(requestedScope)
-                        // The one-shot cold-start reconnect may still be
-                        // eligible after a manual login. This explicit saved
-                        // profile choice must not silently reconnect the
-                        // previously remembered (possibly different) account.
-                        connectionUi.startupReconnectAttempted = true
-                        detachAuthenticatedRemoteSession()
-                        selectSavedRTorrentForm(profile)
-                        connectionUi.credentialNotice = "Authenticate this saved connection before remote Add. Your Add source is retained."
-                        section = Section.SERVER
+                        connectSavedForAdd(profile)
                     }
                 }
             }
@@ -1599,9 +1822,8 @@ internal fun ChunksApp(
     val remoteAddContent: @Composable () -> Unit = remoteAdd@{
         val connectedRemote = server ?: return@remoteAdd
         val exactScope = aliasScope
-        val privacyScope = RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(exactScope)
-            ?: return@remoteAdd
-        RemoteTransferPrivacyGate(scope = privacyScope, onBack = ::returnFromAdd, controlsInContent = true) {
+        // Shown inside this account's privacy gate, which it shares with the wait for a connection.
+        key(exactScope) {
             fun canBeginRemoteAdd(): Boolean =
                 server === connectedRemote && aliasScope == exactScope &&
                     section == Section.ADD_CHOOSE &&
@@ -1882,6 +2104,7 @@ internal fun ChunksApp(
                 // coordinator until source-first Universal Add is integrated.
                 onWelcomeAdd = { section = Section.ADD_CHOOSE },
                 listState = combinedListState,
+                appActivity = listOfNotNull(reconnectStripItem(wantedName, reconnect, wantedScope)),
                 addReceipts = addReceipts,
                 onReviewAdd = { environment ->
                     when {
@@ -2091,7 +2314,18 @@ internal fun ChunksApp(
                     else -> LocalPane.TRANSFERS
                 },
                 local = localContent,
-                remote = if (addTargetIsAuthenticated) remoteAddContent else null,
+                remote = if (!addTargetIsAuthenticated && chosenAddProfile == null) null else ({
+                    // One gate for the wait and for the form, so an unlock isn't asked for twice.
+                    RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(chosenAddScope.orEmpty())?.let { privacyScope ->
+                        RemoteTransferPrivacyGate(scope = privacyScope, onBack = ::returnFromAdd, controlsInContent = true) {
+                            if (addTargetIsAuthenticated) remoteAddContent()
+                            else if (chosenAddProfile != null) WaitingAdd(addDestinationPicker, ::returnFromAdd) {
+                                ReconnectNotice(chosenAddProfile.label, reconnect, chosenAddScope.orEmpty(),
+                                    onTry = { connectSavedForAdd(chosenAddProfile) }, onSignIn = { openSavedLogin(chosenAddProfile) })
+                            }
+                        }
+                    }
+                }),
                 protocol = protocolAddContent,
                 destinationPicker = addDestinationPicker,
                 onBack = ::returnFromAdd
@@ -2214,13 +2448,6 @@ internal fun ChunksApp(
                     verifiedReadOnlyProfileId = null
                     transientReadOnlyProfile = null
                 },
-                startupReconnectEligible = RemoteStartupReconnectPolicy.shouldAttempt(
-                    rememberingEnabled = rememberLogin,
-                    hasSavedVerifiedLogin = remembered != null,
-                    alreadyAttempted = connectionUi.startupReconnectAttempted ||
-                        explicitDisconnectSuppressed || connectionDraftEdited
-                ),
-                onStartupReconnectConsumed = { connectionUi.startupReconnectAttempted = true },
                 endpoint = endpoint, username = username, password = password,
                 connectionName = connectionName, onConnectionName = {
                     connectionName = it
@@ -2240,9 +2467,9 @@ internal fun ChunksApp(
                     // Discovery is read-only, so abandoning it changes nothing.
                     connectionUi.connectJob?.cancel()
                     connectionUi.readOnlyConnectJob?.cancel()
+                    reconnect.hold()
                     remoteFence.invalidate()
                     RemoteCredentialLock.invalidate()
-                    connectionUi.returnFromStartupConnectToCanonical = false
                     loading = false
                     connectionUi.connectDiagnostics = ConnectionDiagnostics()
                     error = "Connection check cancelled. Nothing was changed on the remote client."
@@ -2455,6 +2682,7 @@ internal fun ChunksApp(
                 onForgetProfile = { profile ->
                     if (!loading) {
                         connectionUi.addLogin.abandon()
+                        if (remembered == profile.credentials) remembered = null
                         // Revoke pending Connect saves at the moment Forget
                         // is requested, not after its IO coroutine starts.
                         RemoteCredentialLock.invalidate()
@@ -2489,6 +2717,7 @@ internal fun ChunksApp(
                     // remember preference while the durable edit is queued.
                     RemoteCredentialLock.invalidate()
                     rememberLogin = enabled
+                    remembered = null
                     credentialChanges.submit(scope) { revision ->
                         val persisted = withContext(Dispatchers.IO) {
                             try {
@@ -2525,6 +2754,7 @@ internal fun ChunksApp(
                     connectionUi.addLogin.abandon()
                     RemoteCredentialLock.invalidate()
                     rememberLogin = false
+                    remembered = null
                     credentialChanges.submit(scope) { revision ->
                         val cleared = withContext(Dispatchers.IO) {
                             try {
@@ -2570,205 +2800,7 @@ internal fun ChunksApp(
                     connectionDraftEdited = true
                 },
                 onPassword = { password = it; connectionDraftEdited = true },
-                onConnect = { automatic ->
-                    // An advanced RPC path makes this one exact address: no discovery.
-                    val target = try { RemoteSmartConnect.withExactPath(endpoint, rpcPath) }
-                        catch (invalid: IllegalArgumentException) {
-                            error = invalid.message
-                            connectionUi.connectDiagnostics = ConnectionDiagnostics()
-                            null
-                        }
-                    if (!loading && target != null && server == null) {
-                        loading = true
-                        error = null
-                        val ticket = remoteFence.begin("main")
-                        // Invalidate every earlier pending Connect's right to
-                        // remember credentials, before any network suspension.
-                        RemoteCredentialLock.invalidate()
-                        // Freeze credentials for this one connection attempt.
-                        // A later edit or lifecycle reset cannot redirect it.
-                        val settings = RemoteCredentials(target, username, password)
-                        val preferredConnectionName = connectionName.trim()
-                            .takeIf { it.isNotEmpty() && !automatic }
-                        connectionUi.connectDiagnostics = ConnectionDiagnostics()
-                        connectionUi.connectJob = scope.launch {
-                            try {
-                                // A previously requested OFF→ON/Forget must
-                                // commit in tap order before this Connect
-                                // claims fresh credential-saving authority.
-                                credentialChanges.awaitSettled()
-                                if (!remoteFence.current(ticket)) return@launch
-                                // Human Forget/Remember taps occurring during the
-                                // ensuing RPC or saved-profile IO must own the
-                                // notice and profile UI, even on a successful Connect.
-                                val connectedUiRevision = credentialChanges.snapshotRevision()
-                                val saveThisLogin = rememberLogin
-                                val credentialTicket = RemoteCredentialLock.beginConnection()
-                                val discovered = RemoteSmartConnect.connect(
-                                    settings.endpoint, settings.username, settings.password,
-                                    onAttempt = { index, total, candidate ->
-                                        if (remoteFence.current(ticket)) connectionUi.connectDiagnostics =
-                                            ConnectionDiagnostics(ConnectionDiagnostics.progress(index, total, candidate))
-                                    }
-                                ) { credentials ->
-                                    val connection = RTorrentRemote(credentials)
-                                    val verifiedVersion = connection.version()
-                                    val verifiedList = connection.listTransfersWithMetadata(ticket.view)
-                                    // Public version/inventory must not verify a typed login or
-                                    // authorize remembering it. Anonymous connections remain opt-in
-                                    // by leaving both credential fields empty.
-                                    requireRemoteConnectIdentityEvidence(credentials, connection)
-                                    Triple(connection, verifiedVersion, verifiedList)
-                                }
-                                val (candidate, v, list) = discovered.response
-                                // The verified RPC endpoint may differ from
-                                // the pasted browser URL or a hostname with a
-                                // single candidate. Never scope a verified
-                                // principal to an unverified draft address.
-                                val verifiedSettings = discovered.credentials
-                                if (remoteFence.current(ticket) && server == null) {
-                                    inspectionFence.invalidate()
-                                    mutationGate.reset()
-                                    transfers = list
-                                    transfersObservedAt = System.currentTimeMillis()
-                                    snapshotRevision++
-                                    version = v
-                                    aliasScope = RemoteVerifiedUiIdentity.aliasScopeOf(verifiedSettings)
-                                    // A local-prepared magnet may have waited through login.
-                                    // Apply its source-mode selection once to this exact account.
-                                    remoteAddSessions.forAccount(aliasScope)
-                                    endpoint = verifiedSettings.endpoint
-                                    // The fields stay aligned with the authenticated
-                                    // probe even if edited while Connect was running.
-                                    // Otherwise Disconnect could offer a reconnect
-                                    // to an unverified different account.
-                                    username = verifiedSettings.username
-                                    // The full address now carries the path.
-                                    rpcPath = ""
-                                    server = candidate
-                                    // Only an authenticated, positively verified
-                                    // manual/new session clears deliberate Disconnect.
-                                    // A failed login cannot re-enable auto retry.
-                                    explicitDisconnectSuppressed = false
-                                    stale = false
-                                    // A local-origin .torrent can be prepared before a
-                                    // remote login. Keep its reviewed Add draft visible
-                                    // after connecting, without submitting any RPC.
-                                    val startupReturn = automatic && connectionUi.returnFromStartupConnectToCanonical &&
-                                        section == Section.SERVER
-                                    connectionUi.returnFromStartupConnectToCanonical = false
-                                    // A saved-profile choice in Universal Add resumes only after THIS
-                                    // exact route/principal is authenticated; no RPC is sent.
-                                    when {
-                                        connectionUi.addLogin.consumeAuthenticated(aliasScope) && !automatic &&
-                                            section == Section.SERVER ->
-                                            selectAuthenticatedAddTarget()
-                                        startupReturn -> {
-                                            // Complete the delegated reconnect without narrowing
-                                            // the person's saved Transfers scope to this server.
-                                            catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
-                                            combinedFromConnections = true
-                                            section = Section.COMBINED
-                                        }
-                                        !automatic -> {
-                                            section = Section.SERVER
-                                            val verifiedId = io.github.gamesbyian.chunks.model
-                                                .EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
-                                            connectionUi.verifiedConnectionNotice = VerifiedConnectionNotice(
-                                                preferredConnectionName
-                                                    ?: savedProfiles.firstOrNull { it.id == verifiedId }?.label
-                                                    ?: RememberedRemoteProfileRoster.addressOf(verifiedSettings.endpoint),
-                                                saved = null // persistence has not been observed yet
-                                            )
-                                        }
-                                        // A startup read completing after explicit navigation
-                                        // updates the session without moving the current screen.
-                                    }
-                                    currentView = ticket.view
-                                    requestedView = ticket.view
-                                    // A successful authenticated Connect is the only time
-                                    // the default-on vault may save fresh credentials.
-                                    // Failures never persist an unverified password.
-                                    val retained = withContext(Dispatchers.IO) {
-                                        try {
-                                            if (saveThisLogin) {
-                                                RemoteCredentialLock.saveVerifiedPairIfCurrent(
-                                                    vault, profileRoster, verifiedSettings,
-                                                    credentialTicket, preferredConnectionName
-                                                )
-                                            } else {
-                                                // A superseded or canceled Connect must not
-                                                // erase a newer account's saved credentials.
-                                                // Hold the same monitor across the epoch
-                                                // check and the destructive opt-out.
-                                                RemoteRememberChoice.declineIfCurrent(
-                                                    vault, credentialTicket
-                                                )
-                                            }
-                                        } catch (_: Exception) { false }
-                                    }
-                                    // IO can outlive a UI session change. Never write a
-                                    // stale Connect's notice/profile state over a new
-                                    // authenticated session or a disconnected form.
-                                    if (remoteFence.current(ticket) && server === candidate &&
-                                        credentialChanges.isLatest(connectedUiRevision)) {
-                                        val refreshed = withContext(Dispatchers.IO) { profileRoster.list() }
-                                        // Either IO may suspend; do not let this
-                                        // Connect overwrite a subsequent Forget or
-                                        // another authenticated screen's state.
-                                        if (remoteFence.current(ticket) && server === candidate &&
-                                            credentialChanges.isLatest(connectedUiRevision)) {
-                                            savedProfiles = refreshed
-                                            // Only a confirmed paired save makes this draft safe
-                                            // to refill/reconnect after recreation. A full roster,
-                                            // failed vault commit or in-flight IO may leave the
-                                            // previous account in the vault.
-                                            connectionDraftEdited = !(retained && saveThisLogin)
-                                            savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
-                                            connectionUi.credentialNotice = when {
-                                                !retained -> "Connected, but login remembering settings could not be saved. " +
-                                                    "Confirm the preference before restarting."
-                                                !saveThisLogin -> "Connected without remembering credentials. Your opt-out persists across restarts."
-                                                else -> null
-                                            }
-                                            // Do not retain another copy in the screen field.
-                                            password = ""
-                                            val verifiedId = io.github.gamesbyian.chunks.model
-                                                .EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
-                                            val savedName = refreshed.firstOrNull {
-                                                it.id == verifiedId
-                                            }?.label
-                                            // Never resurrect a dismissed acknowledgement,
-                                            // and never call a pending save "saved".
-                                            connectionUi.verifiedConnectionNotice?.let { existing ->
-                                                connectionUi.verifiedConnectionNotice = existing.copy(
-                                                    label = savedName ?: existing.label,
-                                                    saved = retained && saveThisLogin && savedName != null
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                throw cancel
-                            } catch (failure: Exception) {
-                                if (remoteFence.current(ticket) && server == null) {
-                                    connectionUi.returnFromStartupConnectToCanonical = false
-                                    error = readableFailure(failure)
-                                    connectionUi.connectDiagnostics = if (failure is RemoteSmartConnect.ConnectionFailed)
-                                        ConnectionDiagnostics(attempts = failure.attempts,
-                                            advice = RemoteSmartConnect.repairAdvice(failure, settings.endpoint))
-                                    else ConnectionDiagnostics()
-                                }
-                            } finally {
-                                if (remoteFence.current(ticket) && server == null) loading = false
-                                // On success, the session is no longer in the connection UI,
-                                // but the busy indicator must also return to idle.
-                                if (remoteFence.current(ticket) && server != null) loading = false
-                            }
-                        }
-                    }
-                }
+                onConnect = { connectRTorrent() }
             )
         } else {
             val connectedRemote = connectedScreenRemote
@@ -3310,6 +3342,7 @@ internal fun ChunksApp(
                         // or a quick Disconnect + new Connect can interleave.
                         RemoteCredentialLock.invalidate()
                         rememberLogin = false
+                        remembered = null
                         // Forget removes any lingering copy of a verified
                         // password even when a previous UI refresh is pending.
                         password = ""
@@ -3380,7 +3413,6 @@ internal fun ChunksApp(
                 section = Section.OPTIONS
             },
             onConnections = {
-                connectionUi.returnFromStartupConnectToCanonical = false
                 screensBehind = ""
                 section = Section.SERVER
             },
@@ -3517,13 +3549,6 @@ private class ConnectionUiState(val addLogin: SavedAddProfileReconnect, session:
     var delugeDaemonHostId by mutableStateOf("")
     var readOnlyBackendError by mutableStateOf<String?>(null)
     var readOnlyConnectJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
-    // A cold launch may attempt ONE read-only authenticated connection using the last
-    // verified saved login. A failed 401/timeout does not start a retry loop, and
-    // Disconnect/Cancel never automatically reconnect within the same app session.
-    var startupReconnectAttempted by session.startupReconnectAttempted
-    // Startup reconnect is one read-only probe; manual connection creation
-    // returns to Connections with an explicit verified-result acknowledgement.
-    var returnFromStartupConnectToCanonical by mutableStateOf(false)
     var verifiedConnectionNotice by mutableStateOf<VerifiedConnectionNotice?>(null)
     var credentialNotice by mutableStateOf<String?>(null)
     // The current refresh error is an observed login refusal (HTTP 401/403).

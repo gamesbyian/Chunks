@@ -151,8 +151,6 @@ internal fun ConnectionScreen(
     rpcPath: String = "", onRpcPath: (String) -> Unit = {},
     diagnostics: ConnectionDiagnostics = ConnectionDiagnostics(),
     onCancelConnect: () -> Unit = {},
-    startupReconnectEligible: Boolean = false,
-    onStartupReconnectConsumed: () -> Unit = {},
     rememberLogin: Boolean, savedLoginPresent: Boolean,
     savedProfiles: List<RememberedRemoteProfileRoster.Profile>, credentialNotice: String?,
     onRememberLogin: (Boolean) -> Unit, onForgetLogin: () -> Unit,
@@ -166,7 +164,7 @@ internal fun ConnectionScreen(
     onLocalEngine: () -> Unit,
     onCreateTorrent: () -> Unit = {},
     onEndpoint: (String) -> Unit, onUsername: (String) -> Unit,
-    onPassword: (String) -> Unit, onConnect: (automatic: Boolean) -> Unit,
+    onPassword: (String) -> Unit, onConnect: () -> Unit,
     addLogin: SavedAddProfileReconnect? = null,
     connectedSessionName: String? = null,
     connectedProfileId: String? = null,
@@ -229,7 +227,7 @@ internal fun ConnectionScreen(
         connectFocus.clearFocus()
         if (!loading && validName && connectedSessionName == null && canSubmitConnection) {
             daemonChoices.value = emptyList()
-            if (isRTorrentForm) onConnect(false) else onConnectReadOnlyBackend { ids ->
+            if (isRTorrentForm) onConnect() else onConnectReadOnlyBackend { ids ->
                 if (needsDaemonId) daemonChoices.value = ids
             }
         }
@@ -366,15 +364,6 @@ internal fun ConnectionScreen(
         }
         onClientSettingsOpened()
     }
-    // Reuse the exact existing verified Connect operation. No saved password or
-    // endpoint is broadcast to an unverified profile, and no torrent mutation
-    // occurs merely because the app opened. Consume before invoking the action
-    // to avoid an automatic loop if authentication/network validation fails.
-    StartupRemoteReconnectEffect(
-        eligible = startupReconnectEligible,
-        onConsumed = onStartupReconnectConsumed,
-        onConnect = { onConnect(true) }
-    )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = connectionList,

@@ -34,6 +34,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -272,21 +274,32 @@ internal fun ProtocolAddScreen(
             witness.text == sourceDraft.value && witness.torrent === reviewedTorrent.value
 
 
-    LaunchedEffect(operations, probe) {
-        if (!currentOwner.value()) return@LaunchedEffect
-        try {
-            val observed = kotlinx.coroutines.withTimeoutOrNull(60_000) {
-                operations.session(refresh = probe > 0)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(operations, probe, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (session != null) return@repeatOnLifecycle
+            // A client that can't be reached for now is tried again, like a remembered rTorrent account. Reads only.
+            ReconnectPolicy.repeat {
+                if (!currentOwner.value()) return@repeat false
+                try {
+                    val observed = kotlinx.coroutines.withTimeoutOrNull(60_000) {
+                        operations.session(refresh = probe > 0 || sessionError != null)
+                    }
+                    if (!currentOwner.value()) return@repeat false
+                    if (observed == null) sessionError = "The connection check timed out."
+                    else { session = observed; sessionError = null }
+                    observed == null
+                } catch (cancel: CancellationException) {
+                    if (cancel !is kotlinx.coroutines.TimeoutCancellationException) throw cancel
+                    if (currentOwner.value()) sessionError = "The connection check timed out."
+                    true
+                } catch (failure: Exception) {
+                    if (currentOwner.value()) sessionError = if (pausedBigly)
+                        "Check the connection. Chunks can add to BiglyBT while it lists only public v1 jobs with complete metadata."
+                    else RemoteProtocolConnect.explain(failure)
+                    ReconnectPolicy.passing(failure)
+                }
             }
-            if (!currentOwner.value()) return@LaunchedEffect
-            if (observed == null) sessionError = "The connection check timed out."
-            else session = observed
-        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
-            if (currentOwner.value()) sessionError = "The connection check timed out."
-        } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) {
-            if (currentOwner.value()) sessionError = if (pausedBigly)
-                "Check the connection. Chunks can add to BiglyBT while it lists only public v1 jobs with complete metadata."
-            else RemoteProtocolConnect.explain(failure)
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
