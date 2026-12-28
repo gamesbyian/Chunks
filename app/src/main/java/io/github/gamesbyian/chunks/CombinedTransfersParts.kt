@@ -707,7 +707,9 @@ internal fun CombinedBatchSection(
     rows: () -> List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation> = { emptyList() },
     onRemove: ((List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation>) -> Unit)? = null
 ) {
-    var confirming by remember { mutableStateOf<Boolean?>(null) }
+    var confirming by remember(io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision) {
+        mutableStateOf<Boolean?>(null)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { onSelecting(!selecting); confirming = null }, enabled = !running,
             modifier = Modifier.heightIn(min = 48.dp)) { Text(if (selecting) "Done selecting" else "Select…") }

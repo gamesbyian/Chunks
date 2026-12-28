@@ -364,7 +364,7 @@ private fun TransferCapControl(clientLabel: String, direction: QBittorrentClient
     val policy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val credentials = RemoteCredentialLock.capture()
-    var review by remember(direction, enabled, policy, lifecycle, credentials) {
+    var review by remember(direction, enabled, policy, TransferPrivacyRuntime.visibilityRevision, credentials) {
         mutableStateOf<QBittorrentClient.CapReview?>(null)
     }
     var reading by remember { mutableStateOf(false) }

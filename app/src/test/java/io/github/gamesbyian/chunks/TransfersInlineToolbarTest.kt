@@ -31,10 +31,12 @@ import org.robolectric.annotation.GraphicsMode
 class TransfersInlineToolbarTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun searchAndTwoAccessibleToolsRemainReachableInOneRow() {
+    @Test fun searchAndThreeAccessibleToolsRemainReachable() {
         val query = mutableStateOf("")
         val filters = mutableStateOf(false)
         val batch = mutableStateOf(false)
+        val refreshing = mutableStateOf(false)
+        var refreshClicks = 0
         var filterClicks = 0
         var batchClicks = 0
         rule.setContent {
@@ -42,6 +44,8 @@ class TransfersInlineToolbarTest {
                 TransfersInlineToolbar(
                     search = query.value,
                     onSearchChange = { query.value = it },
+                    refreshing = refreshing.value,
+                    onRefresh = { refreshing.value = true; refreshClicks++ },
                     filtersExpanded = filters.value,
                     batchExpanded = batch.value,
                     filtersActive = false,
@@ -79,5 +83,12 @@ class TransfersInlineToolbarTest {
         }
         filter.assertExists()
         tools.assertExists()
+        // The × clears only the text and is there only while there is text.
+        rule.onNodeWithContentDescription("Clear search").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals("", query.value); assertTrue(filters.value) }
+        rule.onNodeWithContentDescription("Clear search").assertDoesNotExist()
+        // A second tap while a refresh is under way does not start another.
+        rule.onNodeWithContentDescription("Refresh transfers").assertIsDisplayed().performClick().performClick()
+        rule.runOnIdle { assertEquals(1, refreshClicks) }
     }
 }

@@ -752,7 +752,7 @@ internal class MainActivityRealMagnetJourney(
                 node.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             else node.performClick()
             try {
-                rule.waitUntil(30_000) { visible("Edit identification") }
+                rule.waitUntil(30_000) { visible("Identification") }
             } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
                 // Bounded, fixed-vocabulary state for the receipt: no name, hash, path or URL.
                 val rows = rule.onAllNodes(anyRow).fetchSemanticsNodes().size
@@ -777,7 +777,7 @@ internal class MainActivityRealMagnetJourney(
             if (row(hash)?.started == true) lifecycle(hash, false)
             refreshAndFind(hash)
             openDetails(hash)
-            click("Remove from rTorrent…"); click("Remove transfer, keep data")
+            clickTag(ChunksSemantics.TRANSFER_REMOVE); clickTag(ChunksSemantics.TRANSFER_REMOVE_KEEP)
             await { readOnly { remote.lookupName(hash) } == null }
             assertEquals(before, readOnly { remote.listTransfers("main") }.map { it.hash.lowercase() }.toSet())
             // A follow-on Add must start from an unfiltered Transfers screen.
@@ -812,7 +812,7 @@ internal class MainActivityRealMagnetJourney(
             // First tap enters full exact authenticated Details, no second disclosure.
             rule.onNode(rowMatch).performClick()
             rule.waitUntil(30_000) {
-                hasTag(ChunksSemantics.DETAILS_SCREEN) && visible("Edit identification")
+                hasTag(ChunksSemantics.DETAILS_SCREEN) && visible("Identification")
             }
             assertFalse("Signed-in rTorrent detail opened local instead",
                 visible("Local"))

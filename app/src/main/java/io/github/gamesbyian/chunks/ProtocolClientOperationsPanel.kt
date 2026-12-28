@@ -136,6 +136,21 @@ private fun rememberRoutingAdvice(
     return RoutingAdvice(names, proposed?.takeIf { verified })
 }
 
+@Composable
+private fun CopyOrMoveButton(sourceClientId: String, hash: String, open: Boolean, enabled: Boolean, onOpen: (Boolean) -> Unit) =
+    OutlinedButton(onClick = { onOpen(!open) }, enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .then(rowReviewTarget(sourceClientId, hash, TransferRowReview.MOVE, enabled) { onOpen(true) })
+            .testTag(ChunksSemantics.PROTOCOL_MOVE)) {
+        GlyphLabel(R.drawable.chunks_glyph_copy, if (open) "Hide copy or move" else "Copy or move job to another client…")
+    }
+
+@Composable
+private fun ReviewedRemoveTile(reviewing: Boolean, enabled: Boolean, cell: Modifier, onClick: () -> Unit) = ActionTile(
+    if (reviewing) "Cancel remove" else "Remove…", ChunksColors.Orange, onClick = onClick, enabled = enabled,
+    modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_REMOVE),
+    icon = if (reviewing) null else R.drawable.chunks_glyph_remove, stacked = false)
+
 /**
  * Details operations for one exact Transmission / qBittorrent / Deluge
  * transfer. Every command goes through the shared [ClientOperations]
@@ -162,6 +177,8 @@ internal fun ProtocolClientOperationsPanel(
     moveConnections: Map<String, Any> = moveTargets.associate { it.id to it.connectionWitness },
     /** The rTorrent Details surface already owns its verified lifecycle/file controls. */
     moveOnly: Boolean = false,
+    /** The screen shows its own Remove for this exact transfer, so this panel offers none. */
+    removeHosted: Boolean = false,
     /** Local native registration that owns the queue review and its visible result. */
     localQueueGeneration: String? = null,
     /** The client-reported original name, for a trackerless magnet when the client exports no definition. */
@@ -554,35 +571,16 @@ internal fun ProtocolClientOperationsPanel(
                 enabled = enabled, modifier = cell.heightIn(min = 56.dp)
                     .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION), contentPadding = CompactButtonPadding
             ) { if (relocating) Text("Cancel") else GlyphLabel(R.drawable.chunks_glyph_move, "Change folder…") }
-            if (ClientCapability.REMOVE in caps) ActionTile(
-                if (removeReview != null) "Cancel remove" else "Remove…", ChunksColors.Orange,
-                onClick = {
-                    removeReview = if (removeReview != null) null else ProtocolRemoveReview(
-                        observedDownloadDirectory?.let { runCatching { ClientHashes.requireDirectory(it) }.getOrNull() })
-                    deleteData = false
-                },
-                enabled = enabled, modifier = cell.heightIn(min = 48.dp)
-                    .then(rowReviewTarget(sourceClientId, hash, TransferRowReview.REMOVE, enabled) {
-                        if (removeReview == null) {
-                            removeReview = ProtocolRemoveReview(observedDownloadDirectory
-                                ?.let { runCatching { ClientHashes.requireDirectory(it) }.getOrNull() })
-                            deleteData = false
-                        }
-                    })
-                    .testTag(ChunksSemantics.PROTOCOL_REMOVE),
-                icon = if (removeReview != null) null else R.drawable.chunks_glyph_remove, stacked = false)
+            if (ClientCapability.REMOVE in caps && !removeHosted) ReviewedRemoveTile(removeReview != null, enabled, cell) {
+                removeReview = if (removeReview != null) null else ProtocolRemoveReview(
+                    observedDownloadDirectory?.let { runCatching { ClientHashes.requireDirectory(it) }.getOrNull() })
+                deleteData = false
+            }
         }
         if (moveTargets.isNotEmpty() && (ClientCapability.EXPORT_JOB in caps || (moveOnly && session == null))) {
-            OutlinedButton(onClick = { showMove = !showMove; sessionWanted = true },
-                enabled = current && !busy && !latched && (session != null || moveOnly),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .then(rowReviewTarget(sourceClientId, hash, TransferRowReview.MOVE,
-                        current && !busy && !latched && (session != null || moveOnly)) {
-                        showMove = true
-                        sessionWanted = true
-                    })
-                    .testTag(ChunksSemantics.PROTOCOL_MOVE)) {
-                GlyphLabel(R.drawable.chunks_glyph_copy, if (showMove) "Hide copy or move" else "Copy or move job to another client…")
+            CopyOrMoveButton(sourceClientId, hash, showMove, current && !busy && !latched && (session != null || moveOnly)) {
+                showMove = it
+                sessionWanted = true
             }
         }
         if (receiptKey != null) UnfinishedClientMoves(sourceClientId, receiptKey.hash, clientLabel, moveTargets,
@@ -878,37 +876,8 @@ internal fun ProtocolClientOperationsPanel(
                 } else run("Remove", ProtocolOperationKind.REMOVE) { operations.remove(hash, deleteData = false) }
             }
         }
-        if (!moveOnly) RemotePeerChecks(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
-        if (!moveOnly && (operations.client.supportsPeerBans || operations.client.supportsPeerAdd))
-            RemoteDetailsPeers(hash, clientLabel, current = current, client = operations.client) { TimedSwitchTarget.saved(it, sourceClientId) }
-        else if (!moveOnly) Text("$clientLabel gives Chunks no way to add, disconnect or ban a single peer.",
-            style = MaterialTheme.typography.bodySmall)
-        if (!moveOnly && operations.client.reportsTrackerStatus)
-            RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
-        if (!moveOnly) RemoteDetailsSources(hash, clientLabel, sourceClientId, current = current, client = operations.client)
-        if (!moveOnly) RemoteAnnounceControl(hash, clientLabel, sourceClientId, enabled, operations.client,
-            ownerCurrent = isOwnerCurrent)
-        if (!moveOnly)
-            RemoteStallControl(hash, clientLabel, sourceClientId, observedStarted == true, enabled, operations.client, isOwnerCurrent, unfinished)
-        // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
-        if (!moveOnly && operations.client.reportsMetainfo) {
-            val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }
-            RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = operations.client,
-                copyOwner = copyOwner, folderPicker = picker)
-        }
-        // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
-        if (!moveOnly && operations.client.reportsMetainfo) {
-            val client = operations.client
-            MetainfoReviewSection(hash, read = { client.metainfo(hash) }, enabled = current,
-                reviewTag = ChunksSemantics.PROTOCOL_METAINFO_REVIEW, shareTag = ChunksSemantics.PROTOCOL_METAINFO_SHARE,
-                explainFailure = RemoteProtocolConnect::explain, copyOwner = copyOwner)
-        } else if (!moveOnly && transferName != null) {
-            // Clients that export no definition still share the exact identity as a trackerless magnet.
-            TransferMagnetShareSection(hash, transferName, isPrivate = null, enabled = current,
-                tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
-            if (operations.client.sourceKinds.isNotEmpty()) ReportedAddressShareSection(hash, transferName, operations.client,
-                clientLabel, enabled = current, copyOwner = copyOwner, tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
-        }
+        if (!moveOnly) TransferChecks(operations.client, hash, clientLabel, sourceClientId, observedStarted, current, enabled,
+            isOwnerCurrent, unfinished, transferName, remoteFolderPicker, copyOwner)
         val operationStatus = if (retained?.phase == ProtocolOperationReceiptOwner.Phase.POLICY_RUNNING)
             retained.description() else notice ?: localQueueNotice ?: retained?.description()
         operationStatus?.let {
@@ -924,6 +893,42 @@ internal fun ProtocolClientOperationsPanel(
                 Text("Check this transfer without changing it")
             }
         }
+    }
+}
+
+/** Read-only checks and sharing for one transfer, below its controls: peers, trackers, sources, files here and its definition. */
+@Composable
+private fun TransferChecks(client: TorrentClient, hash: String, clientLabel: String, sourceClientId: String, observedStarted: Boolean?,
+                           current: Boolean, enabled: Boolean, isOwnerCurrent: () -> Boolean, unfinished: Boolean, transferName: String?,
+                           remoteFolderPicker: RemotePathFolderPicker?, copyOwner: DetailCopyOwner?) {
+    RemotePeerChecks(hash, clientLabel, current = current, client = client, copyOwner = copyOwner)
+    if (client.supportsPeerBans || client.supportsPeerAdd)
+        RemoteDetailsPeers(hash, clientLabel, current = current, client = client) { TimedSwitchTarget.saved(it, sourceClientId) }
+    else Text("$clientLabel gives Chunks no way to add, disconnect or ban a single peer.",
+        style = MaterialTheme.typography.bodySmall)
+    if (client.reportsTrackerStatus)
+        RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = client, copyOwner = copyOwner)
+    RemoteDetailsSources(hash, clientLabel, sourceClientId, current = current, client = client)
+    RemoteAnnounceControl(hash, clientLabel, sourceClientId, enabled, client,
+        ownerCurrent = isOwnerCurrent)
+    RemoteStallControl(hash, clientLabel, sourceClientId, observedStarted == true, enabled, client, isOwnerCurrent, unfinished)
+    // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
+    if (client.reportsMetainfo) {
+        val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }
+        RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = client,
+            copyOwner = copyOwner, folderPicker = picker)
+    }
+    // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
+    if (client.reportsMetainfo) {
+        MetainfoReviewSection(hash, read = { client.metainfo(hash) }, enabled = current,
+            reviewTag = ChunksSemantics.PROTOCOL_METAINFO_REVIEW, shareTag = ChunksSemantics.PROTOCOL_METAINFO_SHARE,
+            explainFailure = RemoteProtocolConnect::explain, copyOwner = copyOwner)
+    } else if (transferName != null) {
+        // Clients that export no definition still share the exact identity as a trackerless magnet.
+        TransferMagnetShareSection(hash, transferName, isPrivate = null, enabled = current,
+            tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
+        if (client.sourceKinds.isNotEmpty()) ReportedAddressShareSection(hash, transferName, client,
+            clientLabel, enabled = current, copyOwner = copyOwner, tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
     }
 }
 
@@ -1211,7 +1216,7 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
     }
     val limits = client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
     if (limits != null && limits.supportsLimits(hash)) {
-        key(limits, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+        key(limits, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.visibilityRevision) {
             Aria2TransferLimitPanel(limits, clientLabel, isOwnerCurrent, comparison) { before, field, target ->
                 val kind = if (limits is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
                     ProtocolOperationKind.ARIA_MAGNET_LIMIT else ProtocolOperationKind.TRANSFER_LIMIT

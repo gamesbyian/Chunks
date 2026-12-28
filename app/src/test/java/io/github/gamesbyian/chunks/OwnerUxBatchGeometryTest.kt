@@ -31,7 +31,7 @@ class OwnerUxBatchGeometryTest {
                     var active by remember { mutableStateOf(FooterDestination.TRANSFERS) }
                     Column(Modifier.fillMaxWidth()) {
                         ChunksBrandHeader()
-                        TransfersInlineToolbar("", {}, false, false, false, {}, {})
+                        TransfersInlineToolbar("", {}, false, {}, false, false, false, {}, {})
                         AuthenticatedTransfersFooter(null, onTransfers = { active = FooterDestination.TRANSFERS },
                             onAdd = { active = FooterDestination.ADD }, onConnections = { active = FooterDestination.CONNECTIONS },
                             onOptions = { active = FooterDestination.OPTIONS }, activeDestination = active)
@@ -42,10 +42,12 @@ class OwnerUxBatchGeometryTest {
     }
     private fun verify(scale: Float, image: String) {
         render(scale)
+        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_REFRESH)
+            .assertWidthIsEqualTo(48.dp).assertHeightIsAtLeast(48.dp)
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
-            .assertWidthIsEqualTo(56.dp).assertHeightIsAtLeast(56.dp)
+            .assertWidthIsEqualTo(48.dp).assertHeightIsAtLeast(48.dp)
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)
-            .assertWidthIsEqualTo(56.dp).assertHeightIsAtLeast(56.dp)
+            .assertWidthIsEqualTo(48.dp).assertHeightIsAtLeast(48.dp)
         for (tag in listOf(ChunksSemantics.FOOTER_TRANSFERS, ChunksSemantics.FOOTER_ADD,
             ChunksSemantics.FOOTER_CONNECTIONS, ChunksSemantics.FOOTER_OPTIONS)) {
             val node = rule.onNodeWithTag(tag)

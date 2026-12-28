@@ -72,8 +72,6 @@ fun TransferSessionRemoveControl(
     recheck: suspend (String, String, String) -> SessionEraseRecheck = remote::recheckSessionErase,
     environmentLabel: String? = "rTorrent",
     snapshotRevision: Long = 0L,
-    /** Lets this exact account's transfer row open the review below. */
-    rowEnvironment: String? = null,
     discoverDataDeletion: suspend () -> RemoteDeleteCapability = { remote.discoverDeleteDataCapability(force = true) }
 ) {
     val validHash = remember(remote, transfer.hash) { Regex("[0-9a-fA-F]{40}").matches(transfer.hash) }
@@ -146,8 +144,7 @@ fun TransferSessionRemoveControl(
             ActionTile("Remove from rTorrent…", ChunksColors.Orange,
                 onClick = openReview,
                 enabled = reviewReady,
-                modifier = Modifier.fillMaxWidth().then(rowReviewTarget(rowEnvironment.orEmpty(), transfer.hash,
-                    TransferRowReview.REMOVE, reviewReady && rowEnvironment != null, openReview)),
+                modifier = Modifier.fillMaxWidth(),
                 icon = R.drawable.chunks_glyph_remove, stacked = false)
             if (environmentLabel == null) {
                 Text("The remote account could not be identified. Reconnect before removing a transfer.",

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -124,11 +123,12 @@ internal fun collectionNameSuggestions(originalName: String, rules: List<Collect
     }
 }.distinctBy { it.collection.lowercase(java.util.Locale.ROOT) }
 
+/** Suggested Collections for this transfer inside the Collections editor, and the rules behind them. */
 @Composable
 internal fun CollectionSuggestionControls(scope: String, originalName: String, registry: CollectionNameRegistry,
                                           membershipRevision: Int, owner: DetailCopyOwner,
                                           mediaKey: io.github.gamesbyian.chunks.media.MediaTransferKey? = null,
-                                          onUse: (String) -> Unit) {
+                                          listed: (String) -> Boolean, shown: (List<String>) -> Unit, onAdd: (String) -> Unit) {
     val media = io.github.gamesbyian.chunks.media.LocalTransferMediaController.current
     val assignment = media?.assignmentRevision?.collectAsState()?.value
     val evidenceRevision = media?.fileEvidenceRevision?.collectAsState()?.value
@@ -137,7 +137,6 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
     }
     val coroutine = rememberCoroutineScope()
     val currentOwner by rememberUpdatedState(owner)
-    var opened by remember(scope, owner.generation) { mutableStateOf(false) }
     var loading by remember(scope, owner.generation) { mutableStateOf(false) }
     var data by remember(scope, owner.generation) { mutableStateOf<Pair<List<String>, List<CollectionNameRegistry.NameRule>?>?>(null) }
     var revision by remember(scope, owner.generation) { mutableIntStateOf(0) }
@@ -147,8 +146,8 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
     var status by remember(scope, owner.generation) { mutableStateOf<String?>(null) }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     fun allowed() = currentOwner.generation == owner.generation && currentOwner.current()
-    LaunchedEffect(opened, scope, membershipRevision, owner.generation, revision, originalName, mediaKey, media, assignment, evidenceRevision) {
-        if (opened && allowed()) {
+    LaunchedEffect(scope, membershipRevision, owner.generation, revision, originalName, mediaKey, media, assignment, evidenceRevision) {
+        if (allowed()) {
             loading = true
             val saved = withContext(Dispatchers.IO) { registry.names(scope) to registry.nameRules(scope) }
             val fromIdentity = withContext(Dispatchers.IO) {
@@ -176,25 +175,16 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
             } finally { loading = false }
         }
     }
-    OutlinedButton(onClick = { if (allowed()) opened = !opened }, modifier = target) {
-        Text(if (opened) "Hide collection suggestions" else "Review collection suggestions")
-    }
-    val confirmed = data
-    if (!opened || !allowed()) return
-    if (confirmed == null) {
-        Text("Reading Collection rules…")
-        return
-    }
-    val (registeredNames, rules) = confirmed
+    val (registeredNames, rules) = data ?: return
+    if (!allowed()) return
     val suggestions = (identified + collectionNameSuggestions(originalName, rules.orEmpty(), registeredNames))
-        .distinctBy { it.collection.lowercase(java.util.Locale.ROOT) }
+        .distinctBy { it.collection.lowercase(java.util.Locale.ROOT) }.filterNot { listed(it.collection) }
+    LaunchedEffect(suggestions) { shown(suggestions.map { it.collection }) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (suggestions.isEmpty()) Text("No Collection suggestion matched the original torrent name or its identity.")
+        if (suggestions.isNotEmpty()) CollectionsHeading("Suggested")
         suggestions.forEach { suggestion ->
-            Text(suggestion.collection, style = MaterialTheme.typography.titleSmall)
-            Text(suggestion.evidence, style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = { if (allowed()) onUse(suggestion.collection) }, enabled = !loading, modifier = target) {
-                Text("Use ${suggestion.collection} in the editor")
+            CollectionCheck(suggestion.collection, false, !loading, suggestion.evidence) {
+                if (allowed()) onAdd(suggestion.collection)
             }
         }
         if (rules == null) Text("Saved Collection rules are unavailable.")

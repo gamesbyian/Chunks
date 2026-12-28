@@ -54,7 +54,9 @@ data class MediaLookupResult(
     val alternates: List<MediaCandidate> = emptyList(),
     val attempts: List<ProviderAttempt> = emptyList(),
     val message: String,
-    val retryNotBeforeMs: Long? = null
+    val retryNotBeforeMs: Long? = null,
+    /** With NEEDS_REVIEW: the likeliest of [alternates], for provisional artwork only. Never an identification. */
+    val probable: MediaCandidate? = null
 )
 
 /**
@@ -79,10 +81,14 @@ class MediaEnrichmentService(
         const val FAILURE_TTL_MS = 10L * 60_000
     }
 
-    private val lastCall = HashMap<String, Long>()
-    private val cooldownUntil = HashMap<String, Long>()
-    private val unauthorized = HashSet<String>()
-    private var revision = 0L
+    // A lookup holds this service's lock across its requests. The artwork picker does not take that lock, so
+    // one slow lookup or provider cannot hold up the others; both share these per-provider limits.
+    private val lastCall = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val cooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val unauthorized: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val revision = java.util.concurrent.atomic.AtomicLong(0L)
+    private val turnLock = Any()
+    private val commitLock = Any()
 
     fun providerInfos(): List<MediaProviderInfo> = providers.map { it.info }
 
@@ -99,7 +105,7 @@ class MediaEnrichmentService(
     @Synchronized fun resetProviderPause(provider: String) { unauthorized.remove(provider); cooldownUntil.remove(provider) }
 
     /** Serializes a privacy purge with in-flight lookups and their response-cache commits. */
-    @Synchronized fun clearLookupHistory() { cache.clear() }
+    @Synchronized fun clearLookupHistory() { synchronized(commitLock) { cache.clear() } }
 
     fun lookup(recognition: MediaRecognition, settings: MediaPrivacySettings, network: MediaNetworkState,
                origin: MediaLookupOrigin = MediaLookupOrigin.USER_REQUEST,
@@ -133,6 +139,7 @@ class MediaEnrichmentService(
 
         val attempts = mutableListOf<ProviderAttempt>()
         val review = mutableListOf<ScoredCandidate>()
+        var probable: MediaCandidate? = null
         var confident: MediaCandidate? = null
         var cooldown: Long? = null
         var offline = false
@@ -192,7 +199,10 @@ class MediaEnrichmentService(
                         attempts.add(ProviderAttempt(id, "Matched by episode"))
                         confident = resolved
                         if (resolved.artwork.isNotEmpty()) break
-                    } else review.addAll(m.ranked.filter { it.eligible })
+                    } else {
+                        review.addAll(m.ranked.filter { it.eligible })
+                        if (probable == null) probable = m.probable?.candidate
+                    }
                 }
                 is MediaMatchDecision.NoMatch -> attempts.add(ProviderAttempt(id, "No close title"))
             }
@@ -206,12 +216,16 @@ class MediaEnrichmentService(
             // explicit candidate rather than silently elevating it to verified.
             val competingWorks = review.filter { it.eligible &&
                 it.titleSimilarity >= MediaCandidateMatcher.CONFIDENT_TITLE_SIMILARITY }
-                .map { it.candidate }.distinctBy { it.ref }
+                .map { it.candidate }.fold(emptyList<MediaCandidate>()) { kept, next ->
+                    if (kept.any { MediaCandidateMatcher.sameRecord(it, next) }) kept else kept + next
+                }
             if (competingWorks.size >= 2) {
                 return MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW, null,
                     (listOf(found) + competingWorks).distinctBy { it.ref }.take(12),
                     attempts = attempts,
-                    message = "Several works share this title across providers; choose the correct one.")
+                    message = "Several works share this title across providers; choose the correct one.",
+                    // Another provider naming one of these exact records says which is meant, not that it is certain.
+                    probable = competingWorks.singleOrNull { it.ref in found.crossReferences } ?: probable)
             }
             return MediaLookupResult(MediaLookupStatus.MATCHED, found,
                 alternates = review.map { it.candidate }.filter { it.ref != found.ref }.take(12),
@@ -220,7 +234,7 @@ class MediaEnrichmentService(
         if (review.isNotEmpty()) {
             val ranked = review.sortedByDescending { it.score }.map { it.candidate }.distinctBy { it.ref }
             return MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW, null, ranked.take(12), attempts,
-                "Several possible matches. Choose the right one.")
+                "Several possible matches. Choose the right one.", probable = probable)
         }
         return when {
             cooldown != null -> MediaLookupResult(MediaLookupStatus.PROVIDER_COOLDOWN, attempts = attempts,
@@ -249,12 +263,15 @@ class MediaEnrichmentService(
         val until = cooldownUntil[id]
         if (until != null && clock() < until) { attempts.add(ProviderAttempt(id, "Cooling down")); return FetchResult.Cooldown(until) }
         if (!waitTurn(provider)) { attempts.add(ProviderAttempt(id, "Rate limit; deferred")); return FetchResult.Cooldown(nextAllowed(provider)) }
-        lastCall[id] = clock()
         val outcome = provider.search(query, requestHttp)
         if (!requestAllowed()) return FetchResult.Nothing
         val now = clock()
         fun store(state: MediaMetadataReceiptState, ttl: Long, retry: Long? = null, list: List<MediaCandidate> = emptyList()) =
-            cache.put(CachedLookup(MediaMetadataCacheReceipt(key, ++revision, SCHEMA_VERSION, now, now + ttl, state, retry), list))
+            // A purge that has already withdrawn permission is never followed by a late write.
+            synchronized(commitLock) {
+                if (requestAllowed()) cache.put(CachedLookup(MediaMetadataCacheReceipt(key, revision.incrementAndGet(),
+                    SCHEMA_VERSION, now, now + ttl, state, retry), list))
+            }
         return when (outcome) {
             is MediaProviderOutcome.Found -> {
                 store(MediaMetadataReceiptState.VERIFIED, FOUND_TTL_MS, list = outcome.candidates)
@@ -312,7 +329,6 @@ class MediaEnrichmentService(
     data class Explicit<T>(val value: T, val answered: Boolean)
 
     /** Not paused for a refused key and not cooling down after a rate limit or refusal. */
-    @Synchronized
     private fun available(p: MediaMetadataProvider): Boolean =
         p.info.id !in unauthorized && cooldownUntil[p.info.id]?.let { clock() >= it } != false
 
@@ -335,12 +351,80 @@ class MediaEnrichmentService(
         val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && it.offersMoreArtwork &&
             settings.providerOn(it.info) && it.isConfigured() }?.takeIf(::available) ?: return none
         if (!waitTurn(provider)) return none
-        lastCall[provider.info.id] = clock()
         val tracked = Tracked(guarded(requestAllowed))
         val images = runCatching { provider.moreArtwork(candidate, tracked) }.getOrDefault(emptyList())
             .filter { it.provider == provider.info.id && it.url.startsWith("https://") }
         record(provider, tracked)
         return Explicit(images, tracked.answered)
+    }
+
+    /** One provider's images for the artwork picker. [work] names the record when it isn't the identified one. */
+    data class OfferedArtwork(val image: ArtworkCandidate, val work: MediaCandidate)
+    /** [problem] is null when the provider answered, even with nothing. */
+    data class ProviderArtwork(val images: List<OfferedArtwork>, val problem: String? = null)
+
+    /** Enabled, configured providers that cover [kind] and have images. No request. */
+    fun artworkSources(kind: MediaKind, settings: MediaPrivacySettings): List<MediaProviderInfo> =
+        providers.filter { it.info.providesArtwork && settings.providerOn(it.info) && it.isConfigured() &&
+            it.info.kinds.any(kind::compatibleWith) }.map { it.info }
+
+    /**
+     * Every image one provider has for [work], or for the closest titles to [query] when nothing is identified.
+     * The person asked for this by opening the picker. Uses the same consent, rate limits, cooldowns and answer
+     * cache as a lookup, but not its lock. Another provider's record counts only when it is the same work.
+     */
+    fun artworkFrom(providerId: String, work: MediaCandidate?, query: MediaLookupQuery, settings: MediaPrivacySettings,
+                    network: MediaNetworkState, requestAllowed: () -> Boolean): ProviderArtwork {
+        val none = emptyList<OfferedArtwork>()
+        val provider = providers.firstOrNull { it.info.id == providerId && settings.providerOn(it.info) && it.isConfigured() }
+            ?: return ProviderArtwork(none, "is off")
+        if (!settings.onlineLookupConsent || !requestAllowed()) return ProviderArtwork(none, "needs online lookup")
+        if (work?.kind == MediaKind.ADULT) return ProviderArtwork(none, "is off")
+        val http = guarded(requestAllowed)
+        val records: List<MediaCandidate> = if (work?.ref?.provider == providerId) listOf(work) else {
+            if (!provider.supports(query)) return ProviderArtwork(none)
+            val key = MediaQueryKeys.of(providerId, query)
+            val cached = cache.get(key)?.takeIf { clock() < it.receipt.expiresAtMs || !network.online }
+            val found = when (cached?.receipt?.state) {
+                MediaMetadataReceiptState.VERIFIED -> cached.candidates
+                MediaMetadataReceiptState.NOT_FOUND -> return ProviderArtwork(none)
+                else -> {
+                    if (!network.online) return ProviderArtwork(none, "is offline")
+                    if (!available(provider)) return ProviderArtwork(none, "is busy")
+                    when (val answer = fetch(provider, query, key, mutableListOf(), http, requestAllowed)) {
+                        is FetchResult.Candidates -> answer.list
+                        FetchResult.Nothing -> return ProviderArtwork(none)
+                        FetchResult.Offline -> return ProviderArtwork(none, "is offline")
+                        FetchResult.KeyRefused -> return ProviderArtwork(none, "refused its key")
+                        is FetchResult.Cooldown -> return ProviderArtwork(none, "is busy")
+                        FetchResult.Retryable -> return ProviderArtwork(none, "didn't answer")
+                    }
+                }
+            }
+            val close = MediaCandidateMatcher.match(query, found).ranked.filter { it.eligible &&
+                it.titleSimilarity >= MediaCandidateMatcher.CONFIDENT_TITLE_SIMILARITY }.map { it.candidate }
+            if (work == null) close.take(4)
+            else close.filter { MediaCandidateMatcher.sameRecord(work, it) || safeArtworkCompletion(work, it) }.take(2)
+        }
+        val images = ArrayList<OfferedArtwork>()
+        var problem: String? = null
+        records.forEachIndexed { i, record ->
+            if (!requestAllowed()) return ProviderArtwork(images, "was stopped")
+            var known = record
+            if (network.online && record.artwork.isEmpty() && provider.refinesWithoutSeason && available(provider) && waitTurn(provider))
+                known = runCatching { provider.refine(record, query, http) }.getOrDefault(record)
+            images += known.artwork.map { OfferedArtwork(it, known) }
+            // The full gallery of one record only: the identified work, or the best title.
+            if (i > 0 || !provider.offersMoreArtwork) return@forEachIndexed
+            if (!network.online) { problem = "is offline"; return@forEachIndexed }
+            if (!available(provider) || !waitTurn(provider)) { problem = "is busy"; return@forEachIndexed }
+            val tracked = Tracked(http)
+            images += runCatching { provider.moreArtwork(known, tracked) }.getOrDefault(emptyList())
+                .filter { it.provider == providerId && it.url.startsWith("https://") }.map { OfferedArtwork(it, known) }
+            record(provider, tracked)
+            if (!tracked.answered) problem = "didn't answer"
+        }
+        return ProviderArtwork(images.distinctBy { it.image.url }, problem)
     }
 
     /** The user's explicit "Refresh details": [complete] for this record, reporting whether its provider answered. */
@@ -353,7 +437,6 @@ class MediaEnrichmentService(
             it.isConfigured() }?.takeIf(::available) ?: return none
         if (query.season == null && !provider.refinesWithoutSeason) return none
         if (!waitTurn(provider)) return none
-        lastCall[provider.info.id] = clock()
         val tracked = Tracked(guarded(requestAllowed))
         val refined = runCatching { provider.refine(candidate, query, tracked) }.getOrDefault(candidate)
         record(provider, tracked)
@@ -403,17 +486,21 @@ class MediaEnrichmentService(
     private fun nextAllowed(p: MediaMetadataProvider) = (lastCall[p.info.id] ?: 0L) + p.info.minIntervalMs
 
     private fun waitTurn(p: MediaMetadataProvider): Boolean {
-        val wait = nextAllowed(p) - clock()
-        if (wait <= 0) return true
-        if (wait > maxWaitMs) return false
-        sleeper(wait)
+        val wait = synchronized(turnLock) {
+            val now = clock()
+            val at = maxOf(now, nextAllowed(p))
+            if (at - now > maxWaitMs) return false
+            // Reserved at once, so two callers never take the same turn.
+            lastCall[p.info.id] = at
+            at - now
+        }
+        if (wait > 0) sleeper(wait)
         return true
     }
 
     private fun refine(provider: MediaMetadataProvider, c: MediaCandidate, q: MediaLookupQuery, requestHttp: MediaHttp): MediaCandidate {
         if (q.season == null && !provider.refinesWithoutSeason) return c
         if (!waitTurn(provider)) return c
-        lastCall[provider.info.id] = clock()
         return runCatching { provider.refine(c, q, requestHttp) }.getOrDefault(c)
     }
 

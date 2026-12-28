@@ -128,9 +128,9 @@ internal fun BiglyReportImport(owner: Any, enabled: Boolean, open: (BiglyAccount
     key(owner, RemoteCredentialLock.capture(), io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision) {
         val request = remember { ReportRequest() }
         val lifecycle = TransferPrivacyRuntime.lifecycleRevision
-        var notice by remember(lifecycle) { mutableStateOf("") }
+        var notice by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf("") }
         val active by rememberUpdatedState(enabled)
-        var report by remember(lifecycle) { mutableStateOf<Map<String, Long>?>(null) }
+        var report by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<Map<String, Long>?>(null) }
         ReportPicker(Client.BIGLYBT, lifecycle, { active }, true, enabled, request, {
             report = null
             notice = it

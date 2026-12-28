@@ -65,8 +65,7 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, otherLabel: String, re
     }
     fun mayShowNames() = revision == RoutingHistory.revision.value && current()
     if (entry.pendingNames.isNotEmpty() && mayShowNames()) {
-        key(entry.id, revision, io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision,
-            io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision) {
+        key(entry.id, revision, io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision) {
             var show by remember { mutableStateOf(false) }
             OutlinedButton({ show = !show && mayShowNames() }, enabled = enabled) {
                 Text(if (show) "Hide preferred filenames" else "Review ${entry.pendingNames.size} pending filenames")

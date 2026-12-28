@@ -472,7 +472,7 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
     }
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
-    var query by remember(view, policy, foreground) { mutableStateOf("") }
+    var query by remember(view, policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf("") }
     var outstanding by remember(view) { mutableStateOf(false) }
     var accepted by remember(view) { mutableStateOf(false) }
     var start by remember(view, query, outstanding, accepted) { mutableIntStateOf(0) }

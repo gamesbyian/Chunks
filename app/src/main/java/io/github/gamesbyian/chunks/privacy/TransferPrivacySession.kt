@@ -25,7 +25,7 @@ internal enum class TransferUnlockMethod(val label: String) {
 
 internal class TransferPrivacySession(
     /**
-     * Called after a grant or a manual/EVERY_ENTRY lock changes what a scope may show, so
+     * Called after a grant, a manual/EVERY_ENTRY lock or a background expiry changes what a scope may show, so
      * surfaces that read [mayView] outside the gate that changed it (combined Transfers'
      * typed-client rows) redraw at once. Never called from [configure] or [mayView], which run
      * during composition.
@@ -47,7 +47,9 @@ internal class TransferPrivacySession(
         var authorized: Boolean = false,
         var challengeNonce: Long? = null,
         var policyChangeNonce: Long? = null,
-        var leftBackgroundAt: Long? = null
+        var leftBackgroundAt: Long? = null,
+        /** Locked by its timer during a check in the background; reported on the next return. */
+        var expiredUnreported: Boolean = false
     )
 
     private val gates = LinkedHashMap<String, Gate>()
@@ -157,6 +159,7 @@ internal class TransferPrivacySession(
     @Synchronized
     fun onBackground() {
         val now = elapsedRealtimeMillis()
+        var revoked = false
         for (gate in gates.values) {
             // A platform prompt that leaves the foreground must not deliver a
             // delayed success to this session. Keep an existing once-per-process
@@ -168,6 +171,7 @@ internal class TransferPrivacySession(
             }
             when (gate.mode) {
                 TransferLockMode.EACH_FOREGROUND_RETURN -> {
+                    revoked = revoked || gate.authorized
                     gate.generation++
                     gate.authorized = false
                     gate.challengeNonce = null
@@ -179,15 +183,21 @@ internal class TransferPrivacySession(
                 else -> Unit
             }
         }
+        if (revoked) onVisibilityChanged()
     }
 
     /** A bad/reversed monotonic clock fails closed when expiry matters. */
     @Synchronized
     fun onForeground() {
+        var revoked = false
         for (gate in gates.values) {
+            val before = gate.authorized
             expireBackgroundIfNeeded(gate)
+            revoked = revoked || (before && !gate.authorized) || gate.expiredUnreported
+            gate.expiredUnreported = false
             gate.leftBackgroundAt = null
         }
+        if (revoked) onVisibilityChanged()
     }
 
     /** Called when leaving a protected transfer surface, not during rotation. */
@@ -215,6 +225,7 @@ internal class TransferPrivacySession(
         val now = elapsedRealtimeMillis()
         if (now < away || now - away >= FIVE_MINUTES_MS) {
             gate.generation++
+            gate.expiredUnreported = gate.expiredUnreported || gate.authorized
             gate.authorized = false
             gate.challengeNonce = null
             gate.policyChangeNonce = null

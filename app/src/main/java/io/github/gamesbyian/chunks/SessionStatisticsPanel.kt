@@ -40,9 +40,9 @@ internal fun SessionStatisticsPanel(
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var interval by remember(lifecycle) { mutableStateOf(false) }
-    var attempted by remember(lifecycle) { mutableStateOf(false) }
-    var report by remember(lifecycle) { mutableStateOf<Pair<LocalSessionStatistics, List<String>>?>(null) }
+    var interval by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
+    var attempted by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
+    var report by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<Pair<LocalSessionStatistics, List<String>>?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Engine statistics", Modifier.semantics { heading() })
         Text("Read totals or compare two samples from the running engine. No names, addresses or paths are collected.")

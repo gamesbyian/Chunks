@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -76,9 +77,11 @@ class UnifiedTransferDetailPanelTest {
         rule.onNodeWithText("Server two / rutorrent2").assertExists()
         rule.onNodeWithText("Accessible selected transfer").assertExists()
         rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
-        rule.onNodeWithText("Choose artwork").assertExists()
-        rule.onNodeWithText("Edit identification").performScrollTo().performClick()
-        rule.onNodeWithText("Close media identification").performScrollTo().performClick()
+        rule.onNodeWithText("Artwork").assertExists()
+        rule.onNodeWithText("Error reported").assertExists()
+        rule.onNodeWithText("Identification").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Close Identification").performClick()
+        rule.onNodeWithTag(ChunksSemantics.MODAL).assertDoesNotExist()
         rule.onNodeWithText("Needs attention: an error was reported.").assertExists()
         rule.onNodeWithText("Start state set; peer activity has not been verified.").assertExists()
         rule.onNodeWithText("Exact infohash:", substring = true).assertDoesNotExist()
@@ -115,7 +118,7 @@ class UnifiedTransferDetailPanelTest {
             }
         }
         rule.onNodeWithText("Accessible selected transfer").assertExists()
-        rule.onNodeWithText("Last known: Needs attention: an error was reported.").assertExists()
+        rule.onNodeWithText("Error reported · Last known").assertExists()
         rule.onNodeWithText("Observation:", substring = true).assertExists()
         rule.onNodeWithText("Last-known transfer facts only.", substring = true).performScrollTo().assertExists()
         rule.onNodeWithText("Show technical details").performScrollTo().performClick()

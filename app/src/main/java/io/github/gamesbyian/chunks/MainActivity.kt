@@ -545,9 +545,14 @@ internal fun ChunksApp(
         if (section == Section.ADD_CHOOSE) addTransferSearch.clear()
     }
     // Last read-only listings of other saved profiles survive navigation between
-    // roots, but never a privacy lock/unlock or policy lifecycle change.
-    val combinedSavedListings = remember(TransferPrivacyRuntime.lifecycleRevision) {
+    // roots and app switches, but never a privacy lock or policy change.
+    val combinedSavedListings = remember(TransferPrivacyPolicyStore.revision) {
         mutableStateOf<Map<io.github.gamesbyian.chunks.model.EnvironmentId, SavedServerListing>>(emptyMap())
+    }
+    LaunchedEffect(combinedSavedListings, TransferPrivacyRuntime.lifecycleRevision, TransferPrivacyRuntime.visibilityRevision) {
+        combinedSavedListings.value = viewableSavedListings(combinedSavedListings.value) {
+            TransferPrivacyRuntime.session.mayView(it)
+        }
     }
     // Per exact rTorrent account: list position and search survive route
     // switches (local, All environments, Places) and Activity recreation.
@@ -1900,7 +1905,7 @@ internal fun ChunksApp(
                 // Only this session's positively verified Add on the current account.
                 recentlyAddedTransfer = retainedAddOwner.postAdd.latestFor(server, aliasScope),
                 server = server?.let { remote ->
-                    CombinedServerSource(aliasScope, transfers, stale = stale || loading,
+                    CombinedServerSource(aliasScope, transfers, stale = stale || loading, loading = loading,
                         fullView = currentView == "main", observedAtEpochMillis = transfersObservedAt,
                         // The same lease, readback gate and refresh the server list itself uses.
                         lifecycle = CombinedServerLifecycle(

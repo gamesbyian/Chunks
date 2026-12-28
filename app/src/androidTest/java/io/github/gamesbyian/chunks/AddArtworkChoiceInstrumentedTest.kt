@@ -211,8 +211,8 @@ class AddArtworkChoiceInstrumentedTest {
         // assertions can demonstrate that Add-only preferences are absent.
         // Keep the real shared section, rather than injecting a fake control.
         val root = isRoot()
-        val choose = hasText("Choose artwork")
-        val edit = hasText("Edit identification")
+        val choose = hasText("Artwork")
+        val edit = hasText("Identification")
         val heading = hasText("Artwork & media information")
         val addPreference = hasText(label)
         val actionable = hasClickAction() and isEnabled()
@@ -261,7 +261,7 @@ class AddArtworkChoiceInstrumentedTest {
                 }
                 throw failure
             }
-            org.junit.Assert.assertEquals("One rendered Choose artwork control", 1,
+            org.junit.Assert.assertEquals("One rendered Artwork control", 1,
                 detailsSnapshot.count(choose::matches))
             org.junit.Assert.assertFalse("The old artwork heading is absent",
                 detailsSnapshot.any(heading::matches))

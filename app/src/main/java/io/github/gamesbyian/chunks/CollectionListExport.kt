@@ -25,7 +25,7 @@ internal fun CollectionListExport(scope: String, registry: CollectionNameRegistr
     }
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
-    val generation = remember(scope, names, matches, policy, foreground) { Any() }
+    val generation = remember(scope, names, matches, policy, TransferPrivacyRuntime.visibilityRevision) { Any() }
     var preview by remember(generation) { mutableStateOf<String?>(null) }
     var status by remember(generation) { mutableStateOf<String?>(null) }
     fun current() = policy == TransferPrivacyPolicyStore.revision &&

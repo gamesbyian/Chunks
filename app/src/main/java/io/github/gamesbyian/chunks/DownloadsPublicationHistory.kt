@@ -138,11 +138,11 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
         visibility == TransferPrivacyRuntime.visibilityRevision &&
         TransferPrivacyRuntime.session.mayView(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
     val scope = rememberCoroutineScope()
-    var open by remember(revision, lifecycle, visibility) { mutableStateOf(false) }
-    var inventory by remember(revision, lifecycle, visibility) { mutableStateOf<DownloadsPublicationHistory.Inventory?>(null) }
+    var open by remember(revision, visibility) { mutableStateOf(false) }
+    var inventory by remember(revision, visibility) { mutableStateOf<DownloadsPublicationHistory.Inventory?>(null) }
     var checked by remember(revision, lifecycle, visibility) { mutableStateOf<OwnedMediaStorePublicationJournal.Assessment?>(null) }
     var verifying by remember(revision, lifecycle, visibility) { mutableStateOf(false) }
-    var loaded by remember(revision, lifecycle, visibility) { mutableStateOf(false) }
+    var loaded by remember(revision, visibility) { mutableStateOf(false) }
     // O104: removal review, explicit confirmation and outcome for one exact receipt at a time.
     var removalReview by remember(revision, lifecycle, visibility) {
         mutableStateOf<Pair<String, OwnedMediaStoreCopyRemoval.Review>?>(null) }
@@ -182,7 +182,7 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
             available.rows.isEmpty() -> Text("No Downloads export receipts were found.")
             else -> {
                 if (available.limited) Text("Showing up to 12 receipts from the bounded local history.")
-                var chosen by remember(available, revision, lifecycle, visibility) { mutableStateOf<String?>(null) }
+                var chosen by remember(available, revision, visibility) { mutableStateOf<String?>(null) }
                 val selected = chosen
                 if (selected != null) {
                     OutlinedButton(onClick = {

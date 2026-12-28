@@ -31,16 +31,16 @@ internal fun DeliveryFolderPanel(offered: List<LocalWebDavDelivery.Source>, dest
     var start by remember(sources) { mutableStateOf(sources.indexOf(lastMember).coerceAtLeast(0) / 5 * 5) }
     var all by remember(sources) { mutableStateOf(false) }
     val shown = remember(sources, start, all) { if (all) sources else sources.drop(start).take(5) }
-    var selected by remember(shown, foreground, destination) { mutableStateOf(emptySet<String>()) }
+    var selected by remember(shown, TransferPrivacyRuntime.visibilityRevision, destination) { mutableStateOf(emptySet<String>()) }
     var syncing by remember { mutableStateOf(false) }
-    var syncStatus by remember(shown, foreground, destination) { mutableStateOf("") }
+    var syncStatus by remember(shown, TransferPrivacyRuntime.visibilityRevision, destination) { mutableStateOf("") }
     var recovering by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var stopping by remember(shown, foreground, destination) { mutableStateOf(false) }
     var checking by remember { mutableStateOf<String?>(null) }
-    var failed by remember(shown, foreground, destination) { mutableStateOf(false) }
+    var failed by remember(shown, TransferPrivacyRuntime.visibilityRevision, destination) { mutableStateOf(false) }
     var plan by remember(shown, foreground, destination) { mutableStateOf<List<DeliveryFolderCheck.Plan>?>(null) }
-    var results by remember(shown, foreground, destination) { mutableStateOf<List<DeliveryFolderCheck.Result>?>(null) }
+    var results by remember(shown, TransferPrivacyRuntime.visibilityRevision, destination) { mutableStateOf<List<DeliveryFolderCheck.Result>?>(null) }
     val button = Modifier.heightIn(min = 48.dp)
     val latestShown by rememberUpdatedState(shown)
     val latestDestination by rememberUpdatedState(destination)
@@ -111,7 +111,7 @@ internal fun DeliveryFolderPanel(offered: List<LocalWebDavDelivery.Source>, dest
         }
     }
 
-    var requirements by remember(shown, foreground, destination) { mutableStateOf(FolderRequirements()) }
+    var requirements by remember(shown, TransferPrivacyRuntime.visibilityRevision, destination) { mutableStateOf(FolderRequirements()) }
     fun retrieve(rows: List<DeliveryFolderCheck.Plan>) {
         if (busy || !active() || rows !== plan || !selectionEnabled || rows.any { it.receipt == null }) return
         val guard = requirements.guard(context)
@@ -152,7 +152,7 @@ internal fun DeliveryFolderPanel(offered: List<LocalWebDavDelivery.Source>, dest
         }
     }
 
-    var requireSpace by remember(shown, foreground, destination) { mutableStateOf(false) }
+    var requireSpace by remember(shown, TransferPrivacyRuntime.visibilityRevision, destination) { mutableStateOf(false) }
     fun sync(rows: List<DeliveryFolderCheck.Plan>, approved: Set<String>, quota: Boolean) {
         if (quota != requireSpace) return
         if (busy || !active() || rows !== plan || approved.isEmpty() || approved != selected) return

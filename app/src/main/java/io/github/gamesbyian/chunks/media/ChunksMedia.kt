@@ -70,7 +70,8 @@ class ChunksMedia private constructor(context: Context) {
             backgroundDispatcher = Dispatchers.IO.limitedParallelism(1),
             ruleStoreFactory = { FileMediaRuleStore(File(app.filesDir, "media/rules.json")) },
             automationStoreFactory = { FileMediaAutomationPreferences(File(app.filesDir, "media/automation.json")) },
-            fileEvidence = LocalEngineMediaFileEvidence)
+            fileEvidence = LocalEngineMediaFileEvidence,
+            pickerDispatcher = Dispatchers.IO.limitedParallelism(8))
     }
     val controller: TransferMediaController by controllerLazy
 

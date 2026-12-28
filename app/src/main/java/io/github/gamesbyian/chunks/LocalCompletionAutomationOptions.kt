@@ -122,7 +122,7 @@ SettingsCard {
     var reviewingWebhook by remember(policy, foreground) { mutableStateOf<LocalCompletionHistoryStore.Receipt?>(null) }
     var busy by remember { mutableStateOf(false) }
     val receipts = history
-    var filter by remember(policy, foreground) { mutableStateOf(CompletionHistoryFilter.ALL) }
+    var filter by remember(policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(CompletionHistoryFilter.ALL) }
     val shown = receipts.orEmpty().filter(filter::accepts)
     SettingsCard {
     Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -264,7 +264,7 @@ private fun ActiveCompletionRuleDetails(
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var targets by remember(reviewed, policy, foreground) {
+    var targets by remember(reviewed, policy, TransferPrivacyRuntime.visibilityRevision) {
         mutableStateOf<List<LocalCompletionWatches.ActiveReview>?>(null)
     }
     val choices = targets
@@ -276,7 +276,7 @@ private fun ActiveCompletionRuleDetails(
         }, cancel = { targets = null }, done = close)
         return
     }
-    var editing by remember(reviewed, policy, foreground) { mutableStateOf(false) }
+    var editing by remember(reviewed, policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
     if (editing) {
         ReviewableAlertDialog(onDismissRequest = close, title = { Text("Edit rule ${reviewed.id}") },
             confirmButton = {},
@@ -500,7 +500,7 @@ private fun EditDurableNotice(context: android.content.Context, entry: DurableDo
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var open by remember(entry, policy, foreground) { mutableStateOf(false) }
+    var open by remember(entry, policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
     OutlinedButton({ open = true }, Modifier.heightIn(min = 48.dp)) { Text("Edit notice $id") }
     if (!open) return
     val scope = rememberCoroutineScope()

@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
@@ -37,6 +38,9 @@ class TransferCollectionEditorInstrumentedTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private fun open() = rule.onNodeWithTag(ChunksSemantics.DETAILS_COLLECTIONS).performClick().let { }
+    private fun save() = rule.onNodeWithTag(ChunksSemantics.MODAL_APPLY).performClick().let { }
+
     @Test fun reusesAnExistingCollectionByExplicitOneTapWithoutNetworkSideEffects() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = TransferCollectionStore(context)
@@ -53,16 +57,15 @@ class TransferCollectionEditorInstrumentedTest {
                         availableCollections = listOf("Star Trek", "STAR TREK")) {}
                 }
             }
-            waitForText("No manual collections")
-            rule.onNodeWithText("Edit collections").performClick()
-            rule.onNodeWithText("Choose existing collection", substring = true).performClick()
-            rule.onNodeWithText("Add to Star Trek").performClick()
-            waitForText("Membership saved on this device. Sharing is unchanged.")
+            waitForText("Collections: none")
+            open()
+            rule.onNodeWithText("Star Trek").performClick(); save()
+            waitForText("Collections: Star Trek")
             assertEquals(listOf("Star Trek"), TransferCollectionStore(context).forTransfer(scope, hash))
             assertEquals("Untouched.torrent.name", transfer.name)
             assertEquals("/original/path", transfer.directory)
-            rule.onNodeWithText("Remove from Star Trek").performClick()
-            waitForText("No manual collections")
+            open(); rule.onNodeWithText("Star Trek").performClick(); save()
+            waitForText("Collections: none")
             assertEquals(emptyList<String>(), store.forTransfer(scope, hash))
         } finally {
             store.remove(scope, hash, "Star Trek")
@@ -83,15 +86,15 @@ class TransferCollectionEditorInstrumentedTest {
                     TransferCollectionEditor(infoHash, "Local download", localScope, store) {}
                 }
             }
-            waitForText("No manual collections")
-            rule.onNodeWithText("Edit collections").performClick()
+            waitForText("Collections: none")
+            open()
             rule.onNodeWithTag("collection-name-input").performTextInput("On the local device")
-            rule.onNodeWithText("Add to collection").performClick()
-            waitForText("Membership saved on this device. Sharing is unchanged.")
+            save()
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag(ChunksSemantics.MODAL).fetchSemanticsNodes().isEmpty() }
             assertEquals(listOf("On the local device"), TransferCollectionStore(context).forTransfer(localScope, infoHash))
             assertEquals(emptyList<String>(), store.forTransfer(remoteScope, infoHash))
-            rule.onNodeWithText("Remove from On the local device").performClick()
-            waitForText("No manual collections")
+            open(); rule.onNodeWithText("On the local device").performClick(); save()
+            waitForText("Collections: none")
             assertEquals(emptyList<String>(), store.forTransfer(localScope, infoHash))
         } finally {
             store.remove(localScope, infoHash, "On the local device")
@@ -111,14 +114,14 @@ class TransferCollectionEditorInstrumentedTest {
                     TransferCollectionEditor(transfer, scope, store) {}
                 }
             }
-            waitForText("No manual collections")
-            rule.onNodeWithText("Edit collections").performClick()
+            waitForText("Collections: none")
+            open()
             rule.onNodeWithTag("collection-name-input").performTextInput("Celeb Jeopardy")
-            rule.onNodeWithText("Add to collection").performClick()
-            waitForText("Membership saved on this device. Sharing is unchanged.")
+            save()
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag(ChunksSemantics.MODAL).fetchSemanticsNodes().isEmpty() }
             assertEquals(listOf("Celeb Jeopardy"), store.forTransfer(scope, hash))
-            rule.onNodeWithText("Remove from Celeb Jeopardy").performClick()
-            waitForText("No manual collections")
+            open(); rule.onNodeWithText("Celeb Jeopardy").performClick(); save()
+            waitForText("Collections: none")
             assertEquals(emptyList<String>(), store.forTransfer(scope, hash))
             assertEquals("Original.Celebrity.Jeopardy.mkv", transfer.name)
             assertEquals("/unchanged/source", transfer.directory)
@@ -140,17 +143,17 @@ class TransferCollectionEditorInstrumentedTest {
             rule.setContent {
                 MaterialTheme { TransferCollectionEditor(hash, "Same hash", selectedScope.value, store) {} }
             }
-            waitForText("Remote membership")
-            rule.onNodeWithText("Edit collections").performClick()
+            waitForText("Collections: Remote membership")
+            open()
             rule.onNodeWithTag("collection-name-input").performTextInput("Unsaved remote draft")
             rule.runOnIdle { selectedScope.value = local }
-            waitForText("No manual collections")
+            waitForText("Collections: none")
             rule.onNodeWithText("Remote membership").assertDoesNotExist()
-            rule.onNodeWithText("Edit collections").performClick()
+            open()
             rule.onNodeWithText("Unsaved remote draft").assertDoesNotExist()
             rule.onNodeWithTag("collection-name-input").performTextInput("Local membership")
-            rule.onNodeWithText("Add to collection").performClick()
-            waitForText("Membership saved on this device. Sharing is unchanged.")
+            save()
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag(ChunksSemantics.MODAL).fetchSemanticsNodes().isEmpty() }
             assertEquals(listOf("Local membership"), store.forTransfer(local, hash))
             assertEquals(listOf("Remote membership"), store.forTransfer(remote, hash))
         } finally {
@@ -179,11 +182,11 @@ class TransferCollectionEditorInstrumentedTest {
             rule.setContent {
                 MaterialTheme { TransferCollectionEditor(hash, "Corrupt membership", scope, store) {} }
             }
-            waitForText("Collection memberships unavailable")
-            rule.onNodeWithText("No manual collections").assertDoesNotExist()
-            rule.onNodeWithText("Edit collections").performClick()
+            waitForText("Collections: unavailable")
+            rule.onNodeWithText("Collections: none").assertDoesNotExist()
+            open()
             rule.onNodeWithTag("collection-name-input").performTextInput("Recovered")
-            rule.onNodeWithText("Add to collection").assertIsNotEnabled()
+            rule.onNodeWithTag(ChunksSemantics.MODAL_APPLY).assertIsNotEnabled()
             assertEquals("malformed", prefs.getString(key, null))
             // A correctly typed but malformed set must also be preserved.
             val invalidSet = setOf("Valid", "  Invalid  ")
@@ -194,10 +197,10 @@ class TransferCollectionEditorInstrumentedTest {
             assertEquals(invalidSet, prefs.getStringSet(key, null))
             // Simulate an independent repair, then explicitly reload before allowing an edit.
             assertTrue(prefs.edit().putStringSet(key, setOf("Restored")).commit())
-            rule.onNodeWithText("Reload memberships").performClick()
+            rule.onNodeWithText("Reload").performClick()
             waitForText("Restored")
-            rule.onNodeWithText("Add to collection").performClick()
-            waitForText("Membership saved on this device. Sharing is unchanged.")
+            save()
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag(ChunksSemantics.MODAL).fetchSemanticsNodes().isEmpty() }
             assertEquals(listOf("Recovered", "Restored"), store.readForEdit(scope, hash))
         } finally {
             prefs.edit().remove(key).commit()
@@ -245,21 +248,21 @@ class TransferCollectionEditorInstrumentedTest {
             rule.setContent {
                 MaterialTheme { TransferCollectionEditor(hash, "Same hash", selected.value, store) {} }
             }
-            waitForText("No manual collections")
-            rule.onNodeWithText("Edit collections").performClick()
+            waitForText("Collections: none")
+            open()
             rule.onNodeWithTag("collection-name-input").performTextInput("First account only")
-            rule.onNodeWithText("Add to collection").performClick()
+            save()
             assertTrue("Commit must be in flight", started.await(10, TimeUnit.SECONDS))
             rule.runOnIdle { selected.value = second }
             // The new scope composes before the old write is allowed to return.
-            rule.onNodeWithText("Edit collections").assertExists()
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_COLLECTIONS).assertExists()
             release.countDown()
-            waitForText("No manual collections")
-            rule.onNodeWithText("Membership saved on this device. Sharing is unchanged.").assertDoesNotExist()
+            waitForText("Collections: none")
+            rule.onNodeWithText("Collections: First account only").assertDoesNotExist()
             rule.onNodeWithText("First account only").assertDoesNotExist()
             assertEquals(emptyList<String>(), realStore.readForEdit(second, hash))
             rule.runOnIdle { selected.value = first }
-            waitForText("First account only")
+            waitForText("Collections: First account only")
             assertEquals(listOf("First account only"), realStore.readForEdit(first, hash))
         } finally {
             release.countDown()
@@ -308,12 +311,11 @@ class TransferCollectionEditorInstrumentedTest {
             rule.setContent {
                 MaterialTheme { TransferCollectionEditor(hash, "Same hash", selected.value, store) {} }
             }
-            waitForText("No manual collections")
-            rule.onNodeWithText("Edit collections").performClick()
+            waitForText("Collections: none")
+            open()
             rule.onNodeWithTag("collection-name-input").performTextInput("Pending collection")
-            rule.onNodeWithText("Add to collection").performClick()
-            waitForText("Observed: Pending collection. Save not confirmed.")
-            rule.onNodeWithText("Membership saved on this device. Sharing is unchanged.").assertDoesNotExist()
+            save()
+            waitForText("Collections: save not confirmed")
             assertEquals(TransferCollectionStore.Observation(listOf("Pending collection"), true),
                 realStore.observeForEdit(first, hash))
             assertFalse(realStore.add(first, hash, "Pending collection"))
@@ -322,16 +324,16 @@ class TransferCollectionEditorInstrumentedTest {
             assertEquals(emptyList<String>(), realStore.readForEdit(first, bystander))
             assertEquals(1, commits.get())
             rule.runOnIdle { selected.value = second }
-            waitForText("No manual collections")
-            rule.onNodeWithText("Confirm save observed memberships").assertDoesNotExist()
+            waitForText("Collections: none")
+            rule.onNodeWithText("Confirm this list").assertDoesNotExist()
             rule.runOnIdle { selected.value = first }
-            waitForText("Observed: Pending collection. Save not confirmed.")
-            rule.onNodeWithText("Reload memberships").performClick()
-            waitForText("Observed: Pending collection. Save not confirmed.")
+            waitForText("Collections: save not confirmed")
+            rule.onNodeWithText("Reload").performClick()
+            waitForText("Collections: save not confirmed")
             assertEquals(1, commits.get())
             reportFailure.set(false)
-            rule.onNodeWithText("Confirm save observed memberships").performClick()
-            waitForText("Collection memberships confirmed saved.")
+            rule.onNodeWithText("Confirm this list").performClick()
+            waitForText("Collections confirmed saved.")
             assertEquals(2, commits.get())
             assertEquals(listOf("Pending collection"), realStore.readForEdit(first, hash))
             // An uncertain deletion must not turn into a confirmed empty membership on reopening.

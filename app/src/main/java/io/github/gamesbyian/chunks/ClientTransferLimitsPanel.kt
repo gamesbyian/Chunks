@@ -33,7 +33,7 @@ internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, 
     val credentials = RemoteCredentialLock.capture()
     val policy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
-    key(client, version, hash, profileId, generation, credentials, policy, lifecycle) {
+    key(client, version, hash, profileId, generation, credentials, policy, TransferPrivacyRuntime.visibilityRevision) {
         val scope = rememberCoroutineScope()
         val latest by rememberUpdatedState(ownerCurrent)
         fun current() = latest() && RemoteCredentialLock.current(credentials) &&

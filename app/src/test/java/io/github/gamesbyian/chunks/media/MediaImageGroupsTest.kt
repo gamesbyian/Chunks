@@ -141,9 +141,10 @@ class MediaImageGroupsTest {
         val state = c.observe(k(1), "Radiohead - OK Computer (1997) [FLAC]").value
         rule.setContent { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScrollForTest()) {
             MediaIdentifyPanel(state, settings, onEnableLookup = {}, onLookup = {}, onSearch = { _, _, _ -> }, onChoose = {},
-                onUseCategoryArt = {}, onReset = {}, onPickImage = {}, onRemoveImage = {}, groupImages = listOf(group to preview),
+                onReset = {}, groupImages = listOf(group to preview),
                 onApplyGroupImage = { _, _, targets -> applied = targets }, onSaveGroupImage = { saved++ })
         } }
+        rule.onNodeWithText("More options").performScrollTo().performClick()
         rule.onNodeWithText("Use this image for other releases by Radiohead…").performScrollTo().performClick()
         assertNull(applied)
         rule.onNodeWithText("Radiohead - Kid A (2000) [FLAC]").performScrollTo().performClick()

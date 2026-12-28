@@ -187,7 +187,9 @@ internal data class CombinedServerSource(
     /** Parent's accepted inventory revision, required for destructive review identity. */
     val snapshotRevision: Long = 0L,
     /** Read-only refresh. Unlike lifecycle.settled, it does not release a mutation lease. */
-    val refresh: () -> Unit = {}
+    val refresh: () -> Unit = {},
+    /** A read of this list is under way, as opposed to a list that is merely out of date. */
+    val loading: Boolean = false
 )
 
 /**
@@ -357,6 +359,16 @@ internal fun retainedSavedListings(
         else -> null
     }
 }.toMap()
+
+/**
+ * What retained listings may stay in memory after a lock or a return to the app: only those of
+ * accounts whose own lock is open. One that cannot be tied to an exact lock is dropped.
+ */
+internal fun viewableSavedListings(
+    listings: Map<EnvironmentId, SavedServerListing>, mayView: (String) -> Boolean
+): Map<EnvironmentId, SavedServerListing> = listings.filterValues { listing ->
+    listing.sourceAliasScope?.let(RemoteTransferPrivacyScope::fromAuthenticatedAliasScope)?.let(mayView) == true
+}
 
 /** A listing older than this is shown as out of date until a newer read succeeds. */
 internal const val SAVED_LISTING_FRESH_MS = EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS
@@ -742,24 +754,26 @@ internal fun CombinedTransfersScreen(
     }
     var loadedPrivacy by remember { mutableStateOf<CombinedPrivacyEvidence?>(null) }
     LaunchedEffect(context, requestedPrivacyScopes, policyRevision, privacyRevision) {
-        loadedPrivacy = null
+        // A return to the app reads the policy again while the current one stays in force.
+        if (loadedPrivacy?.current(requestedPrivacyScopes, policyRevision) != true) loadedPrivacy = null
         try {
             val modes = withContext(Dispatchers.IO) {
                 val store = TransferPrivacyPolicyStore(context)
                 requestedPrivacyScopes.associateWith(store::mode)
             }
             loadedPrivacy = CombinedPrivacyEvidence(
-                requestedPrivacyScopes, policyRevision, privacyRevision, modes)
+                requestedPrivacyScopes, policyRevision, modes)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) {
             // A failed preference read never turns an unknown mode into NEVER.
+            loadedPrivacy = null
         }
     }
-    // An old policy result is invisible immediately after lifecycle, account,
-    // or policy changes, even before LaunchedEffect starts the next read.
+    // An old policy result is invisible immediately after account or policy changes,
+    // even before LaunchedEffect starts the next read.
     val privacyEvidence = loadedPrivacy?.takeIf {
-        it.current(requestedPrivacyScopes, policyRevision, privacyRevision)
+        it.current(requestedPrivacyScopes, policyRevision)
     }
     val privacySession = TransferPrivacyRuntime.session
     val deviceSecure = activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
@@ -775,7 +789,7 @@ internal fun CombinedTransfersScreen(
         // disposal but before another composition. Never borrow its old grant.
         localReaderMounted.get() && localPrivacy.mayShow &&
             privacyEvidence?.current(requestedPrivacyScopes,
-                TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) == true &&
+                TransferPrivacyPolicyStore.revision) == true &&
             privacySession.mayAct(localPrivacyScope)
     }
     ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTargetState)
@@ -848,12 +862,13 @@ internal fun CombinedTransfersScreen(
     // Last read attempt per exact profile + account scope (automatic or tapped).
     val autoReadAttempts = remember { mutableMapOf<SavedProfileAutoRead.Key, Long>() }
     // Automatic restore, the all-server and exact-server buttons share the same fenced, read-only path.
-    fun loadSavedServers(profiles: List<CombinedSavedProfile>) {
+    // [replace] starts a newer read even while an older one is still under way.
+    fun loadSavedServers(profiles: List<CombinedSavedProfile>, replace: Boolean = false) {
         profiles.forEach { profile ->
             val id = EnvironmentId(profile.id)
             val load = profile.listOnly ?: return@forEach
             val identity = profile.aliasScope ?: return@forEach
-            if (activeSavedScopes[id] != identity || listings[id]?.loading == true) return@forEach
+            if (activeSavedScopes[id] != identity || !replace && listings[id]?.loading == true) return@forEach
             autoReadAttempts[SavedProfileAutoRead.Key(id, identity)] = SystemClock.elapsedRealtime()
             val ticket = savedListingFence.begin(
                 SavedListingResponseFence.Source(id, identity))
@@ -886,6 +901,19 @@ internal fun CombinedTransfersScreen(
                 }
             }
         }
+    }
+
+    // An explicit refresh reads every client this view may show, at once and in place of any older read.
+    // The device list is already read every second. Filters, sorting and position are not touched.
+    val listRefresh = rememberListRefresh(
+        reading = server?.loading == true || listings.values.any { it.loading } ||
+            protocolSources.listings.values.any { it.loading },
+        failed = listings.values.count { it.error != null } + protocolSources.listings.values.count { it.failed } +
+            // An accepted read clears stale; one that failed leaves it set.
+            (if (server?.stale == true && serverPrivacy?.mayShow == true) 1 else 0)) {
+        server?.takeIf { serverPrivacy?.mayShow == true }?.refresh?.invoke()
+        loadSavedServers(loadable, replace = true)
+        protocolAllowed.forEach(protocolSources.reload)
     }
 
     // Restore every other saved profile's read-only inventory without a tap.
@@ -943,7 +971,9 @@ internal fun CombinedTransfersScreen(
         authenticatedSession = server?.authenticatedSession,
         savedScopes = (savedProfiles.map { it.id to it.aliasScope } +
             protocolProfiles.map { it.id to it.identityWitness }).sortedBy { it.first },
-        privacyEpoch = privacyRevision.toString(),
+        // Selections outlast a visit to another app. Losing a grant ends them, and an armed
+        // confirmation ends with every departure on its own (CombinedBatchSection).
+        privacyEpoch = privacyVisibilityRevision.toString(),
         localVisible = localPrivacy.mayShow,
         serverVisible = serverPrivacy?.mayShow,
         savedVisibility = (savedPrivacy.map { (id, decision) -> id.value to decision.mayShow } +
@@ -971,7 +1001,7 @@ internal fun CombinedTransfersScreen(
             }) else null
 
     // Keyed on data only: MainActivity rebuilds the server source (and its lifecycle lambdas) each frame.
-    val rawSources = remember(inventory.localFrame, inventory.localConfirmed, inventory.localRunning, inventory.localObservedAt, localPrivacy,
+    val observedSources = remember(inventory.localFrame, inventory.localConfirmed, inventory.localRunning, inventory.localObservedAt, localPrivacy,
         server?.aliasScope, server?.transfers, server?.stale, server?.fullView, server?.observedAtEpochMillis,
         serverPrivacy, savedPrivacy, activeSavedScopes, listings,
         protocolSources.sources, now, batchControls.batchRunning, batchControls.quickRunning,
@@ -1011,6 +1041,7 @@ internal fun CombinedTransfersScreen(
         addAll(protocolSources.sources)
     }
     }
+    val rawSources = rememberListedSources(observedSources)
     // Resolve labels only from explicitly authorized owner scopes. An account
     // or privacy change makes a previous alias map unusable immediately, even
     // before the new asynchronous read has finished.
@@ -1042,7 +1073,7 @@ internal fun CombinedTransfersScreen(
         is EnvironmentViewScope.Only -> scope.ids.isEmpty() ||
             (privacyVisibilityRevision == TransferPrivacyRuntime.visibilityRevision &&
                 privacyEvidence?.current(requestedPrivacyScopes,
-                    TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) == true &&
+                    TransferPrivacyPolicyStore.revision) == true &&
                 availableViewEnvironments.containsAll(scope.ids))
     }
     val sources = rememberCombinedObservedInventory(
@@ -1146,6 +1177,39 @@ internal fun CombinedTransfersScreen(
         authorized = server?.stale == false && serverPrivacy?.mayShow == true,
         privacyEpoch = "$privacyRevision/$policyRevision"
     )
+
+    // One Remove for a list row and for Details. The choice is offered for one transfer at a time and
+    // never survives leaving the app or a lock; the removal itself outlives both surfaces.
+    val removalAsk = remember(batchIdentity, privacyRevision) { mutableStateOf<String?>(null) }
+    val removalHost = RemovalHost(removalAsk, target = { row ->
+        val environment = row.key.environment
+        when {
+            environment == EnvironmentSnapshots.LOCAL -> localRemoveTarget(context)[environment]
+                ?.takeIf { localPrivacy.mayShow && inventory.localRunning }
+                ?.let { RemovalTarget(it, local = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }) }
+            environment == serverId -> rtorrentRemoveTarget({ latestDetailScope.value.server }, serverId,
+                    labels[serverId]?.removePrefix("Remote · ") ?: "rTorrent")[environment]
+                ?.takeIf { serverPrivacy?.mayShow == true }
+                ?.let { RemovalTarget(it, rtorrent = verifiedCombinedLifecycleOwner(server, serverId),
+                    serverRow = { authenticatedExactRemovalRow(row.key, latestDetailScope.value.server, serverId) }) }
+            else -> typedRemoveTargets(typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(environment),
+                    protocolSources.registration), labels, { protocolOwnerCurrent(it) }, protocolSources.registration)[environment]
+                ?.let { RemovalTarget(it, refresh = { protocolSources.reload(environment) }) }
+        }
+    }, privacyScope = { key ->
+        when (key.environment) {
+            EnvironmentSnapshots.LOCAL -> localPrivacyScope
+            serverId -> serverPrivacyScope
+            else -> protocolPrivacyScopes[key.environment]
+        }
+    }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
+    CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
+    val activityItems = transferActivity(listRefresh, TransferRemovals.runs.toList(), sources,
+        // The scopes authorized for this view. A locked client has none, so its work is never named here.
+        visible = { it in aliasScopes }, batchRunning = batchControls.batchRunning,
+        quickName = batchControls.quickRunning?.let { key ->
+            sourcesByEnvironment[key.environment]?.transfers?.firstOrNull { it.key == key }?.displayName ?: "a transfer" },
+        priority = batchControls.filePriority, localChange = localPrivacy.mayShow && LocalDetailsRuns.running.isNotEmpty())
 
     if (focusedKey != null) {
         // The same observed source collection is the only detail authority.
@@ -1333,7 +1397,7 @@ internal fun CombinedTransfersScreen(
                             createOperations = factory, onChanged = { protocolSources.reload(biglyRead.environment) },
                             moveTargets = biglyTargets, moveConnections = moveConnections,
                             sourceAliasScope = aliasScopes[focusedKey.environment],
-                            isOwnerCurrent = { protocolOwnerCurrent(biglyRead) },
+                            isOwnerCurrent = { protocolOwnerCurrent(biglyRead) }, removeHosted = true,
                             onRefreshList = { protocolSources.reload(biglyRead.environment) },
                             listRefreshing = listing.loading, listRefreshFailed = listing.failed)
                     }
@@ -1349,7 +1413,7 @@ internal fun CombinedTransfersScreen(
                         createOperations = factory, onChanged = { protocolSources.reload(biglyRead.environment) },
                         moveTargets = biglyTargets, moveConnections = moveConnections,
                         sourceAliasScope = aliasScopes[focusedKey.environment],
-                        isOwnerCurrent = { protocolOwnerCurrent(biglyRead) },
+                        isOwnerCurrent = { protocolOwnerCurrent(biglyRead) }, removeHosted = true,
                         onRefreshList = { protocolSources.reload(biglyRead.environment) },
                         listRefreshing = listing.loading, listRefreshFailed = listing.failed)
                 } else Text("BiglyBT · Read-only transfer. BiglyBT did not fully report this job.")
@@ -1398,7 +1462,7 @@ internal fun CombinedTransfersScreen(
                             { protocolSources.reload(profile.environment) }) { protocolOwnerCurrent(profile) }
                         FullIdentityJobRemove(profile.id, profile.label, registration.identity,
                             { profile.operations?.invoke()?.client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
-                            current = true, onChanged = { protocolSources.reload(profile.environment) }) {
+                            current = true, onChanged = { protocolSources.reload(profile.environment) }, removeHosted = true) {
                             protocolOwnerCurrent(profile)
                         }
                     }
@@ -1412,6 +1476,7 @@ internal fun CombinedTransfersScreen(
                 ProtocolClientOperationsPanel(
                     hash = focusedKey.infoHash,
                     clientLabel = profile.label,
+                    removeHosted = true,
                     sourceClientId = profile.id,
                     transferName = details.observation?.originalName,
                     observedStarted = details.observation?.started,
@@ -1473,10 +1538,10 @@ internal fun CombinedTransfersScreen(
             connection = (protocolMoveTargets + listOfNotNull(rtorrentMoveConnection)).firstOrNull { it.id == focusedKey.environment.value }
                 ?: biglyRead?.let { profile -> biglyReadConnection(profile, protocolSources, focusedKey.infoHash) { protocolOwnerCurrent(profile) } },
             privateOwnerScope = renameScope,
-            rename = if (renameScope == null || details.observation?.aliasOwner != focusedKey) null else ({ transfer ->
+            naming = if (renameScope == null || details.observation?.aliasOwner != focusedKey) null else ({ transfer ->
                 val media by io.github.gamesbyian.chunks.media.rememberTransferMedia(
                     io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key), transfer.originalName)
-                TransferAliasEditor(
+                TransferNaming(
                     originalName = transfer.originalName, hash = rowKeyText(transfer.key),
                     alias = transfer.displayName.takeIf { it != transfer.originalName },
                     onSave = { value ->
@@ -1492,6 +1557,10 @@ internal fun CombinedTransfersScreen(
             environmentHue = hueFor(focusedKey.environment),
             exactEnvironmentLabel = labels[focusedKey.environment]?.removePrefix("Remote · "),
             onBack = { savedDetailTarget = null },
+            removal = { transfer ->
+                HostedRemoveControl(removalHost, transfer)
+                TransferRemovalResult(transfer.key)
+            },
             // A Remove's outcome is retained after its job leaves the list (incomplete or
             // uncertain deletions must stay visible), so Details keeps showing it.
             localOperations = if (focusedKey.environment == EnvironmentSnapshots.LOCAL &&
@@ -1566,7 +1635,7 @@ internal fun CombinedTransfersScreen(
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = inventory.localFrame.stale,
-                        outcomeKey = focusedKey.storedIdentity(),
+                        outcomeKey = focusedKey.storedIdentity(), removeHosted = true,
                         copyOwner = copyOwner, reviewedRegistration = details.observation)
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
@@ -1634,16 +1703,6 @@ internal fun CombinedTransfersScreen(
                             aliasScope = owner.aliasScope,
                             snapshotStale = operationsStale, mainView = owner.fullView,
                             onMutationStarted = mutation.begin, onSettled = mutation.settled
-                        )
-                        TransferSessionRemoveControl(
-                            remote = boundRemote, transfer = boundRow,
-                            snapshotStale = operationsStale,
-                            mainView = owner.fullView,
-                            onMutationStarted = mutation.begin,
-                            onSettled = mutation.settled,
-                            environmentLabel = labels[focusedKey.environment],
-                            snapshotRevision = owner.snapshotRevision,
-                            rowEnvironment = focusedKey.environment.value
                         )
                         // The SAME exact authenticated adapter and lease. File
                         // reads are explicit, bounded and privacy-gated; the
@@ -1812,6 +1871,7 @@ internal fun CombinedTransfersScreen(
             }
         )
         }
+        ActivityStrip(activityItems)
         if (showNavigationFooter) AuthenticatedTransfersFooter(
             optionsOpen = null,
             onTransfers = { savedDetailTarget = null },
@@ -1892,7 +1952,8 @@ internal fun CombinedTransfersScreen(
                             if (latestBatchIdentity.value == owner) batchControls.quickRunning = null
                         }
                     }
-                }, enabled = block == null && batchControls.quickRunning == null && !batchControls.batchRunning,
+                }, enabled = block == null && batchControls.quickRunning == null && !batchControls.batchRunning &&
+                    TransferRemovals.run(key)?.phase != RemovalPhase.RUNNING,
                     modifier = Modifier.weight(1f).semantics {
                         contentDescription = "$label ${row.displayName}"
                     }, icon = if (known == true) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_play, stacked = false)
@@ -1906,6 +1967,14 @@ internal fun CombinedTransfersScreen(
     // Presentation only. Leaving the list closes the revealed row.
     val swipedRow = remember(batchIdentity) { mutableStateOf<String?>(null) }
     fun openRowReview(row: UnifiedTransferObservation, review: TransferRowReview) {
+        if (review == TransferRowReview.REMOVE) {
+            // Asks in the row itself. Opening it there needs no other screen.
+            val id = rowKeyText(row.key)
+            if (id !in expandedRows) expandedRows = expandedRows + id
+            TransferRemovals.dismiss(row.key)
+            removalHost.ask(row.key, true)
+            return
+        }
         TransferRowReviewRequest.open(row.key, review)
         savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
     }
@@ -1943,7 +2012,7 @@ internal fun CombinedTransfersScreen(
                 }),
                 quickControls = if (batchControls.selecting || batchControls.findingFiles) null else ({
                     quickControlsFor(row)
-                    TransferRowReviewButtons(row.displayName, commandsReady(row.key)) { openRowReview(row, it) }
+                    HostedRowActions(removalHost, row, commandsReady(row.key)) { openRowReview(row, TransferRowReview.MOVE) }
                 }),
                 presentation = query.rowPresentation)
         }
@@ -1958,7 +2027,7 @@ internal fun CombinedTransfersScreen(
     }
     Column(Modifier.fillMaxSize()) {
     val topDocked = returnToTopDocked()
-    Box(Modifier.weight(1f)) {
+    ListRefreshBox(listRefresh, Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize().returnToTopStrip(topDocked) {
                 result.transfers.isNotEmpty() && !firstRunVisible && !checkingFreshLocal && ReturnToTopPolicy.remote(
                     listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, viewportHeightPx.intValue, true)
@@ -2096,6 +2165,8 @@ internal fun CombinedTransfersScreen(
                             searchState?.value = it
                             onManualSearchEdited()
                         },
+                        refreshing = listRefresh.active,
+                        onRefresh = listRefresh::start,
                         filtersExpanded = disclosures.showingViewOptions,
                         batchExpanded = disclosures.showingBatchTools,
                         filtersActive = query.filter != UnifiedTransferFilter.ALL ||
@@ -2219,7 +2290,7 @@ internal fun CombinedTransfersScreen(
                     if (key.environment !in aliasScopes ||
                         privacyVisibilityRevision != TransferPrivacyRuntime.visibilityRevision ||
                         privacyEvidence?.current(requestedPrivacyScopes,
-                            TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) != true) null
+                            TransferPrivacyPolicyStore.revision) != true) null
                     else TransferShortcuts.resolve(key, sources, System.currentTimeMillis())
                 },
                 label = { environment -> labels[environment] ?: "Client" },
@@ -2370,7 +2441,7 @@ internal fun CombinedTransfersScreen(
                     Text("Select transfers to save a task or search their reported file names and paths.", style = MaterialTheme.typography.bodyMedium)
                     val chosen = batchControls.fileSelection.toSet()
                     val viewed = query
-                    androidx.compose.runtime.key(aliasScopes, policyRevision, privacyRevision, privacyVisibilityRevision) {
+                    androidx.compose.runtime.key(aliasScopes, policyRevision, privacyVisibilityRevision) {
                         RoutingInventoryPreview(chosen, result.transfers, sourcesByEnvironment, labels)
                         MultiJobTasksPanel(chosen, result.transfers, sourcesByEnvironment, aliasScopes, rowLabels,
                             current = {
@@ -2510,6 +2581,13 @@ internal fun CombinedTransfersScreen(
                 }
             }
         }
+        val removalNotices = TransferRemovals.runs.filter {
+            it.key.environment in aliasScopes && environmentVisible(query.scope, it.key.environment) &&
+                (it.phase == RemovalPhase.REMOVED_FILES_UNCONFIRMED || it.phase == RemovalPhase.UNCONFIRMED &&
+                    // A listed transfer shows this on its own row.
+                    sourcesByEnvironment[it.key.environment]?.transfers.orEmpty().none { row -> row.key == it.key })
+        }
+        if (removalNotices.isNotEmpty()) item(key = "removal-notices") { TransferRemovalNotices(removalNotices) }
         combinedGroupedTransferRows(query, result, labels, hueFor, showTransferRow, mediaTypes.takeIf { sessionView.byType })
         // #2026: retained typed-client receipts whose job is no longer listed
         // cannot be reached from Details. Offer only their read-only check,
@@ -2681,6 +2759,7 @@ internal fun CombinedTransfersScreen(
             }
         }, modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked))
     } // scroll viewport
+    ActivityStrip(activityItems)
     if (showNavigationFooter) AuthenticatedTransfersFooter(
         optionsOpen = disclosures.showingViewOptions,
         onTransfers = {
@@ -3003,7 +3082,7 @@ private fun ariaDetailsControls(
             ProtocolClientOperationsPanel(hash = key.infoHash, clientLabel = profile.label,
                 sourceClientId = profile.id, sourceGeneration = profile.identityWitness, observedStarted = started,
                 current = current && !listing.loading && !listing.failed,
-                createOperations = factory, onChanged = { sources.reload(profile.environment) },
+                createOperations = factory, onChanged = { sources.reload(profile.environment) }, removeHosted = true,
                 isOwnerCurrent = { ownerCurrent(profile) }, onRefreshList = { sources.reload(profile.environment) },
                 listRefreshing = listing.loading, listRefreshFailed = listing.failed)
         }

@@ -510,6 +510,8 @@ internal fun LocalDetailsOperations(
     copyOwner: DetailCopyOwner? = null,
     reviewedRegistration: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
     outcomeKey: String = reviewedRegistration?.key?.storedIdentity() ?: infoHash,
+    /** The screen shows its own Remove for this exact job. Archive cleanup, which keeps the job, stays here. */
+    removeHosted: Boolean = false,
     engine: () -> LocalDetailsPort? = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }
 ) {
     val lockHeld by LocalMutationFence.revision.blockingState
@@ -566,7 +568,8 @@ internal fun LocalDetailsOperations(
                 LocalDetailsWebSeeds(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change, reviewedRegistration)
                 LocalDetailsSslCertificate(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change, reviewedRegistration)
                 if (!locked) ReviewedLocalWatchdog(reviewedRegistration, copyOwner)
-                LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
+                if (removeHosted) LocalRemoveArchiveCleanup(reviewedRegistration?.key?.identity?.legacyLocator() ?: infoHash, locked, engine)
+                else LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }
             if (!locked && copyOwner != null) {
                 LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
@@ -615,7 +618,8 @@ internal fun LocalDetailsOperations(
             }
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                 reviewedRegistration?.reportedSaveFolder) {
-                LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
+                if (removeHosted) LocalRemoveArchiveCleanup(reviewedRegistration?.key?.identity?.legacyLocator() ?: infoHash, locked, engine)
+                else LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }
         }
         outcome?.let {
@@ -847,8 +851,6 @@ internal fun LocalDetailsRemove(
             onClick = openReview,
             enabled = !locked && !reading,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE)
-                .then(rowReviewTarget(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, infoHash,
-                    TransferRowReview.REMOVE, !locked && !reading, openReview))
         ) { Text("Remove from this device…") }
         problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         return

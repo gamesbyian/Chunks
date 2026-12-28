@@ -24,6 +24,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -1362,9 +1363,10 @@ class ProtocolClientInstalledJourneyTest {
                 started.runState != ClientRunState.STOPPED)
             stage("start-verified-independently")
 
-            clickOnce(ChunksSemantics.PROTOCOL_REMOVE, "Remove…", 60_000)
-            clickOnce(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM, "Remove, keep files")
-            waitFor("Remove confirmed", 60_000) { visible("Remove: confirmed") }
+            clickOnce(ChunksSemantics.TRANSFER_REMOVE, "Remove", 60_000)
+            clickOnce(ChunksSemantics.TRANSFER_REMOVE_KEEP, "Remove transfer")
+            waitFor("Remove confirmed returns to Transfers", 60_000) {
+                rule.onAllNodesWithTag(ChunksSemantics.DETAILS_SCREEN).fetchSemanticsNodes().isEmpty() }
             assertNull("Independent readback: removed", runBlocking { independentRead(hash) })
             stage("remove-verified-independently")
 
@@ -1691,7 +1693,7 @@ class ProtocolClientInstalledJourneyTest {
             // View transfer's injected hash is cleared when a new Add begins.
             // Otherwise this second, independently verified job stays hidden.
             waitFor("previous Add navigation search cleared", 30_000) {
-                rule.onAllNodes(hasText("Clear search")).fetchSemanticsNodes().isEmpty()
+                rule.onAllNodes(hasContentDescription("Clear search")).fetchSemanticsNodes().isEmpty()
             }
             waitFor("canonical Transfers shows the Chunks display name", 90_000) {
                 runCatching { scrollToNode(hasText(choicesAlias, substring = true)); true }.getOrDefault(false)
@@ -2131,9 +2133,9 @@ class ProtocolClientInstalledJourneyTest {
             val details = hasContentDescription("Details for $name", substring = true)
             waitFor("Details control") { runCatching { scrollToNode(details); true }.getOrDefault(false) }
             rule.onAllNodes(details).onFirst().performClick()
-            clickOnce(ChunksSemantics.PROTOCOL_REMOVE, "Remove…", 60_000)
+            clickOnce(ChunksSemantics.TRANSFER_REMOVE, "Remove", 60_000)
             relay.arm("hold-remove")
-            clickOnce(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM, "Remove, keep files")
+            clickOnce(ChunksSemantics.TRANSFER_REMOVE_KEEP, "Remove transfer")
             stage("remove-dispatched-once")
             rule.waitUntil(10_000) { relay.hasWithheldReply() }
             waitFor("daemon no longer lists the removed job", 10_000) {

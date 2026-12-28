@@ -100,8 +100,8 @@ private fun <S : Any> JobOptionReview(
     val allowed by rememberUpdatedState(permitted)
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var shown by remember(lifecycle) { mutableStateOf<S?>(null) }
-    var message by remember(lifecycle) { mutableStateOf("") }
+    var shown by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<S?>(null) }
+    var message by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf("") }
     fun owned() = policy == TransferPrivacyPolicyStore.revision &&
         lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(ticket)
     fun available() = allowed && owned() && !busy

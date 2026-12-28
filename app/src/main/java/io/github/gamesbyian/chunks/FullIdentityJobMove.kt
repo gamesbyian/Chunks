@@ -216,7 +216,9 @@ internal suspend fun performFullJobRemove(
 @Composable
 internal fun FullIdentityJobRemove(
     clientId: String, clientLabel: String, identity: TorrentIdentity, createPort: () -> FullIdentityJobPort?,
-    current: Boolean, onChanged: () -> Unit, ownerCurrent: () -> Boolean
+    current: Boolean, onChanged: () -> Unit,
+    /** The screen shows its own Remove for this exact job. Only an earlier result and its check stay here. */
+    removeHosted: Boolean = false, ownerCurrent: () -> Boolean
 ) {
     val context = LocalContext.current.applicationContext
     val receipts = remember(context) {
@@ -246,7 +248,8 @@ internal fun FullIdentityJobRemove(
     val receipt = receipts.receipt(ProtocolOperationReceiptOwner.Key(clientId, stored))
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val job = reviewed
-        if (job == null) OutlinedButton(onClick = { work {
+        if (removeHosted) Unit
+        else if (job == null) OutlinedButton(onClick = { work {
             val port = createPort()
             deletable = port?.takeIf { it.deletesFullJobFiles }
             reviewed = port?.fullJob(identity)?.takeIf { latest() }

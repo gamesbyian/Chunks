@@ -66,7 +66,7 @@ internal fun ExportSmartRoutingTemplate(rule: SmartRoutingPreview.Rule) {
     val privacy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val credential = RemoteCredentialLock.capture()
-    var open by remember(rule, privacy, lifecycle, credential) { mutableStateOf(false) }
+    var open by remember(rule, privacy, TransferPrivacyRuntime.visibilityRevision, credential) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text(if (open) "Hide routing template" else "Review routing template")
     }

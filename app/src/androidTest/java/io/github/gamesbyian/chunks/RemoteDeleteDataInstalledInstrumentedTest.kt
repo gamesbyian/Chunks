@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.os.Bundle
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import android.util.Base64
 import androidx.compose.ui.test.hasContentDescription
@@ -158,21 +160,21 @@ class RemoteDeleteDataInstalledInstrumentedTest {
             }
             rule.onNode(exactRow).performClick()
             waitFor("full Details for authenticated exact transfer") {
-                visible("Edit identification") && visible("Remove from rTorrent…")
+                visible("Identification") &&
+                    rule.onAllNodesWithTag(ChunksSemantics.TRANSFER_REMOVE).fetchSemanticsNodes().isNotEmpty()
             }
             // The actual existing guarded Remove control now lives inside the
             // same canonical Details as local, saved-server and All scopes.
-            rule.onNodeWithText("Remove from rTorrent…").performScrollTo().performClick()
+            rule.onNodeWithTag(ChunksSemantics.TRANSFER_REMOVE).performScrollTo().performClick()
             waitFor("data deletion offered on exact server Details") {
-                visible("Remove transfer and data") &&
-                    !visible("Remove transfer and data (unavailable)")
+                runCatching { rule.onNodeWithTag(ChunksSemantics.TRANSFER_REMOVE_DATA).assertIsEnabled(); true }.getOrDefault(false)
             }
             stage("review-open")
-            rule.onNodeWithText("Remove transfer and data").performScrollTo().performClick()
+            rule.onNodeWithTag(ChunksSemantics.TRANSFER_REMOVE_DATA).performScrollTo().performClick()
             // The result card can leave with the removed row on refresh, so
             // accept the queued message OR independent exact-session absence.
             waitFor("queued delete-data outcome", 60_000) {
-                visible("hasn't confirmed the files are gone") ||
+                visible("isn't confirmed") ||
                     runBlocking { remote.lookupName(hash) } == null
             }
             assertTrue("The app must never claim remote files are already gone",

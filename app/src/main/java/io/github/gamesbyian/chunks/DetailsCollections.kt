@@ -51,27 +51,26 @@ internal fun DetailsCollections(
         }
     }
     val editOwner = noteCopyOwner?.takeIf { it.current() && (!requireEditOwner || outcome?.current == true) }
-    key(scope, infoHash, noteCopyOwner?.generation, editOwner != null, requireEditOwner) {
-        // A stale Details read can retain the hash and scope. Retire the draft and
-        // revoke queued callbacks when the reviewed observation loses its owner.
+    key(scope, infoHash) {
+        // A Details read that goes stale retains the hash and scope. The unsaved selection stays, but nothing
+        // can be saved until the reviewed observation has its current owner again.
         val mounted = remember { AtomicBoolean(true) }
-        DisposableEffect(mounted) {
-            onDispose { mounted.set(false) }
-        }
+        DisposableEffect(mounted) { onDispose { mounted.set(false) } }
         val latestOwner by rememberUpdatedState(editOwner)
         val canEdit: () -> Boolean = {
             mounted.get() && (latestOwner?.current() ?: (!requireEditOwner && noteCopyOwner == null))
         }
         val coroutines = rememberCoroutineScope()
-        var suggested by remember { mutableStateOf<String?>(null) }
-        if (originalName != null && editOwner != null && outcome?.current == true) {
-            CollectionSuggestionControls(scope, originalName, registry, revision,
-                DetailCopyOwner(editOwner.generation, current = canEdit), mediaKey) { name -> suggested = name }
-        }
-        if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && localRegistration != null && editOwner != null)
-            EarlierLocalMemberships(infoHash, localRegistration, store, canEdit)
-        TransferCollectionEditor(infoHash, displayName, scope, store, known, title = "Collections",
-            suggestedName = suggested, onSuggestionOpened = { suggested = null }, canEdit = canEdit) {
+        val suggestions: CollectionSuggestionSlot? =
+            if (originalName == null || editOwner == null || outcome?.current != true) null else ({ listed, shown, add ->
+                CollectionSuggestionControls(scope, originalName, registry, revision,
+                    DetailCopyOwner(editOwner.generation, current = canEdit), mediaKey, listed, shown, add)
+            })
+        val earlier: (@Composable () -> Unit)? =
+            if (scope != TransferCollectionStore.LOCAL_ENGINE_SCOPE || localRegistration == null || editOwner == null) null
+            else ({ EarlierLocalMemberships(infoHash, localRegistration, store, canEdit) })
+        TransferCollectionEditor(infoHash, displayName, scope, store, known, title = null,
+            suggestions = suggestions, more = earlier, canEdit = canEdit) {
             coroutines.launch {
                 withContext(Dispatchers.IO) {
                     // Register names only after an explicit, verified membership save.

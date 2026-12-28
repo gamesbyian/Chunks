@@ -5,6 +5,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -108,11 +110,11 @@ class InstalledRealMediaInstrumentedTest {
     private fun openRow(index: Int) {
         type(searchLabel, requireNotNull(prefs.getString("hash-$index", null)))
         click("More details")
-        click("Edit identification")
-        rule.waitUntil(10_000) { visible("Identify this transfer") }
+        click("Identification")
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag(ChunksSemantics.MODAL).fetchSemanticsNodes().isNotEmpty() }
     }
     private fun closeRow() {
-        click("Close media identification"); click("Hide details")
+        rule.onNodeWithTag(ChunksSemantics.MODAL_CLOSE).performClick(); click("Hide details")
     }
     private fun verifyArtworkPixels(index: Int) {
         // The original name also appears in read-only detail/continuity text.

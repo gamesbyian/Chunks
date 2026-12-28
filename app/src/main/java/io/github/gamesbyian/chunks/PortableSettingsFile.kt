@@ -258,8 +258,8 @@ private enum class FilePart(val label: String, val detail: String) {
 internal fun PortableSettingsFilePanel(modifier: Modifier = Modifier) {
     val privacy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
-    // A lock or a return from the background drops an open review.
-    key(privacy, lifecycle) { SettingsFile(modifier) { privacy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision } }
+    // A lock drops an open review. Switching apps keeps it; work already running stays fenced.
+    key(privacy, TransferPrivacyRuntime.visibilityRevision) { SettingsFile(modifier) { privacy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision } }
 }
 
 @Composable

@@ -98,6 +98,21 @@ class TransferPrivacySessionTest {
         assertFalse(p.mayView(local))
     }
 
+    @Test fun aLockThatExpiredDuringABackgroundCheckIsStillReportedOnReturn() {
+        var changes = 0
+        val p = TransferPrivacySession({ changes++ }) { elapsed }
+        p.configure(local, TransferLockMode.AFTER_FIVE_MINUTES_BACKGROUND, false)
+        assertTrue(p.finishUnlock(requireNotNull(p.beginUnlock(local)), true))
+        p.onBackground()
+        elapsed += 300_000L
+        assertFalse(p.mayAct(local))
+        val before = changes
+        p.onForeground()
+        assertEquals("drafts of the locked scope must be dropped", before + 1, changes)
+        p.onBackground(); p.onForeground()
+        assertEquals(before + 1, changes)
+    }
+
     @Test fun backgroundCancelsPendingAuthWithoutRevokingExistingSessionGrant() {
         val p = session()
         p.configure(local, TransferLockMode.ONCE_PER_PROCESS, false)

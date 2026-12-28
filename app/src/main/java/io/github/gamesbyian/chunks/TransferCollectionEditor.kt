@@ -5,15 +5,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,12 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
-import io.github.gamesbyian.chunks.model.CollectionChoicePlanner
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,9 +59,13 @@ internal fun TransferCollectionEditor(
         availableCollections, onMembershipChanged = onMembershipChanged)
 }
 
+/** Shows suggestions not [listed] already, tells the editor which ones ([shown]) and adds the one a person picks. */
+internal typealias CollectionSuggestionSlot = @Composable (listed: (String) -> Boolean, shown: (List<String>) -> Unit, add: (String) -> Unit) -> Unit
+
 /**
- * Shared remote/local Collection editor. Local transfers use a distinct
- * app-owned identity namespace, never the rTorrent endpoint scope.
+ * The one way into a transfer's Collections: a compact button naming its memberships, which opens one editor for
+ * reviewing, assigning, removing and creating them. Local transfers use a distinct app-owned identity namespace,
+ * never the rTorrent endpoint scope.
  */
 @Composable
 internal fun TransferCollectionEditor(
@@ -63,229 +74,240 @@ internal fun TransferCollectionEditor(
     scope: String,
     store: TransferCollectionStore,
     availableCollections: List<String> = emptyList(),
-    /** Card title; screens that already name the transfer (canonical Details) pass "Collections". */
-    title: String = displayName,
-    suggestedName: String? = null,
-    onSuggestionOpened: () -> Unit = {},
+    /** Shown above the button where several transfers are listed; Details already names its transfer. */
+    title: String? = displayName,
+    /** Names worth offering for this transfer. */
+    suggestions: CollectionSuggestionSlot? = null,
+    /** Less common membership tools for this exact transfer. */
+    more: (@Composable () -> Unit)? = null,
     canEdit: () -> Boolean = { true },
     onMembershipChanged: () -> Unit
 ) {
     // Both editor state and its coroutine lifetime belong to this exact transfer.
     // Changing profiles with the same hash must not display the previous result.
     key(scope, infoHash) {
-        ScopedCollectionEditor(infoHash, scope, store, availableCollections, title, suggestedName, onSuggestionOpened,
-            canEdit, onMembershipChanged)
+        val draft = rememberSaveable(saver = CollectionDraft.Saver) { CollectionDraft() }
+        val read = remember(store) { CollectionRead(store, scope, infoHash) }
+        val revision by TransferCollectionStore.membershipRevision.collectAsState()
+        LaunchedEffect(read, revision) { read.load() }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (title != null) Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
+            CollectionsButton(read) { draft.open = true }
+        }
+        if (draft.open) CollectionsDialog(read, draft, availableCollections, suggestions, more, canEdit, onMembershipChanged)
+    }
+}
+
+/** What this device has saved for one exact transfer, and the writes that change it. */
+private class CollectionRead(private val store: TransferCollectionStore, private val scope: String, private val infoHash: String) {
+    var names by mutableStateOf<List<String>?>(null)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    var unverified by mutableStateOf(false)
+        private set
+    var saving by mutableStateOf(false)
+        private set
+    var message by mutableStateOf<String?>(null)
+
+    suspend fun load(asked: Boolean = false) {
+        // A write reads back its own result.
+        if (saving) return
+        try {
+            show(withContext(Dispatchers.IO) { store.observeForEdit(scope, infoHash) })
+            if (asked) message = if (unverified) "The last save is still not confirmed." else "Collections reloaded."
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: RuntimeException) {
+            names = null
+            failed = true
+        }
+    }
+
+    /** True only when the saved memberships read back exactly as asked. A refused step stops the rest. */
+    suspend fun save(remove: Set<String>, add: Set<String>, allowed: () -> Boolean): Boolean {
+        val before = names ?: return false
+        if (saving || unverified || !allowed()) return false
+        val wanted = (before.map { it.folded() }.toSet() - remove.map { it.folded() }.toSet()) + add.map { it.folded() }
+        return write("Some changes could not be confirmed. The list shows what is saved now.", {
+            remove.all { store.remove(scope, infoHash, it, allowed) } && add.all { store.add(scope, infoHash, it, allowed) }
+        }) { now -> now.map { it.folded() }.toSet() == wanted }
+    }
+
+    /** Accepts what is stored now as the saved truth after a write whose result was unclear. */
+    suspend fun confirm(allowed: () -> Boolean) {
+        val shown = names ?: return
+        if (saving || !allowed()) return
+        if (write("The save is still not confirmed.", { store.confirmObserved(scope, infoHash, shown, allowed) }) { it == shown })
+            message = "Collections confirmed saved."
+    }
+
+    private suspend fun write(problem: String, action: () -> Boolean, matches: (List<String>) -> Boolean): Boolean {
+        saving = true
+        message = null
+        try {
+            val (done, observed) = withContext(Dispatchers.IO) { action() to store.observeForEdit(scope, infoHash) }
+            show(observed)
+            if (done && !unverified && matches(observed.names)) return true
+            message = problem
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: RuntimeException) {
+            names = null
+            failed = true
+            message = "The result of the save is unknown. Reload before trying again."
+        } finally {
+            saving = false
+        }
+        return false
+    }
+
+    private fun show(observed: TransferCollectionStore.Observation) {
+        names = observed.names
+        unverified = observed.writeUnverified
+        failed = false
+    }
+}
+
+private fun String.folded() = lowercase(java.util.Locale.ROOT)
+
+/** Unsaved changes, kept as differences so a list that is read again can't undo or invent one. */
+private class CollectionDraft(open: Boolean = false, name: String = "", adds: List<String> = emptyList(), removes: List<String> = emptyList()) {
+    var open by mutableStateOf(open)
+    var name by mutableStateOf(name)
+    var adds by mutableStateOf(adds)
+    var removes by mutableStateOf(removes)
+
+    fun selected(name: String, saved: List<String>): Boolean =
+        adds.any { it.equals(name, true) } || saved.any { it.equals(name, true) } && removes.none { it.equals(name, true) }
+
+    fun change(name: String, on: Boolean, saved: List<String>) {
+        adds = adds.filterNot { it.equals(name, true) }
+        removes = removes.filterNot { it.equals(name, true) }
+        val member = saved.any { it.equals(name, true) }
+        if (on && !member) adds = adds + name
+        if (!on && member) removes = removes + name
+    }
+
+    fun close() { open = false; name = ""; adds = emptyList(); removes = emptyList() }
+
+    companion object {
+        val Saver = androidx.compose.runtime.saveable.Saver<CollectionDraft, ArrayList<Any>>(
+            save = { arrayListOf(it.open, it.name, ArrayList(it.adds), ArrayList(it.removes)) },
+            restore = { CollectionDraft(it[0] as Boolean, it[1] as String, (it[2] as List<*>).map(Any?::toString), (it[3] as List<*>).map(Any?::toString)) })
     }
 }
 
 @Composable
-private fun ScopedCollectionEditor(
-    infoHash: String,
-    scope: String,
-    store: TransferCollectionStore,
-    availableCollections: List<String>,
-    title: String,
-    suggestedName: String?,
-    onSuggestionOpened: () -> Unit,
-    canEdit: () -> Boolean,
-    onMembershipChanged: () -> Unit
-) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var draft by rememberSaveable { mutableStateOf("") }
-    var showExisting by rememberSaveable { mutableStateOf(false) }
-    var memberships by remember { mutableStateOf<List<String>?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var readFailed by remember { mutableStateOf(false) }
-    var writeUnverified by remember { mutableStateOf(false) }
-    var reload by remember { mutableIntStateOf(0) }
-    val membershipRevision by TransferCollectionStore.membershipRevision.collectAsState()
-    var saving by remember { mutableStateOf(false) }
+private fun CollectionsButton(read: CollectionRead, onOpen: () -> Unit) {
+    val names = read.names
+    val state = when {
+        read.failed -> "unavailable"
+        names == null -> null
+        read.unverified -> "save not confirmed"
+        names.isEmpty() -> "none"
+        names.size <= 2 -> names.joinToString(", ")
+        else -> names.size.toString()
+    }
+    OutlinedButton(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_COLLECTIONS)) {
+        GlyphLabel(R.drawable.chunks_glyph_collection, "Collections" + (state?.let { ": $it" } ?: ""))
+    }
+}
+
+@Composable
+private fun CollectionsDialog(read: CollectionRead, draft: CollectionDraft, available: List<String>,
+                              suggestions: CollectionSuggestionSlot?,
+                              more: (@Composable () -> Unit)?, canEdit: () -> Boolean, onMembershipChanged: () -> Unit) {
     val coroutines = rememberCoroutineScope()
-
-    LaunchedEffect(suggestedName) {
-        if (suggestedName != null && !saving && canEdit()) {
-            draft = suggestedName
-            expanded = true
-            onSuggestionOpened()
-        }
-    }
-
-    LaunchedEffect(reload, store, membershipRevision) {
-        readFailed = false
-        writeUnverified = false
-        memberships = null
-        try {
-            val observed = withContext(Dispatchers.IO) { store.observeForEdit(scope, infoHash) }
-            memberships = observed.names
-            writeUnverified = observed.writeUnverified
-            if (reload > 0) message = if (writeUnverified) "Current memberships observed; save is not confirmed."
-                else "Memberships reloaded. Check the current list before editing."
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: RuntimeException) {
-            readFailed = true
-        }
-    }
-
-    fun performEdit(
-        action: () -> Boolean,
-        matches: (List<String>) -> Boolean,
-        success: String,
-        clearDraft: Boolean = false
-    ) {
-        if (saving || memberships == null || !canEdit()) return
-        saving = true
-        message = "Saving collection membership…"
-        coroutines.launch {
-            try {
-                val (committed, observed) = withContext(Dispatchers.IO) {
-                    val saved = canEdit() && action()
-                    saved to store.observeForEdit(scope, infoHash)
-                }
-                memberships = observed.names
-                writeUnverified = observed.writeUnverified
-                if (committed && !writeUnverified && matches(observed.names)) {
-                    if (clearDraft) draft = ""
-                    message = success
+    val saved = read.names.orEmpty()
+    val editable = canEdit()
+    val ready = editable && read.names != null && !read.unverified && !read.saving
+    val typed = CollectionMembershipRules.cleanName(draft.name)
+    val total = saved.size - draft.removes.size + draft.adds.size
+    val typedIsNew = typed != null && !draft.selected(typed, saved)
+    val fits = total + (if (typedIsNew) 1 else 0) <= CollectionMembershipRules.MAX_PER_TRANSFER
+    fun change(name: String, on: Boolean) { if (ready) { read.message = null; draft.change(name, on, saved) } }
+    // A save under way can no longer be cancelled, so the editor stays until its result is known.
+    fun close() { if (!read.saving) draft.close() }
+    ChunksModal("Collections", ::close, footer = {
+        ModalActions("Cancel", ::close, if (read.saving) "Saving…" else "Save",
+            ready && fits && (draft.adds.isNotEmpty() || draft.removes.isNotEmpty() || typedIsNew)) {
+            // A name still in the field is meant too; pressing Save must not drop it.
+            if (typed != null && typedIsNew) { draft.change(typed, true, saved); draft.name = "" }
+            // Leaving the screen must not lose the result of a write that already happened.
+            coroutines.launch { withContext(kotlinx.coroutines.NonCancellable) {
+                if (read.save(draft.removes.toSet(), draft.adds.toSet(), canEdit)) {
+                    draft.close()
                     onMembershipChanged()
                 } else {
-                    message = "Could not verify the save. Check the observed memberships before trying again."
+                    // Keep only what is still to do against the memberships just read.
+                    val now = read.names.orEmpty()
+                    draft.adds = draft.adds.filter { a -> now.none { it.equals(a, true) } }
+                    draft.removes = draft.removes.filter { r -> now.any { it.equals(r, true) } }
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: RuntimeException) {
-                memberships = null
-                readFailed = true
-                message = "Save outcome uncertain. Reload memberships before trying again."
-            } finally {
-                saving = false
+            } }
+        }
+    }) { place ->
+        Column(place.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            CollectionsNotice(read, editable, fits) { reload -> coroutines.launch { if (reload) read.load(true) else read.confirm(canEdit) } }
+            val chosen = saved + draft.adds.filter { a -> saved.none { it.equals(a, true) } }
+            if (chosen.isNotEmpty()) CollectionsHeading("This transfer")
+            chosen.forEach { name -> CollectionCheck(name, draft.selected(name, saved), ready) { change(name, it) } }
+            if (read.names != null && chosen.isEmpty()) Text("Not in any collection yet.", style = MaterialTheme.typography.bodyMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(draft.name, { draft.name = it; read.message = null }, label = { Text("New collection") }, enabled = !read.saving,
+                    singleLine = true, modifier = Modifier.weight(1f).testTag("collection-name-input"),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (typedIsNew && ready) { change(typed!!, true); draft.name = "" } }))
+                OutlinedButton(onClick = { change(typed!!, true); draft.name = "" }, enabled = ready && typedIsNew && fits,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Add") }
             }
+            fun listed(name: String) = chosen.any { it.equals(name, true) }
+            var suggested by remember { mutableStateOf(emptyList<String>()) }
+            suggestions?.invoke(::listed, { suggested = it }) { change(it, true) }
+            val others = available.mapNotNull(CollectionMembershipRules::cleanName).distinctBy { it.folded() }
+                .filter { name -> !listed(name) && suggested.none { it.equals(name, true) } }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+            if (others.isNotEmpty()) CollectionsHeading("Your collections")
+            others.forEach { name -> CollectionCheck(name, false, ready) { change(name, it) } }
+            more?.invoke()
+            Text("Collections are kept on this device. Files and sharing don't change.", style = MaterialTheme.typography.bodySmall,
+                color = ChunksColors.TextSecondary)
         }
     }
+}
 
-    fun changeMembership(name: String, adding: Boolean, clearDraft: Boolean = false) {
-        if (writeUnverified) return
-        val cleaned = CollectionMembershipRules.cleanName(name) ?: return
-        performEdit(
-            action = {
-                if (adding) store.add(scope, infoHash, cleaned, canEdit)
-                else store.remove(scope, infoHash, cleaned, canEdit)
-            },
-            matches = { names -> names.any { it.equals(cleaned, ignoreCase = true) } == adding },
-            success = if (adding) "Membership saved on this device. Sharing is unchanged."
-                else "Collection membership removed. Torrent files are unchanged.",
-            clearDraft = clearDraft
-        )
+@Composable
+private fun CollectionsNotice(read: CollectionRead, editable: Boolean, fits: Boolean, act: (reload: Boolean) -> Unit) {
+    val text = when {
+        read.message != null -> read.message
+        read.failed -> "This transfer's collections could not be read."
+        read.names == null -> "Loading…"
+        read.unverified -> "The last save was not confirmed. Check the list, then confirm it or reload."
+        !editable -> "Refresh or reconnect to edit collections. Your changes here are kept."
+        !fits -> "A transfer can be in up to ${CollectionMembershipRules.MAX_PER_TRANSFER} collections."
+        else -> null
     }
+    if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (!read.failed && !read.unverified) return
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (editable && read.unverified && !read.failed) OutlinedButton(onClick = { act(false) }, enabled = !read.saving,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Confirm this list") }
+        OutlinedButton(onClick = { act(true) }, enabled = !read.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Reload") }
+    }
+}
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(title, fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.bodyLarge)
-            val current = memberships
-            val editable = canEdit()
-            Text(
-                when {
-                    readFailed -> "Collection memberships unavailable"
-                    current == null -> "Loading collection memberships…"
-                    writeUnverified -> if (current.isEmpty()) "Observed: no collections. Save not confirmed."
-                        else "Observed: " + current.joinToString(" · ") + ". Save not confirmed."
-                    current.isEmpty() -> "No manual collections"
-                    else -> current.joinToString(" · ")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-            )
-            if (readFailed) {
-                OutlinedButton(onClick = { reload++ },
-                    enabled = !saving,
-                    modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Reload memberships")
-                }
-            }
-            if (editable && writeUnverified && current != null && !readFailed) {
-                Text("Review the observed memberships before confirming a save.",
-                    style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(
-                    onClick = {
-                        performEdit(
-                            action = { store.confirmObserved(scope, infoHash, current, canEdit) },
-                            matches = { it == current },
-                            success = "Collection memberships confirmed saved."
-                        )
-                    },
-                    enabled = !saving,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Confirm save observed memberships") }
-                OutlinedButton(onClick = { reload++ }, enabled = !saving,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Reload memberships") }
-            }
-            if (editable) {
-                OutlinedButton(onClick = { expanded = !expanded }, enabled = !saving,
-                    modifier = Modifier.heightIn(min = 48.dp)) {
-                    GlyphLabel(R.drawable.chunks_glyph_collection, if (expanded) "Close collection editor" else "Edit collections")
-                }
-            } else Text("Refresh or reconnect to edit collections.", style = MaterialTheme.typography.bodySmall)
-            if (expanded && editable) {
-                Text(
-                    "A transfer can belong to several collections. These names stay on this device; no folders or torrent data change.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                val choices = if (current == null) emptyList()
-                    else CollectionChoicePlanner.unassigned(availableCollections, current)
-                val canAdd = !saving && !writeUnverified && current != null &&
-                    current.size < CollectionMembershipRules.MAX_PER_TRANSFER
-                if (choices.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = { showExisting = !showExisting },
-                        enabled = !saving,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .semantics {
-                                stateDescription = if (showExisting) "Expanded" else "Collapsed"
-                            }
-                    ) {
-                        Text(if (showExisting) "Hide existing collections"
-                            else "Choose existing collection (${choices.size})")
-                    }
-                    if (showExisting) {
-                        Text("Add an existing collection", style = MaterialTheme.typography.bodyMedium)
-                        for (name in choices) {
-                            OutlinedButton(
-                                onClick = { changeMembership(name, adding = true) },
-                                enabled = canAdd,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text("Add to $name") }
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it; message = null },
-                    label = { Text("Collection name") },
-                    enabled = !saving,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("collection-name-input")
-                )
-                OutlinedButton(
-                    enabled = canAdd && CollectionMembershipRules.cleanName(draft) != null,
-                    onClick = { changeMembership(draft, adding = true, clearDraft = true) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) { Text("Add to collection") }
-                for (name in current.orEmpty()) {
-                    OutlinedButton(
-                        onClick = { changeMembership(name, adding = false) },
-                        enabled = !saving && !writeUnverified,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text("Remove from $name") }
-                }
-            }
-            message?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            }
+@Composable
+internal fun CollectionsHeading(text: String) = Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+    modifier = Modifier.padding(top = 8.dp).semantics { heading() })
+
+@Composable
+internal fun CollectionCheck(name: String, checked: Boolean, enabled: Boolean, evidence: String? = null, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled, Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Checkbox(checked, onCheckedChange = null, enabled = enabled)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge)
+            evidence?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary) }
         }
     }
 }

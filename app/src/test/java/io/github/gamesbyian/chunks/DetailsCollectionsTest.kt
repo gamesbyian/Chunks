@@ -4,6 +4,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -68,23 +72,25 @@ class DetailsCollectionsTest {
                     }
                 }
             }
-            waitText("No manual collections")
-            rule.onNodeWithText("Edit collections").performScrollTo().performClick()
+            waitText("Collections: none")
+            rule.onNodeWithText("Collections: none").performScrollTo().performClick()
             // A label is not necessarily the editable semantics node. Require the
             // production field tag, real SetText action and enabled state.
             val field = rule.onNodeWithTag("collection-name-input")
             field.performScrollTo().assertIsEnabled().assert(hasSetTextAction())
             field.performTextInput("Watch next")
-            rule.onNodeWithText("Add to collection").performScrollTo().assertIsEnabled().performClick()
-            waitText("Membership saved on this device. Sharing is unchanged.")
+            rule.onNodeWithText("Add").performScrollTo().assertIsEnabled().performClick()
+            assertTrue("nothing is saved before Save", store.readForEdit(serverScope, hash).isEmpty())
+            rule.onNodeWithTag(ChunksSemantics.MODAL).captureRoboImage("build/chunks-visual/details-collection-edit-412x892.png")
+            rule.onNodeWithText("Save").performClick()
+            waitText("Collections: Watch next")
+            rule.onNodeWithTag(ChunksSemantics.MODAL).assertDoesNotExist()
             assertEquals(listOf("Watch next"), store.readForEdit(serverScope, hash))
             assertTrue("never written under the local scope",
                 store.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, hash).isEmpty())
             rule.waitUntil(10_000) { registry.names(serverScope).contains("Watch next") }
             assertEquals(emptyList<String>(), registry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
                 .filter { it == "Watch next" })
-            rule.onNodeWithText("Membership saved on this device. Sharing is unchanged.")
-                .performScrollTo().assertExists()
             rule.onRoot().captureRoboImage("build/chunks-visual/details-collection-saved-412x892.png")
         } finally {
             store.remove(serverScope, hash, "Watch next")
@@ -105,26 +111,25 @@ class DetailsCollectionsTest {
                 }
             }
         }
-        rule.onNodeWithText("Review collection suggestions").performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_COLLECTIONS).performScrollTo().performClick()
         waitText("Manage Collection rules")
         rule.onNodeWithText("Manage Collection rules").performScrollTo().performClick()
         rule.onNodeWithText("Original name contains").performScrollTo().performTextInput("SHOW S01")
-        rule.onNodeWithText("Series watchlist").performScrollTo().performClick()
+        rule.onNode(hasText("Series watchlist").and(androidx.compose.ui.test.isSelectable())).performScrollTo().performClick()
         rule.onNodeWithText("Save suggestion rule").performScrollTo().performClick()
-        waitText("Use Series watchlist in the editor")
+        waitText("Suggested")
         val reopened = CollectionNameRegistry(context)
         assertEquals("Series watchlist", reopened.nameRules(serverScope)?.single()?.collection)
         assertTrue(reopened.nameRules(TransferCollectionStore.LOCAL_ENGINE_SCOPE).orEmpty().isEmpty())
-        rule.onNodeWithText("Use Series watchlist in the editor").performScrollTo().performClick()
+        rule.onNode(hasText("Saved original-name rule matched", substring = true).and(isToggleable())).performScrollTo().performClick()
         assertTrue(store.readForEdit(serverScope, hash).isEmpty())
-        rule.onNodeWithTag("collection-name-input").performScrollTo()
-        rule.onNodeWithText("Add to collection").performScrollTo().performClick()
-        waitText("Membership saved on this device. Sharing is unchanged.")
+        rule.onNodeWithText("Save").performClick()
+        waitText("Collections: Series watchlist")
         assertEquals(listOf("Series watchlist"), store.readForEdit(serverScope, hash))
     }
 
     @Test
-    fun losingTheExactOwnerWithTheSameHashAndScopeDiscardsThePrefilledDraft() {
+    fun losingTheExactOwnerKeepsTheUnsavedSelectionButBlocksSaving() {
         val store = TransferCollectionStore(context)
         val registry = CollectionNameRegistry(context)
         val name = "Series watchlist"
@@ -141,38 +146,55 @@ class DetailsCollectionsTest {
                 }
             }
         }
-        fun useSuggestion() {
-            rule.onNodeWithText("Review collection suggestions").performScrollTo().performClick()
-            waitText("Use $name in the editor")
-            rule.onNodeWithText("Use $name in the editor").performScrollTo().performClick()
-            rule.onNodeWithTag("collection-name-input").performScrollTo()
-            rule.onNodeWithText("Add to collection").performScrollTo().assertIsEnabled()
-        }
-        useSuggestion()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_COLLECTIONS).performScrollTo().performClick()
+        waitText("Suggested")
+        rule.onNode(hasText(name).and(isToggleable())).performScrollTo().performClick()
+        rule.onNodeWithText("Save").assertIsEnabled()
         assertTrue(store.readForEdit(serverScope, hash).isEmpty())
 
+        // The list goes out of date, for example while another app is in front. The selection stays, but
+        // nothing can be saved without the current owner.
         rule.runOnIdle {
             selected.value = detail(EnvironmentAvailability.STALE)
             owner.value = null
         }
-        waitText("No manual collections")
-        rule.onNodeWithTag("collection-name-input").assertDoesNotExist()
-        rule.onNodeWithText("Add to collection").assertDoesNotExist()
-        rule.onNodeWithText("Edit collections").assertDoesNotExist()
-        rule.onNodeWithText("Refresh or reconnect to edit collections.").assertExists()
+        waitText("Refresh or reconnect to edit collections. Your changes here are kept.")
+        rule.onNode(hasText(name).and(isToggleable())).performScrollTo().assertIsOn().assertIsNotEnabled()
+        rule.onNodeWithText("Save").assertIsNotEnabled()
         assertTrue(store.readForEdit(serverScope, hash).isEmpty())
 
         rule.runOnIdle {
             selected.value = detail(EnvironmentAvailability.LIVE)
             owner.value = originalOwner
         }
-        waitText("No manual collections")
-        rule.onNodeWithTag("collection-name-input").assertDoesNotExist()
-        useSuggestion()
-        rule.onNodeWithText("Add to collection").performScrollTo().performClick()
-        waitText("Membership saved on this device. Sharing is unchanged.")
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Save").assertIsEnabled() }.isSuccess }
+        rule.onNodeWithText("Save").performClick()
+        waitText("Collections: $name")
         assertEquals(listOf(name), store.readForEdit(serverScope, hash))
         assertTrue(store.readForEdit(TransferCollectionStore.LOCAL_ENGINE_SCOPE, hash).isEmpty())
+    }
+
+    @Test
+    fun oneSaveRemovesAndAddsTogetherAndCancelChangesNothing() {
+        val store = TransferCollectionStore(context)
+        assertTrue(store.add(serverScope, hash, "Old") && store.add(serverScope, hash, "Kept"))
+        rule.setContent { ChunksTheme { Surface {
+            TransferCollectionEditor(hash, "Show S01", serverScope, store, availableCollections = listOf("Old", "Kept", "New"), title = null) {}
+        } } }
+        fun change() {
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_COLLECTIONS).performClick()
+            rule.onNode(hasText("Old").and(isToggleable())).performClick()
+            rule.onNode(hasText("New").and(isToggleable())).performScrollTo().performClick()
+        }
+        waitText("Collections: Kept, Old")
+        change()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("Kept", "Old"), store.readForEdit(serverScope, hash))
+        change()
+        rule.onNodeWithText("Save").performClick()
+        waitText("Collections: Kept, New")
+        assertEquals(listOf("Kept", "New"), store.readForEdit(serverScope, hash))
     }
 
     @Test
@@ -192,19 +214,19 @@ class DetailsCollectionsTest {
                 }
             }
         }
-        waitText("No manual collections")
-        rule.onNodeWithText("Edit collections").performScrollTo().performClick()
+        waitText("Collections: none")
+        rule.onNodeWithText("Collections: none").performScrollTo().performClick()
         val field = rule.onNodeWithTag("collection-name-input")
         field.performScrollTo().assertIsEnabled().assert(hasSetTextAction())
         field.performTextInput("Unsaved draft")
-        rule.onNodeWithText("Add to collection").performScrollTo().assertIsEnabled()
-        rule.onRoot().captureRoboImage("build/chunks-visual/details-collection-edit-320x700-200pct.png")
+        rule.onNodeWithText("Add").performScrollTo().assertIsEnabled()
+        rule.onNodeWithTag(ChunksSemantics.MODAL).captureRoboImage("build/chunks-visual/details-collection-edit-320x700-200pct.png")
         rule.runOnIdle { selected.value = detail(EnvironmentAvailability.LOCKED) }
         rule.onNodeWithTag("collection-name-input").assertDoesNotExist()
         rule.onNodeWithText("Unsaved draft", substring = true).assertDoesNotExist()
         rule.runOnIdle { selected.value = detail(EnvironmentAvailability.LIVE) }
-        waitText("No manual collections")
-        rule.onNodeWithText("Edit collections").performScrollTo().performClick()
+        waitText("Collections: none")
+        rule.onNodeWithText("Collections: none").performScrollTo().performClick()
         rule.onNodeWithTag("collection-name-input").performScrollTo().assertIsEnabled()
             .assert(hasSetTextAction())
         rule.onNodeWithText("Unsaved draft", substring = true).assertDoesNotExist()

@@ -434,14 +434,7 @@ class ChunksMainActivityAtlasTest {
         rule.onNodeWithText("Add a transfer").assertDoesNotExist()
 
         // The alias editor works on the exact transfer's full Details screen.
-        rule.onNodeWithText("Change list name").performScrollTo().performClick()
-        rule.onNodeWithText("Show name suggestions", substring = true)
-            .performScrollTo().performClick()
-        rule.waitUntil(10_000) {
-            rule.onAllNodesWithText("Extracted show title, season and episode from filename")
-                .fetchSemanticsNodes().isNotEmpty()
-        }
-        rule.onNodeWithText("Extracted show title, season and episode from filename").assertExists()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_NAME).performScrollTo().performClick()
         // A transfer's expanded editor can be taller than the viewport.
         // Scrolling the LazyColumn to its *item* is not enough to make a
         // deeply nested suggestion tappable. Scroll the actual target into
@@ -450,7 +443,7 @@ class ChunksMainActivityAtlasTest {
         rule.onNodeWithText(recommended).performScrollTo()
         rule.onNodeWithText(recommended).performClick()
         rule.onNode(hasSetTextAction() and hasText(recommended)).assertExists()
-        rule.onNodeWithText("Display name in Chunks").performScrollTo()
+        rule.onNodeWithText("Name shown in Chunks").performScrollTo()
         save("app-alias-after-suggestion-diagnostic-real-compose")
         save("app-alias-review-populated-real-compose")
         rule.onNodeWithText("Save name").performScrollTo()

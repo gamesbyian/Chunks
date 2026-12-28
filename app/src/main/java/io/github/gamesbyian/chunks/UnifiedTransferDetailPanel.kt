@@ -80,8 +80,10 @@ internal fun UnifiedTransferDetailPanel(
     /** Local-device-only operations for this exact job (e.g. foreign partial recovery). */
     localOperations: (@Composable () -> Unit)? = null,
     /** Display-name (Chunks alias) editor for an authorized owner; never renames payload. */
-    rename: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
+    naming: (@Composable (UnifiedTransferObservation) -> TransferNaming)? = null,
     collections: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
+    /** The screen's own Remove for this exact transfer, shown beside its progress. */
+    removal: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
     /** Exact owner for device-local Details preferences, authorized by the caller. */
     privateOwnerScope: String? = null
 ) = androidx.compose.runtime.key(detail.key) {
@@ -101,7 +103,7 @@ internal fun UnifiedTransferDetailPanel(
     ) {
         TransferRowReviewNotice(detail.key)
         if (!hidden) detail.observation?.let { transfer ->
-            TransferMediaDetailSection(transfer, identity = {
+            TransferMediaDetailSection(transfer, naming = naming?.invoke(transfer), identity = {
                 SelectableDetailText(copyOwner, listOf(transfer.displayName, transfer.originalName)) {
                     Column {
                         Text(transfer.displayName, style = TransferTitleStyle, fontSize = 20.sp, lineHeight = 25.sp,
@@ -118,8 +120,8 @@ internal fun UnifiedTransferDetailPanel(
                     Text(environmentLabel, style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f))
                 }
-                rename?.invoke(transfer)
             })
+            removal?.invoke(transfer)
             if (collections != null) collections(transfer)
             else if (privateOwnerScope != null) {
                 DetailsCollections(privateOwnerScope, transfer.key.storedIdentity(), transfer.displayName,
@@ -341,16 +343,22 @@ SettingsCard {
 @Composable
 private fun TransferDetailStatus(transfer: UnifiedTransferObservation, fresh: Boolean) {
     val tone = combinedStatusTone(transfer)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        StatusPill((if (fresh) "" else "Last known: ") + transferAtAGlance(transfer), tone,
-            Modifier.weight(1f, fill = false))
-        transfer.progressPpm?.let {
+    transfer.progressPpm?.let {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            ChunkedProgressBar(it / 1_000_000f, Modifier.weight(1f), tone = tone, fresh = fresh, height = ChunksProgressStyle.DetailHeight)
             Text("${it / 10_000}%", style = TransferTitleStyle, maxLines = 1)
         }
     }
-    transfer.progressPpm?.let {
-        ChunkedProgressBar(it / 1_000_000f, Modifier.fillMaxWidth(), tone = tone, fresh = fresh, height = ChunksProgressStyle.DetailHeight)
-    }
+    // Only what the bar can't say itself. The full reported state is with the facts below.
+    val note = listOfNotNull(when {
+        transfer.hasError -> "Error reported"
+        transfer.metadataPending == true -> if (transfer.started == false) "Stopped, waiting for metadata" else "Waiting for metadata"
+        transfer.started == false -> "Stopped"
+        transfer.progressPpm == null -> "Progress unknown"
+        else -> null
+    }, if (fresh) null else "Last known").joinToString(" · ")
+    if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall,
+        color = if (transfer.hasError) MaterialTheme.colorScheme.error else ChunksColors.TextSecondary)
     if (transfer.downloadBytesPerSecond != null || transfer.uploadBytesPerSecond != null)
         TransferMetrics(transfer.downloadBytesPerSecond, transfer.uploadBytesPerSecond,
             ratioThousandths = transfer.ratioThousandths, peers = transfer.peers, fresh = fresh)
@@ -360,6 +368,7 @@ private fun TransferDetailStatus(transfer: UnifiedTransferObservation, fresh: Bo
 private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The original name is stated once, beside the rename control above.
+        Text(transferAtAGlance(transfer), style = MaterialTheme.typography.bodyMedium)
         val state = when (transfer.started) {
             true -> "Start state set; peer activity has not been verified."
             false -> "Stopped in the last observed list."

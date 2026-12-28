@@ -8,6 +8,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,18 +36,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Complete identification surface for one transfer, ready for a details screen, sheet or route.
- * Hosts pass only identity and the original torrent name; all state lives in [ChunksMedia].
- */
+/** The Identification modal of one transfer. Hosts pass only identity and the original torrent name. */
+@Composable
+internal fun TransferIdentificationDialog(key: MediaTransferKey, originalName: String, files: List<MediaFileHint> = emptyList(),
+                                          onDismiss: () -> Unit) {
+    io.github.gamesbyian.chunks.ChunksModal("Identification", onDismiss, footer = {
+        io.github.gamesbyian.chunks.Button(onClick = onDismiss,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(io.github.gamesbyian.chunks.ChunksSemantics.MODAL_APPLY)) { Text("Done") }
+    }) { place ->
+        TransferMediaIdentifyRoute(key, originalName, files, place.verticalScroll(rememberScrollState()).padding(14.dp))
+    }
+}
+
+/** Identification content wired to [ChunksMedia]; all state lives there. */
 @Composable
 fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, files: List<MediaFileHint> = emptyList(),
-                               modifier: Modifier = Modifier,
-                               artworkOnly: Boolean = false,
-                               /** Reads a completed *local* file from this transfer (bounded); null when unavailable (e.g. remote). */
-                               readLocalFile: ((MediaFileHint) -> ByteArray?)? = null,
-                               /** Opens a completed *local* file for bounded random-access tag reads; null when unavailable. */
-                               openLocalFile: ((MediaFileHint) -> io.github.gamesbyian.chunks.media.inspection.MediaByteSource?)? = null) {
+                               modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val media = remember(context) { ChunksMedia.get(context) }
     val controller = LocalTransferMediaController.current ?: media.controller
@@ -48,40 +59,15 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     var settings by remember { mutableStateOf(MediaPrivacySettings()) }
     val scope = rememberCoroutineScope()
     var ruleVersion by remember { mutableStateOf(0) }
-    val localCover = remember(files) { io.github.gamesbyian.chunks.media.LocalCoverFinder.pick(files) }
-    // The main feature: the largest video file of the transfer.
-    val mainVideo = remember(files) { files.filter { it.path.substringAfterLast('.').lowercase() in VIDEO_FRAME_EXTENSIONS }
-        .maxByOrNull { it.sizeBytes ?: 0L } }
-    var framing by remember(key) { mutableStateOf(false) }
-    // A decode outlives nothing: leaving this transfer's chooser ends reading and drops the frame.
+    LaunchedEffect(media) { settings = withContext(Dispatchers.IO) { media.loadSettings() } }
     val shown = remember(key) { java.util.concurrent.atomic.AtomicBoolean(true) }
     androidx.compose.runtime.DisposableEffect(key) { shown.set(true); onDispose { shown.set(false) } }
-    var frameMessage by remember(key) { mutableStateOf<String?>(null) }
-    LaunchedEffect(media) { settings = withContext(Dispatchers.IO) { media.loadSettings() } }
-    LaunchedEffect(key, files, openLocalFile != null) { if (openLocalFile != null) controller.inspectLocalAudio(key, files, openLocalFile) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch {
-            val bytes = withContext(Dispatchers.IO) { readBounded(context, uri, ArtworkBytesPolicy.MAX_BYTES + 1) }
-            if (bytes != null) controller.importUserImage(key, bytes)
-        }
-    }
-
-    // Gallery state belongs to the match on screen; a different match starts closed.
-    var alternatives by remember(key, state.match?.ref) { mutableStateOf<List<io.github.gamesbyian.chunks.media.TransferMediaController.ArtworkAlternative>?>(null) }
-    var alternativesLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
-    var posters by remember(key, state.match?.ref) { mutableStateOf<List<io.github.gamesbyian.chunks.media.TransferMediaController.ArtworkAlternative>?>(null) }
-    var postersLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
-    var banners by remember(key, state.match?.ref) { mutableStateOf<List<io.github.gamesbyian.chunks.media.TransferMediaController.ArtworkAlternative>?>(null) }
-    var bannersLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
-    var findingMore by remember(key, state.match?.ref) { mutableStateOf(false) }
-    var moreMessage by remember(key, state.match?.ref) { mutableStateOf<String?>(null) }
-    val canFindMore = remember(state.assignment, settings) { controller.canFindMoreImages(key) }
     var refreshing by remember(key, state.match?.ref) { mutableStateOf(false) }
     var refreshMessage by remember(key, state.match?.ref) { mutableStateOf<String?>(null) }
     var refreshAnswered by remember(key, state.match?.ref) { mutableStateOf(false) }
-    var moreAnswered by remember(key, state.match?.ref) { mutableStateOf(false) }
     val canRefresh = remember(state.assignment, settings) { controller.canRefreshDetails(key) }
+    // What was reviewed stays valid only while the same transfers may be shown. Applying also needs this visit.
     val visible = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision
     val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
     val policy = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
@@ -96,7 +82,7 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     LaunchedEffect(groups, assignmentRevision) {
         if (groups.isNotEmpty()) savedGroups = withContext(Dispatchers.IO) { controller.groupImages().map { it.group.ref.id }.toSet() }
     }
-    MediaIdentifyPanel(state, settings, artworkOnly = artworkOnly,
+    MediaIdentifyPanel(state, settings,
         onEnableLookup = {
             scope.launch {
                 settings = withContext(Dispatchers.IO) {
@@ -107,13 +93,9 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onLookup = { controller.lookup(key) },
         onSearch = { kind, text, year -> controller.search(key, kind, text, year) },
         onChoose = { controller.choose(key, it) },
-        onUseCategoryArt = { controller.useCategoryArt(key, it) },
         onReset = { controller.reset(key) },
         modifier = modifier,
-        onPickImage = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onRemoveImage = { controller.removeUserImage(key) },
-        onImageUrl = { controller.importImageUrl(key, it) },
-        localCoverName = localCover?.path?.substringAfterLast('/')?.takeIf { readLocalFile != null },
+        thumbnail = { controller.candidateThumbnail(key, it) },
         related = related,
         groupImages = groups.map { it to controller.groupPreview(key, it) },
         savedGroups = savedGroups,
@@ -122,7 +104,6 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         },
         onSaveGroupImage = { group -> controller.saveGroupImage(key, group) },
         relatedKept = remember(key, chosen, visible, foreground, policy) { controller.relatedKeptCount(key) },
-        onUseEmbeddedArt = state.embeddedTags?.picture?.let { pic -> { controller.importUserImage(key, pic) } },
         onApplyToRelated = { targets, withPoster ->
             controller.applyChoiceTo(key, targets, withPoster, related, chosen, ::currentReview)
         },
@@ -145,67 +126,63 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
             }
         }) else null,
         refreshingDetails = refreshing, refreshDetailsMessage = refreshMessage,
-        onFindMoreImages = if (canFindMore && !moreAnswered) ({
-            findingMore = true
-            scope.launch {
-                val added = controller.findMoreImages(key)
-                moreAnswered = added != null
-                moreMessage = when {
-                    added == null -> "Could not reach ${state.match?.attribution?.providerName ?: "the provider"} right now. Try again later."
-                    added > 0 -> "Found $added more image" + (if (added == 1) "" else "s") + ". Choose from the galleries below."
-                    else -> "No more images were found."
-                }
-                // Galleries already open show the new images straight away.
-                if (added != null && added > 0) {
-                    if (alternatives != null) alternatives = controller.alternatives(key, 16)
-                    if (posters != null) posters = controller.posterAlternatives(key, 16)
-                    if (banners != null) banners = controller.bannerAlternatives(key, 16)
-                }
-                findingMore = false
-            }
-        }) else null,
-        findingMoreImages = findingMore, moreImagesMessage = moreMessage,
-        onLoadAlternatives = {
-            alternativesLoading = true
-            scope.launch { alternatives = controller.alternatives(key, 16); alternativesLoading = false }
-        },
-        alternatives = alternatives, alternativesLoading = alternativesLoading,
-        onChooseAlternative = { controller.chooseAlternative(key, it) },
-        onLoadPosters = {
-            postersLoading = true
-            scope.launch { posters = controller.posterAlternatives(key, 16); postersLoading = false }
-        },
-        posters = posters, postersLoading = postersLoading,
-        onChoosePoster = { controller.choosePoster(key, it) },
-        onLoadBanners = {
-            bannersLoading = true
-            scope.launch { banners = controller.bannerAlternatives(key, 16); bannersLoading = false }
-        },
-        banners = banners, bannersLoading = bannersLoading,
-        onChooseBanner = { controller.chooseBanner(key, it) },
-        onRemoveBanner = { controller.removeBanner(key) },
         onDetailFocus = controller::setDetailFocus,
         onSquareCrop = { controller.setSquareCrop(key, it) },
-        appliedUndoCount = controller.assignmentRevision.collectAsState().value.let { rev -> remember(key, rev, state.assignment, visible, foreground, policy) { controller.appliedUndoCount(key) } },
+        appliedUndoCount = remember(key, assignmentRevision, state.assignment, visible, foreground, policy) { controller.appliedUndoCount(key) },
         onUndoApplied = { controller.undoApplied(key, ::currentReview) },
-        onUndo = if (remember(state.assignment) { controller.canUndo(key) }) ({ controller.undo(key) }) else null,
-        onUseVideoFrame = if (mainVideo != null && openLocalFile != null) ({
-            framing = true
-            scope.launch {
-                val bytes = withContext(Dispatchers.IO) { videoFrameImage(mainVideo, openLocalFile) { shown.get() } }
-                if (bytes != null && shown.get()) controller.importUserImage(key, bytes)
-                frameMessage = if (bytes != null) null else "A frame could not be decoded from ${mainVideo.path.substringAfterLast('/')}."
-                framing = false
-            }
-        }) else null,
-        videoFrameBusy = framing, videoFrameMessage = frameMessage,
-        onUseLocalCover = localCover?.takeIf { readLocalFile != null }?.let { cover -> {
-            scope.launch {
-                val bytes = withContext(Dispatchers.IO) { runCatching { readLocalFile!!(cover) }.getOrNull() }
-                if (bytes != null) controller.importUserImage(key, bytes)
-            }
-        } })
+        onUndo = if (remember(state.assignment) { controller.canUndo(key) }) ({ controller.undo(key) }) else null)
+}
 
+/**
+ * The Artwork modal of one transfer. The controller owns the open picker, so its results, the selection and an
+ * image being added stay while another app is in front. Leaving it for good ends its reads and changes nothing.
+ */
+@Composable
+internal fun TransferArtworkDialog(key: MediaTransferKey, originalName: String, files: List<MediaFileHint> = emptyList(),
+                                   /** Reads a completed *local* file from this transfer (bounded); null when unavailable (e.g. remote). */
+                                   readLocalFile: ((MediaFileHint) -> ByteArray?)? = null,
+                                   /** Opens a completed *local* file for bounded random-access reads; null when unavailable. */
+                                   openLocalFile: ((MediaFileHint) -> io.github.gamesbyian.chunks.media.inspection.MediaByteSource?)? = null,
+                                   onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val controller = LocalTransferMediaController.current ?: remember(context) { ChunksMedia.get(context).controller }
+    val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
+    LaunchedEffect(key, files, openLocalFile != null) { if (openLocalFile != null) controller.inspectLocalAudio(key, files, openLocalFile) }
+    // Asked for after this screen may show the transfer, so the picker's first read is already authorized.
+    var picker by remember(controller, key) { mutableStateOf<io.github.gamesbyian.chunks.media.ArtworkPicker?>(null) }
+    androidx.compose.runtime.DisposableEffect(controller, key) {
+        picker = controller.openArtworkPicker(key)
+        onDispose { if (context.activity()?.isChangingConfigurations != true) picker?.let(controller::closeArtworkPicker) }
+    }
+    val open = picker ?: return
+    val shown by open.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    // The read belongs to the picker, not to this screen: it goes on while the photo picker is in front.
+    val devicePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) controller.addImageToPicker(open, "Your image") {
+            withContext(Dispatchers.IO) { readBounded(context, uri, ArtworkBytesPolicy.MAX_BYTES + 1) }
+        }
+    }
+    val cover = remember(files) { io.github.gamesbyian.chunks.media.LocalCoverFinder.pick(files) }
+    val video = remember(files) { files.filter { it.path.substringAfterLast('.').lowercase() in VIDEO_FRAME_EXTENSIONS }
+        .maxByOrNull { it.sizeBytes ?: 0L } }
+    val own = buildList {
+        add(OwnImageSource("From device") { devicePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+        state.embeddedTags?.picture?.let { bytes -> add(OwnImageSource("Cover in the files") {
+            controller.addImageToPicker(open, "This transfer's files") { bytes } }) }
+        if (cover != null && readLocalFile != null) add(OwnImageSource(cover.path.substringAfterLast('/').take(24)) {
+            controller.addImageToPicker(open, "This transfer's files") { withContext(Dispatchers.IO) { readLocalFile(cover) } } })
+        if (video != null && openLocalFile != null) add(OwnImageSource("Video frame") {
+            controller.addImageToPicker(open, "Video frame") { withContext(Dispatchers.IO) { videoFrameImage(video, openLocalFile) { !open.closed } } } })
+    }
+    ArtworkPickerDialog(shown, state.assignment, open::choose, own, onImageLink = { controller.addLinkToPicker(open, it) },
+        onDismiss = onDismiss, onApply = { scope.launch { if (controller.applyPicker(open)) onDismiss() } })
+}
+
+private tailrec fun Context.activity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.activity()
+    else -> null
 }
 
 private val VIDEO_FRAME_EXTENSIONS = setOf("mkv", "mp4", "m4v", "webm", "mov")
@@ -226,15 +203,22 @@ private suspend fun videoFrameImage(file: MediaFileHint,
     }
 }
 
-/** Detail header block wired to [ChunksMedia]; loads the poster role for the header on demand. */
+/** Detail header block wired to [ChunksMedia]; loads the wide image on demand. */
 @Composable
 fun TransferMediaSummaryRoute(key: MediaTransferKey, originalName: String, files: List<MediaFileHint> = emptyList(),
-                              onChange: () -> Unit, modifier: Modifier = Modifier, showChangeAction: Boolean = true) {
+                              modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val controller = LocalTransferMediaController.current ?: remember(context) { ChunksMedia.get(context).controller }
     val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
-    MediaMetadataSummary(state, onChange, modifier, showChangeAction = showChangeAction, onRequestPoster = { controller.requestPoster(key) },
-        onRequestBanner = { controller.requestBanner(key) })
+    MediaMetadataSummary(state, modifier, onRequestBanner = { controller.requestBanner(key) })
+}
+
+@Composable
+internal fun TransferMediaDetailsRoute(key: MediaTransferKey, originalName: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val controller = LocalTransferMediaController.current ?: remember(context) { ChunksMedia.get(context).controller }
+    val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, controller = controller)
+    MediaDetailsDisclosure(state, modifier)
 }
 
 /** Options → Media artwork & info, wired to [ChunksMedia]. */
