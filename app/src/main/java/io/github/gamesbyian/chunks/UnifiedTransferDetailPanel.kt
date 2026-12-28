@@ -436,10 +436,9 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
             modifier = Modifier.exactValues { rate("Upload rate", transfer.uploadBytesPerSecond) })
         Text(detailFact("Peers: ", (transfer.peers?.toString() ?: "not reported")),
             style = MaterialTheme.typography.bodyMedium)
-        Text(detailFact("Share ratio: ", (transfer.ratioThousandths?.let {
-            RatioDisplay.text(it)
-        } ?: "not reported"), RatioDisplay.color(transfer.ratioThousandths)), style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.exactValues { ratio("Share ratio", transfer.ratioThousandths?.toLong()) })
+        val exactRatio = Modifier.exactValues { ratio("Share ratio", transfer.ratioThousandths?.toLong()) }
+        transfer.ratioThousandths?.let { RatioDisplay.text(it.toLong()) }?.let { RatioBadge(it, exactRatio, "Share ratio: $it") }
+            ?: Text(detailFact("Share ratio: ", "not reported"), exactRatio, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -466,14 +465,13 @@ private fun TransferStorageFacts(transfer: UnifiedTransferObservation) {
 
 /** One fact in the same words as before: quiet label, strong value. */
 @Composable
-private fun detailFact(label: String, value: String, whole: androidx.compose.ui.graphics.Color? = null, strongLabel: Boolean = false) = androidx.compose.ui.text.buildAnnotatedString {
+private fun detailFact(label: String, value: String, strongLabel: Boolean = false) = androidx.compose.ui.text.buildAnnotatedString {
     val quiet = androidx.compose.ui.text.SpanStyle(color = ChunksColors.TextSecondary)
     val strong = androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
     append(label)
     addStyle(if (strongLabel) strong else quiet, 0, label.length)
     append(value)
     addStyle(if (strongLabel) quiet else strong, label.length, length)
-    if (whole != null) addStyle(androidx.compose.ui.text.SpanStyle(color = whole), 0, length)
 }
 
 /** Two across, or the whole row for a single action whose label names a client. */

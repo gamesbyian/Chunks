@@ -103,7 +103,7 @@ internal fun StatusPill(label: String, tone: ChunksTone, modifier: Modifier = Mo
     Text(
         label,
         modifier = modifier
-            .background(tone.badge.shown(chosen), RoundedCornerShape(8.dp))
+            .background(tone.badge.shown(chosen), StatusBadgeShape)
             .padding(horizontal = 9.dp, vertical = 2.dp),
         // The neutral badge is the one without an accent behind its words.
         color = if (tone == ChunksTone.INACTIVE && chosen == null) ChunksColors.Text else ChunksColors.OnAccent,
@@ -111,6 +111,16 @@ internal fun StatusPill(label: String, tone: ChunksTone, modifier: Modifier = Mo
         fontWeight = FontWeight.Bold
     )
 }
+
+// One outline for each kind of badge, whatever its words, so it never changes with a transfer's state or numbers.
+private val StatusBadgeShape = MouldedShape("badge.status", ChunksMoulds.Badge)
+internal val RatioBadgeShape = MouldedShape("badge.ratio", ChunksMoulds.Badge)
+
+/** A ratio's label and value on its band's quiet colour. [shown] is the two-decimal value inside [label]. */
+@Composable
+internal fun RatioBadge(shown: String, modifier: Modifier = Modifier, label: String = "Ratio $shown", fresh: Boolean = true) =
+    Text(label, modifier.background(RatioDisplay.ground(shown, fresh), RatioBadgeShape).padding(horizontal = 7.dp, vertical = 1.dp),
+        color = ChunksColors.Text, style = MaterialTheme.typography.bodySmall)
 
 /** One wrapping pass over item sizes: which line each item is on, line heights and total size. */
 private class WrapLines(widths: List<Int>, heights: List<Int>, maxWidth: Int, space: Int, val between: Int) {
@@ -177,10 +187,7 @@ internal fun WrapRow(modifier: Modifier = Modifier, gap: Dp = 8.dp, lineGap: Dp 
     })
 }
 
-/** A colour for a last-known value: nearer the quiet text, and still readable. */
-private fun staleTint(color: Color) = androidx.compose.ui.graphics.lerp(color, ChunksColors.TextSecondary, .5f)
-
-/** Rates, ratio and peers as one wrapping line, each in its own colour (see [ColourRole]) beside neutral extras. Moving rates take their colour too. */
+/** Rates, ratio and peers as one wrapping line: rates in their own colours (see [ColourRole]), the ratio on its badge. Moving rates take their colour too. */
 @Composable
 internal fun TransferMetrics(
     down: Long?, up: Long?, modifier: Modifier = Modifier,
@@ -200,11 +207,9 @@ internal fun TransferMetrics(
             if (fresh && down != null) ColourRole.RATE_DOWN.color else quiet, fresh && down != null && down > 0) }
         rate(up)?.let { TransferMetric(R.drawable.chunks_glyph_rate_up, "Upload", it,
             if (fresh && up != null) ColourRole.RATE_UP.color else quiet, fresh && up != null && up > 0) }
-        if (ratioThousandths != null || showUnreported) Text("Ratio " + (ratioThousandths?.let {
-            RatioDisplay.text(it) } ?: "not reported"), style = MaterialTheme.typography.bodySmall,
-            // A last-known ratio is still the client's own figure, but it is not live.
-            color = RatioDisplay.color(ratioThousandths)?.let { if (fresh) it else staleTint(it) }
-                ?: if (ratioThousandths == null) quiet else ChunksColors.Text)
+        // A last-known ratio is still the client's own figure, but it is not live. An unknown one has no badge at all.
+        if (ratioThousandths != null) RatioBadge(RatioDisplay.text(ratioThousandths), fresh = fresh)
+        else if (showUnreported) Text("Ratio not reported", style = MaterialTheme.typography.bodySmall, color = quiet)
         peers?.let { TransferMetric(R.drawable.chunks_glyph_peers, "Connected peers", it.toString(), quiet) }
     }
 }

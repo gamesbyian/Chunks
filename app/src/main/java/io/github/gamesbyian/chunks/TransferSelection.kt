@@ -23,6 +23,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -59,14 +63,17 @@ internal fun TransferToolButtons(
     onDiscover: (() -> Unit)?, onShortcuts: () -> Unit,
     /** Null when there is nothing whose text could be selected. */
     onSelectText: (() -> Unit)?, onNames: () -> Unit, onDevice: () -> Unit
-) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    ResponsiveActionGroup(Modifier.weight(1f), maxColumns = 2) { place ->
-        OutlinedButton(onClick = onFindFiles, enabled = enabled, modifier = place.testTag("transfers-find-files")) {
-            GlyphLabel(R.drawable.chunks_glyph_scan, if (findingFiles) "Done finding files" else "Find files…")
-        }
-        if (onDiscover != null) OutlinedButton(onClick = onDiscover, modifier = place.testTag("transfers-discover")) {
-            GlyphLabel(R.drawable.chunks_glyph_feed, "Discover")
-        }
+) = FilledRows(gap = 8.dp) {
+    val place = Modifier.heightIn(min = 48.dp)
+    // Just enough room at the sides to keep the row whole at slightly larger text on a narrow phone.
+    val padding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+    OutlinedButton(onClick = onFindFiles, enabled = enabled, contentPadding = padding,
+        modifier = place.layoutId(Stretch).testTag("transfers-find-files")) {
+        GlyphLabel(R.drawable.chunks_glyph_scan, if (findingFiles) "Done finding files" else "Find files…")
+    }
+    if (onDiscover != null) OutlinedButton(onClick = onDiscover, contentPadding = padding,
+        modifier = place.layoutId(Stretch).testTag("transfers-discover")) {
+        GlyphLabel(R.drawable.chunks_glyph_feed, "Discover")
     }
     var open by remember { mutableStateOf(false) }
     Box {
@@ -83,6 +90,43 @@ internal fun TransferToolButtons(
             tool("Select transfer text", "transfers-select-text", onSelectText)
             tool("Review names", "transfers-review-names", onNames)
             tool("Device transfer controls", "transfers-device-controls", onDevice)
+        }
+    }
+}
+
+private val Stretch = Any()
+
+/**
+ * Items side by side for as long as each fits with its words on one line, then on a further row. Those marked [Stretch]
+ * share what is left of their row; the others keep their own size. Items in one row are equally high.
+ */
+@Composable
+private fun FilledRows(gap: Dp, content: @Composable () -> Unit) = Layout(content, Modifier.fillMaxWidth()) { items, limits ->
+    val space = gap.roundToPx()
+    val room = limits.maxWidth
+    val wanted = items.map { it.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(room) }
+    val rows = mutableListOf<MutableList<Int>>()
+    var used = 0
+    items.indices.forEach { index ->
+        if (rows.isEmpty() || used + space + wanted[index] > room) { rows += mutableListOf(index); used = wanted[index] }
+        else { rows.last() += index; used += space + wanted[index] }
+    }
+    val placed = rows.map { row ->
+        val grow = row.filter { items[it].layoutId === Stretch }
+        val left = room - space * (row.size - 1) - row.sumOf { wanted[it] }
+        // Equal widths when every label fits in one, otherwise each gets its own and a share of the rest.
+        val even = if (grow.isEmpty()) 0 else (left + grow.sumOf { wanted[it] }) / grow.size
+        val widths = row.map { if (it !in grow) wanted[it] else if (grow.all { one -> wanted[one] <= even }) even else wanted[it] + left / grow.size }
+        val height = row.indices.maxOf { items[row[it]].minIntrinsicHeight(widths[it]) }
+        row.indices.map { items[row[it]].measure(Constraints.fixedWidth(widths[it]).copy(minHeight = height)) }
+    }
+    val heights = placed.map { row -> row.maxOf { it.height } }
+    layout(room, heights.sum() + space * (rows.size - 1).coerceAtLeast(0)) {
+        var y = 0
+        placed.forEachIndexed { index, row ->
+            var x = 0
+            row.forEach { it.placeRelative(x, y); x += it.width + space }
+            y += heights[index] + space
         }
     }
 }

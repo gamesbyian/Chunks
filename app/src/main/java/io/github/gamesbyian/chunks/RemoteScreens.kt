@@ -1705,8 +1705,8 @@ internal fun TransferCard(
                 )
             }
             RemoteRateEvidence.detailLines(transfer).forEach { fact ->
-                val ratio = fact.substringAfter("Ratio: ", "").takeIf { it.toDoubleOrNull() != null }?.let(RatioDisplay::color)
-                Text(fact, style = MaterialTheme.typography.bodySmall, color = ratio ?: Color.Unspecified)
+                if (ratio != null && fact.startsWith("Ratio: ")) RatioBadge(RatioDisplay.text(ratio.toLong()), fresh = !stale)
+                else Text(fact, style = MaterialTheme.typography.bodySmall)
             }
             Units.finishedIn(transfer.addedAtEpochMillis, transfer.finishedAtEpochMillis,
                 1_000_000.takeIf { transfer.sizeBytes > 0 && transfer.completedBytes == transfer.sizeBytes })

@@ -38,29 +38,32 @@ class ColourChoicesTest {
         }
     }
 
-    @Test fun aRatioIsColouredByTheTwoDecimalsThatAreShown() {
-        fun colour(thousandths: Long) = RatioDisplay.text(thousandths) to RatioDisplay.color(thousandths)
+    @Test fun aRatioStandsOnTheColourOfTheTwoDecimalsThatAreShown() {
+        fun ground(thousandths: Long) = RatioDisplay.text(thousandths) to RatioDisplay.ground(RatioDisplay.text(thousandths))
+        val hues = listOf(null) + EnvironmentHue.entries
         for (palette in listOf(ChunksDarkPalette, ChunksLightPalette)) {
             ChunksColors.palette = palette
-            val green = ColourRole.RATIO_REACHED.color
-            val red = ColourRole.RATIO_BELOW.color
+            choose(ColourChoices.State())
+            val green = RatioDisplay.ground("1.00")
+            val red = RatioDisplay.ground("0.99")
             assertTrue("$green is green", green.green > green.red && green.green > green.blue)
             assertTrue("$red is red", red.red > red.green && red.red > red.blue)
-            assertEquals("0.99" to red, colour(994))
-            assertEquals("1.00" to green, colour(995))
-            assertEquals("1.00" to green, colour(1_000))
-            assertEquals("0.00" to red, colour(0))
-            assertEquals("12.35" to green, colour(12_345))
-            for (ground in listOf(palette.surface, palette.surfaceRaised, palette.background))
-                for (ink in listOf(red, green)) assertTrue(contrast(ink, ground) >= 4.5f)
+            assertEquals("0.99" to red, ground(994))
+            assertEquals("1.00" to green, ground(995))
+            assertEquals("1.00" to green, ground(1_000))
+            assertEquals("0.00" to red, ground(0))
+            assertEquals("12.35" to green, ground(12_345))
+            // Whatever colour is chosen, the theme's own text stays readable on it, live or last known.
+            for (hue in hues) {
+                choose(ColourChoices.State(listOfNotNull(hue).associateBy { ColourRole.RATIO_REACHED }))
+                for (fresh in listOf(true, false))
+                    assertTrue("$hue $fresh", contrast(palette.text, RatioDisplay.ground("2.00", fresh)) >= 4.5f)
+                assertEquals("the other band keeps its own", red, RatioDisplay.ground("0.50"))
+            }
+            choose(ColourChoices.State(ratio = false))
+            assertEquals("neutral without colour coding", palette.surfaceRaised, RatioDisplay.ground("2.00"))
+            assertEquals(palette.surfaceRaised, RatioDisplay.ground("0.50"))
         }
-        assertNull("no ratio, no colour", RatioDisplay.color(null as Long?))
-        choose(ColourChoices.State(ratio = false))
-        assertNull(RatioDisplay.color(2_000))
-        choose(ColourChoices.State(mapOf(ColourRole.RATIO_REACHED to EnvironmentHue.CYAN)))
-        ChunksColors.palette = ChunksDarkPalette
-        assertEquals(ChunksDarkPalette.cyan, RatioDisplay.color(2_000))
-        assertEquals("the other band keeps its own", ColourRole.RATIO_BELOW.shown(null), RatioDisplay.color(500))
     }
 
     @Test fun everyChosenColourStaysReadable() {
