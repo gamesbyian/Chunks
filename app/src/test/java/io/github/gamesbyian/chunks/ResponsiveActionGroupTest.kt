@@ -115,6 +115,21 @@ class ResponsiveActionGroupTest {
         assertTrue(bounds[1].right < bounds[2].left)
     }
 
+    /** Half a narrow row at 200% text would break these words in the middle. */
+    @Test fun longLabelsStackOnlyWhenHalfARowIsTooNarrowForThem() {
+        val labels = listOf("Inspect Transmission", "Review BiglyBT queue")
+        val scale = androidx.compose.runtime.mutableStateOf(1f)
+        rule.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) { ChunksTheme {
+            Box(Modifier.width(288.dp)) { ResponsiveActionGroup(maxColumns = 2) { place ->
+                labels.forEach { OutlinedButton(onClick = {}, modifier = place) { Text(it) } }
+            } }
+        } } }
+        fun bounds() = labels.map { rule.onNodeWithText(it).getUnclippedBoundsInRoot() }
+        assertEquals(bounds()[0].top, bounds()[1].top)
+        rule.runOnIdle { scale.value = 2f }
+        assertTrue(bounds()[1].top >= bounds()[0].bottom && bounds()[0].right - bounds()[0].left == 288.dp)
+    }
+
     /** Details' environment-named actions cap at two across even with room for three. */
     @Test fun longLabelActionsCapAtTwoAcrossOnAWidePhone() {
         val labels = listOf("Review Start / Stop", "Open Seedbox two transfers", "Refresh Seedbox two")

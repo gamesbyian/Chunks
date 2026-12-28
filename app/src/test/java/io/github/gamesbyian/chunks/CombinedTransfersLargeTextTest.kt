@@ -55,6 +55,11 @@ class CombinedTransfersLargeTextTest {
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS).performScrollTo().performClick()
     }
 
+    private fun clickMoreTools() {
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("transfers-more-tools"))
+        rule.onNodeWithTag("transfers-more-tools").performClick()
+    }
+
     private fun show(openLocal: IntArray, back: IntArray) {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         // Explicit local-only scope is a real filtered view, so the full
@@ -88,28 +93,20 @@ class CombinedTransfersLargeTextTest {
         val backed = intArrayOf(0)
         show(opened, backed)
         clickFilters()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Viewing:", substring = true))
-        rule.onNodeWithText("Viewing:", substring = true).assertExists()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Filter transfers"))
-        rule.onNodeWithText("Filter transfers").assertExists()
-        // This label lives inside a lazy list item, not a nested ScrollState.
-        // Scroll the LazyColumn itself to the matching descendant.
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Change sort & grouping", substring = true))
-        rule.onNodeWithText("Change sort & grouping", substring = true).performClick()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Sort by"))
+        TransferViewActions.tab(rule, TransferViewTab.SORT)
         rule.onNodeWithText("Sort by").assertExists()
+        TransferViewActions.close(rule)
 
-        // Batch controls begin collapsed to prioritize the first transfer.
+        // One tap selects at once and the next one leaves again.
         clickBatch()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Select…"))
-        val select = rule.onNodeWithText("Select…")
+        val select = rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)
         val selectionBounds = select.getUnclippedBoundsInRoot()
         assertTrue("Selection button is at least 48dp tall", selectionBounds.bottom - selectionBounds.top >= 48.dp)
-        select.performClick()
-        rule.onNodeWithText("Done selecting").assertExists()
-        rule.onNodeWithText("Done selecting").performClick()
+        assertEquals("On, 0 selected", select.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription])
+        clickBatch()
+        assertEquals("Off", select.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription])
 
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Device transfer controls"))
+        clickMoreTools()
         val open = rule.onNodeWithText("Device transfer controls")
         val openBounds = open.getUnclippedBoundsInRoot()
         assertTrue("Device recovery entry keeps a 48dp touch target", openBounds.bottom - openBounds.top >= 48.dp)
@@ -126,17 +123,15 @@ class CombinedTransfersLargeTextTest {
         val backed = intArrayOf(0)
         show(opened, backed)
         clickFilters()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Change sort & grouping", substring = true))
-        rule.onNodeWithText("Change sort & grouping", substring = true).performClick()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Group by client"))
-        val grouping = rule.onNodeWithContentDescription("Group by client")
+        TransferViewActions.tab(rule, TransferViewTab.SORT)
+        val grouping = rule.onNodeWithText("By client").performScrollTo()
         val bounds = grouping.getUnclippedBoundsInRoot()
         assertTrue("Group toggle retains its minimum touch target", bounds.bottom - bounds.top >= 48.dp)
 
         // The old chooser must not remain below the transfer inventory.
         rule.onNodeWithText("Client colours…").assertDoesNotExist()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(
-            hasText("Device transfer controls"))
+        TransferViewActions.close(rule)
+        clickMoreTools()
         val recovery = rule.onNodeWithText("Device transfer controls")
         val recoveryBounds = recovery.getUnclippedBoundsInRoot()
         assertTrue("Advanced device recovery entry remains 48dp tall",
@@ -149,18 +144,16 @@ class CombinedTransfersLargeTextTest {
         val opened = intArrayOf(0)
         val backed = intArrayOf(0)
         show(opened, backed)
-        val list = rule.onNode(hasScrollToIndexAction())
         // The current-value summary opens all chips on demand, without
         // horizontal scrolling or losing the saved environment selection.
         clickFilters()
-        list.performScrollToNode(hasText("Tracker error"))
-        rule.onNodeWithText("Tracker error").performClick()
+        TransferViewActions.choose(rule, "Tracker error")
+        TransferViewActions.apply(rule)
         assertEquals(UnifiedTransferFilter.TRACKER_ERROR,
             CombinedViewPreferences(ApplicationProvider.getApplicationContext<android.content.Context>()).load().filter)
-        list.performScrollToNode(hasText("Change sort & grouping", substring = true))
-        rule.onNodeWithText("Change sort & grouping", substring = true).performClick()
-        list.performScrollToNode(hasText("Availability"))
-        rule.onNodeWithText("Availability").performClick()
+        TransferViewActions.open(rule, TransferViewTab.SORT)
+        TransferViewActions.choose(rule, "Availability")
+        TransferViewActions.apply(rule)
         assertEquals(UnifiedSortKey.AVAILABILITY,
             CombinedViewPreferences(ApplicationProvider.getApplicationContext<android.content.Context>()).load().sortKey)
         assertEquals(0, opened[0])

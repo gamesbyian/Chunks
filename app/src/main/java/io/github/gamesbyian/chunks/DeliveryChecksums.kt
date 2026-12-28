@@ -86,10 +86,12 @@ private fun ChecksumTools(rows: List<Pending>, text: String, scope: String, enab
         expanded && enabled && current() && TransferPrivacyRuntime.lifecycleRevision == foreground
     }
     SelectableInformation(clipboard) { Text(text) }
-    if (rows.size == 1) OutlinedButton(onClick = { clipboard.copy(rows.single().digest) },
-        enabled = enabled, modifier = button) { Text("Copy SHA-256 only") }
-    OutlinedButton(onClick = { clipboard.copy(text) }, enabled = enabled, modifier = button) {
-        Text("Copy SHA256SUMS for $scope")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (rows.size == 1) OutlinedButton(onClick = { clipboard.copy(rows.single().digest) },
+            enabled = enabled, modifier = place) { Text("Copy SHA-256 only") }
+        OutlinedButton(onClick = { clipboard.copy(text) }, enabled = enabled, modifier = place) {
+            Text("Copy SHA256SUMS for $scope")
+        }
     }
     var supplied by remember(rows, TransferPrivacyRuntime.visibilityRevision, expanded) { mutableStateOf("") }
     OutlinedTextField(supplied, { supplied = it.take(limit + 1) },

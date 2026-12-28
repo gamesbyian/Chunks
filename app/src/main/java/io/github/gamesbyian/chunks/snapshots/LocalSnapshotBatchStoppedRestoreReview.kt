@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,13 +64,15 @@ internal fun LocalSnapshotBatchStoppedRestoreReview(
                     "Refresh and compare the snapshot before another confirmation.",
                 color = MaterialTheme.colorScheme.error
             )
-            Button(onClick = onConfirm, enabled = eligible,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Text("Confirm ${draft.originals.size} stopped restores")
-            }
-            OutlinedButton(onClick = onCancel,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Cancel batch restore")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                Button(onClick = onConfirm, enabled = eligible,
+                    modifier = place) {
+                    Text("Confirm ${draft.originals.size} stopped restores")
+                }
+                OutlinedButton(onClick = onCancel,
+                    modifier = place) {
+                    Text("Cancel batch restore")
+                }
             }
         }
     }

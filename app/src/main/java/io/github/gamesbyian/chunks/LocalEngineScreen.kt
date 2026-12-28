@@ -2638,19 +2638,21 @@ internal fun LocalEngineScreen(
             onValueChange = { listSettings.query = it },
             label = "Search transfers on this device"
         )
-        OutlinedButton(onClick = { showBatchTools = !showBatchTools },
-            modifier = Modifier.heightIn(min = 48.dp)
-                .semantics { stateDescription = if (showBatchTools) "Expanded" else "Collapsed" }) {
-            Text(if (showBatchTools) "Hide batch tools" else "Batch tools")
-        }
-        OutlinedButton(
-            onClick = { showListOptions = !showListOptions },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .semantics { stateDescription = if (showListOptions) "Expanded" else "Collapsed" }
-        ) {
-            Text((if (showListOptions) "Hide" else "Choose") + " filters & sort · " +
-                listSettings.filter.label + " · " + listSettings.order.label + " · " +
-                listSettings.order.directionLabel(listSettings.direction))
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { showBatchTools = !showBatchTools },
+                modifier = place
+                    .semantics { stateDescription = if (showBatchTools) "Expanded" else "Collapsed" }) {
+                Text(if (showBatchTools) "Hide batch tools" else "Batch tools")
+            }
+            OutlinedButton(
+                onClick = { showListOptions = !showListOptions },
+                modifier = place
+                    .semantics { stateDescription = if (showListOptions) "Expanded" else "Collapsed" }
+            ) {
+                Text((if (showListOptions) "Hide" else "Choose") + " filters & sort · " +
+                    listSettings.filter.label + " · " + listSettings.order.label + " · " +
+                    listSettings.order.directionLabel(listSettings.direction))
+            }
         }
         if (showListOptions) {
         // Wrapping chips keeps the final filter/sort option reachable by
@@ -3284,13 +3286,15 @@ SettingsCard {
             Text("Connected remote client tools", style = MaterialTheme.typography.titleMedium)
             Text("These tools operate only on the currently authenticated remote client. Opening a tool does not submit an Add or change any torrent.",
                 style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = onRemotePlaces,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                GlyphLabel(R.drawable.chunks_glyph_folder, "Remote folders & destinations")
-            }
-            OutlinedButton(onClick = onRemoteOrganize,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                GlyphLabel(R.drawable.chunks_glyph_collection, "Remote collections")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = onRemotePlaces,
+                    modifier = place) {
+                    GlyphLabel(R.drawable.chunks_glyph_folder, "Remote folders & destinations")
+                }
+                OutlinedButton(onClick = onRemoteOrganize,
+                    modifier = place) {
+                    GlyphLabel(R.drawable.chunks_glyph_collection, "Remote collections")
+                }
             }
 }
         }
@@ -3405,11 +3409,13 @@ SettingsCard {
             }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
-            if (onOpenAdd != null) OutlinedButton(onClick = onOpenAdd,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_folder, "Download location and Save to…") }
-            if (onSmartRouting != null) OutlinedButton(onClick = onSmartRouting,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .testTag("chunks.options.smart_routing")) { GlyphLabel(R.drawable.chunks_glyph_connections, "Smart Routing…") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                if (onOpenAdd != null) OutlinedButton(onClick = onOpenAdd,
+                    modifier = place) { GlyphLabel(R.drawable.chunks_glyph_folder, "Download location and Save to…") }
+                if (onSmartRouting != null) OutlinedButton(onClick = onSmartRouting,
+                    modifier = place
+                        .testTag("chunks.options.smart_routing")) { GlyphLabel(R.drawable.chunks_glyph_connections, "Smart Routing…") }
+            }
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.restoreRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         var bep52Notice by remember(place) { mutableStateOf<String?>(null) }
         bep52Notice?.let { Text(it) }

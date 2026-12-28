@@ -8,15 +8,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+
+/** Less room than this, counted at ordinary text size, is too narrow for two long labels. */
+private val LongLabelRow = 220.dp
 
 /**
  * Shared compact action layout. The caller still owns each action and its
  * enabled state. Keep two buttons across on narrow locals or enlarged text,
  * and three across where there is room. Further buttons wrap to another row
- * rather than becoming an unnecessarily tall one-button-per-row stack.
+ * rather than becoming an unnecessarily tall one-button-per-row stack. Long
+ * labels (two across) do stack once half a row would break their words.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -29,7 +34,8 @@ internal fun ResponsiveActionGroup(
     require(maxColumns in 2..3)
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = minOf(maxColumns, if (maxWidth < 380.dp || fontScale >= 1.5f) 2 else 3)
+        val columns = if (maxColumns == 2 && maxWidth / fontScale < LongLabelRow) 1
+            else minOf(maxColumns, if (maxWidth < 380.dp || fontScale >= 1.5f) 2 else 3)
         val gap = 8.dp
         // Whole pixels, rounded down: rounding each cell up would overflow the row by a pixel at odd
         // widths and drop the last button onto a line of its own.
@@ -42,7 +48,9 @@ internal fun ResponsiveActionGroup(
             verticalArrangement = Arrangement.spacedBy(gap),
             maxItemsInEachRow = columns
         ) {
-            content(Modifier.width(buttonWidth).heightIn(min = 48.dp).fillMaxRowHeight())
+            CompositionLocalProvider(LocalButtonPadding provides CompactButtonPadding) {
+                content(Modifier.width(buttonWidth).heightIn(min = 48.dp).fillMaxRowHeight())
+            }
         }
     }
 }

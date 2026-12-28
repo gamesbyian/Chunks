@@ -114,28 +114,30 @@ internal fun AliasBatchReviewScreen(
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleLarge)
                         Text("Only local Chunks labels will change. No RPC requests or filesystem changes.")
-                        OutlinedButton(onClick = { awaitingApproval = emptyList() },
-                            modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Back to editing")
-                        }
-                        Button(onClick = {
-                            val review = awaitingApproval
-                            val saved = runCatching {
-                                aliasStore.saveReviewedBatch(aliasScope, review)
-                            }.getOrDefault(false)
-                            if (saved) {
-                                undoAvailable = review
-                                awaitingApproval = emptyList()
-                                selected.clear()
-                                edits.clear()
-                                onAliasesChanged()
-                                feedback = "Names saved on this device."
-                            } else {
-                                awaitingApproval = emptyList()
-                                feedback = "No names were changed. One or more already have aliases or local saving failed. Refresh the review."
+                        ResponsiveActionGroup(maxColumns = 2) { place ->
+                            OutlinedButton(onClick = { awaitingApproval = emptyList() },
+                                modifier = place) {
+                                Text("Back to editing")
                             }
-                        }, modifier = Modifier.heightIn(min = 52.dp)) {
-                            Text("Apply these local display names")
+                            Button(onClick = {
+                                val review = awaitingApproval
+                                val saved = runCatching {
+                                    aliasStore.saveReviewedBatch(aliasScope, review)
+                                }.getOrDefault(false)
+                                if (saved) {
+                                    undoAvailable = review
+                                    awaitingApproval = emptyList()
+                                    selected.clear()
+                                    edits.clear()
+                                    onAliasesChanged()
+                                    feedback = "Names saved on this device."
+                                } else {
+                                    awaitingApproval = emptyList()
+                                    feedback = "No names were changed. One or more already have aliases or local saving failed. Refresh the review."
+                                }
+                            }, modifier = place) {
+                                Text("Apply these local display names")
+                            }
                         }
                     }
                 }
@@ -158,17 +160,19 @@ internal fun AliasBatchReviewScreen(
                 if (proposals.isNotEmpty()) {
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedButton(onClick = {
-                            proposals.forEach { selected[it.hash] = true }
-                            feedback = null
-                        }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Select shown")
-                        }
-                        OutlinedButton(onClick = {
-                            selected.clear()
-                            feedback = null
-                        }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Clear")
+                        ResponsiveActionGroup(maxColumns = 2) { place ->
+                            OutlinedButton(onClick = {
+                                proposals.forEach { selected[it.hash] = true }
+                                feedback = null
+                            }, modifier = place) {
+                                Text("Select shown")
+                            }
+                            OutlinedButton(onClick = {
+                                selected.clear()
+                                feedback = null
+                            }, modifier = place) {
+                                Text("Clear")
+                            }
                         }
                     }
                     Button(

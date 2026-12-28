@@ -394,14 +394,16 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         SecurePasswordInput(password, { password = it }, label = "Password (optional)",
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.password"))
-        OutlinedButton(onClick = {
-            draft()?.let { proxy -> run(changesSaved = false) { LocalPeerProxySettings.Result.Applied(port.test(proxy)) } }
-        }, enabled = loaded && !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.test")) { Text("Test proxy") }
-        Button(onClick = { draft()?.let { p -> run { port.use(p) } } }, enabled = loaded && !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.use")) { Text("Use this proxy") }
-        if (saved != null) OutlinedButton(onClick = { run { port.stop() } }, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.stop")) { Text("Stop using the proxy") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = {
+                draft()?.let { proxy -> run(changesSaved = false) { LocalPeerProxySettings.Result.Applied(port.test(proxy)) } }
+            }, enabled = loaded && !busy,
+                modifier = place.testTag("$PEER_PROXY_TAG.test")) { Text("Test proxy") }
+            Button(onClick = { draft()?.let { p -> run { port.use(p) } } }, enabled = loaded && !busy,
+                modifier = place.testTag("$PEER_PROXY_TAG.use")) { Text("Use this proxy") }
+            if (saved != null) OutlinedButton(onClick = { run { port.stop() } }, enabled = !busy,
+                modifier = place.testTag("$PEER_PROXY_TAG.stop")) { Text("Stop using the proxy") }
+        }
         if (busy) Text("Working…", style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$PEER_PROXY_TAG.message")) }

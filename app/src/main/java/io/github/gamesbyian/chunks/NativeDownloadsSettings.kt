@@ -168,21 +168,23 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                         onReview = { saved -> PortableDownloadSettings.review(client, current, saved.key, saved.value)?.let(::choose) },
                         current = ::available)
                 }
-                if (folderEditor != null && current.defaultDirectory != null) OutlinedButton(onClick = {
-                    if (available()) {
-                        result = null
-                        folderDraft = current.defaultDirectory
-                        folderReview = null
-                        editingFolder = true
-                    }
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Change default folder") }
-                if (folderEditor != null && current.incompleteDirectory != null) OutlinedButton(onClick = {
-                    if (available()) {
-                        result = null
-                        secondDraft = current.incompleteDirectory
-                        secondReview = false
-                    }
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${secondFolderName(kind)} folder") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    if (folderEditor != null && current.defaultDirectory != null) OutlinedButton(onClick = {
+                        if (available()) {
+                            result = null
+                            folderDraft = current.defaultDirectory
+                            folderReview = null
+                            editingFolder = true
+                        }
+                    }, modifier = place) { Text("Change default folder") }
+                    if (folderEditor != null && current.incompleteDirectory != null) OutlinedButton(onClick = {
+                        if (available()) {
+                            result = null
+                            secondDraft = current.incompleteDirectory
+                            secondReview = false
+                        }
+                    }, modifier = place) { Text("Change ${secondFolderName(kind)} folder") }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DownloadsField.entries.filter { ClientDownloadsEditor.valueOf(current, it) != null }.forEach { candidate ->
                         OutlinedButton(onClick = { choose(candidate) },

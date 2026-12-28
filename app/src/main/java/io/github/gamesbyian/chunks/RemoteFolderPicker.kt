@@ -347,54 +347,54 @@ internal fun RemoteFolderPicker(
                             }
                             Row(Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { showNewFolder = false },
-                                    enabled = !creating, modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text("Cancel folder") }
-                                Button(
-                                    onClick = {
-                                        val rootForCreate = root
-                                        val parentForCreate = currentPage.path
-                                        val nameForCreate = newFolderName
-                                        if (rootForCreate != null &&
-                                            RuTorrentFileManager.validLeaf(nameForCreate) &&
-                                            (parentForCreate.trimEnd('/') + "/" + nameForCreate) != uncertainPath) {
-                                            creating = true
-                                            createStatus = null
-                                            scope.launch {
-                                                try {
-                                                    val outcome = withContext(Dispatchers.IO) {
-                                                        remote.createServerFolder(
-                                                            rootForCreate, parentForCreate, nameForCreate)
-                                                    }
-                                                    when (outcome) {
-                                                        is RemoteFolderCreateOutcome.Created -> {
-                                                            showNewFolder = false
-                                                            result = null
-                                                            current = outcome.path
-                                                            revision++
-                                                            createStatus = "Folder created and verified."
-                                                            uncertainPath = null
+                                ResponsiveActionGroup(maxColumns = 2) { place ->
+                                    TextButton(onClick = { showNewFolder = false },
+                                        enabled = !creating, modifier = place) { Text("Cancel folder") }
+                                    Button(
+                                        onClick = {
+                                            val rootForCreate = root
+                                            val parentForCreate = currentPage.path
+                                            val nameForCreate = newFolderName
+                                            if (rootForCreate != null &&
+                                                RuTorrentFileManager.validLeaf(nameForCreate) &&
+                                                (parentForCreate.trimEnd('/') + "/" + nameForCreate) != uncertainPath) {
+                                                creating = true
+                                                createStatus = null
+                                                scope.launch {
+                                                    try {
+                                                        val outcome = withContext(Dispatchers.IO) {
+                                                            remote.createServerFolder(
+                                                                rootForCreate, parentForCreate, nameForCreate)
                                                         }
-                                                        RemoteFolderCreateOutcome.AlreadyExists ->
-                                                            createStatus = "That folder already exists. Choose it from the list."
-                                                        RemoteFolderCreateOutcome.Refused ->
-                                                            createStatus = "The remote client refused to create the folder. Nothing was confirmed."
-                                                        RemoteFolderCreateOutcome.Uncertain -> {
-                                                            uncertainPath = parentForCreate.trimEnd('/') + "/" + nameForCreate
-                                                            showNewFolder = false
-                                                            createStatus = "Chunks couldn't confirm whether the folder was created. Check the folder list. Chunks won't try again automatically."
-                                                            revision++
+                                                        when (outcome) {
+                                                            is RemoteFolderCreateOutcome.Created -> {
+                                                                showNewFolder = false
+                                                                result = null
+                                                                current = outcome.path
+                                                                revision++
+                                                                createStatus = "Folder created and verified."
+                                                                uncertainPath = null
+                                                            }
+                                                            RemoteFolderCreateOutcome.AlreadyExists ->
+                                                                createStatus = "That folder already exists. Choose it from the list."
+                                                            RemoteFolderCreateOutcome.Refused ->
+                                                                createStatus = "The remote client refused to create the folder. Nothing was confirmed."
+                                                            RemoteFolderCreateOutcome.Uncertain -> {
+                                                                uncertainPath = parentForCreate.trimEnd('/') + "/" + nameForCreate
+                                                                showNewFolder = false
+                                                                createStatus = "Chunks couldn't confirm whether the folder was created. Check the folder list. Chunks won't try again automatically."
+                                                                revision++
+                                                            }
                                                         }
-                                                    }
-                                                } finally { creating = false }
+                                                    } finally { creating = false }
+                                                }
                                             }
-                                        }
-                                    },
-                                    enabled = !creating && !reconciling &&
-                                        RuTorrentFileManager.validLeaf(newFolderName) &&
-                                        (currentPage.path.trimEnd('/') + "/" + newFolderName) != uncertainPath,
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text(if (creating) "Creating…" else "Create folder") }
+                                        },
+                                        enabled = !creating && !reconciling &&
+                                            RuTorrentFileManager.validLeaf(newFolderName) &&
+                                            (currentPage.path.trimEnd('/') + "/" + newFolderName) != uncertainPath,
+                                        modifier = place) { Text(if (creating) "Creating…" else "Create folder") }
+                                }
                             }
                         }
                     } else if (currentPage != null && !manualMode) {

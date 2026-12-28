@@ -248,24 +248,26 @@ internal fun LocalDataBudgetOptions(
         if (report != null && open) {
             val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = reportCurrent)
             SelectableInformation(clipboard) { Text(report) }
-            OutlinedButton(onClick = {
-                val journal = store ?: return@OutlinedButton
-                if (copying || !reportCurrent()) return@OutlinedButton
-                copying = true
-                scope.launch {
-                    try {
-                        lock.withLock {
-                            val observed = withContext(Dispatchers.IO) { journal.read() }
-                            state = observed
-                            if (reportCurrent()) clipboard.copy(report)
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = {
+                    val journal = store ?: return@OutlinedButton
+                    if (copying || !reportCurrent()) return@OutlinedButton
+                    copying = true
+                    scope.launch {
+                        try {
+                            lock.withLock {
+                                val observed = withContext(Dispatchers.IO) { journal.read() }
+                                state = observed
+                                if (reportCurrent()) clipboard.copy(report)
+                            }
+                        } finally {
+                            copying = false
                         }
-                    } finally {
-                        copying = false
                     }
+                }, enabled = !copying, modifier = place) { Text("Copy recorded data usage") }
+                OutlinedButton(onClick = { review = null }, modifier = place) {
+                    Text("Done reviewing data usage")
                 }
-            }, enabled = !copying, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy recorded data usage") }
-            OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Done reviewing data usage")
             }
         } else if (settings.enabled && current?.usage?.lastObservedMillis != null) {
             OutlinedButton(onClick = {

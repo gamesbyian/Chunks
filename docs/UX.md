@@ -559,6 +559,15 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 - Without a gesture: Move, Remove and Share are also accessibility actions of the card, and all three are in Details.
 - Start and Stop are the everyday words. Pause appears only in Details, for a client where it is a different action.
 
+### Transfers toolbar, filter window and selection (2026-12-28)
+
+- **Toolbar.** Search, Refresh, Filter and Select sit in one row. Find files… and More tools stand side by side below them. More tools holds saved searches and pinned transfers, copying names as text, name reviews and the client's own controls.
+- **Filter icon.** It is highlighted, with a dot, only while a status, type, label or collection filter hides transfers. Sorting, grouping, display choices and having opened the window never light it. The chosen client and the search text have their own controls in view, so they do not light it either; the window says when they are also hiding transfers.
+- **Filter window.** One window has the tabs Filter, Sort, Display and Saved. Its title, close button and footer stay in place while the contents scroll. Choices go into a draft. **Apply** hands over the whole draft at once; closing the window changes nothing. **Clear filters** clears the filters in the draft and leaves sorting, grouping and display alone. Choosing a saved view fills the draft.
+- **Card size.** Compact is the default for a list that never had a size chosen. A size or field that the person chose is kept, including the added date. Saved views and imported display settings keep the size they were made with.
+- **Selecting.** One tap on Select starts it and the next leaves it, dropping the selection without running anything. The mark sits on the corner of a card's artwork, or beside the name on cards without artwork, so nothing moves. The whole card is the touch target, and a screen reader hears one checkbox per card. The count and the actions stay on one bar while the action section is off screen. Batch actions, their scope and their confirmations are unchanged.
+- **Actions side by side.** Related actions of similar weight share a row and stack only when text is large or the space is narrow. Confirmations of destructive actions, and a screen's single primary action, keep their own layout.
+
 **Details dashboard and views (2026-12-28).** Details opens on a compact dashboard: the header above, the name of the client, Start or Stop, Files, Recheck and Remove where this client offers them, a small Pin control, and buttons to the other views. Views open inside Details and Back returns to the dashboard:
 
 | View | Holds |

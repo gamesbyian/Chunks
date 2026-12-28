@@ -131,10 +131,12 @@ internal fun UniversalAddDestinationPicker(
             FlowRow(Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(onClick = onAcceptIncoming, enabled = enabled && canReplaceIncoming && !importingSource,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Use new source") }
-                OutlinedButton(onClick = onKeepDraft, enabled = enabled && !importingSource,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep current draft") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = onAcceptIncoming, enabled = enabled && canReplaceIncoming && !importingSource,
+                        modifier = place) { Text("Use new source") }
+                    OutlinedButton(onClick = onKeepDraft, enabled = enabled && !importingSource,
+                        modifier = place) { Text("Keep current draft") }
+                }
             }
         }
         if (importingSource) Text("Reading .torrent document; no transfer has been submitted.",

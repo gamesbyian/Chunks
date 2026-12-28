@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,13 +52,15 @@ internal fun LocalSnapshotBatchRecoveryReview(
                 "The selected folder or local inventory is not ready or changed. " +
                     "Refresh the snapshot comparison before checking again.",
                 color = MaterialTheme.colorScheme.error)
-            Button(onClick = onConfirm, enabled = eligible,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Text("Check ${draft.hashes.size} previous restores (read-only)")
-            }
-            OutlinedButton(onClick = onCancel,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Cancel restore check")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                Button(onClick = onConfirm, enabled = eligible,
+                    modifier = place) {
+                    Text("Check ${draft.hashes.size} previous restores (read-only)")
+                }
+                OutlinedButton(onClick = onCancel,
+                    modifier = place) {
+                    Text("Cancel restore check")
+                }
             }
         }
     }

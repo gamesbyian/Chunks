@@ -408,10 +408,12 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
         } else Text(if (run.switching) "Checking the folder switch and verified pieces…"
             else "Preparing independent copy · ${run.read} bytes read. A pause cancels after 30 seconds.")
         if (!run.switching && !run.cancel && (run.importCount == null || run.dispatched < run.importCount)) {
-            OutlinedButton(modifier = touch, onClick = { run.pause = !run.pause }) {
-                Text(if (run.pause) "Continue merge" else "Pause merge")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(modifier = place, onClick = { run.pause = !run.pause }) {
+                    Text(if (run.pause) "Continue merge" else "Pause merge")
+                }
+                OutlinedButton(modifier = place, onClick = { run.cancel = true }) { Text("Cancel merge") }
             }
-            OutlinedButton(modifier = touch, onClick = { run.cancel = true }) { Text("Cancel merge") }
         }
         return
     }
@@ -499,12 +501,14 @@ private fun MetadataSourceSearch(
     }, enabled = !reading, singleLine = true, label = { Text("Limit search to one source (optional)") })
     val validInput = !invalid && (source.isEmpty() || LocalStoppedSwarmReview.sourceTopics(source) != null)
     if (!validInput) Text("Enter a complete hash or magnet, or clear the source.")
-    if (invalid || source.isNotEmpty()) OutlinedButton({
-        request = 0
-        invalid = false
-        source = ""
-    }, touch, enabled = !reading) { Text("Clear source filter") }
-    OutlinedButton({ request++ }, touch, enabled = !reading && validInput) { Text("Find sources for this download") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (invalid || source.isNotEmpty()) OutlinedButton({
+            request = 0
+            invalid = false
+            source = ""
+        }, place, enabled = !reading) { Text("Clear source filter") }
+        OutlinedButton({ request++ }, place, enabled = !reading && validInput) { Text("Find sources for this download") }
+    }
     if (request == 0) return
     val target = member
     LaunchedEffect(request, target) {
@@ -778,26 +782,28 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
     var message by remember { mutableStateOf("") }
     val ready = task == null && LocalDetailsRuns.running[receipt] != true
     Text("Check ${member.path} for complete recovery in its private download folder. The parent folder must still exist.")
-    OutlinedButton({
-        if (allowed() && ready) {
-            review = null
-            message = "Checking selected sources and destination…"
-            task = scope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    val result = withContext(Dispatchers.IO) {
-                        val operation = currentCoroutineContext()
-                        try { LocalMemberRecovery.check(engine, row, member, sources) { operation.isActive && allowed() } }
-                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                        catch (_: Exception) { null }
-                    }
-                    if (allowed()) review = result
-                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh. A transfer that was never started must be started once first. Chunks can rebuild up to 8,192 pieces." else ""
-                } finally { task = null }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton({
+            if (allowed() && ready) {
+                review = null
+                message = "Checking selected sources and destination…"
+                task = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            val operation = currentCoroutineContext()
+                            try { LocalMemberRecovery.check(engine, row, member, sources) { operation.isActive && allowed() } }
+                            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                            catch (_: Exception) { null }
+                        }
+                        if (allowed()) review = result
+                        message = if (review == null) "Cannot confirm this recovery. Check the files and refresh. A transfer that was never started must be started once first. Chunks can rebuild up to 8,192 pieces." else ""
+                    } finally { task = null }
+                }
+                task?.start()
             }
-            task?.start()
-        }
-    }, touch, enabled = ready) { Text("Check complete file recovery") }
-    if (task != null) OutlinedButton({ task?.cancel(); message = "Check cancelled." }, touch) { Text("Cancel recovery check") }
+        }, place, enabled = ready) { Text("Check complete file recovery") }
+        if (task != null) OutlinedButton({ task?.cancel(); message = "Check cancelled." }, place) { Text("Cancel recovery check") }
+    }
     if (message.isNotEmpty()) Text(message)
     val approved = review ?: return
     Text("Recover ${approved.review.evidence.compatible} missing bytes for ${row.key.storedIdentity()}.")

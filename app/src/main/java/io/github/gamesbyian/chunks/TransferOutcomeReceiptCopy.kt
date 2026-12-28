@@ -79,11 +79,13 @@ private fun OutcomeClipboardReview(
         PartBackHandler { review = null }
         Text(labels.title, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         SelectableInformation(clipboard) { Text(text) }
-        OutlinedButton(onClick = { clipboard.copy(text) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(labels.copy)
-        }
-        OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(labels.close)
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { clipboard.copy(text) }, modifier = place) {
+                Text(labels.copy)
+            }
+            OutlinedButton(onClick = { review = null }, modifier = place) {
+                Text(labels.close)
+            }
         }
     } else OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
         if (reading || !owner.current()) return@OutlinedButton

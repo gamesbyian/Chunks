@@ -54,7 +54,7 @@ internal class CombinedViewPreferences(context: Context) {
         val current = namedViews() ?: return false
         if (current.size >= MAX_NAMED_VIEWS || current.any { it.name.equals(name, ignoreCase = true) }) return false
         val encoded = encode(query)
-        val reviewed = decodeExact(encoded) ?: return false
+        val reviewed = decodeExact(encoded, TransferRowPresentation().density) ?: return false
         writeNamed(current + Named(UUID.randomUUID(), name, reviewed, pinned = false))
     }
 

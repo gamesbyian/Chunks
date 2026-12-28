@@ -70,14 +70,16 @@ internal fun LocalPeerExchangeOptions(modifier: Modifier) {
                 Text(if (!current.blocked) "Saved transfer flags can keep peer exchange off even after you lift the block."
                     else "New transfers can exchange peers. Pending magnets can use peer exchange when resumed. " +
                         "Check restored transfers in Details. Private torrents still use trackers only.")
-                Button({
-                    if (busy) return@Button
-                    busy = true
-                    scope.launch { refresh(current) }
-                }, touch, enabled = !busy) {
-                    Text(if (current.blocked) "Use transfer settings next start" else "Block peer exchange next start")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    Button({
+                        if (busy) return@Button
+                        busy = true
+                        scope.launch { refresh(current) }
+                    }, place, enabled = !busy) {
+                        Text(if (current.blocked) "Use transfer settings next start" else "Block peer exchange next start")
+                    }
+                    OutlinedButton({ confirming = false }, place, enabled = !busy) { Text("Cancel peer exchange change") }
                 }
-                OutlinedButton({ confirming = false }, touch, enabled = !busy) { Text("Cancel peer exchange change") }
             }
         }
         if (!confirming) OutlinedButton({

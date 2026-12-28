@@ -77,6 +77,8 @@ internal fun RoutingInventoryPreview(selected: Set<UnifiedTransferKey>, visible:
             Text("${available[row.key.environment.value]} · ${row.displayName}\n${row.key.storedIdentity()}\n$reason")
         }
     }
-    if (start > 0) OutlinedButton({ offset = start - 8 }, button) { Text("Previous routing results") }
-    if (end < rows.size) OutlinedButton({ offset = end }, button) { Text("Next routing results") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (start > 0) OutlinedButton({ offset = start - 8 }, place) { Text("Previous routing results") }
+        if (end < rows.size) OutlinedButton({ offset = end }, place) { Text("Next routing results") }
+    }
 }

@@ -261,11 +261,13 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
             shown.entries.take(MAX_SOURCES_SHOWN).forEach { source ->
                 val name = RemoteSources.name(source)
                 Text(name + (source.tier?.let { " · tier $it" } ?: "") + (if (source.enabled == false) " · off" else ""), style = MaterialTheme.typography.bodySmall)
-                if (shown.removes && removing !== source) OutlinedButton(onClick = { removing = source; message = null },
-                    enabled = current && !busy, modifier = button.testTag("$tag.remove")) { Text("Remove $name…") }
-                if (shown.switches && source.enabled != null) OutlinedButton(onClick = { switch(source, !source.enabled) },
-                    enabled = current && !busy, modifier = button.testTag("$tag.switch")) {
-                    Text("Turn $name ${if (source.enabled) "off" else "on"}")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    if (shown.removes && removing !== source) OutlinedButton(onClick = { removing = source; message = null },
+                        enabled = current && !busy, modifier = place.testTag("$tag.remove")) { Text("Remove $name…") }
+                    if (shown.switches && source.enabled != null) OutlinedButton(onClick = { switch(source, !source.enabled) },
+                        enabled = current && !busy, modifier = place.testTag("$tag.switch")) {
+                        Text("Turn $name ${if (source.enabled) "off" else "on"}")
+                    }
                 }
                 if (removing === source) {
                     Text("Remove this $noun from the transfer on $clientLabel? Downloaded files stay. To use it again you need its " +

@@ -117,8 +117,8 @@ class CombinedSharedDetailNavigationTest {
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(
             hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT))
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_FILTER_SORT).performScrollTo().performClick()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Filter transfers"))
-        rule.onNodeWithText("Filter transfers").assertExists()
+        rule.onNodeWithTag(ChunksSemantics.MODAL).assertExists()
+        TransferViewActions.close(rule)
 
         // The other saved profile is restored read-only without a tap.
         rule.waitUntil(10_000) { requests.get() == 1 }

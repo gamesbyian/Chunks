@@ -241,15 +241,17 @@ internal fun LocalLibraryCopyPanel(
                 }
                 SelectableInformation(clipboard) { Text(details) }
                 Text("Create a new file in Downloads/Chunks Exports with a unique suffix. The original keeps seeding.")
-                OutlinedButton(onClick = {
-                    if (busy || plexReview !== reviewed) return@OutlinedButton
-                    plexReview = null
-                    copySingle("Checking and saving the file") { engine, cancelled ->
-                        LocalSingleLibraryMediaStoreCopy.copyReviewedPlex(context, engine, reviewed, cancelled)
-                    }
-                }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Create named Downloads copy") }
-                OutlinedButton(onClick = { plexReview = null }, enabled = !busy,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel name review") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = {
+                        if (busy || plexReview !== reviewed) return@OutlinedButton
+                        plexReview = null
+                        copySingle("Checking and saving the file") { engine, cancelled ->
+                            LocalSingleLibraryMediaStoreCopy.copyReviewedPlex(context, engine, reviewed, cancelled)
+                        }
+                    }, enabled = !busy, modifier = place) { Text("Create named Downloads copy") }
+                    OutlinedButton(onClick = { plexReview = null }, enabled = !busy,
+                        modifier = place) { Text("Cancel name review") }
+                }
             } else {
                 OutlinedButton(onClick = {
                     if (busy) return@OutlinedButton

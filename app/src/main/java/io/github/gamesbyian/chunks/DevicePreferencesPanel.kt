@@ -109,20 +109,22 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
         Text("Move ${DevicePreferences.all.size} settings of this device to another one, or see which differ from their defaults. " +
             "Not included: sign-ins, client addresses, proxies, folders, bootstrap addresses, transfers and rules.",
             style = MaterialTheme.typography.bodySmall)
-        OutlinedButton({ work { comparison = null; exported = DevicePreferences.read(context).takeIf { it.isNotEmpty() }
-            ?.let(PortableDevicePreferences::export).also { if (it == null) notice = "The saved preferences could not be read." } } },
-            target, enabled = !busy) { Text("Export device preferences") }
-        OutlinedButton({ importing = !importing; pasted = ""; exported = null; comparison = null; notice = "" }, target, enabled = !busy) {
-            Text(if (importing) "Cancel import" else "Import device preferences")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton({ work { comparison = null; exported = DevicePreferences.read(context).takeIf { it.isNotEmpty() }
+                ?.let(PortableDevicePreferences::export).also { if (it == null) notice = "The saved preferences could not be read." } } },
+                place, enabled = !busy) { Text("Export device preferences") }
+            OutlinedButton({ importing = !importing; pasted = ""; exported = null; comparison = null; notice = "" }, place, enabled = !busy) {
+                Text(if (importing) "Cancel import" else "Import device preferences")
+            }
+            OutlinedButton({ work {
+                exported = null
+                importing = false
+                val current = DevicePreferences.read(context)
+                val unread = DevicePreferences.all.count { it.id !in current }
+                comparison = PreferenceComparison(current, DevicePreferences.all.associate { it.id to it.default }, "default",
+                    if (unread == 0) emptyList() else listOf("$unread could not be compared: this device's value could not be read."))
+            } }, place, enabled = !busy) { Text("Compare with defaults") }
         }
-        OutlinedButton({ work {
-            exported = null
-            importing = false
-            val current = DevicePreferences.read(context)
-            val unread = DevicePreferences.all.count { it.id !in current }
-            comparison = PreferenceComparison(current, DevicePreferences.all.associate { it.id to it.default }, "default",
-                if (unread == 0) emptyList() else listOf("$unread could not be compared: this device's value could not be read."))
-        } }, target, enabled = !busy) { Text("Compare with defaults") }
 
         exported?.let { text -> PreferenceExport(text, busy) { block -> work { notice = block() } } }
         if (importing) {
@@ -158,9 +160,11 @@ private fun PreferenceExport(text: String, busy: Boolean, run: (suspend () -> St
     SelectableInformation(clipboard) {
         Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$DEVICE_PREFERENCES_TAG.text"))
     }
-    OutlinedButton({ clipboard.copy(text) }, target) { Text("Copy preferences") }
-    OutlinedButton({ SaveFile.start(context, "chunks-device-preferences.txt", "text/plain", text.toByteArray(Charsets.US_ASCII)) },
-        target, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_save, "Save file") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton({ clipboard.copy(text) }, place) { Text("Copy preferences") }
+        OutlinedButton({ SaveFile.start(context, "chunks-device-preferences.txt", "text/plain", text.toByteArray(Charsets.US_ASCII)) },
+            place, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_save, "Save file") }
+    }
     SaveFileNotice("chunks-device-preferences.txt")
     OutlinedButton({
         run {
@@ -206,7 +210,9 @@ internal fun PreferenceDifferences(shown: PreferenceComparison, busy: Boolean, o
     else {
         Text("Change ${chosen.size} of this device's settings to the values shown? Some can let more peers or trackers see your " +
             "address, or allow online artwork lookups. No transfer is started or stopped.", Modifier.semantics { heading() })
-        Button({ onApply(chosen) }, target, enabled = !busy) { Text("Change selected settings") }
-        TextButton({ confirming = false }, target, enabled = !busy) { Text("Cancel") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            Button({ onApply(chosen) }, place, enabled = !busy) { Text("Change selected settings") }
+            TextButton({ confirming = false }, place, enabled = !busy) { Text("Cancel") }
+        }
     }
 }

@@ -28,10 +28,10 @@ internal class NameReviewPages {
             }, label = { Text("Find by original name") }, singleLine = true, enabled = enabled)
             Text("$total matching transfers · Page ${shown + 1} of ${last + 1}")
             Text("Changing the search or page clears unsaved edits and selections.")
-            if (last > 0) Row {
-                OutlinedButton({ discard(); page = shown - 1 }, Modifier.heightIn(min = 48.dp),
+            if (last > 0) ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton({ discard(); page = shown - 1 }, place,
                     enabled = enabled && shown > 0) { Text("Previous page") }
-                OutlinedButton({ discard(); page = shown + 1 }, Modifier.heightIn(min = 48.dp),
+                OutlinedButton({ discard(); page = shown + 1 }, place,
                     enabled = enabled && shown < last) { Text("Next page") }
             }
         }

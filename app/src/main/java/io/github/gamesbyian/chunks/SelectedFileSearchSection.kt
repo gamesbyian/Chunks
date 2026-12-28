@@ -151,48 +151,50 @@ private fun ScopedSelectedFileSearch(
                     Text(if (includeDefinitions) "Exclude qBittorrent definitions" else "Include qBittorrent definitions in this search")
                 }
             }
-            OutlinedButton(enabled = !running && filters.valid && (query.isNotBlank() || filters.active),
-                onClick = {
-                    if (running) return@OutlinedButton
-                    val chosen = latestTargets.value.toList()
-                    val submitted = query
-                    val submittedFilters = filters
-                    val consent = includeDefinitions
-                    includeDefinitions = false
-                    result = null
-                    page = 0
-                    status = "Reading selected transfers…"
-                    running = true
-                    job = coroutine.launch {
-                        try {
-                            val outcome = SelectedFileSearch.scan(submitted, chosen, filters = submittedFilters,
-                                includeDefinitions = consent, viewCurrent = { latestView.value() },
-                                progress = { done, total -> status = "Read $done of $total selected transfers." })
-                            when (outcome) {
-                                is SelectedFileSearch.Outcome.Observed -> {
-                                    if (latestView.value()) {
-                                        result = outcome.result
-                                        status = null
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(enabled = !running && filters.valid && (query.isNotBlank() || filters.active),
+                    onClick = {
+                        if (running) return@OutlinedButton
+                        val chosen = latestTargets.value.toList()
+                        val submitted = query
+                        val submittedFilters = filters
+                        val consent = includeDefinitions
+                        includeDefinitions = false
+                        result = null
+                        page = 0
+                        status = "Reading selected transfers…"
+                        running = true
+                        job = coroutine.launch {
+                            try {
+                                val outcome = SelectedFileSearch.scan(submitted, chosen, filters = submittedFilters,
+                                    includeDefinitions = consent, viewCurrent = { latestView.value() },
+                                    progress = { done, total -> status = "Read $done of $total selected transfers." })
+                                when (outcome) {
+                                    is SelectedFileSearch.Outcome.Observed -> {
+                                        if (latestView.value()) {
+                                            result = outcome.result
+                                            status = null
+                                        }
                                     }
+                                    SelectedFileSearch.Outcome.Revoked ->
+                                        status = "Search stopped because the selected client or view changed."
+                                    SelectedFileSearch.Outcome.InvalidRequest -> status = "Check the search and selection."
                                 }
-                                SelectedFileSearch.Outcome.Revoked ->
-                                    status = "Search stopped because the selected client or view changed."
-                                SelectedFileSearch.Outcome.InvalidRequest -> status = "Check the search and selection."
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } finally {
+                                running = false
                             }
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } finally {
-                            running = false
                         }
-                    }
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (running) "Searching…" else "Search selected files")
+                    }, modifier = place) {
+                    Text(if (running) "Searching…" else "Search selected files")
+                }
+                if (running) OutlinedButton(onClick = {
+                    job?.cancel()
+                    result = null
+                    status = "Search cancelled."
+                }, modifier = place) { Text("Cancel file search") }
             }
-            if (running) OutlinedButton(onClick = {
-                job?.cancel()
-                result = null
-                status = "Search cancelled."
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel file search") }
             status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 
             // Keep even completed results scoped to the current admitted owner, not merely the
@@ -287,11 +289,13 @@ private fun ScopedSelectedFileSearch(
                     // Long localized labels must stay intact at narrow widths and large text.
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val cell = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        OutlinedButton(onClick = { if (result === current && page == displayedPage && page > 0) page-- }, enabled = page > 0, modifier = cell) {
-                            Text("Previous files")
-                        }
-                        OutlinedButton(onClick = { if (result === current && page == displayedPage && page + 1 < current.pageCount) page++ }, enabled = page + 1 < current.pageCount, modifier = cell) {
-                            Text("Next files")
+                        ResponsiveActionGroup(maxColumns = 2) { place ->
+                            OutlinedButton(onClick = { if (result === current && page == displayedPage && page > 0) page-- }, enabled = page > 0, modifier = place) {
+                                Text("Previous files")
+                            }
+                            OutlinedButton(onClick = { if (result === current && page == displayedPage && page + 1 < current.pageCount) page++ }, enabled = page + 1 < current.pageCount, modifier = place) {
+                                Text("Next files")
+                            }
                         }
                     }
                 }

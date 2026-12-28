@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.exactValues
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import android.content.Context
@@ -697,8 +698,10 @@ private fun SelectiveMagnetPicker(result: CreatedFileSelection, copy: (String) -
             Text("#${file.index} · ${file.path} · ${Units.bytes(file.bytes)}", Modifier.padding(start = 8.dp).exactValues { bytes("Size", file.bytes) })
         }
     }
-    if (start > 0) OutlinedButton(onClick = { start -= 12 }, modifier = button) { Text("Previous files") }
-    if (end < files.size) OutlinedButton(onClick = { start = end }, modifier = button) { Text("Next files") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (start > 0) OutlinedButton(onClick = { start -= 12 }, modifier = place) { Text("Previous files") }
+        if (end < files.size) OutlinedButton(onClick = { start = end }, modifier = place) { Text("Next files") }
+    }
     val link = result.selectiveMagnet(selected)
     if (link != null) Text("Selected file numbers · " + link.substringAfter("&so="))
     if (selected.size == files.size) Text("For all files, use Copy magnet link above.")

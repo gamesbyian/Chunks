@@ -105,8 +105,6 @@ class CombinedTouchTargetAuditTest {
         small += rule.smallTouchTargets(density)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT))
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_FILTER_SORT).performScrollTo().performClick()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(
-            hasText("Device transfer controls"))
         rule.waitForIdle()
         small += rule.smallTouchTargets(density)
         assertTrue("Touch targets under 48dp: ${small.distinct()}", small.isEmpty())

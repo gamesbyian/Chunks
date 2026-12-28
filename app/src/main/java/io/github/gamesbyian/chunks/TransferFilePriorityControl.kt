@@ -93,50 +93,52 @@ internal fun TransferFilePriorityControl(
                 Text("From " + choices[file.priority] + " to " + choices[desired] + ". " +
                     "Skipping a file does not delete existing bytes, and overlapping pieces may still be downloaded.",
                     style = MaterialTheme.typography.bodySmall)
-                Button(
-                    onClick = {
-                        if (onMutationStarted()) {
-                        confirming = false
-                        attempted = true
-                        pending = true
-                        scope.launch {
-                            try {
-                                val result = remote.setFilePriority(
-                                    hash, index, file.path, file.sizeBytes,
-                                    file.priority, desired)
-                                verified = result is FilePriorityOutcome.Verified
-                                feedback = when (result) {
-                                    is FilePriorityOutcome.Verified ->
-                                        "Verified by rTorrent: file priority is " + choices[result.priority] + "."
-                                    is FilePriorityOutcome.Unchanged ->
-                                        "The remote client already reports this priority; no change was sent."
-                                    is FilePriorityOutcome.PendingVerification ->
-                                        "The remote client did not yet verify the requested file priority. Refresh the file list before doing anything else."
-                                    is FilePriorityOutcome.Uncertain ->
-                                        "The priority request may have applied. Inspect the file list; never blindly repeat the change."
-                                }
-                            } catch (_: Exception) {
-                                feedback = "Unable to verify file priority. A remote change may have applied; refresh before attempting anything else."
-                                verified = false
-                            } finally {
-                                pending = false
-                                onSettled()
-                            }
-                        }
-                        } else {
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    Button(
+                        onClick = {
+                            if (onMutationStarted()) {
                             confirming = false
                             attempted = true
-                            verified = false
-                            feedback = "Another remote command needs fresh readback before any further action."
-                        }
-                    },
-                    enabled = allowed && !pending,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                ) { Text("Confirm priority") }
-                OutlinedButton(
-                    onClick = { confirming = false },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Cancel") }
+                            pending = true
+                            scope.launch {
+                                try {
+                                    val result = remote.setFilePriority(
+                                        hash, index, file.path, file.sizeBytes,
+                                        file.priority, desired)
+                                    verified = result is FilePriorityOutcome.Verified
+                                    feedback = when (result) {
+                                        is FilePriorityOutcome.Verified ->
+                                            "Verified by rTorrent: file priority is " + choices[result.priority] + "."
+                                        is FilePriorityOutcome.Unchanged ->
+                                            "The remote client already reports this priority; no change was sent."
+                                        is FilePriorityOutcome.PendingVerification ->
+                                            "The remote client did not yet verify the requested file priority. Refresh the file list before doing anything else."
+                                        is FilePriorityOutcome.Uncertain ->
+                                            "The priority request may have applied. Inspect the file list; never blindly repeat the change."
+                                    }
+                                } catch (_: Exception) {
+                                    feedback = "Unable to verify file priority. A remote change may have applied; refresh before attempting anything else."
+                                    verified = false
+                                } finally {
+                                    pending = false
+                                    onSettled()
+                                }
+                            }
+                            } else {
+                                confirming = false
+                                attempted = true
+                                verified = false
+                                feedback = "Another remote command needs fresh readback before any further action."
+                            }
+                        },
+                        enabled = allowed && !pending,
+                        modifier = place
+                    ) { Text("Confirm priority") }
+                    OutlinedButton(
+                        onClick = { confirming = false },
+                        modifier = place
+                    ) { Text("Cancel") }
+                }
             }
             if (attempted) {
                 Text("Priority result", fontWeight = FontWeight.Bold)

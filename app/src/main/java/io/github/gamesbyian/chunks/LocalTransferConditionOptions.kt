@@ -166,32 +166,34 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
                     Text("If applied, the schedule ${activityWindowBoundaryText(review.activityWindow, at)}",
                         style = MaterialTheme.typography.bodySmall)
                 }
-                OutlinedButton(onClick = {
-                    if (saving) return@OutlinedButton
-                    saving = true
-                    scope.launch {
-                        try {
-                            val updated = withContext(Dispatchers.IO) {
-                                try {
-                                    val store = LocalTransferConditionStore(context)
-                                    store.save(savedConditions, review) to store.read()
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (_: Exception) {
-                                    null
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = {
+                        if (saving) return@OutlinedButton
+                        saving = true
+                        scope.launch {
+                            try {
+                                val updated = withContext(Dispatchers.IO) {
+                                    try {
+                                        val store = LocalTransferConditionStore(context)
+                                        store.save(savedConditions, review) to store.read()
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (_: Exception) {
+                                        null
+                                    }
                                 }
+                                saved = updated?.second
+                                message = if (updated?.first == true) "Transfer conditions saved."
+                                    else "The change could not be confirmed. Check the saved conditions."
+                                proposed = null
+                            } finally {
+                                saving = false
                             }
-                            saved = updated?.second
-                            message = if (updated?.first == true) "Transfer conditions saved."
-                                else "The change could not be confirmed. Check the saved conditions."
-                            proposed = null
-                        } finally {
-                            saving = false
                         }
-                    }
-                }, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply transfer conditions") }
-                OutlinedButton(onClick = { proposed = null }, enabled = !saving,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                    }, enabled = !saving, modifier = place) { Text("Apply transfer conditions") }
+                    OutlinedButton(onClick = { proposed = null }, enabled = !saving,
+                        modifier = place) { Text("Cancel") }
+                }
             }
         }
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

@@ -117,18 +117,20 @@ internal fun LocalPayloadAccessPanel(infoHash: String, engine: () -> LocalDetail
                     Text("Select " + file.path)
                 }
             }
-            if (lastPage > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (lastPage > 0) ResponsiveActionGroup(maxColumns = 2) { place ->
                 OutlinedButton(onClick = { page--; selected = null }, enabled = !busy && page > 0,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous files") }
+                    modifier = place) { Text("Previous files") }
                 OutlinedButton(onClick = { page++; selected = null }, enabled = !busy && page < lastPage,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next files") }
+                    modifier = place) { Text("Next files") }
             }
             selected?.let { file ->
                 Text("Selected: " + file.path + " (" + file.sizeBytes + " bytes)")
-                OutlinedButton(onClick = { launchHandoff(file, shown, false) }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open with…") }
-                OutlinedButton(onClick = { launchHandoff(file, shown, true) }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Share file…") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = { launchHandoff(file, shown, false) }, enabled = !busy,
+                        modifier = place) { Text("Open with…") }
+                    OutlinedButton(onClick = { launchHandoff(file, shown, true) }, enabled = !busy,
+                        modifier = place) { Text("Share file…") }
+                }
             }
             OutlinedButton(onClick = ::load, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh accessible files") }

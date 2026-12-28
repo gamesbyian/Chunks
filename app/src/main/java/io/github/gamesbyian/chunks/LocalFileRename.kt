@@ -388,12 +388,14 @@ private fun RenamePages(page: LocalFileRenamePlan.Review, search: String, enable
 @Composable
 private fun RenameLists(review: LocalFileRenamePlan.Review, enabled: Boolean,
                         open: (String, List<LocalFileRenamePlan.Change>) -> Unit) {
-    if (review.undo.isNotEmpty()) TextButton(onClick = { open("Undo the last rename?", review.undo) }, enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.undo")) { Text("Undo last rename (${review.undo.size})…") }
-    if (review.plex.isNotEmpty()) TextButton(onClick = { open("Use these names? Plex may already read the current ones.", review.plex) }, enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.plex")) { Text("Review names for Plex (${review.plex.size})…") }
-    if (review.originals.size > 1) TextButton(onClick = { open("Restore the original names?", review.originals) }, enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.originals")) { Text("Restore original names (${review.originals.size})…") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (review.undo.isNotEmpty()) TextButton(onClick = { open("Undo the last rename?", review.undo) }, enabled = enabled,
+            modifier = place.testTag("$TAG.undo")) { Text("Undo last rename (${review.undo.size})…") }
+        if (review.plex.isNotEmpty()) TextButton(onClick = { open("Use these names? Plex may already read the current ones.", review.plex) }, enabled = enabled,
+            modifier = place.testTag("$TAG.plex")) { Text("Review names for Plex (${review.plex.size})…") }
+        if (review.originals.size > 1) TextButton(onClick = { open("Restore the original names?", review.originals) }, enabled = enabled,
+            modifier = place.testTag("$TAG.originals")) { Text("Restore original names (${review.originals.size})…") }
+    }
 }
 
 @Composable

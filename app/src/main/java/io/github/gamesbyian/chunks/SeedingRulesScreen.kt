@@ -246,11 +246,11 @@ internal fun SeedingRulesScreen(
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Delete rule") }
                                 OutlinedButton(onClick = { pendingDelete = null },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Keep") }
-                            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            } else ResponsiveActionGroup(maxColumns = 2) { place ->
                                 OutlinedButton(onClick = { editing = r; message = null },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_rename, "Edit") }
+                                    modifier = place) { GlyphLabel(R.drawable.chunks_glyph_rename, "Edit") }
                                 OutlinedButton(onClick = { pendingDelete = r.id },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_remove, "Delete…") }
+                                    modifier = place) { GlyphLabel(R.drawable.chunks_glyph_remove, "Delete…") }
                             }
                         }
                     }

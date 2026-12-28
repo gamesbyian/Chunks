@@ -149,16 +149,18 @@ internal fun AdditionalClientInspection(
     var open by remember { mutableStateOf(false) }
     var queueClient by remember { mutableStateOf<InspectableRemoteClient?>(null) }
     ToolGroup("Other clients") {
-        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            GlyphLabel(R.drawable.chunks_glyph_scan, "Inspect an additional client")
-        }
-        OutlinedButton(onClick = { queueClient = InspectableRemoteClient.ARIA2 },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            GlyphLabel(R.drawable.chunks_glyph_bulk_select, "Review aria2 queue")
-        }
-        OutlinedButton(onClick = { queueClient = InspectableRemoteClient.BIGLYBT },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            GlyphLabel(R.drawable.chunks_glyph_bulk_select, "Review BiglyBT queue")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { open = true }, modifier = place) {
+                GlyphLabel(R.drawable.chunks_glyph_scan, "Inspect an additional client")
+            }
+            OutlinedButton(onClick = { queueClient = InspectableRemoteClient.ARIA2 },
+                modifier = place) {
+                GlyphLabel(R.drawable.chunks_glyph_bulk_select, "Review aria2 queue")
+            }
+            OutlinedButton(onClick = { queueClient = InspectableRemoteClient.BIGLYBT },
+                modifier = place) {
+                GlyphLabel(R.drawable.chunks_glyph_bulk_select, "Review BiglyBT queue")
+            }
         }
     }
     if (open) AdditionalClientInspectionDialog(load) { open = false }
@@ -246,13 +248,15 @@ internal fun AdditionalClientInspectionDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (initial != null) {
                     Text(requireNotNull(connectedNotice))
-                    if (openOrder != null) OutlinedButton(onClick = openOrder,
-                        enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Open BiglyBT queue order")
-                    }
-                    if (openLimits != null) OutlinedButton(onClick = openLimits,
-                        enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Open BiglyBT client settings")
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        if (openOrder != null) OutlinedButton(onClick = openOrder,
+                            enabled = !busy && jobReport == null, modifier = place) {
+                            Text("Open BiglyBT queue order")
+                        }
+                        if (openLimits != null) OutlinedButton(onClick = openLimits,
+                            enabled = !busy && jobReport == null, modifier = place) {
+                            Text("Open BiglyBT client settings")
+                        }
                     }
                     if (openTransfers != null) {
                         var allowAdd by remember(initial) { mutableStateOf(false) }
@@ -459,12 +463,12 @@ private fun ClientInspectionResults(
             }
         }
     }
-    if (matches.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+    if (matches.size > pageSize) ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = place) {
             Text("Previous results")
         }
         OutlinedButton(onClick = { onPage(page + 1) }, enabled = (page + 1) * pageSize < matches.size,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Next results") }
+            modifier = place) { Text("Next results") }
     }
 }
 
@@ -525,12 +529,12 @@ private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: (
             Text("Copy displayed file facts")
         }
     }
-    if (matches.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+    if (matches.size > pageSize) ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = place) {
             Text("Previous files")
         }
         OutlinedButton(onClick = { page++ }, enabled = start + pageSize < matches.size,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Next files") }
+            modifier = place) { Text("Next files") }
     }
     if (close != null) OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
 }
@@ -578,10 +582,12 @@ private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized:
             }
         }
     }
-    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Copy displayed piece report")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = { clipboard.copy(report) }, modifier = place) {
+            Text("Copy displayed piece report")
+        }
+        if (close != null) OutlinedButton(onClick = close, modifier = place) { Text("Back to inventory") }
     }
-    if (close != null) OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
 }
 
 /** Details uses the same bounded reports as one-shot inspection. Leaving this registration drops the read. */

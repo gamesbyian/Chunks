@@ -85,20 +85,22 @@ SettingsCard {
     CompletionRuleCheck(active)
     active.forEach { rule ->
         Text("${rule.activeName ?: "Completion rule"} (rule ${rule.id}). ${if (rule.onError) "Waiting for a retryable engine error." else rule.outcome.description}")
-        OutlinedButton(onClick = {
-            if (LocalCompletionNotices.activityVisible(context)) {
-                ruleReview = LocalCompletionNotices.watches.reviewRule(rule.id)
-            }
-        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review rule ${rule.id}") }
-        OutlinedButton(
-            onClick = {
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = {
                 if (LocalCompletionNotices.activityVisible(context)) {
-                    LocalCompletionNotices.watches.cancelRule(rule.id)
-                    scope.launch(Dispatchers.IO) { LocalCompletionNotices.publishHistory(context) }
+                    ruleReview = LocalCompletionNotices.watches.reviewRule(rule.id)
                 }
-            },
-            modifier = Modifier.heightIn(min = 48.dp)
-        ) { Text("Turn off rule ${rule.id}") }
+            }, modifier = place) { Text("Review rule ${rule.id}") }
+            OutlinedButton(
+                onClick = {
+                    if (LocalCompletionNotices.activityVisible(context)) {
+                        LocalCompletionNotices.watches.cancelRule(rule.id)
+                        scope.launch(Dispatchers.IO) { LocalCompletionNotices.publishHistory(context) }
+                    }
+                },
+                modifier = place
+            ) { Text("Turn off rule ${rule.id}") }
+        }
     }
     LocalCompletionTemplatePicker()
     }
@@ -150,11 +152,13 @@ SettingsCard {
             comparison?.note(receipt)?.let { Text(it) }
             WebhookReceiptDetails(receipt, revision, !busy && !clearing)
             if (LocalCompletionNotices.pendingHandoff(receipt)) {
-                OutlinedButton(enabled = !busy && !clearing, onClick = { reviewing = receipt }) {
-                    Text("Review app handoff")
-                }
-                OutlinedButton(enabled = !busy && !clearing, onClick = { reviewingWebhook = receipt }) {
-                    Text("Review webhook")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(enabled = !busy && !clearing, onClick = { reviewing = receipt }, modifier = place) {
+                        Text("Review app handoff")
+                    }
+                    OutlinedButton(enabled = !busy && !clearing, onClick = { reviewingWebhook = receipt }, modifier = place) {
+                        Text("Review webhook")
+                    }
                 }
             }
         }
@@ -321,12 +325,14 @@ private fun ActiveCompletionRuleDetails(
                             else "Cancel Collection action and keep notification")
                     }
                 }
-                if (reviewed.collection == null && reviewed.webhook == null) OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (reviewed.rule.onError) "Edit error conditions" else "Edit conditions and delivery preference")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    if (reviewed.collection == null && reviewed.webhook == null) OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = place) {
+                        Text(if (reviewed.rule.onError) "Edit error conditions" else "Edit conditions and delivery preference")
+                    }
+                    if (reviewed.collection == null && reviewed.webhook == null) OutlinedButton(onClick = {
+                        if (isCurrent()) targets = LocalCompletionNotices.watches.copyTargets(reviewed)
+                    }, modifier = place) { Text("Apply settings to other active rules…") }
                 }
-                if (reviewed.collection == null && reviewed.webhook == null) OutlinedButton(onClick = {
-                    if (isCurrent()) targets = LocalCompletionNotices.watches.copyTargets(reviewed)
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply settings to other active rules…") }
                 if (reviewed.collection == null && reviewed.webhook == null) Text("Reuse the event, conditions and delivery preference. The name stays private. You can save a device-only fingerprint to match these files later.")
                 if (reviewed.collection == null && reviewed.webhook == null) LocalCompletionTemplatePicker(
                     draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME),
@@ -416,8 +422,10 @@ private fun CompletionHandoffDialog(
                         TextButton(onClick = { selected = null }, enabled = !busy) { Text("Change app") }
                     }
                 }
-                TextButton(onClick = { clipboard.copy(summary) }, enabled = !busy) { Text("Copy summary") }
-                TextButton(onClick = { decide(null) }, enabled = !busy) { Text("Revoke handoff") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    TextButton(onClick = { clipboard.copy(summary) }, enabled = !busy, modifier = place) { Text("Copy summary") }
+                    TextButton(onClick = { decide(null) }, enabled = !busy, modifier = place) { Text("Revoke handoff") }
+                }
             }
         },
         confirmButton = {

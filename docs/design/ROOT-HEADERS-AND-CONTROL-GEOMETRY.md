@@ -66,10 +66,18 @@ Piece-map chunks must be very close to square, with nominal 1:1 cell proportions
 
 Buttons belong to the same family as the switches, sliders, progress bars and piece maps: four soft, slightly different corners joined by straight sides that lean very little.
 
-- `MouldedButtonShape` draws the outline from the shared `MouldedShapes` geometry. `ChunksButtonMould` holds every tunable value.
+- `MouldedShape` draws every framed outline from the shared `MouldedShapes` geometry. `ChunksMoulds` holds every tunable value, one entry per kind of thing.
 - The outline always stays inside the button's own bounds. Size, alignment, colours, icons, states and touch targets do not change.
 - A button's shape comes from what it is for, never from its words or state. Ordinary buttons take it from their place in the code. Tiles and footer tabs name their use, so Start and Stop share one shape. A shape is the same on every device and in every session. An app update that moves an ordinary button in the code may change its shape.
-- Primary, tonal, outlined and destructive buttons, action tiles, footer tabs, toolbar buttons and dialog actions are included. Text buttons have no visible outline. Chips, icon-only buttons, cards, switches and sliders keep their own geometry.
+- Primary, tonal, outlined and destructive buttons, action tiles, footer tabs, toolbar buttons and dialog actions are included. Text buttons have no visible outline. Chips, icon-only buttons, switches and sliders keep their own geometry.
+
+### Cards, artwork, choices and text fields (2026-12-28)
+
+- **Transfer cards** vary very little, and each transfer always has the same card, collapsed, expanded or swiped. **Every card's left edge is perfectly straight and at the same position.** Only the roundness of its two left corners may differ. The client's colour is a band of constant width with a straight inner edge, clipped by the card's own outline.
+- **Artwork** varies a little more. A transfer's list artwork and its Details banner have separate shapes, both kept when the image is replaced. The banner varies in its corners; its long edges stay almost level. Only the image's boundary is clipped. Its proportions and crop do not change.
+- **Checkboxes** are recognisably square and **radio buttons** recognisably round. Each has a fixed shape for its use. Their size, states, contrast, touch targets and spoken roles are the ordinary ones.
+- **Text fields** and framed panels vary only slightly, with nearly straight edges. The outline does not change with focus, typing, errors or being disabled. Labels, padding, icons and heights are unchanged.
+- A shape is never taken from words, state, list position or a random number.
 
 ## Acceptance
 

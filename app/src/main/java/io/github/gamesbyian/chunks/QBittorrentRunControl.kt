@@ -203,13 +203,15 @@ private fun ExistingDataCheck(
         "preallocation, incomplete folders and the incomplete suffix.")
     Text("Confirmation means qBittorrent now reports every piece present and the transfer stopped. " +
         "If the result is unclear, check the client before taking further action.")
-    OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-        if (review === shown && shown.current()) {
-            review = null
-            submit()
-        }
-    }) { Text("Recheck existing data") }
-    OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Cancel recheck") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(enabled = enabled, modifier = place, onClick = {
+            if (review === shown && shown.current()) {
+                review = null
+                submit()
+            }
+        }) { Text("Recheck existing data") }
+        OutlinedButton(modifier = place, onClick = { review = null }) { Text("Cancel recheck") }
+    }
 }
 
 @Composable
@@ -294,10 +296,12 @@ internal fun ReportedFileChoices(review: QBittorrentClient.PriorityReview, enabl
             Text("${file.path} · ${review.priority(file.index).label} · ${Units.bytes(file.sizeBytes)}", Modifier.padding(start = 8.dp))
         }
     }
-    if (shown < review.files.size) OutlinedButton(modifier = touch, onClick = { shown += FILES_SHOWN }) {
-        Text("Show more files (${review.files.size - shown} left)") }
-    if (all.size > 1) OutlinedButton(enabled = enabled, modifier = touch, onClick = { ticked = if (ticked == all) emptySet() else all }) {
-        Text(if (ticked == all) "Clear the ticks" else "Tick all ${all.size} files") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (shown < review.files.size) OutlinedButton(modifier = place, onClick = { shown += FILES_SHOWN }) {
+            Text("Show more files (${review.files.size - shown} left)") }
+        if (all.size > 1) OutlinedButton(enabled = enabled, modifier = place, onClick = { ticked = if (ticked == all) emptySet() else all }) {
+            Text(if (ticked == all) "Clear the ticks" else "Tick all ${all.size} files") }
+    }
     val many = if (ticked.size == 1) "this file" else "these ${ticked.size} files"
     if (ticked.isNotEmpty()) for (target in WantedPriority.entries) {
         if (review.allows(ticked, target)) OutlinedButton(enabled = enabled, modifier = touch, onClick = { change(ticked, target) }) {
@@ -329,13 +333,15 @@ internal fun SelectedFileStart(
     }
     Text("$action can download and share data. Skipped files can still appear on disk at full size. " +
         "Check the destination first. Queueing must be off.")
-    OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-        if (expanded) {
-            expanded = false
-            confirm()
-        }
-    }) { Text("$action with this selection") }
-    OutlinedButton(modifier = touch, onClick = { expanded = false }) { Text("Cancel selection review") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(enabled = enabled, modifier = place, onClick = {
+            if (expanded) {
+                expanded = false
+                confirm()
+            }
+        }) { Text("$action with this selection") }
+        OutlinedButton(modifier = place, onClick = { expanded = false }) { Text("Cancel selection review") }
+    }
 }
 
 @Composable
@@ -437,10 +443,12 @@ internal fun ReportedCapForm(
     val saved = draft
     if (saved != null) {
         val proposed = if (saved.value == 0L) "Unlimited" else "${saved.value} B/s"
-        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-            if (draft === saved && saved.key == direction.label) apply(saved.value)
-        }) { Text("Apply saved ${direction.label} limit · $proposed") }
-        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text("Cancel saved limit") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(enabled = enabled, modifier = place, onClick = {
+                if (draft === saved && saved.key == direction.label) apply(saved.value)
+            }) { Text("Apply saved ${direction.label} limit · $proposed") }
+            OutlinedButton(modifier = place, onClick = { draft = null }) { Text("Cancel saved limit") }
+        }
         return
     }
     if (shown.current in 0L..Int.MAX_VALUE.toLong()) {
@@ -451,14 +459,16 @@ internal fun ReportedCapForm(
     }
     OutlinedTextField(input, { if (it.length <= 7 && it.all { c -> c in '0'..'9' }) input = it },
         label = { Text("New ${direction.label} limit (1–2097151 KiB/s)") }, singleLine = true)
-    OutlinedButton(enabled = enabled && limit != null && limit != shown.current, modifier = touch,
-        onClick = { if (limit != null) apply(limit) }) {
-        Text(if (limit == null) "Apply ${direction.label} limit" else "Set ${direction.label} limit to $input KiB/s")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(enabled = enabled && limit != null && limit != shown.current, modifier = place,
+            onClick = { if (limit != null) apply(limit) }) {
+            Text(if (limit == null) "Apply ${direction.label} limit" else "Set ${direction.label} limit to $input KiB/s")
+        }
+        if (shown.current > 0L) OutlinedButton(enabled = enabled, modifier = place, onClick = { apply(0L) }) {
+            Text("Remove this transfer’s ${direction.label} limit")
+        }
+        OutlinedButton(modifier = place, onClick = close) { Text("Close ${direction.label} limit review") }
     }
-    if (shown.current > 0L) OutlinedButton(enabled = enabled, modifier = touch, onClick = { apply(0L) }) {
-        Text("Remove this transfer’s ${direction.label} limit")
-    }
-    OutlinedButton(modifier = touch, onClick = close) { Text("Close ${direction.label} limit review") }
 }
 
 /** An independent definition can attest the layout when the WebUI cannot export piece layers. */
@@ -523,13 +533,15 @@ internal fun RunWithDocument(
             val definition = chosen.second.definition
             Text("Hashes match ${definition.name} · ${definition.files.size} files. Chunks will check all remote paths, sizes and file choices twice. " +
                 if (stop) "Stop keeps the files." else "Start uses the client's trackers and can download and share all files in ${registration.place}.")
-            OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-                if (review === chosen && chosen.first.current()) {
-                    review = null
-                    submit(chosen.second)
-                }
-            }) { Text(if (stop) "Verify and stop with document" else "Verify and start with document") }
-            OutlinedButton(modifier = touch, onClick = { if (review === chosen) review = null }) { Text("Cancel") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(enabled = enabled, modifier = place, onClick = {
+                    if (review === chosen && chosen.first.current()) {
+                        review = null
+                        submit(chosen.second)
+                    }
+                }) { Text(if (stop) "Verify and stop with document" else "Verify and start with document") }
+                OutlinedButton(modifier = place, onClick = { if (review === chosen) review = null }) { Text("Cancel") }
+            }
         }
     }
     return chosen?.let { match -> MatchedRunDocument(match.second) { review === match && match.first.current() } }
@@ -596,8 +608,10 @@ internal fun SequentialPreferenceForm(format: PortableNativeSettings.Client, own
             else "Prefer earlier pieces at the next Start. This transfer stays stopped. File priorities stay the same.")
         if (format == PortableNativeSettings.Client.QBITTORRENT_TRANSFER)
             Text("qBittorrent toggles this setting. Avoid changing it in another client during this review.")
-        OutlinedButton(onClick = { if (reviewing && current()) { reviewing = false; apply(!on) } }) { Text(action) }
-        OutlinedButton(onClick = { reviewing = false }) { Text("Cancel") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { if (reviewing && current()) { reviewing = false; apply(!on) } }, modifier = place) { Text(action) }
+            OutlinedButton(onClick = { reviewing = false }, modifier = place) { Text("Cancel") }
+        }
     } else {
         OutlinedButton(onClick = { if (current()) reviewing = true }) { Text(action + "…") }
         val value = if (on) 1L else 0L

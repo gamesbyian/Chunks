@@ -204,10 +204,12 @@ internal fun LocalVpnRequiredOptions(portFactory: (Context) -> LocalVpnRequiredP
                 modifier = Modifier.testTag("$VPN_REQUIRED_TAG.saved"))
             engineLine?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$VPN_REQUIRED_TAG.engine")) }
         }
-        if (loaded && saved == false) Button(onClick = { run { port.require() } }, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$VPN_REQUIRED_TAG.require")) { Text("Require a VPN") }
-        if (loaded && saved != false) OutlinedButton(onClick = { run { port.stop() } }, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$VPN_REQUIRED_TAG.stop")) { Text("Stop requiring a VPN") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            if (loaded && saved == false) Button(onClick = { run { port.require() } }, enabled = !busy,
+                modifier = place.testTag("$VPN_REQUIRED_TAG.require")) { Text("Require a VPN") }
+            if (loaded && saved != false) OutlinedButton(onClick = { run { port.stop() } }, enabled = !busy,
+                modifier = place.testTag("$VPN_REQUIRED_TAG.stop")) { Text("Stop requiring a VPN") }
+        }
         if (busy) Text("Working…", style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$VPN_REQUIRED_TAG.message")) }

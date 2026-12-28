@@ -162,29 +162,9 @@ class LocalIntakeJourneyInstrumentedTest {
     }
 
     /** Footer Transfers opens the unified catalog. Device maintenance is now
-     * disclosed under Filters, never as a bottom-of-list dashboard button. */
+     * an item of More tools, never as a bottom-of-list dashboard button. */
     private fun enterDeviceControlsFromCatalog() {
-        val disclosure = androidx.compose.ui.test.hasTestTag(
-            ChunksSemantics.TRANSFERS_FILTER_SORT)
-        rule.waitUntil(30_000) {
-            runCatching {
-                rule.onNode(hasScrollToIndexAction()).performScrollToNode(disclosure)
-                true
-            }.getOrDefault(false)
-        }
-        val state = runCatching {
-            rule.onNode(disclosure).fetchSemanticsNode().config[
-                androidx.compose.ui.semantics.SemanticsProperties.StateDescription]
-        }.getOrNull()
-        if (state != "Expanded") rule.onNode(disclosure).performScrollTo().performClick()
-        rule.waitUntil(30_000) {
-            runCatching {
-                rule.onNode(hasScrollToIndexAction())
-                    .performScrollToNode(hasText("Device transfer controls"))
-                true
-            }.getOrDefault(false)
-        }
-        click("Device transfer controls")
+        TransferViewActions.tool(rule, "transfers-device-controls")
     }
 
     @Test fun phaseA_externalReviewDownloadsThroughUiStopsThenProcessDies() {

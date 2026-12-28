@@ -66,9 +66,9 @@ internal object LocalDownloadsCopyDialog {
                         }
                     }
                     DeliveryFileFinder.Field(targets.size, find, true) { find = it }
-                    if (DeliveryFileFinder.offered(targets.size)) Row {
-                        OutlinedButton({ skipped = skipped - names.toSet() }, Modifier.heightIn(min = 48.dp)) { Text("Include ${names.size}") }
-                        OutlinedButton({ skipped = skipped + names }, Modifier.padding(start = 8.dp).heightIn(min = 48.dp)) { Text("Skip ${names.size}") }
+                    if (DeliveryFileFinder.offered(targets.size)) ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton({ skipped = skipped - names.toSet() }, place) { Text("Include ${names.size}") }
+                        OutlinedButton({ skipped = skipped + names }, place) { Text("Skip ${names.size}") }
                     }
                     names.take(FILES_SHOWN).forEach { name ->
                         val include = name !in shownSkipped

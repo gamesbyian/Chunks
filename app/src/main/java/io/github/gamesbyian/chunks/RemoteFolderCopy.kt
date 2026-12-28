@@ -335,9 +335,11 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
             DeliveryField("New folder name", "remote_copy_folder", folder) { folder = it }
             DeliveryNames(plex, REMOTE_COPY_TAG, folder.trim(), roster) { plex = it }
             val route = server.let { if (it == null) chosen?.encode() else it.route() }
-            Button({ route?.let { val typed = password.takeIf { server != null }; password = ""; begin(it, folder.trim(), plex, typed) } }, button.testTag("$REMOTE_COPY_TAG.confirm"),
-                enabled = route != null && (server == null || password.isNotEmpty()) && RemotePaths.safeSegment(folder.trim()) && '/' !in folder) { Text("Copy now") }
-            OutlinedButton({ open = false }, button) { Text("Not now") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                Button({ route?.let { val typed = password.takeIf { server != null }; password = ""; begin(it, folder.trim(), plex, typed) } }, place.testTag("$REMOTE_COPY_TAG.confirm"),
+                    enabled = route != null && (server == null || password.isNotEmpty()) && RemotePaths.safeSegment(folder.trim()) && '/' !in folder) { Text("Copy now") }
+                OutlinedButton({ open = false }, place) { Text("Not now") }
+            }
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }

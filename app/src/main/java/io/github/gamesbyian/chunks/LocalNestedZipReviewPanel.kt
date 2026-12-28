@@ -244,15 +244,17 @@ private fun LocalNestedZipSetPicker(
                 supportingText = { if (!nameValid) Text("Use a distinct Downloads name and keep the original extension.") },
                 label = { Text("Downloads file name ${index + 1}") }, modifier = Modifier.fillMaxWidth())
         }
-        Button(enabled = !saving && valid && visibleReport(), modifier = action, onClick = {
-            if (!saving && valid && visibleReport()) onSave(selection) { result ->
-                outcome = result
-                reviewing = false
-                selected = emptyMap()
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            Button(enabled = !saving && valid && visibleReport(), modifier = place, onClick = {
+                if (!saving && valid && visibleReport()) onSave(selection) { result ->
+                    outcome = result
+                    reviewing = false
+                    selected = emptyMap()
+                }
+            }) { Text("Save reviewed nested files to Downloads") }
+            OutlinedButton(onClick = { reviewing = false }, enabled = !saving, modifier = place) {
+                Text("Back to nested files")
             }
-        }) { Text("Save reviewed nested files to Downloads") }
-        OutlinedButton(onClick = { reviewing = false }, enabled = !saving, modifier = action) {
-            Text("Back to nested files")
         }
     } else {
         outcome?.let { result ->
@@ -294,9 +296,11 @@ private fun LocalNestedZipSetPicker(
                 }
             }
         }
-        OutlinedButton(onClick = { reviewing = true }, enabled = fits && !saving, modifier = action) {
-            Text("Review selected nested files")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { reviewing = true }, enabled = fits && !saving, modifier = place) {
+                Text("Review selected nested files")
+            }
+            OutlinedButton(onClick = onClose, enabled = !saving, modifier = place) { Text("Close file selection") }
         }
-        OutlinedButton(onClick = onClose, enabled = !saving, modifier = action) { Text("Close file selection") }
     }
 }

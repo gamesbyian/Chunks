@@ -253,14 +253,16 @@ internal fun LocalTrackerTierOrder(
                 Text("Tier ${from + 1} → ${destination + 1} · ${localTrackerName(tracker)}")
             }
         }
-        OutlinedButton(onClick = {
-            promoting = null
-            change { port -> localTrackerEditFeedback(port.promoteTrackerTier(infoHash, witness, tier)) }
-        }, enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Apply tracker tier order")
-        }
-        OutlinedButton(onClick = { promoting = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Keep tracker tier order")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = {
+                promoting = null
+                change { port -> localTrackerEditFeedback(port.promoteTrackerTier(infoHash, witness, tier)) }
+            }, enabled = !locked, modifier = place) {
+                Text("Apply tracker tier order")
+            }
+            OutlinedButton(onClick = { promoting = null }, modifier = place) {
+                Text("Keep tracker tier order")
+            }
         }
         return true
     }

@@ -168,10 +168,12 @@ private fun EarlierLocalAliasReview(
         Text("Earlier name saved for this v1 hash: ${candidate.label}")
         Text("It may belong to an earlier registration. Copy it to this hybrid transfer only if you recognize it. " +
             "The earlier record and files stay unchanged.")
-        OutlinedButton(onClick = { check(candidate) }, enabled = !busy, modifier = touch) {
-            Text("Copy name to this hybrid transfer")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { check(candidate) }, enabled = !busy, modifier = place) {
+                Text("Copy name to this hybrid transfer")
+            }
+            OutlinedButton(onClick = { choice = null }, enabled = !busy, modifier = place) { Text("Cancel") }
         }
-        OutlinedButton(onClick = { choice = null }, enabled = !busy, modifier = touch) { Text("Cancel") }
     }
     if (message.isNotEmpty()) Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

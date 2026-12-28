@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -235,11 +236,13 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
             else if (announced) "Tracker running · A peer requested the seed address. Download is unverified."
             else "Tracker running · Waiting for a peer on this network.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        OutlinedButton(onClick = { clipboard.copy(invitation.magnet) }, enabled = sharingOpen && !busy, modifier = button) {
-            Text("Copy tracker invitation")
-        }
-        OutlinedButton(onClick = { clipboard.copy(invitation.announceUrl) }, enabled = sharingOpen && !busy, modifier = button) {
-            Text("Copy announce URL")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { clipboard.copy(invitation.magnet) }, enabled = sharingOpen && !busy, modifier = place) {
+                Text("Copy tracker invitation")
+            }
+            OutlinedButton(onClick = { clipboard.copy(invitation.announceUrl) }, enabled = sharingOpen && !busy, modifier = place) {
+                Text("Copy announce URL")
+            }
         }
         if (tracker != null) {
             if (restrictPeers) Text("Only accepting connections from $addresses")

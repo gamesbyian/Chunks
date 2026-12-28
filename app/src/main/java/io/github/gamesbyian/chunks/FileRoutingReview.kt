@@ -106,7 +106,9 @@ internal fun FileRoutingReview(result: SelectedFileSearch.Result, row: UnifiedTr
             }
             if (current()) Text(report ?: "Checking rule…")
         }
-        if (shown > 0) OutlinedButton({ index = shown - 1 }) { Text("Previous rule") }
-        if (shown < policy.rules.lastIndex) OutlinedButton({ index = shown + 1 }) { Text("Next rule") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            if (shown > 0) OutlinedButton({ index = shown - 1 }, modifier = place) { Text("Previous rule") }
+            if (shown < policy.rules.lastIndex) OutlinedButton({ index = shown + 1 }, modifier = place) { Text("Next rule") }
+        }
     }
 }

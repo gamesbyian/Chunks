@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
@@ -52,14 +53,14 @@ internal fun SnapshotSettingsPreview(
             Text("#${file.index} ${file.path} (${file.sizeBytes} bytes) · ${mapping.level.label}$suffix",
                 style = MaterialTheme.typography.bodySmall)
         }
-        if (files.size > FILES_PER_PAGE) Row {
+        if (files.size > FILES_PER_PAGE) ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(
                 onClick = { page-- }, enabled = page > 0,
-                modifier = Modifier.heightIn(min = 48.dp)
+                modifier = place
             ) { Text("Previous files") }
             OutlinedButton(
                 onClick = { page++ }, enabled = offset + FILES_PER_PAGE < files.size,
-                modifier = Modifier.heightIn(min = 48.dp)
+                modifier = place
             ) { Text("Next files") }
         }
     }

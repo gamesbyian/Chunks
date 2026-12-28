@@ -98,14 +98,16 @@ private fun SslCertificatePanel(
                 Text("Check and use this certificate")
             }
         }
-        if (stored) OutlinedButton(onClick = {
-            change { _ ->
-                if (LocalSslCredentialStore.open(app).delete(infoHash.lowercase()))
-                    "Removed from this device. This transfer keeps its certificate until it is removed or Chunks restarts."
-                else "Not removed. The stored certificate could not be deleted."
-            }
-        }, enabled = !locked, modifier = touch) { Text("Forget the stored certificate") }
-        OutlinedButton(onClick = refresh, modifier = touch) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh certificate state") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            if (stored) OutlinedButton(onClick = {
+                change { _ ->
+                    if (LocalSslCredentialStore.open(app).delete(infoHash.lowercase()))
+                        "Removed from this device. This transfer keeps its certificate until it is removed or Chunks restarts."
+                    else "Not removed. The stored certificate could not be deleted."
+                }
+            }, enabled = !locked, modifier = place) { Text("Forget the stored certificate") }
+            OutlinedButton(onClick = refresh, modifier = place) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh certificate state") }
+        }
     }
 }
 

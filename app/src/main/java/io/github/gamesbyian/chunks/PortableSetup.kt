@@ -298,19 +298,21 @@ internal fun PortableSetupPanel(
         }
         if (retained != null && review != null) {
             val remaining = retained.entries.count { it !in saved }
-            if (parsed != retained) OutlinedButton(onClick = {
-                exporting = false
-                importing = true
-                pasted = ""
-                parsed = retained
-                notice = null
-            }, enabled = !reading && !sharingFile, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.resume")) {
-                Text("Continue setup · $remaining of ${retained.entries.size} templates differ from saved profiles")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                if (parsed != retained) OutlinedButton(onClick = {
+                    exporting = false
+                    importing = true
+                    pasted = ""
+                    parsed = retained
+                    notice = null
+                }, enabled = !reading && !sharingFile, modifier = place.testTag("$TAG.resume")) {
+                    Text("Continue setup · $remaining of ${retained.entries.size} templates differ from saved profiles")
+                }
+                OutlinedButton(onClick = {
+                    if (parsed == retained) parsed = null
+                    review.templates = null
+                }, modifier = place.testTag("$TAG.discard")) { Text("Discard retained setup") }
             }
-            OutlinedButton(onClick = {
-                if (parsed == retained) parsed = null
-                review.templates = null
-            }, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.discard")) { Text("Discard retained setup") }
         }
         if (exporting) {
             var selected by remember(exportPlan) { mutableStateOf(exportPlan.entries.toSet()) }

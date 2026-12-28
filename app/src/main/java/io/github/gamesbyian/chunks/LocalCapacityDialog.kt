@@ -286,9 +286,11 @@ private fun PendingCapacityPrompt(request: Request, finish: (Approval?) -> Unit)
                     request.plan.counts().forEach { Text(it.line()) }
                     Text("This lookup can exceed the current limits. No other transfers will change. " +
                         "Payload download can start automatically when metadata arrives if the file, folder and queue checks pass.")
-                    OutlinedButton({ finish(null) }, touch) { Text("Keep stopped") }
-                    Button({ finish(Approval(emptyMap(), emptySet(), overrideLimit = true)) }, touch) {
-                        Text("Fetch metadata and request Start")
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton({ finish(null) }, place) { Text("Keep stopped") }
+                        Button({ finish(Approval(emptyMap(), emptySet(), overrideLimit = true)) }, place) {
+                            Text("Fetch metadata and request Start")
+                        }
                     }
                 }
             }
@@ -312,9 +314,11 @@ private fun HeldMagnetFilesPrompt(request: Request, finish: (Approval?) -> Unit)
                     target.deferredStartNotice?.let { Text(it) }
                     Text("Current selection · ${files.count { it.wanted }} of ${files.size} files")
                     Text("Keep stopped to change files in Details. Queue limits are checked separately.")
-                    OutlinedButton({ finish(null) }, touch) { Text("Keep stopped") }
-                    Button({ finish(Approval(emptyMap(), emptySet(), false, confirmFiles = true)) }, touch) {
-                        Text("Continue with current selection")
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton({ finish(null) }, place) { Text("Keep stopped") }
+                        Button({ finish(Approval(emptyMap(), emptySet(), false, confirmFiles = true)) }, place) {
+                            Text("Continue with current selection")
+                        }
                     }
                 }
                 items(files, key = { it.index }) { file ->

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
@@ -52,11 +53,13 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     val readable = PublicReleaseListing.topic(entry.title, draft) == entry.magnet
     if (!readable) Text("Discovery cannot read this release. Remove extra magnet links from the description and hidden formatting from the title before sharing.")
     Text(draft)
-    OutlinedButton(onClick = { copy.copy(entry.title) }, enabled = enabled, modifier = button) {
-        Text("Copy release title")
-    }
-    OutlinedButton(onClick = { copy.copy(draft) }, enabled = enabled, modifier = button) {
-        Text("Copy release body")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = { copy.copy(entry.title) }, enabled = enabled, modifier = place) {
+            Text("Copy release title")
+        }
+        OutlinedButton(onClick = { copy.copy(draft) }, enabled = enabled, modifier = place) {
+            Text("Copy release body")
+        }
     }
     Text("Publish or edit in Gitea or GitHub. Check one page of 10 public releases and the matching details " +
         "without signing in. The site sees your IP and requested repository.")
@@ -85,49 +88,51 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     val checkMissingTag = matched == Result.ABSENT
     if (checkMissingTag) Text("After withdrawing on the site, recheck this page and send the tag to the same service to check public visibility. No changes are made.")
     Text("Release page $page")
-    if (page > 1) OutlinedButton(onClick = { page--; matched = null },
-        enabled = enabled && !checking, modifier = button) { Text("Newer releases") }
-    if (page < 100) OutlinedButton(onClick = { page++; matched = null },
-        enabled = enabled && !checking, modifier = button) { Text("Older releases") }
-    OutlinedButton(onClick = {
-        if (checking || !authorized()) return@OutlinedButton
-        if (checkMissingTag && matched != Result.ABSENT) return@OutlinedButton
-        val target = address
-        val login = author
-        val releaseTag = tag
-        val selectedPage = page
-        val includeTag = checkMissingTag
-        fun unchanged() = authorized() && latestEntry === entry && address == target && author == login && tag == releaseTag &&
-            page == selectedPage && lifecycle.currentState == Lifecycle.State.RESUMED
-        checking = true
-        matched = null
-        remote = null
-        scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    val job = currentCoroutineContext()
-                    fun active() = job.isActive && unchanged()
-                    var review: PublicReleaseListing.Received? = null
-                    val outcome = PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, includeTag,
-                        onPublic = { review = it }, current = ::active)
-                    outcome to review
-                }
-                if (unchanged()) {
-                    remote = result.second
-                    matched = result.first
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                if (unchanged()) matched = Result.UNCONFIRMED
-            } finally { checking = false }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (page > 1) OutlinedButton(onClick = { page--; matched = null },
+            enabled = enabled && !checking, modifier = place) { Text("Newer releases") }
+        if (page < 100) OutlinedButton(onClick = { page++; matched = null },
+            enabled = enabled && !checking, modifier = place) { Text("Older releases") }
+        OutlinedButton(onClick = {
+            if (checking || !authorized()) return@OutlinedButton
+            if (checkMissingTag && matched != Result.ABSENT) return@OutlinedButton
+            val target = address
+            val login = author
+            val releaseTag = tag
+            val selectedPage = page
+            val includeTag = checkMissingTag
+            fun unchanged() = authorized() && latestEntry === entry && address == target && author == login && tag == releaseTag &&
+                page == selectedPage && lifecycle.currentState == Lifecycle.State.RESUMED
+            checking = true
+            matched = null
+            remote = null
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val job = currentCoroutineContext()
+                        fun active() = job.isActive && unchanged()
+                        var review: PublicReleaseListing.Received? = null
+                        val outcome = PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, includeTag,
+                            onPublic = { review = it }, current = ::active)
+                        outcome to review
+                    }
+                    if (unchanged()) {
+                        remote = result.second
+                        matched = result.first
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    if (unchanged()) matched = Result.UNCONFIRMED
+                } finally { checking = false }
+            }
+        }, enabled = enabled && !checking && address.isNotBlank() && author.isNotBlank() && tag.isNotBlank(), modifier = place) {
+            Text(when {
+                checking -> "Checking listing…"
+                checkMissingTag -> "Recheck page and public tag"
+                else -> "Check public release listing"
+            })
         }
-    }, enabled = enabled && !checking && address.isNotBlank() && author.isNotBlank() && tag.isNotBlank(), modifier = button) {
-        Text(when {
-            checking -> "Checking listing…"
-            checkMissingTag -> "Recheck page and public tag"
-            else -> "Check public release listing"
-        })
     }
     matched?.let { outcome ->
         Text(outcome.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

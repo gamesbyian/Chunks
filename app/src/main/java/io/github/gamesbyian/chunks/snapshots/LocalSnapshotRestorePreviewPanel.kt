@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1202,16 +1203,16 @@ internal fun SnapshotRestorePreviewPanel(
                     if (shown.hasPrevious || shown.hasNext) {
                         Row(Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { pageIndex = (shown.page - 1).coerceAtLeast(0) },
-                                enabled = shown.hasPrevious,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text("Previous comparisons") }
-                            OutlinedButton(
-                                onClick = { pageIndex = shown.page + 1 },
-                                enabled = shown.hasNext,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text("Next comparisons") }
+                            ResponsiveActionGroup(maxColumns = 2) { place ->
+                                OutlinedButton(
+                                    onClick = { pageIndex = (shown.page - 1).coerceAtLeast(0) },
+                                    enabled = shown.hasPrevious,
+                                    modifier = place) { Text("Previous comparisons") }
+                                OutlinedButton(
+                                    onClick = { pageIndex = shown.page + 1 },
+                                    enabled = shown.hasNext,
+                                    modifier = place) { Text("Next comparisons") }
+                            }
                         }
                     }
                     Text("Next steps are explicit Place remapping, a durable per-item " +

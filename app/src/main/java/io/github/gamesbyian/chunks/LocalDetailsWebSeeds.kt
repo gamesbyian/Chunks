@@ -145,13 +145,15 @@ internal fun LocalDetailsWebSeeds(
                 Text("This server may receive file requests immediately. The full address can appear in exports. " +
                     "Use a trusted server and avoid private links. HTTP traffic is unencrypted.")
                 val proposed = address
-                OutlinedButton(onClick = {
-                    if (adding && address == proposed) {
-                        adding = false
-                        change { port -> localWebSeedEditFeedback(port.addWebSeed(infoHash, roster, proposed)) }
-                    }
-                }, enabled = !locked, modifier = button) { Text("Confirm web seed") }
-                OutlinedButton(onClick = { adding = false }, modifier = button) { Text("Edit web seed address") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = {
+                        if (adding && address == proposed) {
+                            adding = false
+                            change { port -> localWebSeedEditFeedback(port.addWebSeed(infoHash, roster, proposed)) }
+                        }
+                    }, enabled = !locked, modifier = place) { Text("Confirm web seed") }
+                    OutlinedButton(onClick = { adding = false }, modifier = place) { Text("Edit web seed address") }
+                }
             } else OutlinedButton(
                 onClick = { confirming = null; adding = true },
                 enabled = !locked && address.isNotBlank() && address.length <= 2048,

@@ -71,11 +71,13 @@ internal fun SessionStatisticsPanel(
                 }
             }
         }
-        OutlinedButton(onClick = { read(false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).fillMaxWidth()) {
-            Text(if (attempted) "Refresh engine statistics" else "Read engine statistics")
-        }
-        OutlinedButton(onClick = { read(true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).fillMaxWidth()) {
-            Text("Measure rates and peer errors")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { read(false) }, enabled = !busy, modifier = place) {
+                Text(if (attempted) "Refresh engine statistics" else "Read engine statistics")
+            }
+            OutlinedButton(onClick = { read(true) }, enabled = !busy, modifier = place) {
+                Text("Measure rates and peer errors")
+            }
         }
         val shown = report
         val status = Modifier.semantics { liveRegion = LiveRegionMode.Polite }

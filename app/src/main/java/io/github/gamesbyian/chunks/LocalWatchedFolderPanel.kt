@@ -136,73 +136,77 @@ internal fun LocalWatchedFolderPanel(
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
-                OutlinedButton(onClick = {
-                    busy = true
-                    scope.launch {
-                        val enabled = !status.enabled
-                        val (changed, jobReady, mode) = withContext(Dispatchers.IO) {
-                            val saved = if (enabled && !LocalWatchedFolderBackground.allowed(context)) false
-                                else folderStore.setBackground(selected, enabled)
-                            val job = LocalWatchedFolderBackground.sync(context, folderStore, scheduleIfMissing = saved && enabled)
-                            Triple(saved, job, folderStore.backgroundStatus(selected))
-                        }
-                        scheduled = jobReady
-                        scan = null
-                        background = mode
-                        message = when {
-                            !changed -> "The background check setting could not be saved."
-                            !jobReady -> "Android could not schedule the folder check."
-                            else -> null
-                        }
-                        busy = false
-                    }
-                }, enabled = !busy && (status.enabled || maySchedule),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(if (status.enabled) "Stop background folder checks" else "Check folder in background")
-                }
-                if (status.enabled && maySchedule && !scheduled) OutlinedButton(onClick = {
-                    busy = true
-                    scope.launch {
-                        scheduled = withContext(Dispatchers.IO) {
-                            LocalWatchedFolderBackground.allowed(context) &&
-                                LocalWatchedFolderBackground.sync(context, folderStore, scheduleIfMissing = true)
-                        }
-                        message = if (scheduled) null else "Android could not schedule the folder check."
-                        busy = false
-                    }
-                }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Schedule background folder checks again")
-                }
-                if (status.enabled && (status.notices || (scheduled && maySchedule))) {
-                    Text("Optional alerts show only the number of new files after the first complete check. Opening an alert does not add anything.")
-                    OutlinedButton(enabled = !busy, onClick = {
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = {
                         busy = true
                         scope.launch {
-                            val enabled = !status.notices
-                            val saved = withContext(Dispatchers.IO) {
-                                folderStore.setNotices(selected, enabled)
+                            val enabled = !status.enabled
+                            val (changed, jobReady, mode) = withContext(Dispatchers.IO) {
+                                val saved = if (enabled && !LocalWatchedFolderBackground.allowed(context)) false
+                                    else folderStore.setBackground(selected, enabled)
+                                val job = LocalWatchedFolderBackground.sync(context, folderStore, scheduleIfMissing = saved && enabled)
+                                Triple(saved, job, folderStore.backgroundStatus(selected))
                             }
-                            background = folderStore.backgroundStatus(selected)
+                            scheduled = jobReady
                             scan = null
+                            background = mode
                             message = when {
-                                saved -> null
-                                enabled -> "Could not enable alerts. Check Android notification access and the folder permission."
-                                else -> "Could not confirm alerts are off. Check background folder access."
+                                !changed -> "The background check setting could not be saved."
+                                !jobReady -> "Android could not schedule the folder check."
+                                else -> null
                             }
                             busy = false
                         }
-                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text(if (status.notices) "Turn off new file alerts" else "Alert me about new files")
+                    }, enabled = !busy && (status.enabled || maySchedule),
+                        modifier = place) {
+                        Text(if (status.enabled) "Stop background folder checks" else "Check folder in background")
                     }
-                    OutlinedButton(enabled = !busy, onClick = {
-                        try {
-                            context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        } catch (_: RuntimeException) {
-                            message = "Open Chunks notification access in Android settings."
+                    if (status.enabled && maySchedule && !scheduled) OutlinedButton(onClick = {
+                        busy = true
+                        scope.launch {
+                            scheduled = withContext(Dispatchers.IO) {
+                                LocalWatchedFolderBackground.allowed(context) &&
+                                    LocalWatchedFolderBackground.sync(context, folderStore, scheduleIfMissing = true)
+                            }
+                            message = if (scheduled) null else "Android could not schedule the folder check."
+                            busy = false
                         }
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Android notification settings") }
+                    }, enabled = !busy, modifier = place) {
+                        Text("Schedule background folder checks again")
+                    }
+                }
+                if (status.enabled && (status.notices || (scheduled && maySchedule))) {
+                    Text("Optional alerts show only the number of new files after the first complete check. Opening an alert does not add anything.")
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(enabled = !busy, onClick = {
+                            busy = true
+                            scope.launch {
+                                val enabled = !status.notices
+                                val saved = withContext(Dispatchers.IO) {
+                                    folderStore.setNotices(selected, enabled)
+                                }
+                                background = folderStore.backgroundStatus(selected)
+                                scan = null
+                                message = when {
+                                    saved -> null
+                                    enabled -> "Could not enable alerts. Check Android notification access and the folder permission."
+                                    else -> "Could not confirm alerts are off. Check background folder access."
+                                }
+                                busy = false
+                            }
+                        }, modifier = place) {
+                            Text(if (status.notices) "Turn off new file alerts" else "Alert me about new files")
+                        }
+                        OutlinedButton(enabled = !busy, onClick = {
+                            try {
+                                context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } catch (_: RuntimeException) {
+                                message = "Open Chunks notification access in Android settings."
+                            }
+                        }, modifier = place) { Text("Android notification settings") }
+                    }
                 }
                 if (status.enabled && maySchedule) Text(
                     "Android decides when to check. Open this panel to review any new files and choose what to add.",

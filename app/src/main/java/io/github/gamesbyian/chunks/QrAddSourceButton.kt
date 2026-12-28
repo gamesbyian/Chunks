@@ -142,16 +142,18 @@ internal fun QrAddSourceButton(
                 )
                 if (publicQr != null && link != null) Text(link.value)
                 if (browser != null && onBrowserDefinition != null) Text(browser.draft.preview.expectedHash)
-                OutlinedButton(
-                    onClick = { requestImage({ pick.launch("image/*") }, "No image picker is available.") },
-                    enabled = enabled && !reading,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Choose image") }
-                OutlinedButton(
-                    onClick = { requestImage({ camera.launch(null) }, "No camera app is available.") },
-                    enabled = enabled && !reading,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Take photo") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(
+                        onClick = { requestImage({ pick.launch("image/*") }, "No image picker is available.") },
+                        enabled = enabled && !reading,
+                        modifier = place
+                    ) { Text("Choose image") }
+                    OutlinedButton(
+                        onClick = { requestImage({ camera.launch(null) }, "No camera app is available.") },
+                        enabled = enabled && !reading,
+                        modifier = place
+                    ) { Text("Take photo") }
+                }
             }
         },
         confirmButton = {

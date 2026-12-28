@@ -228,10 +228,12 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
         else Text(if (field == BiglyLimit.START)
             "This changes the default for additions that use BiglyBT’s start preference. Chunks still requests stopped Add. No current job will be started."
         else "This changes how BiglyBT names incomplete files for new transfers. Other apps using this client share the default.")
-        Button(onClick = { apply(field, target, null) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Apply BiglyBT default")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            Button(onClick = { apply(field, target, null) }, modifier = place) {
+                Text("Apply BiglyBT default")
+            }
+            TextButton(onClick = { selected = null }, modifier = place) { Text("Cancel default change") }
         }
-        TextButton(onClick = { selected = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel default change") }
         return
     }
     val range = before.available(field)

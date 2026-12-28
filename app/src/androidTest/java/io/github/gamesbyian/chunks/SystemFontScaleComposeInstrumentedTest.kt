@@ -316,10 +316,9 @@ class SystemFontScaleComposeInstrumentedTest {
         // ChunksSemantics, not a "Filters" text label (compact list-first toolbar).
         combinedList.performScrollToNode(hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT))
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_FILTER_SORT).performClick()
-        combinedList.performScrollToNode(hasText("Change sort & grouping", substring = true))
-        rule.onNodeWithText("Change sort & grouping", substring = true).performClick()
-        combinedList.performScrollToNode(hasText("Group by client"))
-        rule.onNodeWithContentDescription("Group by client").assertExists()
+        TransferViewActions.tab(rule, TransferViewTab.SORT)
+        rule.onNodeWithText("By client").assertExists()
+        TransferViewActions.close(rule)
         combinedList.performScrollToNode(hasText("Big Buck Bunny public demo"))
         rule.onNodeWithText("Big Buck Bunny public demo").assertExists()
         savePixels("combined-filter-controls")

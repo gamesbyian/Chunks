@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -84,14 +85,16 @@ internal fun LocalSnapshotStoppedRestoreReview(
                     "or has changed. Refresh and recompare before proceeding.",
                     color = MaterialTheme.colorScheme.error)
             }
-            Button(onClick = onConfirm, enabled = eligible,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Text(if (draft.recoveryOnly) "Check previous restore (read-only)"
-                    else "Confirm restore stopped")
-            }
-            OutlinedButton(onClick = onCancel,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Cancel restore")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                Button(onClick = onConfirm, enabled = eligible,
+                    modifier = place) {
+                    Text(if (draft.recoveryOnly) "Check previous restore (read-only)"
+                        else "Confirm restore stopped")
+                }
+                OutlinedButton(onClick = onCancel,
+                    modifier = place) {
+                    Text("Cancel restore")
+                }
             }
         }
     }

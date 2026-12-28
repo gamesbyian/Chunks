@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.heightIn
 import io.github.gamesbyian.chunks.OutlinedButton
 import io.github.gamesbyian.chunks.OutlinedTextField
@@ -90,24 +91,28 @@ internal fun PublisherProfileControls(
             OutlinedTextField(name, { name = it }, singleLine = true, isError = !valid, enabled = enabled,
                 label = { Text("Publisher profile name") },
                 supportingText = { Text("Local only. Use up to 64 letters, numbers or symbols. Leave blank to remove the name.") })
-            OutlinedButton(onClick = { change(row, false, name.trim()) },
-                enabled = enabled && valid && name.trim() != row.label, modifier = button) { Text("Save profile name") }
-            OutlinedButton(onClick = { edit = null }, modifier = button) { Text("Cancel naming") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = { change(row, false, name.trim()) },
+                    enabled = enabled && valid && name.trim() != row.label, modifier = place) { Text("Save profile name") }
+                OutlinedButton(onClick = { edit = null }, modifier = place) { Text("Cancel naming") }
+            }
         } else if (remove == row) {
             Text("Remove this local profile? Published releases will stay on the site.")
             OutlinedButton(onClick = { change(row, false) }, enabled = enabled, modifier = button) { Text("Confirm removal") }
             OutlinedButton(onClick = { remove = null }, modifier = button) { Text("Keep profile") }
         } else {
-            OutlinedButton(onClick = {
-                if (active()) {
-                    apply(row.copy(label = ""))
-                    open = false
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = {
+                    if (active()) {
+                        apply(row.copy(label = ""))
+                        open = false
+                    }
+                }, enabled = enabled, modifier = place) { Text("Use this profile") }
+                OutlinedButton(onClick = { edit = row; remove = null }, enabled = enabled, modifier = place) {
+                    Text(if (row.label.isEmpty()) "Name profile" else "Rename profile")
                 }
-            }, enabled = enabled, modifier = button) { Text("Use this profile") }
-            OutlinedButton(onClick = { edit = row; remove = null }, enabled = enabled, modifier = button) {
-                Text(if (row.label.isEmpty()) "Name profile" else "Rename profile")
+                OutlinedButton(onClick = { edit = null; remove = row }, enabled = enabled, modifier = place) { Text("Remove profile") }
             }
-            OutlinedButton(onClick = { edit = null; remove = row }, enabled = enabled, modifier = button) { Text("Remove profile") }
         }
     }
 }

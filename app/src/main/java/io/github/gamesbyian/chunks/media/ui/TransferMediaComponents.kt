@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media.ui
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
@@ -725,9 +726,11 @@ private fun GroupImageOffer(group: io.github.gamesbyian.chunks.media.MediaImageG
             Text("Use this image for ${chosen.size}") }
         if (saved) Text("${group.label.replaceFirstChar(Char::uppercase)} identified later use your saved image. Remove it in Options, under artwork.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
-        TextButton(onClick = onSave, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (saved) "Replace the saved image with this one" else "Also use it for ones identified later") }
-        TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            TextButton(onClick = onSave, modifier = place) {
+                Text(if (saved) "Replace the saved image with this one" else "Also use it for ones identified later") }
+            TextButton(onClick = { open = false }, modifier = place) { Text("Close") }
+        }
     }
 }
 
@@ -955,12 +958,12 @@ fun MediaPrivacySettingsPanel(
                                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Save key") }
                             TextButton(onClick = { keyEditor = null; keyText = "" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                         }
-                    } else Row {
+                    } else ResponsiveActionGroup(maxColumns = 2) { place ->
                         TextButton(onClick = {
                             val edit = { keyEditor = p.id }
                             if (configured(p.id)) confirmSensitive("Change a saved key", edit) else edit()
-                        }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (configured(p.id)) "Replace key…" else "Add your key…") }
-                        if (configured(p.id)) TextButton(onClick = { confirmSensitive("Remove a saved key") { onSetProviderKey(p.id, null) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove key") }
+                        }, modifier = place) { Text(if (configured(p.id)) "Replace key…" else "Add your key…") }
+                        if (configured(p.id)) TextButton(onClick = { confirmSensitive("Remove a saved key") { onSetProviderKey(p.id, null) } }, modifier = place) { Text("Remove key") }
                     }
                 }
             }
@@ -1005,10 +1008,12 @@ private fun DetailFocusChooser(label: String, bitmap: android.graphics.Bitmap, r
         valueRange = 0f..100f, steps = 99, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
             contentDescription = "Detail $label position, $axis"
         })
-    OutlinedButton({ choose(focus) }, enabled = current != focus, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Use $label position for this transfer")
-    }
-    if (current != null) TextButton({ choose(null) }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Show whole $label")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton({ choose(focus) }, enabled = current != focus, modifier = place) {
+            Text("Use $label position for this transfer")
+        }
+        if (current != null) TextButton({ choose(null) }, modifier = place) {
+            Text("Show whole $label")
+        }
     }
 }

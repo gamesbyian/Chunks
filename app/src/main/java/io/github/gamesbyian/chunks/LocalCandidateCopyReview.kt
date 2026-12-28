@@ -96,25 +96,27 @@ internal fun LocalCandidateCopyReview(ticket: LocalCrossSeedComparison.Verificat
     Text("Candidate " + listOfNotNull(target.v1, target.v2).joinToString(" / "))
     Text("The original stays stopped in its current folder. This only copies files. " +
         "Once the copy is verified, you can add it here as a second transfer.")
-    OutlinedButton(modifier = touch, onClick = {
-        if (!gate.current() || engine !== LocalEngineHolder.current()) return@OutlinedButton
-        val state = CandidateProgress(size)
-        if (!LocalDetailsRuns.run(sourceKey.infoHash, sourceKey.storedIdentity()) {
-                active[owner] = state
-                try {
-                    if (copyFolder(app, owner) != selected)
-                        return@run "The Chunks app folder changed. No copy made."
-                    LocalCandidateCopy.run(engine, ticket, selected.root, LocalFolderHistory(app.noBackupFilesDir),
-                        { state.cancel || engine !== LocalEngineHolder.current() ||
-                            LocalExclusiveRename.folder(selected.root.toPath()) != selected.identity },
-                        { state.copied = it }).also { result ->
-                            val definition = ticket.definition
-                            if (result == LocalFolderHistory.CandidateResult.VERIFIED && definition != null)
-                                LocalCandidateSeed.ready[owner] =
-                                    LocalCandidateSeed.Copy(definition.copyOf(), ticket.candidateIdentity, selected.root)
-                        }.message
-                } finally { active.remove(owner) }
-            }) message = LocalDetailsRuns.LOCKED
-    }) { Text("Copy files here and verify") }
-    OutlinedButton(modifier = touch, onClick = { place = null }) { Text("Close copy review") }
+    ResponsiveActionGroup(maxColumns = 2) { cell ->
+        OutlinedButton(modifier = cell, onClick = {
+            if (!gate.current() || engine !== LocalEngineHolder.current()) return@OutlinedButton
+            val state = CandidateProgress(size)
+            if (!LocalDetailsRuns.run(sourceKey.infoHash, sourceKey.storedIdentity()) {
+                    active[owner] = state
+                    try {
+                        if (copyFolder(app, owner) != selected)
+                            return@run "The Chunks app folder changed. No copy made."
+                        LocalCandidateCopy.run(engine, ticket, selected.root, LocalFolderHistory(app.noBackupFilesDir),
+                            { state.cancel || engine !== LocalEngineHolder.current() ||
+                                LocalExclusiveRename.folder(selected.root.toPath()) != selected.identity },
+                            { state.copied = it }).also { result ->
+                                val definition = ticket.definition
+                                if (result == LocalFolderHistory.CandidateResult.VERIFIED && definition != null)
+                                    LocalCandidateSeed.ready[owner] =
+                                        LocalCandidateSeed.Copy(definition.copyOf(), ticket.candidateIdentity, selected.root)
+                            }.message
+                    } finally { active.remove(owner) }
+                }) message = LocalDetailsRuns.LOCKED
+        }) { Text("Copy files here and verify") }
+        OutlinedButton(modifier = cell, onClick = { place = null }) { Text("Close copy review") }
+    }
 }

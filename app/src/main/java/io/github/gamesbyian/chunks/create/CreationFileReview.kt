@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.OutlinedButton
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.rememberScrollState
@@ -67,8 +68,10 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
     }
     if (indices.size > 12) {
         Text("Page ${page + 1} of ${(indices.size + 11) / 12}")
-        OutlinedButton({ if (page > 0) page-- }, button, enabled = enabled && page > 0) { Text("Previous paths") }
-        OutlinedButton({ if ((page + 1) * 12 < indices.size) page++ }, button, enabled = enabled && start + 12 < indices.size) { Text("Next paths") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton({ if (page > 0) page-- }, place, enabled = enabled && page > 0) { Text("Previous paths") }
+            OutlinedButton({ if ((page + 1) * 12 < indices.size) page++ }, place, enabled = enabled && start + 12 < indices.size) { Text("Next paths") }
+        }
     }
 }
 
@@ -106,8 +109,10 @@ internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("Other apps or synced devices may read your clipboard. Paths are relative to this selection.")
                     io.github.gamesbyian.chunks.SelectableInformation(clipboard) { Text(source.name) }
-                    OutlinedButton({ clipboard.copy(source.name) }, button) { Text("Copy torrent name") }
-                    OutlinedButton({ clipboard.copy(source.totalBytes.toString()) }, button) { Text("Copy total bytes") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton({ clipboard.copy(source.name) }, place) { Text("Copy torrent name") }
+                        OutlinedButton({ clipboard.copy(source.totalBytes.toString()) }, place) { Text("Copy total bytes") }
+                    }
                     for (i in shown * 12 until minOf(source.entries.size, (shown + 1) * 12)) {
                         val entry = source.entries[i]
                         val path = entry.path.joinToString("/")
@@ -115,9 +120,11 @@ internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current
                         io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
                             Text("${i + 1}. $path\n$size · ${entry.sizeBytes} bytes")
                         }
-                        OutlinedButton({ clipboard.copy(path) }, button) { Text("Copy path ${i + 1}") }
-                        OutlinedButton({ clipboard.copy(size) }, button) { Text("Copy displayed size ${i + 1}") }
-                        OutlinedButton({ clipboard.copy(entry.sizeBytes.toString()) }, button) { Text("Copy exact bytes ${i + 1}") }
+                        ResponsiveActionGroup(maxColumns = 2) { place ->
+                            OutlinedButton({ clipboard.copy(path) }, place) { Text("Copy path ${i + 1}") }
+                            OutlinedButton({ clipboard.copy(size) }, place) { Text("Copy displayed size ${i + 1}") }
+                            OutlinedButton({ clipboard.copy(entry.sizeBytes.toString()) }, place) { Text("Copy exact bytes ${i + 1}") }
+                        }
                     }
                     if (shown > 0) OutlinedButton({ page = shown - 1 }, button) { Text("Previous included paths") }
                     if ((shown + 1) * 12 < source.entries.size)

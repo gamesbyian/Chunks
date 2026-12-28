@@ -1202,19 +1202,21 @@ internal fun Aria2AdmissionReview(
             }
         }
     }
-    OutlinedButton(onClick = {
-        if (chosen.isNotEmpty() && !confirming) confirming = true
-        else if (chosen.none { it.gid in excluded }) submit(chosen)
-    }, modifier = touch) {
-        Text(when {
-            confirming -> "Confirm pauses and start"
-            chosen.isNotEmpty() -> "Review pauses and start"
-            shown.startsNow -> "Start in available slot"
-            else -> "Queue when a slot opens"
-        })
-    }
-    OutlinedButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Keep paused")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = {
+            if (chosen.isNotEmpty() && !confirming) confirming = true
+            else if (chosen.none { it.gid in excluded }) submit(chosen)
+        }, modifier = place) {
+            Text(when {
+                confirming -> "Confirm pauses and start"
+                chosen.isNotEmpty() -> "Review pauses and start"
+                shown.startsNow -> "Start in available slot"
+                else -> "Queue when a slot opens"
+            })
+        }
+        OutlinedButton(onClick = cancel, modifier = place) {
+            Text("Keep paused")
+        }
     }
 }
 

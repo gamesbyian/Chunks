@@ -149,14 +149,12 @@ class TransferShortcutsTest {
         assertEquals(listOf(remote, local), store.read()?.pins)
         assertEquals(listOf(local), store.read()?.recent)
         rule.runOnIdle { selected.value = null }
-        rule.onNodeWithText("Pinned and recent transfers").performClick()
         waitText("Other profile fixture")
         rule.runOnIdle { localVisible.value = false }
         rule.onNodeWithText("Device fixture").assertDoesNotExist()
         rule.onNodeWithText("Some pinned transfers are unavailable.").assertExists()
         rule.onNodeWithText("Other profile fixture").performScrollTo().performClick()
         rule.runOnIdle { assertEquals(remote, selected.value); selected.value = null }
-        rule.onNodeWithText("Pinned and recent transfers").performClick()
         waitText("Clear recent transfers")
         rule.onNodeWithText("Clear recent transfers").performScrollTo().performClick()
         waitText("Recent transfers cleared.")
@@ -179,7 +177,6 @@ class TransferShortcutsTest {
                 }
             }
         }
-        rule.onNodeWithText("Pinned and recent transfers").performClick()
         val id = "Connection ID ${remote.environment.value}"
         rule.waitUntil(10_000) { rule.onAllNodesWithText(id).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Info hash ${unique.infoHash}").assertDoesNotExist()

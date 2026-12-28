@@ -230,10 +230,10 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                                 Text("Review move for position ${roster.positionLabel(position)}")
                             }
                     }
-                    if (roster.rows.size > 8) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = touch) { Text("Previous queue jobs") }
+                    if (roster.rows.size > 8) ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = place) { Text("Previous queue jobs") }
                         OutlinedButton(onClick = { page++ }, enabled = first + displayed.size < roster.rows.size,
-                            modifier = touch) { Text("Next queue jobs") }
+                            modifier = place) { Text("Next queue jobs") }
                     }
                 } else {
                     val position = roster.rows.indexOf(row) + 1

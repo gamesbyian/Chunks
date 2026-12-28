@@ -138,19 +138,21 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
     }
     val touch = Modifier.heightIn(min = 48.dp)
     Text("Choose up to 8 local documents. For shared v1 pieces include up to two neighbours per file. The files can be in different folders. Up to 32 file combinations are checked, and large files take a while. Review unique matches together or confirm individual files.")
-    OutlinedButton({
-        if (permitted.current() && !fence.blocksMutations()) {
-            report = null
-            message = ""
-            pending = fence.snapshot()
-            try { picker.launch(arrayOf("*/*")) }
-            catch (_: android.content.ActivityNotFoundException) {
-                pending = null
-                message = "No document picker is available."
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton({
+            if (permitted.current() && !fence.blocksMutations()) {
+                report = null
+                message = ""
+                pending = fence.snapshot()
+                try { picker.launch(arrayOf("*/*")) }
+                catch (_: android.content.ActivityNotFoundException) {
+                    pending = null
+                    message = "No document picker is available."
+                }
             }
-        }
-    }, touch, enabled = enabled && pending == null && work == null) { Text("Find matches in selected files…") }
-    if (work != null) OutlinedButton({ work?.cancel() }, touch) { Text("Cancel file search") }
+        }, place, enabled = enabled && pending == null && work == null) { Text("Find matches in selected files…") }
+        if (work != null) OutlinedButton({ work?.cancel() }, place) { Text("Cancel file search") }
+    }
     if (message.isNotEmpty()) Text(message)
     val found = report ?: return
     val matches = found.matches

@@ -89,21 +89,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
     /** Enter the existing Local maintenance panel through the compact toolbar.
      * This exact capability tag survives wording/placement changes. */
     private fun enterDeviceControlsFromCatalog() {
-        val tag = hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
-        rule.waitUntil(30_000) {
-            runCatching {
-                if (rule.onAllNodes(tag).fetchSemanticsNodes().isEmpty())
-                    rule.onNode(hasScrollToIndexAction()).performScrollToNode(tag)
-                rule.onAllNodes(tag).fetchSemanticsNodes().isNotEmpty()
-            }.getOrDefault(false)
-        }
-        val filters = rule.onNode(tag)
-        val expanded = runCatching {
-            filters.fetchSemanticsNode().config[
-                androidx.compose.ui.semantics.SemanticsProperties.StateDescription]
-        }.getOrNull() == "Expanded"
-        if (!expanded) filters.performClick()
-        click("Device transfer controls")
+        TransferViewActions.tool(rule, "transfers-device-controls")
     }
     private fun click(text: String) {
         if (text == "Stop") stage("stop-lookup")

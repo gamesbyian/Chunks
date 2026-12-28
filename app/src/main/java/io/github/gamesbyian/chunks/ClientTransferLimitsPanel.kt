@@ -151,21 +151,23 @@ internal fun ClientTransferLimitsForm(shown: ClientTransferLimits, format: Porta
         }
         if (saved.key == "session-limits" && saved.value == 0L)
             Text("This transfer will ignore Transmission’s session speed limits when started. Its own limits still apply. Without them, speed may be unlimited.")
-        OutlinedButton(modifier = touch, onClick = {
-            if (current() && draft === saved && shown.proposed(saved.key, saved.value) != null) submit(saved.key, saved.value)
-        }) {
-            val name = if (saved.key == "sequential") "sequential download" else saved.key.replace('-', ' ')
-            Text(if (saved.key == "first-last") {
-                if (saved.value == 1L) "Turn on first and last piece priority" else "Turn off first and last piece priority"
-            } else if (saved.key == "session-limits") {
-                if (saved.value == 1L) "Honor session speed limits" else "Ignore session speed limits"
-            } else "Apply saved $name · $value")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(modifier = place, onClick = {
+                if (current() && draft === saved && shown.proposed(saved.key, saved.value) != null) submit(saved.key, saved.value)
+            }) {
+                val name = if (saved.key == "sequential") "sequential download" else saved.key.replace('-', ' ')
+                Text(if (saved.key == "first-last") {
+                    if (saved.value == 1L) "Turn on first and last piece priority" else "Turn off first and last piece priority"
+                } else if (saved.key == "session-limits") {
+                    if (saved.value == 1L) "Honor session speed limits" else "Ignore session speed limits"
+                } else "Apply saved $name · $value")
+            }
+            OutlinedButton(modifier = place, onClick = { draft = null }) { Text(when (saved.key) {
+                    "session-limits" -> "Cancel session limit change"
+                    "first-last" -> "Cancel priority change"
+                    else -> "Cancel saved change"
+                }) }
         }
-        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text(when (saved.key) {
-                "session-limits" -> "Cancel session limit change"
-                "first-last" -> "Cancel priority change"
-                else -> "Cancel saved change"
-            }) }
         return
     }
     PortableNativeSettingsControls(format, shown, settings, "Copy or compare transfer settings", comparison,
@@ -190,11 +192,13 @@ internal fun ClientTransferLimitsForm(shown: ClientTransferLimits, format: Porta
         val target = input.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE / shown.step }?.times(shown.step)
         OutlinedTextField(input, { if (it.length <= 7 && it.all { c -> c in '0'..'9' }) input = it },
             label = { Text("New $field limit ($unit)") }, singleLine = true)
-        OutlinedButton(enabled = target != null && target != rate, modifier = touch, onClick = {
-            if (current() && target != null) submit(field, target)
-        }) { Text(if (target == null) "Set $field limit" else "Set $field limit to ${display(target)}") }
-        if (rate > 0) OutlinedButton(modifier = touch, onClick = { if (current()) submit(field, 0L) }) {
-            Text("Turn off this transfer’s $field limit")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(enabled = target != null && target != rate, modifier = place, onClick = {
+                if (current() && target != null) submit(field, target)
+            }) { Text(if (target == null) "Set $field limit" else "Set $field limit to ${display(target)}") }
+            if (rate > 0) OutlinedButton(modifier = place, onClick = { if (current()) submit(field, 0L) }) {
+                Text("Turn off this transfer’s $field limit")
+            }
         }
     }
     for ((field, count) in shown.counts) {

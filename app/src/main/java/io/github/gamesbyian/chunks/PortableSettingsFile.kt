@@ -339,9 +339,11 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                 SelectableInformation(clipboard) {
                     Text(export.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$SETTINGS_FILE_TAG.text"))
                 }
-                OutlinedButton({ clipboard.copy(export.text) }, target) { Text("Copy settings") }
-                OutlinedButton({ if (current()) SaveFile.start(context, "chunks-settings.json", "application/json", export.text.toByteArray(Charsets.UTF_8)) },
-                    target, enabled = !busy) { Text("Save file") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton({ clipboard.copy(export.text) }, place) { Text("Copy settings") }
+                    OutlinedButton({ if (current()) SaveFile.start(context, "chunks-settings.json", "application/json", export.text.toByteArray(Charsets.UTF_8)) },
+                        place, enabled = !busy) { Text("Save file") }
+                }
                 SaveFileNotice("chunks-settings.json")
                 OutlinedButton({ work {
                     OwnedDiagnosticShare.shareReviewed(context, "chunks-settings.json", export.text.toByteArray(Charsets.UTF_8),

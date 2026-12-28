@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -167,33 +168,35 @@ internal fun PublicShareManifestPanel(
                 }
             }, enabled = !busy, modifier = button) { Text(if (format == PublicShareExportFormat.JSON) "Export reviewed feed file" else "Export reviewed Atom feed") }
         }
-        OutlinedButton(onClick = {
-            if (!latestCurrent() || reviewed !== review) {
-                reviewed = null
-                message = "This creation review has changed. Nothing was saved."
-            } else {
-                busy = true
-                message = null
-                scope.launch {
-                    try {
-                        val result = withContext(Dispatchers.IO) {
-                            val observed = store.observe()
-                            if (observed == null) PublicShareCollectionStore.Result.UNAVAILABLE
-                            else store.addNew(observed, review) {
-                                latestCurrent() && expanded && reviewed === review
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = {
+                if (!latestCurrent() || reviewed !== review) {
+                    reviewed = null
+                    message = "This creation review has changed. Nothing was saved."
+                } else {
+                    busy = true
+                    message = null
+                    scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                val observed = store.observe()
+                                if (observed == null) PublicShareCollectionStore.Result.UNAVAILABLE
+                                else store.addNew(observed, review) {
+                                    latestCurrent() && expanded && reviewed === review
+                                }
                             }
-                        }
-                        message = publicShareSaveMessage(result)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        message = "The saved change could not be confirmed. Reload the collection."
-                    } finally { busy = false }
+                            message = publicShareSaveMessage(result)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            message = "The saved change could not be confirmed. Reload the collection."
+                        } finally { busy = false }
+                    }
                 }
-            }
-        }, enabled = !busy, modifier = button) { Text("Save reviewed public entry") }
-        OutlinedButton(onClick = { reviewed = null; message = null }, enabled = !busy,
-            modifier = button) { Text("Discard feed review") }
+            }, enabled = !busy, modifier = place) { Text("Save reviewed public entry") }
+            OutlinedButton(onClick = { reviewed = null; message = null }, enabled = !busy,
+                modifier = place) { Text("Discard feed review") }
+        }
     }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }

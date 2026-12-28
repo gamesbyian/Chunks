@@ -99,11 +99,13 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
                 reviewVisible() && reviewing && !saving && !failed && values == selected && settings.read() == selected
             }
             SelectableInformation(clipboard) { Text(report) }
-            OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Copy archive timing settings")
-            }
-            OutlinedButton(onClick = { reviewing = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Done reviewing archive timing")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = { clipboard.copy(report) }, modifier = place) {
+                    Text("Copy archive timing settings")
+                }
+                OutlinedButton(onClick = { reviewing = false }, modifier = place) {
+                    Text("Done reviewing archive timing")
+                }
             }
         } else {
             OutlinedButton(onClick = { reviewing = true }, enabled = !saving && !failed,

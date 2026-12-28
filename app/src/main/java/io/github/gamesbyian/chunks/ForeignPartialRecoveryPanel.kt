@@ -127,40 +127,42 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh partial file scan") }
             }
             if (current.reusable.isNotEmpty() && current.restriction == null) {
-                OutlinedButton(
-                    onClick = {
-                        if (busy || !fence.isCurrent(scanned) || copyOwner?.current?.invoke() != true) return@OutlinedButton
-                        cancel.set(false)
-                        busy = true
-                        scope.launch {
-                            val result = if (!LocalMutationFence.revision.beginMutation()) null else try {
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    val engine = LocalEngineHolder.current()
-                                    engine?.adoptForeignPartialsForStart(infoHash, current) {
-                                        cancel.get() || !isActive || copyOwner?.current?.invoke() != true ||
-                                            LocalEngineHolder.current() !== engine
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(
+                        onClick = {
+                            if (busy || !fence.isCurrent(scanned) || copyOwner?.current?.invoke() != true) return@OutlinedButton
+                            cancel.set(false)
+                            busy = true
+                            scope.launch {
+                                val result = if (!LocalMutationFence.revision.beginMutation()) null else try {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        val engine = LocalEngineHolder.current()
+                                        engine?.adoptForeignPartialsForStart(infoHash, current) {
+                                            cancel.get() || !isActive || copyOwner?.current?.invoke() != true ||
+                                                LocalEngineHolder.current() !== engine
+                                        }
                                     }
+                                } finally { LocalMutationFence.revision.settledMutation() }
+                                outcome = when (result) {
+                                    null -> "Another change to this device's transfers is in progress. Nothing was renamed."
+                                    is ForeignPartialAddPlan.Adoption.Renamed ->
+                                        "Renamed " + result.receipt.renames.size + " partial " +
+                                            (if (result.receipt.renames.size == 1) "file" else "files") +
+                                            ". The transfer stays stopped; Start checks every piece before downloading what is missing."
+                                    is ForeignPartialAddPlan.Adoption.Refused -> result.problem + ". Check the folder before trying again."
+                                    ForeignPartialAddPlan.Adoption.NotRequested -> null
                                 }
-                            } finally { LocalMutationFence.revision.settledMutation() }
-                            outcome = when (result) {
-                                null -> "Another change to this device's transfers is in progress. Nothing was renamed."
-                                is ForeignPartialAddPlan.Adoption.Renamed ->
-                                    "Renamed " + result.receipt.renames.size + " partial " +
-                                        (if (result.receipt.renames.size == 1) "file" else "files") +
-                                        ". The transfer stays stopped; Start checks every piece before downloading what is missing."
-                                is ForeignPartialAddPlan.Adoption.Refused -> result.problem + ". Check the folder before trying again."
-                                ForeignPartialAddPlan.Adoption.NotRequested -> null
+                                busy = false
+                                revision++
                             }
-                            busy = false
-                            revision++
-                        }
-                    },
-                    enabled = !busy && !pendingChange && fence.isCurrent(scanned) && copyOwner != null,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .testTag(ChunksSemantics.DETAILS_FOREIGN_PARTIAL_REUSE)
-                ) { Text("Reuse partial files and check on Start") }
-                if (busy) OutlinedButton(onClick = { cancel.set(true) },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel before piece check") }
+                        },
+                        enabled = !busy && !pendingChange && fence.isCurrent(scanned) && copyOwner != null,
+                        modifier = place
+                            .testTag(ChunksSemantics.DETAILS_FOREIGN_PARTIAL_REUSE)
+                    ) { Text("Reuse partial files and check on Start") }
+                    if (busy) OutlinedButton(onClick = { cancel.set(true) },
+                        modifier = place) { Text("Cancel before piece check") }
+                }
                 Text("Chunks renames them to this torrent's file names; nothing is deleted. Only pieces " +
                     "that pass the check are kept.", style = MaterialTheme.typography.bodySmall)
             }
@@ -230,11 +232,13 @@ private fun ForeignPartialCopyReview(offer: ForeignPartialAddPlan.Offer, generat
     val clipboard = rememberInformationClipboard(generation to offer, sensitive = true) { reviewing && current() }
     PartBackHandler { reviewing = false }
     SelectableInformation(clipboard) { Text(report, style = MaterialTheme.typography.bodySmall) }
-    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Copy partial file details")
-    }
-    OutlinedButton(onClick = { reviewing = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Close partial file details")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = { clipboard.copy(report) }, modifier = place) {
+            Text("Copy partial file details")
+        }
+        OutlinedButton(onClick = { reviewing = false }, modifier = place) {
+            Text("Close partial file details")
+        }
     }
 }
 

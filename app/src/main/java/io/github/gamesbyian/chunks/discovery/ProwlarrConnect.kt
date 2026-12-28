@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
@@ -619,14 +620,16 @@ private fun ProwlarrRefreshControl(review: ProwlarrCheck.Connected, session: Pro
         deliver(session, response)
     }
     val running = session?.active == true
-    if (!running) OutlinedButton({
-        if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(true)
-    }, enabled = available, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh and compare now") }
-    OutlinedButton(onClick = {
-        if (running) stop()
-        else if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(false)
-    }, enabled = running || available, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (running) "Stop refreshing indexers" else "Refresh this sign-in every 15 minutes")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (!running) OutlinedButton({
+            if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(true)
+        }, enabled = available, modifier = place) { Text("Refresh and compare now") }
+        OutlinedButton(onClick = {
+            if (running) stop()
+            else if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(false)
+        }, enabled = running || available, modifier = place) {
+            Text(if (running) "Stop refreshing indexers" else "Refresh this sign-in every 15 minutes")
+        }
     }
     Text("Reads status and indexers only while this review stays open. Selecting an indexer or leaving stops checks. New sources stay off.",
         style = MaterialTheme.typography.bodySmall)

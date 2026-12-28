@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.padding
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
@@ -493,10 +494,12 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
             if (stale) Text("This record changed. Refresh saved records.")
         }
     }
-    if (page > 0) OutlinedButton(onClick = { if (page > 0) page-- }, modifier = button) { Text("Previous records") }
-    if ((page + 1) * 10 < selected.size) OutlinedButton(onClick = {
-        if ((page + 1) * 10 < selected.size) page++
-    }, modifier = button) { Text("More records") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (page > 0) OutlinedButton(onClick = { if (page > 0) page-- }, modifier = place) { Text("Previous records") }
+        if ((page + 1) * 10 < selected.size) OutlinedButton(onClick = {
+            if ((page + 1) * 10 < selected.size) page++
+        }, modifier = place) { Text("More records") }
+    }
 }
 
 private fun intervalLabel(hours: Int) = if (hours == 1) "Every hour" else "Every $hours hours"

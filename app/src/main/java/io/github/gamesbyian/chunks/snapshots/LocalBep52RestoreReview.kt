@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
 import androidx.compose.foundation.layout.heightIn
@@ -39,8 +40,10 @@ internal fun LocalBep52RestoreReview(
     Text(row.originalName)
     row.identity.v1?.let { Text("v1 $it") }
     Text("v2 ${row.identity.v2}")
-    if (index > 0) OutlinedButton(onClick = { index-- }, modifier = touch) { Text("Previous definition") }
-    if (index < rows.lastIndex) OutlinedButton(onClick = { index++ }, modifier = touch) { Text("Next definition") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (index > 0) OutlinedButton(onClick = { index-- }, modifier = place) { Text("Previous definition") }
+        if (index < rows.lastIndex) OutlinedButton(onClick = { index++ }, modifier = place) { Text("Next definition") }
+    }
     if (!review.eligible) {
         Text("An identity could not be confirmed or overlaps another registration. Restore is unavailable.")
         return
@@ -76,10 +79,12 @@ internal fun LocalBep52RestoreReview(
         }
     }
     Text("Check an earlier attempt against the current identity and folder without sending another Add.")
-    OutlinedButton(modifier = touch, onClick = { expanded = false; submit(review, true) }) {
-        Text("Check previous restore only")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(modifier = place, onClick = { expanded = false; submit(review, true) }) {
+            Text("Check previous restore only")
+        }
+        OutlinedButton(modifier = place, onClick = { expanded = false }) { Text("Cancel restore review") }
     }
-    OutlinedButton(modifier = touch, onClick = { expanded = false }) { Text("Cancel restore review") }
 }
 
 @Composable
@@ -120,11 +125,13 @@ internal fun LocalBep52GroupReview(
         "No files, historical paths, settings or Start commands are included.")
     Text("Each transfer is checked separately. If one cannot be confirmed, earlier registrations remain. " +
         "Compare again and check previous restores individually. No automatic retry.")
-    OutlinedButton(enabled = ready, modifier = touch, onClick = {
-        if (expanded && ready) {
-            expanded = false
-            submit(group, false)
-        }
-    }) { Text("Restore these ${group.rows.size} definitions stopped") }
-    OutlinedButton(modifier = touch, onClick = { expanded = false }) { Text("Cancel group review") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(enabled = ready, modifier = place, onClick = {
+            if (expanded && ready) {
+                expanded = false
+                submit(group, false)
+            }
+        }) { Text("Restore these ${group.rows.size} definitions stopped") }
+        OutlinedButton(modifier = place, onClick = { expanded = false }) { Text("Cancel group review") }
+    }
 }

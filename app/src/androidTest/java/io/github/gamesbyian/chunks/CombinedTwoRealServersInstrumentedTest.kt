@@ -505,15 +505,11 @@ class CombinedTwoRealServersInstrumentedTest {
                 waitFor("batch outcome", 60_000) { visible("Batch result available") }
             }
             fun ensureSelecting() {
-                val already = runCatching { scrollTo("Done selecting") }.isSuccess
-                if (!already) {
-                    scrollTo("Select…")
-                    rule.onNodeWithText("Select…").performClick()
-                }
+                scrollTo("Search names or hashes")
+                val tool = rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)).performScrollTo()
+                if (tool.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription] == "Off")
+                    tool.performClick()
             }
-            scrollTo("Search names or hashes")
-            rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS))
-                .performScrollTo().performClick()
             ensureSelecting()
             selectRow(portA)
             selectRow(portB)

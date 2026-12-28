@@ -401,11 +401,13 @@ private fun LocalStorageReadings(
                         savedCap == advisoryBytes
                 }
                 SelectableInformation(clipboard) { Text(report) }
-                OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Copy exact storage readings")
-                }
-                OutlinedButton(onClick = { storageReviewOpen = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Done reviewing storage readings")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = place) {
+                        Text("Copy exact storage readings")
+                    }
+                    OutlinedButton(onClick = { storageReviewOpen = false }, modifier = place) {
+                        Text("Done reviewing storage readings")
+                    }
                 }
             } else {
                 OutlinedButton(onClick = { storageReviewOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {

@@ -106,14 +106,16 @@ private fun SlowQueueOptions(current: () -> Boolean, onChange: () -> Unit) {
             Text("This affects automatic downloads and seeds on this device after the engine restarts. No transfer will be started or paused now.")
             Text(if (before.count) "The engine may admit extra transfers and Queue next may become unavailable."
                 else "Slow transfers will occupy slots. Other automatic jobs may wait longer.")
-            OutlinedButton({
-                if (busy) return@OutlinedButton
-                busy = true
-                scope.launch { read(before) }
-            }, touch, enabled = !busy) {
-                Text(if (before.count) "Use engine default next start" else "Count slow transfers next start")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton({
+                    if (busy) return@OutlinedButton
+                    busy = true
+                    scope.launch { read(before) }
+                }, place, enabled = !busy) {
+                    Text(if (before.count) "Use engine default next start" else "Count slow transfers next start")
+                }
+                OutlinedButton({ confirming = false }, place, enabled = !busy) { Text("Cancel slow transfer change") }
             }
-            OutlinedButton({ confirming = false }, touch, enabled = !busy) { Text("Cancel slow transfer change") }
         } else OutlinedButton({ confirming = true }, touch, enabled = !busy) { Text("Review slow transfer policy") }
     }
     if (!confirming) OutlinedButton({

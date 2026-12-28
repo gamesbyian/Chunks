@@ -146,10 +146,12 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                         OutlinedButton(onClick = { requestSave(current, draft) }, enabled = !saving,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Save submitted draft instead") }
                     }
-                    OutlinedButton(onClick = { requestSave(current, current) }, enabled = !saving,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Confirm save observed note") }
-                    OutlinedButton(onClick = { reload++ }, enabled = !saving,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Reload current note") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(onClick = { requestSave(current, current) }, enabled = !saving,
+                            modifier = place) { Text("Confirm save observed note") }
+                        OutlinedButton(onClick = { reload++ }, enabled = !saving,
+                            modifier = place) { Text("Reload current note") }
+                    }
                 }
                 editing -> {
                     Text("Unsaved changes are discarded when leaving or locking Details.",
@@ -165,13 +167,15 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                         modifier = Modifier.fillMaxWidth().testTag("private-transfer-note-input")
                     )
                     Text("${draft.length} / ${TransferNotesStore.MAX_LENGTH}", style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(
-                        enabled = !saving && draft != current,
-                        onClick = { requestSave(current, draft) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text(if (saving) "Saving…" else if (draft.isEmpty()) "Save empty note (clear)" else "Save private note") }
-                    OutlinedButton(onClick = { draft = current; editing = false; status = null },
-                        enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel note edit") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(
+                            enabled = !saving && draft != current,
+                            onClick = { requestSave(current, draft) },
+                            modifier = place
+                        ) { Text(if (saving) "Saving…" else if (draft.isEmpty()) "Save empty note (clear)" else "Save private note") }
+                        OutlinedButton(onClick = { draft = current; editing = false; status = null },
+                            enabled = !saving, modifier = place) { Text("Cancel note edit") }
+                    }
                 }
                 else -> {
                     if (current.isEmpty()) {

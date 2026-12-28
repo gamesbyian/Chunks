@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -144,12 +145,14 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                     }
                 }
                 if (only != null) {
-                    OutlinedButton(onClick = {
-                        title = only.title; description = only.description; revised = null
-                        mode = ShareCollectionMode.REVISE; notice = null
-                    }, enabled = !busy, modifier = button) { Text("Revise selected public entry") }
-                    OutlinedButton(onClick = { mode = ShareCollectionMode.REMOVE; notice = null },
-                        enabled = !busy, modifier = button) { Text("Review removal of selected entry") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(onClick = {
+                            title = only.title; description = only.description; revised = null
+                            mode = ShareCollectionMode.REVISE; notice = null
+                        }, enabled = !busy, modifier = place) { Text("Revise selected public entry") }
+                        OutlinedButton(onClick = { mode = ShareCollectionMode.REMOVE; notice = null },
+                            enabled = !busy, modifier = place) { Text("Review removal of selected entry") }
+                    }
                 }
             }
             ShareCollectionMode.EXPORT -> {

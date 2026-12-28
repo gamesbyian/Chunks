@@ -31,18 +31,16 @@ internal fun RemoteAdvancedListActions(
     val wideText = LocalDensity.current.fontScale >= 1.5f
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(
-            onClick = onToggleSelection,
-            enabled = enabled,
-            modifier = (if (wideText || !optionsOpen) Modifier.fillMaxWidth()
-                else Modifier.weight(1f)).heightIn(min = 52.dp)
-        ) {
-            Text(if (selecting) "Exit batch selection" else "Select transfers for a batch")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(
+                onClick = onToggleSelection,
+                enabled = enabled,
+                modifier = place) {
+                Text(if (selecting) "Exit batch selection" else "Select transfers for a batch")
+            }
+            if (optionsOpen) OutlinedButton(
+                onClick = onToggleTools,
+                modifier = place.semantics { stateDescription = if (toolsOpen) "Expanded" else "Collapsed" }) { Text(if (toolsOpen) "Hide tools" else "More tools") }
         }
-        if (optionsOpen) OutlinedButton(
-            onClick = onToggleTools,
-            modifier = Modifier.heightIn(min = 52.dp)
-                .semantics { stateDescription = if (toolsOpen) "Expanded" else "Collapsed" }
-        ) { Text(if (toolsOpen) "Hide tools" else "More tools") }
     }
 }

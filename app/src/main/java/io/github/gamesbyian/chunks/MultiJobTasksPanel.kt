@@ -183,8 +183,10 @@ private fun TaskReadout(
         Text("Saved decision · job ${index + 1} · ${step.title}")
         Text(point.prompt)
         Text("Saved ${Date(point.at)} · ${point.status.label}. Now · ${step.progress.label}. No action queued.")
-        TextButton({ outstanding = false; page = index / 10 }) { Text("Show job ${index + 1} and its milestones") }
-        TextButton({ replace(task.copy(decision = null)) }, enabled = enabled) { Text("Clear saved decision only") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            TextButton({ outstanding = false; page = index / 10 }, modifier = place) { Text("Show job ${index + 1} and its milestones") }
+            TextButton({ replace(task.copy(decision = null)) }, enabled = enabled, modifier = place) { Text("Clear saved decision only") }
+        }
     }
     FilterChip(outstanding, { outstanding = !outstanding; page = 0 },
         { Text("Only jobs with unfinished requirements (${remaining.size})") })
@@ -244,20 +246,24 @@ private fun TaskReadout(
                 else -> row.progressPpm?.let { "Current progress ${it / 10000}%" } ?: "Progress unknown"
             })
             val here = task.observe(index, sources)
-            if (here != null) OutlinedButton(enabled = enabled && (here != task.checkpoint || next != task.next) &&
-                here.observedAt >= (task.checkpoint?.takeIf { it.job == index }?.observedAt ?: 0L) && TransferOutcome.validGoal(next),
-                onClick = { replace(task.copy(next = next, checkpoint = here, marked = false)) }) {
-                Text("Save next step here and reopen task")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                if (here != null) OutlinedButton(enabled = enabled && (here != task.checkpoint || next != task.next) &&
+                    here.observedAt >= (task.checkpoint?.takeIf { it.job == index }?.observedAt ?: 0L) && TransferOutcome.validGoal(next),
+                    onClick = { replace(task.copy(next = next, checkpoint = here, marked = false)) }, modifier = place) {
+                    Text("Save next step here and reopen task")
+                }
+                OutlinedButton(enabled = enabled, onClick = { open(job.key) }, modifier = place) { Text("Continue in Details") }
             }
-            OutlinedButton(enabled = enabled, onClick = { open(job.key) }) { Text("Continue in Details") }
         }
     }
     val updated = task.jobs.map { it.refresh(sources).record(actions[it.key].orEmpty()) }
-    OutlinedButton(enabled = enabled && updated != task.jobs, onClick = { replace(task.copy(jobs = updated)) }) {
-        Text("Record new receipts across all pages")
-    }
-    OutlinedButton(enabled = enabled && task.ready, onClick = { replace(task.copy(marked = !task.marked)) }) {
-        Text(if (task.marked) "Reopen task" else "Mark goal done myself")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(enabled = enabled && updated != task.jobs, onClick = { replace(task.copy(jobs = updated)) }, modifier = place) {
+            Text("Record new receipts across all pages")
+        }
+        OutlinedButton(enabled = enabled && task.ready, onClick = { replace(task.copy(marked = !task.marked)) }, modifier = place) {
+            Text(if (task.marked) "Reopen task" else "Mark goal done myself")
+        }
     }
 
 }

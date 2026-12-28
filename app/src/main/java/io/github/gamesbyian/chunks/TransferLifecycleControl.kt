@@ -221,52 +221,54 @@ fun TransferLifecycleControl(
             }
         }
         if (transfer.started || attempted) {
-            OutlinedButton(
-                onClick = {
-                    checkingActivity = true
-                    val observedRevision = snapshotRevision
-                    scope.launch {
-                        try {
-                            val observed = remoteObservationOrUnknown {
-                                observeActivity(transfer.hash)
-                            }
-                            if (observed == null) activity = null
-                            else if (!snapshotStale && observedRevision == snapshotRevision) {
-                                activity = observed
-                                activityAtRevision = observedRevision
-                            }
-                        } finally { checkingActivity = false }
-                    }
-                },
-                enabled = !checkingActivity && !pending,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text(if (checkingActivity) "Checking engine activity…" else "Diagnose download activity") }
-            OutlinedButton(
-                onClick = {
-                    watchingTraffic = true
-                    trafficWindow = null
-                    trafficError = null
-                    watchJob = scope.launch {
-                        try {
-                            val observations = ArrayList<RemoteTrafficSample>(3)
-                            repeat(3) { index ->
-                                if (index > 0) delay(3_000L)
-                                observations.add(remote.readTrafficSample(transfer.hash))
-                            }
-                            trafficWindow = RemoteTrafficWindow.evaluate(observations)
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            trafficError = "Could not obtain three stable exact-hash readings. No byte progress is inferred. Check remote client connectivity and retry read-only."
-                        } finally {
-                            watchingTraffic = false
-                            watchJob = null
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(
+                    onClick = {
+                        checkingActivity = true
+                        val observedRevision = snapshotRevision
+                        scope.launch {
+                            try {
+                                val observed = remoteObservationOrUnknown {
+                                    observeActivity(transfer.hash)
+                                }
+                                if (observed == null) activity = null
+                                else if (!snapshotStale && observedRevision == snapshotRevision) {
+                                    activity = observed
+                                    activityAtRevision = observedRevision
+                                }
+                            } finally { checkingActivity = false }
                         }
-                    }
-                },
-                enabled = !watchingTraffic && !checkingActivity && !pending,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text(if (watchingTraffic) "Measuring bytes…" else "Measure download progress (3 samples)") }
+                    },
+                    enabled = !checkingActivity && !pending,
+                    modifier = place
+                ) { Text(if (checkingActivity) "Checking engine activity…" else "Diagnose download activity") }
+                OutlinedButton(
+                    onClick = {
+                        watchingTraffic = true
+                        trafficWindow = null
+                        trafficError = null
+                        watchJob = scope.launch {
+                            try {
+                                val observations = ArrayList<RemoteTrafficSample>(3)
+                                repeat(3) { index ->
+                                    if (index > 0) delay(3_000L)
+                                    observations.add(remote.readTrafficSample(transfer.hash))
+                                }
+                                trafficWindow = RemoteTrafficWindow.evaluate(observations)
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                trafficError = "Could not obtain three stable exact-hash readings. No byte progress is inferred. Check remote client connectivity and retry read-only."
+                            } finally {
+                                watchingTraffic = false
+                                watchJob = null
+                            }
+                        }
+                    },
+                    enabled = !watchingTraffic && !checkingActivity && !pending,
+                    modifier = place
+                ) { Text(if (watchingTraffic) "Measuring bytes…" else "Measure download progress (3 samples)") }
+            }
             if (watchingTraffic) {
                 OutlinedButton(
                     onClick = {

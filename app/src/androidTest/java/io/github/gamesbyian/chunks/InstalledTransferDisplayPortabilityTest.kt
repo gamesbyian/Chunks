@@ -80,18 +80,8 @@ class InstalledTransferDisplayPortabilityTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ActivityScenario.launch<MainActivity>(launch).use { scenario ->
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
-                val filter = hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
-                rule.waitUntil(20_000) {
-                    if (rule.onAllNodes(filter).fetchSemanticsNodes().isEmpty())
-                        runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToNode(filter) }
-                    rule.onAllNodes(filter).fetchSemanticsNodes().size == 1
-                }
-                val expanded = filter and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded")
-                if (rule.onAllNodes(expanded).fetchSemanticsNodes().isEmpty())
-                    LazyComposeActions.activateOnce(rule, filter)
-                rule.onNode(expanded).fetchSemanticsNode()
-                action("Transfer display preferences")
-                action("Review display export")
+                TransferViewActions.open(rule, TransferViewTab.SAVED)
+                action("Copy from here")
                 assertTrue(visible(expectedExport))
                 val device = UiDevice.getInstance(instrumentation)
                 var recovered = false
@@ -103,7 +93,7 @@ class InstalledTransferDisplayPortabilityTest {
                 }
                 action("Copy display preferences")
                 rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expectedExport }
-                action("Hide display export")
+                action("Paste to here")
 
                 val field = hasSetTextAction() and hasText("Display preferences text")
                 LazyComposeActions.replaceText(rule, field, incoming.replace("\n*", "\nlocal"))
@@ -119,7 +109,8 @@ class InstalledTransferDisplayPortabilityTest {
 
                 LazyComposeActions.replaceText(rule, field, incoming)
                 action("Review display import")
-                action("Apply display preferences")
+                action("Use display preferences")
+                TransferViewActions.apply(rule)
                 rule.waitUntil(20_000) { store.load() == applied }
                 assertEquals(saved, store.namedViews()?.single())
             }

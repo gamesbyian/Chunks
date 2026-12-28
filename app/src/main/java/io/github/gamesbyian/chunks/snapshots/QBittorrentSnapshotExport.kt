@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
@@ -89,8 +90,10 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                 } finally { busy = false }
             }
         }
-        OutlinedButton(enabled = !busy, onClick = { choose(false) }) { GlyphLabel(R.drawable.chunks_glyph_browse_file, "Choose v1 transfers for snapshot") }
-        OutlinedButton(enabled = !busy, onClick = { choose(true) }) { Text("Choose v2 and hybrid transfers") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(enabled = !busy, onClick = { choose(false) }, modifier = place) { GlyphLabel(R.drawable.chunks_glyph_browse_file, "Choose v1 transfers for snapshot") }
+            OutlinedButton(enabled = !busy, onClick = { choose(true) }, modifier = place) { Text("Choose v2 and hybrid transfers") }
+        }
     } else {
         if (list.isNotEmpty()) SnapshotSelection(list, chosen, !busy, parts = true) {
             if (!busy) {
@@ -322,9 +325,9 @@ internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<St
             Text("$name · $hash")
         }
     }
-    if (matches.size > 8) Row {
-        TextButton(onClick = { page-- }, enabled = enabled && page > 0) { Text("Previous") }
-        TextButton(onClick = { page++ }, enabled = enabled && (page + 1) * 8 < matches.size) { Text("Next") }
+    if (matches.size > 8) ResponsiveActionGroup(maxColumns = 2) { place ->
+        TextButton(onClick = { page-- }, enabled = enabled && page > 0, modifier = place) { Text("Previous") }
+        TextButton(onClick = { page++ }, enabled = enabled && (page + 1) * 8 < matches.size, modifier = place) { Text("Next") }
     }
     if (chosen.isNotEmpty()) TextButton(onClick = { change(emptyMap()) }, enabled = enabled) { Text(if (restoreLimit == null) "Clear snapshot selection" else "Clear restore selection") }
 }

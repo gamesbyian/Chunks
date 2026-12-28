@@ -197,8 +197,10 @@ private fun LocalToClientFillReview(ready: LocalToClientFill.Ready, clientLabel:
         "${Units.bytes(ready.remoteBytes)} of ${Units.bytes(ready.remoteTotal)}. Chunks connects to ${ready.address}:${ready.port} " +
         "(${ready.from}) as a peer. $clientLabel takes only the pieces it lacks and checks each one. This uses this device's " +
         "upload data and follows its limits. Other peers may also contribute.", style = MaterialTheme.typography.bodyMedium)
-    OutlinedButton(send, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$FILL_TAG.confirm")) { Text("Send pieces") }
-    OutlinedButton(cancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(send, enabled = enabled, modifier = place.testTag("$FILL_TAG.confirm")) { Text("Send pieces") }
+        OutlinedButton(cancel, modifier = place) { Text("Cancel") }
+    }
 }
 
 @Composable

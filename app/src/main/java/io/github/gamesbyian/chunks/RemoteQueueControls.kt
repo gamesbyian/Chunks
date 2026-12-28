@@ -63,11 +63,13 @@ internal fun QueueBlockers(reasons: List<List<String>>, rank: (Int) -> String = 
     Text("Jobs blocking changes · ${blocked.size}")
     Text("Position ${rank(row + 1)} · " + reasons[row].joinToString(" · "))
     val touch = Modifier.heightIn(min = 48.dp)
-    if (showPage != null) OutlinedButton(onClick = { showPage(row / 8) }, modifier = touch) {
-        Text("Show position ${rank(row + 1)} in queue")
-    }
-    if (blocked.size > 1) OutlinedButton(onClick = { index = (index + 1) % blocked.size }, modifier = touch) {
-        Text("Next blocking job")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (showPage != null) OutlinedButton(onClick = { showPage(row / 8) }, modifier = place) {
+            Text("Show position ${rank(row + 1)} in queue")
+        }
+        if (blocked.size > 1) OutlinedButton(onClick = { index = (index + 1) % blocked.size }, modifier = place) {
+            Text("Next blocking job")
+        }
     }
 }
 

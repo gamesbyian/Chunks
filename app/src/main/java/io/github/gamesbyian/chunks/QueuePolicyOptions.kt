@@ -115,8 +115,10 @@ internal fun QueuePolicyOptions(current: () -> Boolean) {
             Text("Proposed changes to saved settings", Modifier.semantics { heading() })
             before.saved.changesTo(proposed).forEach { Text(it) }
             Text("Queue changes apply to automatic transfers. File checking applies to all transfers. Changes take effect at the next engine start.")
-            OutlinedButton({ if (!busy) refresh(before, proposed) }, touch, enabled = !busy) { Text("Save queue settings") }
-            OutlinedButton({ pending = null }, touch, enabled = !busy) { Text("Cancel queue settings") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton({ if (!busy) refresh(before, proposed) }, place, enabled = !busy) { Text("Save queue settings") }
+                OutlinedButton({ pending = null }, place, enabled = !busy) { Text("Cancel queue settings") }
+            }
         } else if (before.engine == null || before.running != null) {
             fun edit(next: QueuePolicyDraft) { draft = next; notice = "" }
             OutlinedButton({ edit(draft.copy(seeds = !draft.seeds)) }, touch, enabled = !busy) {

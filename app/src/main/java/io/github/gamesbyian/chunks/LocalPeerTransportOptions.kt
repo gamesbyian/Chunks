@@ -123,12 +123,14 @@ internal fun TransportEditor(modifier: Modifier, read: () -> LocalTransportRevie
                 if (current.saved.handshake == LocalHandshake.REQUIRE && draft.handshake != LocalHandshake.REQUIRE)
                     Text("This change permits plaintext peer payloads on the next start.")
                 if (!draft.dialTcp) Text("With a peer proxy this leaves no way to connect to peers.")
-                Button(onClick = {
-                    busy = true
-                    val target = draft
-                    scope.launch { refresh(current, target) }
-                }, enabled = !busy) { Text("Save peer transports") }
-                TextButton(onClick = { confirming = false; draft = current.saved }, enabled = !busy) { Text("Cancel") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    Button(onClick = {
+                        busy = true
+                        val target = draft
+                        scope.launch { refresh(current, target) }
+                    }, enabled = !busy, modifier = place) { Text("Save peer transports") }
+                    TextButton(onClick = { confirming = false; draft = current.saved }, enabled = !busy, modifier = place) { Text("Cancel") }
+                }
             }
         }
         if (!busy && !confirming) TextButton(onClick = { busy = true; scope.launch { refresh() } }) {
