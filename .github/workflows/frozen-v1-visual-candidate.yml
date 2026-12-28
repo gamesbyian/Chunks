@@ -1,0 +1,125 @@
+name: Frozen v1 hands-on refinement candidate
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - ".github/workflows/frozen-v1-visual-candidate.yml"
+permissions:
+  contents: read
+concurrency:
+  group: chunks-frozen-v1-hands-on-12d00f0
+  cancel-in-progress: true
+jobs:
+  candidate:
+    if: github.repository == 'gamesbyian/Chunks' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/v1-hands-on-candidate-12d00f0' && github.event.pull_request.base.sha == '12d00f00a50bcbd967bd41f4593e2d828c3e1008'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CHUNKS_SOURCE_SHA: 12d00f00a50bcbd967bd41f4593e2d828c3e1008
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 12d00f00a50bcbd967bd41f4593e2d828c3e1008
+          persist-credentials: false
+      - name: Verify the frozen production checkout
+        run: test "$(git rev-parse HEAD)" = "$CHUNKS_SOURCE_SHA"
+      - name: Verify test helper before producing debug APK
+        run: bash tools/test_physical_android_preflight.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Verify SVG-derived launcher vector is up to date
+        run: |
+          node tools/generate_launcher_vector.cjs --check
+          test ! -e app/src/main/res/drawable-nodpi/chunks_launcher_artwork.png
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: "9.3.1"
+      - name: Check out the pinned decoder without retaining credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: pmachapman/unrar
+          ref: cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41
+          path: upstream-unrar
+          persist-credentials: false
+      - name: Build both isolated RAR decoder ABIs and attribution
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/27.3.13750724"
+          if [ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.3.13750724"
+          fi
+          bash tools/build_rar_worker_overlay.sh build "$ndk" upstream-unrar "$RUNNER_TEMP/chunks-rar-worker"
+      - name: Install Android API 37 SDK
+        run: |
+          printf "y\n" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Build exact main checkout for acceptance testing (JVM investigation separate)
+        run: bash tools/retry_gradle_maven_central_429.sh --no-daemon -Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker" :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify DEX safety of candidate
+        run: |
+          python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
+          python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Preserve matching instrumentation APK before preview rebuild
+        run: cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/chunks-test.apk"
+      - name: Build side-by-side separately installed Chunks Preview
+        env:
+          CHUNKS_SIDE_BY_SIDE: "1"
+          CHUNKS_PREVIEW_SUFFIX: "preview1227"
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/chunks-original.apk"
+          gradle --no-daemon -Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker" :app:assembleDebug --rerun-tasks
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/chunks-preview.apk
+          cp "$RUNNER_TEMP/chunks-original.apk" app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify embedded revision and compute APK SHA-256
+        run: |
+          apk="app/build/outputs/apk/debug/chunks-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          receipt="app/build/outputs/apk/debug/CHUNKS-BUILD-SHA256.txt"
+          test -s "$apk"
+          test -s app/build/outputs/apk/debug/chunks-preview.apk
+          for artifact in "$apk" app/build/outputs/apk/debug/chunks-preview.apk; do
+            python3 tools/verify_native_dependency_notices.py --require-rar-worker "$artifact"
+            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$artifact"
+          done
+          short="${CHUNKS_SOURCE_SHA:0:12}"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" |
+            grep -F "package: name='io.github.gamesbyian.chunks'"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" |
+            grep -F "versionName='0.1.0-dev+$short'"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging app/build/outputs/apk/debug/chunks-preview.apk |
+            grep -F "package: name='io.github.gamesbyian.chunks.preview1227'"
+          # Both APK identities must package the SVG-derived native VectorDrawable.
+          # The original PNG is preserved only under docs/design/approved.
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump resources "$apk" |
+            grep -F 'chunks_launcher_artwork'
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump resources app/build/outputs/apk/debug/chunks-preview.apk |
+            grep -F 'chunks_launcher_artwork'
+          (cd "$(dirname "$apk")" && sha256sum chunks-debug.apk chunks-preview.apk) > "$receipt"
+          printf '# built_commit=%s\n# workflow_run=%s\n' "$CHUNKS_SOURCE_SHA" "$GITHUB_RUN_ID" >> "$receipt"
+          (cd "$(dirname "$apk")" && sha256sum -c CHUNKS-BUILD-SHA256.txt)
+      - name: Package candidate and matching installed-test APK
+        run: |
+          mkdir -p candidate
+          cp app/build/outputs/apk/debug/{chunks-debug.apk,chunks-preview.apk,CHUNKS-BUILD-SHA256.txt} candidate/
+          cp "$RUNNER_TEMP/chunks-test.apk" candidate/chunks-test.apk
+          git rev-parse HEAD HEAD^{tree} > candidate/SOURCE-COMMIT-AND-TREE.txt
+          for artifact in candidate/*.apk; do
+            echo "$(basename "$artifact")"
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$artifact"
+          done > candidate/APK-SIGNING-CERTIFICATES.txt
+          (cd candidate && sha256sum chunks-test.apk >> CHUNKS-BUILD-SHA256.txt && sha256sum -c CHUNKS-BUILD-SHA256.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunks-v1-candidate-12d00f0
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 30
