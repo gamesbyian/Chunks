@@ -123,8 +123,8 @@ open class ChunksServerRenderTest {
                 rule.onAllNodesWithText("Continue to Connections").fetchSemanticsNodes().isNotEmpty()
             }
             rule.onNodeWithText("Continue to Connections").performClick()
-            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("View transfers"))
-            rule.onNodeWithText("View transfers").performClick()
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS))
+            rule.onNodeWithTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS).performClick()
             rule.waitUntil(30_000) {
                 rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT)).fetchSemanticsNodes().isNotEmpty()
             }
