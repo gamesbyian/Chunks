@@ -154,7 +154,11 @@ Before this, remote progress changed once a minute and Local results were drawn 
 
 - Owner cross-cutting second-batch layout requirement: on both Add Transfer and Transfer Details (including their related panels/modals), replace vertically stacked buttons with compact horizontal rows of two or three logically related actions wherever practical. Prefer consistent widths/heights, concise labels and existing shared responsive action components; avoid unnecessary full-width secondary buttons. Preserve primary action prominence (including fixed Add footer), explicit destructive choices, accessible touch targets, readable labels and large-text/narrow-width fallback to wrapping or stacking when necessary. Review actual native layouts on both screens; no functionality removed.
 
-## Third hands-on usability batch — pending owner dispatch (2026-12-27)
+## Third hands-on usability batch (dispatched 2026-12-28)
+
+The owner lifted the hold on this section on 2026-12-28.
+
+**Implemented:** all three entries below. The rules are in [Transfer progress bar](TRANSFER-PROGRESS-CHUNKS.md#owner-revision--2026-12-28-irregular-geometry). Checked by JVM geometry tests and native renders at narrow, card and Details sizes, from empty to complete, in both themes. The look on a phone is still for the owner to judge.
 
 - Owner-directed progress bar geometry: after the second-batch observed variable-width progress implementation, style each filled chunk and the thin enclosing stroke in the same subtly irregular rounded-rectangle family as the approved toggle/slider elements. Use varied softened corner radii and gently irregular edges, avoiding sharp points, identical repeated silhouettes or excessive distortion. Each segment's shape and the enclosure should be deterministic and stable across redraws, refreshes and sessions; growing segments retain their shape character. Preserve actual observed widths, minimum established segment size, truthful fill, continuous neutral track, solid unknown-history completion, state colors and accessibility. Keep geometry centrally tunable. Verify representative narrow/wide, partial/complete and light/dark native renders. Hold for third consolidated owner dispatch; do not interrupt second batch or implement/build now.
 

@@ -366,7 +366,7 @@ The transfer menu offers **Pin to home screen**: one separately positionable wid
 
 ## Reference-style segmented progress (owner correction, 2026-12-26)
 
-Superseded on 2026-12-27: the bar shows [observed chunks of different widths](TRANSFER-PROGRESS-CHUNKS.md#owner-revision--2026-12-27-observed-variable-width-chunks) on a plain, unmarked track. Preserve all December 25 switch, adjustable slider and square per-transfer piece-map contracts independently. Follow [v1 visual refinement handoff](design/V1-VISUAL-REFINEMENT-HANDOFF-2026-12-26.md) for the asset-led implementation pass; avoid new or duplicate functionality and keep final owner visual acceptance separate.
+Superseded on 2026-12-27: the bar shows [observed chunks of different widths](TRANSFER-PROGRESS-CHUNKS.md#owner-revision--2026-12-27-observed-variable-width-chunks) on a plain, unmarked track, with [each transfer's own slightly irregular outline](TRANSFER-PROGRESS-CHUNKS.md#owner-revision--2026-12-28-irregular-geometry). Preserve all December 25 switch, adjustable slider and square per-transfer piece-map contracts independently. Follow [v1 visual refinement handoff](design/V1-VISUAL-REFINEMENT-HANDOFF-2026-12-26.md) for the asset-led implementation pass; avoid new or duplicate functionality and keep final owner visual acceptance separate.
 
 ## Visual design and accessibility
 

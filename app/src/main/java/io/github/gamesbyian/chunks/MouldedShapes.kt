@@ -26,7 +26,7 @@ internal object MouldedShapes {
     private const val TRACK_HEIGHT = 41f
 
     /** A corner point, with how far along the side before and the side after it its curve reaches. */
-    private class Corner(val x: Float, val y: Float, val before: Float, val after: Float)
+    class Corner(val x: Float, val y: Float, val before: Float, val after: Float)
 
     // Clockwise from the top left, taken from the reference paths.
     private val block = listOf(Corner(3f, 3f, 9f, 7f), Corner(50f, 6f, 7f, 11f), Corner(47f, 53f, 10f, 10f), Corner(1f, 52f, 11f, 11f))
@@ -42,20 +42,24 @@ internal object MouldedShapes {
             val curve = 0.75f + random.nextFloat() * 0.6f
             Corner(it.x + random.near(1.2f), it.y + random.near(1.4f), it.before * curve, it.after * curve)
         }
-        return Path().apply {
-            own.forEachIndexed { index, corner ->
-                val at = Offset(corner.x, corner.y)
-                // Along the sides themselves, so every side stays straight up to its corner.
-                fun towards(other: Corner, reach: Float) = at + (Offset(other.x, other.y) - at).let { it * (reach / it.getDistance()) }
-                val start = towards(own[(index + 3) % 4], corner.before)
-                val end = towards(own[(index + 1) % 4], corner.after)
-                if (index == 0) moveTo(start.x, start.y)
-                else if (index == 1 && crown != null) quadraticTo(crown.x, crown.y, start.x, start.y) // the block's slightly domed top
-                else lineTo(start.x, start.y)
-                quadraticTo(at.x, at.y, end.x, end.y)
-            }
-            close()
+        return outline(own, crown)
+    }
+
+    /** Four corners, clockwise from the top left, joined by straight sides. */
+    fun outline(corners: List<Corner>, crown: Offset? = null): Path = Path().apply {
+        corners.forEachIndexed { index, corner ->
+            val at = Offset(corner.x, corner.y)
+            // Along the sides themselves, so every side stays straight up to its corner.
+            fun towards(other: Corner, reach: Float) = at + (Offset(other.x, other.y) - at).let {
+                it * (reach / it.getDistance().coerceAtLeast(0.001f)).coerceAtMost(0.5f) }
+            val start = towards(corners[(index + 3) % 4], corner.before)
+            val end = towards(corners[(index + 1) % 4], corner.after)
+            if (index == 0) moveTo(start.x, start.y)
+            else if (index == 1 && crown != null) quadraticTo(crown.x, crown.y, start.x, start.y) // the block's slightly domed top
+            else lineTo(start.x, start.y)
+            quadraticTo(at.x, at.y, end.x, end.y)
         }
+        close()
     }
 
     /** The raised block of a switch or slider. */
@@ -134,17 +138,7 @@ internal object MouldedShapes {
         fun inward() = random.nextFloat() * lean
         val points = listOf(Offset(bounds.left + inward(), bounds.top + inward()), Offset(bounds.right - inward(), bounds.top + inward()),
             Offset(bounds.right - inward(), bounds.bottom - inward()), Offset(bounds.left + inward(), bounds.bottom - inward()))
-        return Path().apply {
-            points.forEachIndexed { index, corner ->
-                // From a fifth to two fifths of the shorter side, so part of every side stays straight.
-                val curve = short * (0.22f + random.nextFloat() * 0.18f)
-                fun towards(other: Offset) = corner + (other - corner).let { it * (curve / it.getDistance()) }
-                val start = towards(points[(index + 3) % 4])
-                val end = towards(points[(index + 1) % 4])
-                if (index == 0) moveTo(start.x, start.y) else lineTo(start.x, start.y)
-                quadraticTo(corner.x, corner.y, end.x, end.y)
-            }
-            close()
-        }
+        // From a fifth to two fifths of the shorter side, so part of every side stays straight.
+        return outline(points.map { val curve = short * (0.22f + random.nextFloat() * 0.18f); Corner(it.x, it.y, curve, curve) })
     }
 }

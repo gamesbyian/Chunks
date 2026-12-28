@@ -1663,6 +1663,7 @@ internal fun TransferCard(
             if (transfer.metadataPending != true && transfer.sizeBytes > 0) ChunkedProgressBar(
                 progress = transfer.fractionComplete,
                 chunkEnds = TransferProgressChunks.of(rememberRemoteTransferKey(progressEnvironmentId, transfer.hash)),
+                shape = TransferProgressChunks.shape(rememberRemoteTransferKey(progressEnvironmentId, transfer.hash)),
                 modifier = Modifier.fillMaxWidth().testTag("remote-card-progress"),
                 fresh = !stale,
                 tone = when {
