@@ -46,11 +46,10 @@ class TransfersInlineToolbarTest {
                     onSearchChange = { query.value = it },
                     refreshing = refreshing.value,
                     onRefresh = { refreshing.value = true; refreshClicks++ },
-                    filtersExpanded = filters.value,
-                    batchExpanded = batch.value,
-                    filtersActive = false,
+                    filtersActive = filters.value,
                     onFilters = { filters.value = !filters.value; filterClicks++ },
-                    onBatch = { batch.value = !batch.value; batchClicks++ }
+                    selecting = batch.value, selected = 2, selectingEnabled = true,
+                    onSelecting = { batch.value = !batch.value; batchClicks++ }
                 )
             }
         }
@@ -63,17 +62,17 @@ class TransfersInlineToolbarTest {
             assertTrue("toolbar icon must retain 48dp height at 200% type",
                 size.bottom - size.top >= 48.dp)
         }
-        rule.onNodeWithContentDescription("Filters and sort").performClick()
-        rule.onNodeWithContentDescription("Batch tools").performClick()
+        rule.onNodeWithContentDescription("Filter, sort and display").performClick()
+        rule.onNodeWithContentDescription("Select transfers").performClick()
         rule.runOnIdle {
             assertTrue(filters.value)
             assertTrue(batch.value)
             assertEquals(1, filterClicks)
             assertEquals(1, batchClicks)
         }
-        assertEquals("Expanded",
+        assertEquals("Filters active",
             filter.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        assertEquals("Expanded",
+        assertEquals("On, 2 selected",
             tools.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         rule.onNodeWithText("Search names or hashes").performTextReplacement("Episode")
         rule.runOnIdle {

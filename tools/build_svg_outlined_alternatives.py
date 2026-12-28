@@ -97,11 +97,11 @@ def build():
             listings.append({"id":entry["id"],"category":entry["category"],"label":entry["label"],
               "src":path.removeprefix("docs/design/svg/"),"source":entry["source"]})
     inv["assets"].sort(key=lambda a:a["id"])
-    inv["totals"]["vectorDraft"]=825
+    inv["totals"]["vectorDraft"]=sum(a["status"]=="vector-draft" for a in inv["assets"])
     listings.sort(key=lambda x:x["id"])
     encoded=json.dumps(listings,separators=(",",":"),ensure_ascii=False).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
     new_gallery=gallery[:m.start(2)]+encoded+gallery[m.end(2):]
-    new_gallery=re.sub(r'<strong>\d+ draft SVGs</strong>','<strong>825 draft SVGs</strong>',new_gallery)
+    new_gallery=re.sub(r'<strong>\d+ draft SVGs</strong>','<strong>%d draft SVGs</strong>'%inv["totals"]["vectorDraft"],new_gallery)
     return results,json.dumps(inv,indent=2,ensure_ascii=False)+"\n",new_gallery
 def main():
     a=argparse.ArgumentParser();a.add_argument("--write",action="store_true");args=a.parse_args()

@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import io.github.gamesbyian.chunks.Button
-import androidx.compose.material3.Checkbox
+import io.github.gamesbyian.chunks.Checkbox
 import androidx.compose.material3.MaterialTheme
 import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.Text
@@ -157,7 +157,7 @@ internal fun SnapshotInventoryExportScreen(
                 ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Checkbox(checked = includeHistoricalDirectories, onCheckedChange = null)
+                Checkbox("SnapshotInventoryExportScreen.1", checked = includeHistoricalDirectories, onCheckedChange = null)
                 Text(
                     "Include old remote directories (may reveal private paths)",
                     modifier = Modifier.padding(start = 8.dp)
@@ -177,7 +177,7 @@ internal fun SnapshotInventoryExportScreen(
                 ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Checkbox(
+                Checkbox("SnapshotInventoryExportScreen.2",
                     checked = includeOriginalDefinitions,
                     enabled = readOriginalMetainfo != null,
                     onCheckedChange = null
@@ -200,7 +200,7 @@ internal fun SnapshotInventoryExportScreen(
                         onValueChange = { includeSettings = it }),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = includeSettings, onCheckedChange = null)
+                    Checkbox("SnapshotInventoryExportScreen.3", checked = includeSettings, onCheckedChange = null)
                     Text("Include display aliases and verified file priorities",
                         modifier = Modifier.padding(start = 8.dp))
                 }

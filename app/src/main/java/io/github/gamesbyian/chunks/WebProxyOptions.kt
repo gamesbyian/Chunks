@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -92,30 +91,32 @@ private fun WebRouteEditor(traffic: WebTraffic) {
             label = { Text(traffic.label) }, placeholder = { Text("127.0.0.1:8080\nfeeds.example.org=93.184.216.34") })
         val proxies = remember(draft) { runCatching { traffic.parse(draft).proxies }.getOrDefault(emptyList()) }
         ProxySignInSection(proxies, !busy)
-        OutlinedButton({
-            val tested = draft
-            busy = true
-            scope.launch {
-                val accepted = withContext(Dispatchers.IO) {
-                    try {
-                        traffic.parse(tested).probe(port)
-                        true
-                    } catch (_: java.io.IOException) { false }
-                      catch (_: IllegalArgumentException) { false }
-                      catch (_: SecurityException) { false }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton({
+                val tested = draft
+                busy = true
+                scope.launch {
+                    val accepted = withContext(Dispatchers.IO) {
+                        try {
+                            traffic.parse(tested).probe(port)
+                            true
+                        } catch (_: java.io.IOException) { false }
+                          catch (_: IllegalArgumentException) { false }
+                          catch (_: SecurityException) { false }
+                    }
+                    message = if (accepted) "Proxy accepted the tunnel. Server identity and credentials were not tested."
+                        else "Tunnel not confirmed. Check the route and proxy permissions."
+                    busy = false
                 }
-                message = if (accepted) "Proxy accepted the tunnel. Server identity and credentials were not tested."
-                    else "Tunnel not confirmed. Check the route and proxy permissions."
-                busy = false
+            }, place, enabled = !busy && draft.isNotBlank()) { Text("Test tunnel to first address on port $port") }
+            OutlinedButton({ save(draft.trim()) }, place, enabled = !busy && draft.isNotBlank()) {
+                Text("Require this proxy")
             }
-        }, button, enabled = !busy && draft.isNotBlank()) { Text("Test tunnel to first address on port $port") }
-        OutlinedButton({ save(draft.trim()) }, button, enabled = !busy && draft.isNotBlank()) {
-            Text("Require this proxy")
+            if (current.isNotEmpty()) OutlinedButton({ save("") }, place, enabled = !busy) {
+                Text(traffic.parent?.let { "Remove override and use ${it.label} routing, including direct if allowed" } ?: "Remove proxy and allow default routing")
+            }
+            OutlinedButton({ editing = false; draft = "" }, place, enabled = !busy) { Text("Cancel") }
         }
-        if (current.isNotEmpty()) OutlinedButton({ save("") }, button, enabled = !busy) {
-            Text(traffic.parent?.let { "Remove override and use ${it.label} routing, including direct if allowed" } ?: "Remove proxy and allow default routing")
-        }
-        OutlinedButton({ editing = false; draft = "" }, button, enabled = !busy) { Text("Cancel") }
     } else OutlinedButton({ draft = current; editing = true }, button, enabled = !busy) {
         Text("Edit route for ${traffic.label}")
     }

@@ -309,11 +309,11 @@ private fun RemotePieceMapReport(source: PieceSource, transfer: String, ownerCur
             })
             OutlinedButton(onClick = { clipboard.copy((listOf(title) + lines).joinToString("\n")) },
                 modifier = target) { Text("Copy reviewed piece states") }
-            if (map.ranges.size > 8) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (map.ranges.size > 8) ResponsiveActionGroup(maxColumns = 2) { place ->
                 OutlinedButton(onClick = { page-- }, enabled = page > 0,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous ranges") }
+                    modifier = place) { Text("Previous ranges") }
                 OutlinedButton(onClick = { page++ }, enabled = from + 8 < map.ranges.size,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next ranges") }
+                    modifier = place) { Text("Next ranges") }
             }
         }
         if (!inDetails) OutlinedButton(onClick = ::check, enabled = !busy, modifier = target) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh piece states") }

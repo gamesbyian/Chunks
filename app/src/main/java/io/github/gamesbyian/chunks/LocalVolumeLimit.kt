@@ -153,10 +153,12 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
         }
     }
     val candidate = LocalCapInput.parseGiB(draft)
-    OutlinedButton({ candidate?.let { save(it) } }, touch, enabled = !saving && candidate != null && (warning.isBlank() || percent != null)) {
-        Text("Save combined volume limit")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton({ candidate?.let { save(it) } }, place, enabled = !saving && candidate != null && (warning.isBlank() || percent != null)) {
+            Text("Save combined volume limit")
+        }
+        if (reading.cap != null) OutlinedButton({ save(null) }, place, enabled = !saving) { Text("Clear volume limit") }
     }
-    if (reading.cap != null) OutlinedButton({ save(null) }, touch, enabled = !saving) { Text("Clear volume limit") }
 }
 
 @Composable

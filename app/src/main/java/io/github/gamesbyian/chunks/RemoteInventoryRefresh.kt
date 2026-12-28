@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -146,7 +145,7 @@ internal fun RemoteInventoryRefreshOptions(modifier: Modifier = Modifier) {
                         }
                     }
                 }), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = selected, enabled = enabled, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                RadioButton("RemoteInventoryRefresh.1", selected = selected, enabled = enabled, onClick = null, modifier = Modifier.padding(end = 10.dp))
                 Text(mode.label)
             }
         }

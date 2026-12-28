@@ -498,22 +498,19 @@ class CombinedTwoRealServersInstrumentedTest {
                 RTorrentRemote(credsFor(url)).listTransfers("main")
             }.single { it.hash.equals(sharedHash, true) }.started
             fun runBatch(action: String, confirm: String) {
-                scrollTo(action)
+                // The selection's actions are docked above the footer, outside the list.
+                waitFor("selection actions", 30_000) { visible(action) }
                 rule.onNodeWithText(action).performClick()
-                scrollTo(confirm)
+                waitFor("batch confirmation", 30_000) { visible(confirm) }
                 rule.onNodeWithText(confirm).performClick()
                 waitFor("batch outcome", 60_000) { visible("Batch result available") }
             }
             fun ensureSelecting() {
-                val already = runCatching { scrollTo("Done selecting") }.isSuccess
-                if (!already) {
-                    scrollTo("Select…")
-                    rule.onNodeWithText("Select…").performClick()
-                }
+                scrollTo("Search names or hashes")
+                val tool = rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)).performScrollTo()
+                if (tool.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription] == "Off")
+                    tool.performClick()
             }
-            scrollTo("Search names or hashes")
-            rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS))
-                .performScrollTo().performClick()
             ensureSelecting()
             selectRow(portA)
             selectRow(portB)

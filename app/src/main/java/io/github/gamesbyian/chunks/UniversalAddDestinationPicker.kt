@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import io.github.gamesbyian.chunks.model.TransferDisplayNames
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -132,10 +131,12 @@ internal fun UniversalAddDestinationPicker(
             FlowRow(Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(onClick = onAcceptIncoming, enabled = enabled && canReplaceIncoming && !importingSource,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Use new source") }
-                OutlinedButton(onClick = onKeepDraft, enabled = enabled && !importingSource,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep current draft") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = onAcceptIncoming, enabled = enabled && canReplaceIncoming && !importingSource,
+                        modifier = place) { Text("Use new source") }
+                    OutlinedButton(onClick = onKeepDraft, enabled = enabled && !importingSource,
+                        modifier = place) { Text("Keep current draft") }
+                }
             }
         }
         if (importingSource) Text("Reading .torrent document; no transfer has been submitted.",

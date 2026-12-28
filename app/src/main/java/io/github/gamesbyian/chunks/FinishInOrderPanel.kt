@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +91,7 @@ internal fun FinishInOrderReview(
                     .selectable(selected = mode == choice, role = Role.RadioButton,
                         enabled = !busy, onClick = { mode = choice }),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = mode == choice, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                    RadioButton("FinishInOrderPanel.1", selected = mode == choice, onClick = null, modifier = Modifier.padding(end = 10.dp))
                     Text(label, style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -116,18 +114,20 @@ internal fun FinishInOrderReview(
     if (withSidecars != order || withExtras != order || order != initialOrder) {
         Text("These edits change the priority order only. Selected files outside it keep their own priorities.",
             style = MaterialTheme.typography.bodySmall)
-        if (withSidecars != order) OutlinedButton(enabled = !busy, onClick = {
-            order = withSidecars
-            page = 0
-        }) { Text("Put ${withSidecars.size - order.size} matching companion files before their videos") }
-        if (withExtras != order) OutlinedButton(enabled = !busy, onClick = {
-            order = withExtras
-            page = 0
-        }) { Text("Add ${withExtras.size - order.size} selected extras at the end") }
-        if (order != initialOrder) OutlinedButton(enabled = !busy, onClick = {
-            order = initialOrder
-            page = 0
-        }) { Text("Reset order edits") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            if (withSidecars != order) OutlinedButton(enabled = !busy, onClick = {
+                order = withSidecars
+                page = 0
+            }, modifier = place) { Text("Put ${withSidecars.size - order.size} matching companion files before their videos") }
+            if (withExtras != order) OutlinedButton(enabled = !busy, onClick = {
+                order = withExtras
+                page = 0
+            }, modifier = place) { Text("Add ${withExtras.size - order.size} selected extras at the end") }
+            if (order != initialOrder) OutlinedButton(enabled = !busy, onClick = {
+                order = initialOrder
+                page = 0
+            }, modifier = place) { Text("Reset order edits") }
+        }
     }
     if (pages > 1) Text("Order page ${page + 1} of $pages (${order.size} files)",
         style = MaterialTheme.typography.bodySmall)
@@ -181,11 +181,11 @@ internal fun FinishInOrderReview(
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Move in draft") }
         }
     }
-    if (pages > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (pages > 1) ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(onClick = { moving = null; page = (page - 1).coerceAtLeast(0) }, enabled = page > 0,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous files") }
+            modifier = place) { Text("Previous files") }
         OutlinedButton(onClick = { moving = null; page = (page + 1).coerceAtMost((order.size - 1) / REVIEW_ROWS) }, enabled = page < pages - 1,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next files") }
+            modifier = place) { Text("Next files") }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { if (order == displayedOrder && order.size in 2..FinishInOrderPlanner.MAX_FILES) onConfirm(mode, order) }, enabled = !busy && order.size in 2..FinishInOrderPlanner.MAX_FILES,
@@ -479,6 +479,8 @@ private fun OrderMembers(files: List<LocalTransferFile>, order: List<Int>, busy:
             Text(if (included) "Leave file ${item.index} out of the order" else "Append file ${item.index} to the order")
         }
     }
-    if (first > 0) OutlinedButton({ start = first - 8 }, button) { Text("Previous file choices") }
-    if (end < available.size) OutlinedButton({ start = end }, button) { Text("Next file choices") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (first > 0) OutlinedButton({ start = first - 8 }, place) { Text("Previous file choices") }
+        if (end < available.size) OutlinedButton({ start = end }, place) { Text("Next file choices") }
+    }
 }

@@ -10,7 +10,6 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -417,8 +416,10 @@ private fun SftpHistory(rows: List<LocalWebDavReceiptJournal.Pending>,
     for (row in rows.subList(start, end)) {
         OutlinedButton(onClick = { choose(row) }) { Text(row.name) }
     }
-    if (end < rows.size) OutlinedButton(onClick = { start = end }) { Text("More copies") }
-    OutlinedButton(onClick = back) { Text("Back to delivery") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (end < rows.size) OutlinedButton(onClick = { start = end }, modifier = place) { Text("More copies") }
+        OutlinedButton(onClick = back, modifier = place) { Text("Back to delivery") }
+    }
 }
 
 internal fun sftpDestination(address: String, user: String, pin: String, lease: WebTraffic.Lease) =
@@ -481,14 +482,16 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
     if (dav == null && shown == all && rows.all { it.verified != null }) {
         Text("Or copy all listed files from SFTP to shared Downloads as separate SFTP.bin files with unique names. " +
             "Other apps may see them. Already published copies are verified in place. Interrupted reads can resume while the private cache remains.")
-        OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
-            if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true, null, requirements, all)
-        }) { Text("Copy or resume ${rows.size} SFTP files to Downloads") }
-        OutlinedButton(enabled = !busy, onClick = {
-            secret = ""
-            dedicated = false
-            sibling = true
-        }) { Text("Review another SFTP folder on this account…") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
+                if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true, null, requirements, all)
+            }, modifier = place) { Text("Copy or resume ${rows.size} SFTP files to Downloads") }
+            OutlinedButton(enabled = !busy, onClick = {
+                secret = ""
+                dedicated = false
+                sibling = true
+            }, modifier = place) { Text("Review another SFTP folder on this account…") }
+        }
         val files = rows.map { it.review.source to requireNotNull(it.verified) }
         Text("For WebDAV, sign in separately. Chunks uses this SFTP password for each missing file. Existing destination files are checked against the saved SFTP receipts.")
         CopyToDav(files.first().first, target, files.first().second,

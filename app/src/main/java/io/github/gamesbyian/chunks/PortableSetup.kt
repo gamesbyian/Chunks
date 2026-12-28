@@ -11,10 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Checkbox
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -300,19 +298,21 @@ internal fun PortableSetupPanel(
         }
         if (retained != null && review != null) {
             val remaining = retained.entries.count { it !in saved }
-            if (parsed != retained) OutlinedButton(onClick = {
-                exporting = false
-                importing = true
-                pasted = ""
-                parsed = retained
-                notice = null
-            }, enabled = !reading && !sharingFile, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.resume")) {
-                Text("Continue setup · $remaining of ${retained.entries.size} templates differ from saved profiles")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                if (parsed != retained) OutlinedButton(onClick = {
+                    exporting = false
+                    importing = true
+                    pasted = ""
+                    parsed = retained
+                    notice = null
+                }, enabled = !reading && !sharingFile, modifier = place.testTag("$TAG.resume")) {
+                    Text("Continue setup · $remaining of ${retained.entries.size} templates differ from saved profiles")
+                }
+                OutlinedButton(onClick = {
+                    if (parsed == retained) parsed = null
+                    review.templates = null
+                }, modifier = place.testTag("$TAG.discard")) { Text("Discard retained setup") }
             }
-            OutlinedButton(onClick = {
-                if (parsed == retained) parsed = null
-                review.templates = null
-            }, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.discard")) { Text("Discard retained setup") }
         }
         if (exporting) {
             var selected by remember(exportPlan) { mutableStateOf(exportPlan.entries.toSet()) }
@@ -341,7 +341,7 @@ internal fun PortableSetupPanel(
                 exportPlan.references[entry]?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
                 val label = "${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}"
                 Row(Modifier.fillMaxWidth()) {
-                    if (exportPlan.entries.size > 1) Checkbox(checked = entry in selected, enabled = !sharingFile, onCheckedChange = { include ->
+                    if (exportPlan.entries.size > 1) Checkbox("PortableSetup.1", checked = entry in selected, enabled = !sharingFile, onCheckedChange = { include ->
                         selected = if (include) selected + entry else selected - entry
                     }, modifier = Modifier.testTag("$TAG.include.$index").semantics { contentDescription = "Include $label" })
                     SelectableInformation(clipboard) { Text("• $label", style = MaterialTheme.typography.bodySmall) }
@@ -436,7 +436,7 @@ internal fun PortableSetupPanel(
                     var keep by remember(result) { mutableStateOf(false) }
                     if (review != null && result.entries.size > 1 && result != retained) {
                         Row(Modifier.fillMaxWidth()) {
-                            Checkbox(checked = keep, onCheckedChange = { keep = it },
+                            Checkbox("PortableSetup.2", checked = keep, onCheckedChange = { keep = it },
                                 modifier = Modifier.testTag("$TAG.keep").semantics {
                                     contentDescription = "Keep setup for the next client"
                                 })

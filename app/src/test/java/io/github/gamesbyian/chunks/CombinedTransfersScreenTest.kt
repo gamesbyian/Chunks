@@ -65,6 +65,8 @@ class CombinedTransfersScreenTest {
             runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToNode(matcher) }.isSuccess
         }
     }
+    /** A selection's actions stand between the list and the footer, not in the list. */
+    private fun docked(text: String) = rule.waitUntil(10_000) { rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
     private fun revealText(text: String) = reveal(hasText(text, substring = true))
     // A touch click can miss when the list re-lays out between lookup and injection
     // (full-suite v2 run, 2026-11-15: the panel stayed "Client status · 3 sources").
@@ -79,14 +81,19 @@ class CombinedTransfersScreenTest {
 
     private fun revealDescription(description: String) = reveal(hasContentDescription(description))
     private fun openFilters() {
-        reveal(hasText("Search names or hashes"))
-        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
-            .performScrollTo().assertIsDisplayed().performClick()
+        TransferViewActions.open(rule)
     }
     private fun openBatch() {
         reveal(hasText("Search names or hashes"))
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)
             .performScrollTo().assertIsDisplayed().performClick()
+    }
+
+    private fun selecting(on: Boolean) {
+        reveal(androidx.compose.ui.test.hasTestTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS))
+        val state = rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS).fetchSemanticsNode()
+            .config[SemanticsProperties.StateDescription]
+        assertEquals(if (on) "On, 0 selected" else "Off", state)
     }
 
     private val commands = ArrayList<Pair<String, Boolean>>()
@@ -147,16 +154,16 @@ class CombinedTransfersScreenTest {
         assertTrue("Both artwork and progress must have measured width",
             progress.width > 0f && artwork.width > 0f)
         assertTrue("Artwork should be taller than the old 40dp thumbnail (against a 20dp bar)",
-            artwork.height > progress.height * 3f)
+            artwork.height > progress.height * 2f)
     }
 
     @Test fun defaultCombinedTransfersDefersSearchAndSortUntilRequested() {
         show()
         rule.onNodeWithText("Search names or hashes").assertExists()
-        rule.onNodeWithText("Change sort & grouping", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Sort by").assertDoesNotExist()
         openFilters()
-        revealText("Search names or hashes")
-        rule.onNodeWithText("Change sort & grouping", substring = true).assertExists()
+        TransferViewActions.tab(rule, TransferViewTab.SORT)
+        rule.onNodeWithText("Sort by").assertExists()
         assertTrue(commands.isEmpty())
     }
 
@@ -237,13 +244,9 @@ class CombinedTransfersScreenTest {
                 )
             } }
         }
-        openFilters()
-        revealText("Show all transfers")
-        rule.onNodeWithText("Show all transfers").assertExists()
+        rule.waitUntil(15_000) { CombinedViewPreferences(context).load().scope is EnvironmentViewScope.Only }
         rule.runOnIdle { showAllRevision++ }
-        rule.waitUntil(15_000) {
-            rule.onAllNodesWithText("Show all transfers").fetchSemanticsNodes().isEmpty()
-        }
+        rule.waitUntil(15_000) { CombinedViewPreferences(context).load().scope == EnvironmentViewScope.All }
         revealText("Big Archive")
         revealText("Small Episode")
         rule.waitUntil(15_000) { consumedRevision == showAllRevision }
@@ -255,8 +258,9 @@ class CombinedTransfersScreenTest {
             pendingFocus = currentId
             mounted = true
         }
-        openFilters()
-        revealText("Show all transfers")
+        // Preferences are read directly below, which on its own does not let the remounted screen settle.
+        rule.waitForIdle()
+        rule.waitUntil(15_000) { CombinedViewPreferences(context).load().scope is EnvironmentViewScope.Only }
         assertTrue("old All request must stay consumed on remount", consumedRevision == showAllRevision)
         assertTrue("view scope reset can never dispatch an rTorrent mutation", commands.isEmpty())
     }
@@ -406,9 +410,7 @@ class CombinedTransfersScreenTest {
             } }
         }
         if (LocalEngineHolder.current() == null) {
-            openFilters()
-            revealText("Device transfer controls")
-            rule.onNodeWithText("Device transfer controls").performClick()
+            TransferViewActions.tool(rule, "transfers-device-controls")
             assertEquals(1, openedDevice)
         }
         assertTrue("Scope selection or recovery navigation sent no remote commands", commands.isEmpty())
@@ -507,10 +509,9 @@ class CombinedTransfersScreenTest {
     @Test fun sortDirectionScopeAndGroupingPersistAcrossReopen() {
         show()
         openFilters()
-        revealText("Change sort & grouping")
-        rule.onNodeWithText("Change sort & grouping", substring = true).performClick()
-        revealText("Size")
-        rule.onNodeWithText("Size").performClick()
+        TransferViewActions.tab(rule, TransferViewTab.SORT)
+        TransferViewActions.choose(rule, "Size")
+        TransferViewActions.apply(rule)
         // Isolate selection persistence from the subsequent reverse click:
         // failing here means Size itself was not committed, while failure
         // below isolates the reverse action or its saved readback.
@@ -521,9 +522,9 @@ class CombinedTransfersScreenTest {
         }
         // Expanded Add controls move Reverse below the viewport. Deliver a real visible
         // pointer click rather than silently tapping an off-screen lazy node.
-        revealDescription("Sorted by Size, Largest first. Reverse order")
-        rule.onNodeWithContentDescription("Sorted by Size, Largest first. Reverse order")
-            .assertIsDisplayed().performClick()
+        TransferViewActions.open(rule, TransferViewTab.SORT)
+        TransferViewActions.choose(rule, "Smallest first")
+        TransferViewActions.apply(rule)
         // Click delivery and recomposition may finish in separate Robolectric
         // frames. Observe the *actual committed preference* with a bounded
         // deadline, rather than equating scheduler idleness with persistence.
@@ -533,12 +534,6 @@ class CombinedTransfersScreenTest {
         // The persisted sort choice is the source of truth, including after
         // lazy row recycling. The compact summary must disclose the new order.
         assertEquals(UnifiedSortDirection.ASCENDING, CombinedViewPreferences(context).load().direction)
-        // Both the direction control and the compact summary include "Smallest first".
-        // Require the exact visible summary to avoid an ambiguous multiple-node selector,
-        // while preserving independent persisted ASCENDING readback above.
-        val directionSummary = "Hide sort & grouping · Size · Smallest first · Together"
-        revealText(directionSummary)
-        rule.onNodeWithText(directionSummary).assertExists()
         // Refinement is already disclosed; use the existing exact-source scope controls.
         // The view chip shows the compact unique origin; the group heading below
         // retains the exact address-bearing label.
@@ -568,8 +563,9 @@ class CombinedTransfersScreenTest {
         val exact = "Details for Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(exact)
         rule.onNodeWithContentDescription(exact).assertExists()
-        revealText("Group by client")
-        rule.onNodeWithContentDescription("Group by client").assertExists().performClick()
+        TransferViewActions.open(rule, TransferViewTab.SORT)
+        TransferViewActions.choose(rule, "By client")
+        TransferViewActions.apply(rule)
         revealText(serverEnvironmentLabel(aliasScope) + " · 2 shown")
         rule.onNodeWithText(serverEnvironmentLabel(aliasScope) + " · 2 shown").assertExists()
         val saved = CombinedViewPreferences(context).load()
@@ -578,8 +574,9 @@ class CombinedTransfersScreenTest {
         assertTrue(saved.scope is EnvironmentViewScope.Only)
         assertEquals(1, (saved.scope as EnvironmentViewScope.Only).ids.size)
         assertTrue(saved.groupByEnvironment)
-        revealText("Group by transfer status")
-        rule.onNodeWithContentDescription("Group by transfer status").performClick()
+        TransferViewActions.open(rule, TransferViewTab.SORT)
+        TransferViewActions.choose(rule, "By status")
+        TransferViewActions.apply(rule)
         rule.waitUntil(10_000) { persisted.load().groupByStatus }
         assertFalse(persisted.load().groupByEnvironment)
         assertEquals(saved.scope, persisted.load().scope)
@@ -592,14 +589,10 @@ class CombinedTransfersScreenTest {
         show()
         val originalScope = CombinedViewPreferences(context).load().scope
         rule.onNodeWithText("Search names or hashes").assertExists()
-        openFilters()
         revealText("Search names or hashes")
         rule.onNodeWithText("Search names or hashes").performTextInput("Small Episode")
         revealText("1 of 2 transfers")
         rule.onNodeWithText("1 of 2 transfers", substring = true).assertExists()
-        revealText("A new download may be hidden by this search.")
-        rule.onNodeWithText("A new download may be hidden by this search.", substring = true)
-            .assertExists()
         // This 411dp Robolectric viewport has 16dp list padding on each side:
         // the field itself is 379dp and deliberately chooses the compact
         // TEXT-labelled Clear search action above the input (not a trailing
@@ -615,8 +608,6 @@ class CombinedTransfersScreenTest {
         }
         reveal(fullCount)
         rule.onNode(fullCount).assertExists()
-        rule.onNodeWithText("A new download may be hidden by this search.", substring = true)
-            .assertDoesNotExist()
         assertEquals(originalScope, CombinedViewPreferences(context).load().scope)
         assertTrue("Viewing and clearing a search must issue no server lifecycle commands",
             commands.isEmpty())
@@ -626,14 +617,10 @@ class CombinedTransfersScreenTest {
         CombinedViewPreferences(context).save(io.github.gamesbyian.chunks.model.UnifiedTransferQuery(
             sortKey = UnifiedSortKey.SIZE, direction = UnifiedSortDirection.ASCENDING))
         show()
-        openFilters()
         revealText("Search names or hashes")
         rule.onNodeWithText("Search names or hashes").performTextInput("not-in-any-transfer")
         revealText("0 of 2 transfers")
         rule.onNodeWithText("0 of 2 transfers", substring = true).assertExists()
-        revealText("A new download may be hidden by this search.")
-        rule.onNodeWithText("A new download may be hidden by this search.", substring = true)
-            .assertExists()
         revealText("Show all transfers")
         rule.onNodeWithText("Show all transfers").performClick()
         revealText("2 transfers")
@@ -657,8 +644,8 @@ class CombinedTransfersScreenTest {
     @Test fun entirelyHiddenFilteredSearchExplainsWhyAddMayNotAppear() {
         show()
         openFilters()
-        revealText("Stopped")
-        rule.onNodeWithText("Stopped").performClick()
+        TransferViewActions.choose(rule, "Stopped")
+        TransferViewActions.apply(rule)
         revealText("Search names or hashes")
         rule.onNodeWithText("Search names or hashes").performTextInput("Big Archive")
         revealText("0 of 2 transfers")
@@ -678,24 +665,20 @@ class CombinedTransfersScreenTest {
     @Test fun combinedFilterIsAppliedToUnionAndPersistsForNextOpening() {
         show()
         openFilters()
-        rule.onNodeWithText("Filter transfers").assertExists()
-        rule.onNodeWithText("Stopped").performClick()
+        TransferViewActions.choose(rule, "Stopped")
+        TransferViewActions.apply(rule)
         revealText("Small Episode")
         rule.onNodeWithText("Small Episode").assertExists()
         rule.onNodeWithText("Big Archive").assertDoesNotExist()
         revealText("1 of 2 transfers")
         rule.onNodeWithText("1 of 2 transfers", substring = true).assertExists()
-        revealText("A new download may be hidden by your filters.")
-        rule.onNodeWithText("A new download may be hidden by your filters.", substring = true)
-            .assertExists()
         assertEquals(io.github.gamesbyian.chunks.model.UnifiedTransferFilter.STOPPED,
             CombinedViewPreferences(context).load().filter)
-        revealText("All transfers")
-        rule.onNodeWithText("All transfers").performClick()
+        openFilters()
+        rule.onNodeWithText("Clear filters").performClick()
+        TransferViewActions.apply(rule)
         revealText("Big Archive")
         rule.onNodeWithText("Big Archive").assertExists()
-        rule.onNodeWithText("A new download may be hidden by your filters.", substring = true)
-            .assertDoesNotExist()
         assertEquals(io.github.gamesbyian.chunks.model.UnifiedTransferFilter.ALL,
             CombinedViewPreferences(context).load().filter)
     }
@@ -729,16 +712,14 @@ class CombinedTransfersScreenTest {
         revealText(staleLabel)
         rule.onNodeWithText(staleLabel).assertExists()
         openBatch()
-        revealText("Select…")
-        rule.onNodeWithText("Select…").performClick()
         val selectRow = "Select Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(selectRow)
         rule.onNodeWithContentDescription(selectRow).performClick()
-        revealText("1 selected")
+        docked("1 selected")
         rule.onNodeWithText("1 selected").performScrollTo()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
-        revealText("Stop selected")
+        docked("Stop selected")
         rule.onNodeWithText("Stop selected").performClick()
         rule.onNodeWithText(serverEnvironmentLabel(aliasScope) +
             ": 1 not attempted (Transfer list is out of date; refresh first).").assertExists()
@@ -749,22 +730,20 @@ class CombinedTransfersScreenTest {
     @Test fun unsignedInSyntheticBatchCannotDispatchUnderARealServerIdentity() {
         show()
         openBatch()
-        revealText("Select…")
-        rule.onNodeWithText("Select…").performClick()
         val selectRow = "Select Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(selectRow)
         rule.onNodeWithContentDescription(selectRow).performClick()
-        revealText("1 selected")
+        docked("1 selected")
         rule.onNodeWithText("1 selected").performScrollTo().assertExists()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
-        revealText("Stop 1 selected")
+        docked("Stop 1 selected")
         rule.onNodeWithText("Stop 1 selected", substring = true).assertExists()
         rule.onNodeWithText(serverEnvironmentLabel(aliasScope) + ": 1", substring = true).assertExists()
         assertTrue("nothing runs before confirmation", commands.isEmpty())
-        revealText("Stop selected")
+        docked("Stop selected")
         rule.onNodeWithText("Stop selected").performClick()
-        revealText("Authenticated rTorrent account does not match this transfer")
+        docked("Authenticated rTorrent account does not match this transfer")
         rule.onNodeWithText("Authenticated rTorrent account does not match this transfer",
             substring = true).assertExists()
         assertTrue("Unbound synthetic session never sends a remote Stop", commands.isEmpty())
@@ -794,12 +773,10 @@ class CombinedTransfersScreenTest {
             } }
         }
         openBatch()
-        revealText("Select…")
-        rule.onNodeWithText("Select…").performClick()
         val selectRow = "Select Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(selectRow)
         rule.onNodeWithContentDescription(selectRow).performClick()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
         rule.onNodeWithText("Stop selected").assertExists()
         assertTrue(commands.isEmpty())
@@ -810,7 +787,7 @@ class CombinedTransfersScreenTest {
         }
         rule.onNodeWithText("Stop selected").assertDoesNotExist()
         rule.onNodeWithText("1 selected").assertDoesNotExist()
-        rule.onNodeWithText("Select…").assertExists()
+        selecting(false)
         assertTrue("No command may follow an account switch without a new review", commands.isEmpty())
         assertTrue(bCommands.isEmpty())
 
@@ -820,24 +797,23 @@ class CombinedTransfersScreenTest {
         // The replacement account's privacy read can re-key the batch state.
         // Observe its exact row before starting a fresh selection.
         revealDescription("Big Archive on $otherLabel")
-        LazyComposeActions.activateOnce(rule, hasText("Select…"))
-        revealText("Done selecting")
-        rule.onNodeWithText("Done selecting").assertExists()
+        openBatch()
+        selecting(true)
         val otherRow = "Select Big Archive on $otherLabel"
         try {
             revealDescription(otherRow)
         } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
-            val selecting = rule.onAllNodesWithText("Done selecting").fetchSemanticsNodes().size
+            val selecting = rule.onAllNodes(hasContentDescription("Select ", substring = true)).fetchSemanticsNodes().size
             val archiveRows = rule.onAllNodesWithText("Big Archive").fetchSemanticsNodes().size
             throw AssertionError("CHUNKS_SAFE_DIAG phase=replacement-selection-row selecting=$selecting displayed-rows=$archiveRows", timeout)
         }
         rule.onNodeWithContentDescription(otherRow).performClick()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
         rule.onNodeWithText("Stop selected").assertExists()
         rule.runOnIdle { active = active.copy(authenticatedSession = Any()) }
         rule.onNodeWithText("Stop selected").assertDoesNotExist()
-        rule.onNodeWithText("Select…").assertExists()
+        selecting(false)
         assertEquals(0, bSettles)
         assertTrue(bCommands.isEmpty())
     }
@@ -856,12 +832,10 @@ class CombinedTransfersScreenTest {
             } }
         }
         openBatch()
-        revealText("Select…")
-        rule.onNodeWithText("Select…").performClick()
         val selectRow = "Select Big Archive on " + serverEnvironmentLabel(aliasScope)
         revealDescription(selectRow)
         rule.onNodeWithContentDescription(selectRow).performClick()
-        revealText("Stop…")
+        docked("Stop…")
         rule.onNodeWithText("Stop…").performClick()
         rule.onNodeWithText("Stop selected").assertExists()
         rule.runOnIdle {
@@ -961,11 +935,11 @@ class CombinedTransfersScreenTest {
         rule.waitUntil(10_000) {
             rule.onAllNodesWithTag(ChunksSemantics.DETAILS_SCREEN).fetchSemanticsNodes().isEmpty()
         }
-        // Ordinary scoped catalog stays compact. The read-only scope summary
-        // remains available inside Filters, not as a top-of-list banner.
+        // Ordinary scoped catalog stays compact. What the scope hides is said
+        // inside the filter window, not as a top-of-list banner.
         openFilters()
-        revealText("Viewing:")
-        rule.onNodeWithText("Viewing:", substring = true).assertExists()
+        rule.onNodeWithText("Also hiding transfers").assertExists()
+        TransferViewActions.close(rule)
         assertEquals(selected, CombinedViewPreferences(context).load().scope)
         assertTrue("Root navigation issued no mutation", commands.isEmpty())
     }

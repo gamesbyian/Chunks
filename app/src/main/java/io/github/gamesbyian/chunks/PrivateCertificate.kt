@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -235,14 +234,16 @@ internal fun PrivateCertificateForm(account: ClientAccount?, enabled: Boolean,
             supportingText = { Text("Get it from the server itself or its provider, not from this connection. On the server: " +
                 "openssl x509 -in cert.pem -noout -fingerprint -sha256") },
             enabled = ready, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("$PRIVATE_CERTIFICATE_TAG.pin"))
-        Button(onClick = {
-            val pin = ClientTrust.fingerprint(typed)
-            if (pin == null) message = "Enter a whole SHA-256 fingerprint: 64 letters and digits." else review { ClientTrust.pinned(listOf(pin)) }
-        }, enabled = ready && typed.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PRIVATE_CERTIFICATE_TAG.check")) {
-            Text(if (busy) "Checking…" else "Check with this server")
-        }
-        OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = ready, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Choose a certificate authority file")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            Button(onClick = {
+                val pin = ClientTrust.fingerprint(typed)
+                if (pin == null) message = "Enter a whole SHA-256 fingerprint: 64 letters and digits." else review { ClientTrust.pinned(listOf(pin)) }
+            }, enabled = ready && typed.isNotBlank(), modifier = place.testTag("$PRIVATE_CERTIFICATE_TAG.check")) {
+                Text(if (busy) "Checking…" else "Check with this server")
+            }
+            OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = ready, modifier = place) {
+                Text("Choose a certificate authority file")
+            }
         }
         reviewed?.let { choice -> PrivateCertificateChoice(choice, ready) {
             reviewed = null

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import android.app.Activity
 import android.content.ContextWrapper
 import android.util.AtomicFile
@@ -124,8 +125,10 @@ internal fun TrackerHistory(sample: TrackerReceipt?, current: () -> Boolean) {
                     val clipboard = rememberInformationClipboard(receipt, sensitive = true) {
                         opened && saved == receipt && action == ReceiptAction.IDLE && allowed()
                     }
-                    OutlinedButton({ clipboard.copy(receipt.summary()) }) { Text("Copy tracker receipt") }
-                    OutlinedButton({ action = ReceiptAction.DELETE }) { Text("Forget tracker receipt") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton({ clipboard.copy(receipt.summary()) }, modifier = place) { Text("Copy tracker receipt") }
+                        OutlinedButton({ action = ReceiptAction.DELETE }, modifier = place) { Text("Forget tracker receipt") }
+                    }
                 } else if (!error) Text("No readable saved receipt.")
                 if (sample != null && sample != receipt) {
                     Text("Latest observation")

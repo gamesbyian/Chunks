@@ -39,8 +39,10 @@ internal fun DeliverySelection(
                         Text("${index + 1}. $path")
                         Text("$bytes bytes")
                     }
-                    OutlinedButton({ clipboard.copy(path) }, modifier = button) { Text("Copy path ${index + 1}") }
-                    OutlinedButton({ clipboard.copy(bytes) }, modifier = button) { Text("Copy byte count ${index + 1}") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton({ clipboard.copy(path) }, modifier = place) { Text("Copy path ${index + 1}") }
+                        OutlinedButton({ clipboard.copy(bytes) }, modifier = place) { Text("Copy byte count ${index + 1}") }
+                    }
                 }
                 val transfer = sources.first().transfer
                 val identity = transfer.verifiedV2Identity

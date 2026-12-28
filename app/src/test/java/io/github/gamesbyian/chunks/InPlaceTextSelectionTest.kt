@@ -6,6 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -51,6 +59,31 @@ class InPlaceTextSelectionTest {
         rule.onNodeWithText("Transfer").performTouchInput { longClick() }
         rule.onNodeWithTag(COPY_SELECTED_TEXT).assertExists()
         assertEquals(1, opened)
+    }
+
+    /** Compose counts text without height as beside every other text, and then cannot sort the screen's text. */
+    @Test fun hiddenSettingsNeitherBreakSelectingNorForgetTheirState() {
+        var shown by mutableStateOf(false)
+        rule.setContent { ChunksTheme { InPlaceTextSelection { Column {
+            Text("Explanation")
+            OptionsSettingsGroup(shown) {
+                var kept by remember { mutableIntStateOf(0) }
+                Text("Kept $kept", Modifier.clickable { kept++ })
+                repeat(150) { Text("Hidden $it", Modifier.padding(start = (it * 53 % 200).dp)) }
+            }
+            // Laid out bottom to top, so that the screen's text really needs sorting.
+            androidx.compose.foundation.layout.Box { repeat(150) {
+                Text("Line $it", Modifier.offset((it * 37 % 210).dp, ((150 - it) * 30).dp)) } }
+        } } } }
+        rule.onNodeWithText("Explanation").performTouchInput { longClick() }
+        rule.onNodeWithTag(COPY_SELECTED_TEXT).performClick()
+        assertEquals("Explanation", clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        shown = true
+        rule.onNodeWithText("Kept 0").performClick()
+        shown = false
+        rule.waitForIdle()
+        shown = true
+        rule.onNodeWithText("Kept 1").assertExists()
     }
 
     @Test fun aDialogsTextSelectsInPlaceBesideItsButtons() {

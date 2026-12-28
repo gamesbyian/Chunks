@@ -178,9 +178,9 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                     Text("Review move for position ${first + index + 1}")
                 }
             }
-            if (roster.rows.size > 8) FlowRow {
-                OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = touch) { Text("Previous waiting jobs") }
-                OutlinedButton(onClick = { page++ }, enabled = first + shown.size < roster.rows.size, modifier = touch) {
+            if (roster.rows.size > 8) ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = place) { Text("Previous waiting jobs") }
+                OutlinedButton(onClick = { page++ }, enabled = first + shown.size < roster.rows.size, modifier = place) {
                     Text("Next waiting jobs")
                 }
             }

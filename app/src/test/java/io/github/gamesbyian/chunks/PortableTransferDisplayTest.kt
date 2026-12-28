@@ -56,6 +56,18 @@ class PortableTransferDisplayTest {
         assertNull(PortableTransferDisplay.parse("x".repeat(PortableTransferDisplay.MAX_CHARS + 1)))
     }
 
+    /** Earlier versions left the size out for Standard, and everything else too for a plain display. */
+    @Test fun textFromAnEarlierVersionStillMeansWhatItDid() {
+        val head = "CHUNKS-TRANSFER-DISPLAY-V1\n*;NAME;ASCENDING;0;ALL"
+        assertEquals(TransferRowPresentation(density = TransferRowDensity.STANDARD), PortableTransferDisplay.parse(head)?.rowPresentation)
+        assertEquals(TransferRowPresentation(true, setOf(TransferRowField.SIZE_BYTES), TransferRowDensity.STANDARD),
+            PortableTransferDisplay.parse("$head;1;SIZE_BYTES")?.rowPresentation)
+        assertEquals(TransferRowDensity.COMPACT, PortableTransferDisplay.parse("$head;0;;COMPACT")?.rowPresentation?.density)
+        // The list itself moves to the compact default, unless a size was chosen.
+        assertEquals(TransferRowDensity.COMPACT, CombinedViewPreferences.decode("*;NAME;ASCENDING;0;ALL").rowPresentation.density)
+        assertEquals(TransferRowDensity.ROOMY, CombinedViewPreferences.decode("*;NAME;ASCENDING;0;ALL;0;;ROOMY").rowPresentation.density)
+    }
+
     @Test fun scopeTemplateCarriesNoAccountsAndNeedsEveryExactDestination() {
         val here = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
         val source = current.copy(scope = EnvironmentViewScope.Only(setOf(here, remote)), groupByEnvironment = true)
@@ -82,7 +94,7 @@ class PortableTransferDisplayTest {
         rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
             PortableTransferDisplayControls(wanted, mapOf(local to "Receiving account"), { true }) { applied = it }
         } } }
-        rule.onNodeWithText("Transfer display preferences").performClick()
+        rule.onNodeWithText("Paste to here").performClick()
         rule.onNode(hasText("Display preferences text") and hasSetTextAction()).performTextReplacement(text)
         rule.onNodeWithText("Review display import").performScrollTo().performClick()
         rule.onNodeWithText("Receiving account").performScrollTo().performClick()
@@ -96,13 +108,13 @@ class PortableTransferDisplayTest {
         rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
             PortableTransferDisplayControls(current) { applied = it }
         } } }
-        rule.onNodeWithText("Transfer display preferences").performClick()
+        rule.onNodeWithText("Paste to here").performClick()
         rule.onNode(hasText("Display preferences text") and hasSetTextAction())
             .performScrollTo().performTextReplacement(PortableTransferDisplay.export(wanted))
         rule.onNodeWithText("Review display import").performScrollTo().performClick()
-        rule.onNodeWithText("Roomy rows", substring = true).assertExists()
+        rule.onNodeWithText("Roomy cards", substring = true).assertExists()
         assertNull(applied)
-        rule.onNodeWithText("Apply display preferences").performScrollTo().performClick()
+        rule.onNodeWithText("Use display preferences").performScrollTo().performClick()
         assertEquals(PortableTransferDisplay.applyTo(current, wanted), applied)
         assertEquals(current.scope, applied?.scope)
         assertEquals(current.search, applied?.search)

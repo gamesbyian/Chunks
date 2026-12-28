@@ -180,13 +180,15 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, authorized: (
             }
             if (documents.isNotEmpty()) {
                 Text("Selected files · ${documents.size}. Rebuilding reads these files without contacting peers.")
-                OutlinedButton(enabled = canPick, modifier = touch, onClick = { checkDocuments(documents, true) }) {
-                    Text("Rebuild definition from matching files")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(enabled = canPick, modifier = place, onClick = { checkDocuments(documents, true) }) {
+                        Text("Rebuild definition from matching files")
+                    }
+                    OutlinedButton(enabled = canPick, modifier = place, onClick = {
+                        documents = emptyList()
+                        problem = ""
+                    }) { Text("Clear selected files") }
                 }
-                OutlinedButton(enabled = canPick, modifier = touch, onClick = {
-                    documents = emptyList()
-                    problem = ""
-                }) { Text("Clear selected files") }
             }
             LocalLayerDonorPanel(engine, row, canPick, documents, ::current, { reading = it }) { result ->
                 payload = true
@@ -247,11 +249,13 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, authorized: (
                 "The current trackers and files stay unchanged. The transfer stays stopped with no downloaded pieces.")
             else Text("Save the complete definition with this transfer. It may include private tracker or web seed links " +
                 "that can travel with an exported definition. This keeps the current trackers and files unchanged and leaves the transfer stopped.")
-            OutlinedButton(modifier = touch, onClick = {
-                review = null
-                if (current()) onConfirm(checked)
-            }) { Text("Save verified definition") }
-            OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Cancel") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(modifier = place, onClick = {
+                    review = null
+                    if (current()) onConfirm(checked)
+                }) { Text("Save verified definition") }
+                OutlinedButton(modifier = place, onClick = { review = null }) { Text("Cancel") }
+            }
         }
     }
 }

@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -365,7 +363,7 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
                     .selectable(selected = kind == option, enabled = !busy, role = Role.RadioButton) { kind = option }
                     .testTag("$PEER_PROXY_TAG.kind.${option.name.lowercase()}"),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = kind == option, onClick = null, enabled = !busy)
+                    RadioButton("LocalPeerProxySettings.1", selected = kind == option, onClick = null, enabled = !busy)
                     Text(if (option == LocalPeerProxy.Kind.HTTP) "HTTP (CONNECT)" else "SOCKS5",
                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 12.dp))
                 }
@@ -396,14 +394,16 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         SecurePasswordInput(password, { password = it }, label = "Password (optional)",
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.password"))
-        OutlinedButton(onClick = {
-            draft()?.let { proxy -> run(changesSaved = false) { LocalPeerProxySettings.Result.Applied(port.test(proxy)) } }
-        }, enabled = loaded && !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.test")) { Text("Test proxy") }
-        Button(onClick = { draft()?.let { p -> run { port.use(p) } } }, enabled = loaded && !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.use")) { Text("Use this proxy") }
-        if (saved != null) OutlinedButton(onClick = { run { port.stop() } }, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.stop")) { Text("Stop using the proxy") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = {
+                draft()?.let { proxy -> run(changesSaved = false) { LocalPeerProxySettings.Result.Applied(port.test(proxy)) } }
+            }, enabled = loaded && !busy,
+                modifier = place.testTag("$PEER_PROXY_TAG.test")) { Text("Test proxy") }
+            Button(onClick = { draft()?.let { p -> run { port.use(p) } } }, enabled = loaded && !busy,
+                modifier = place.testTag("$PEER_PROXY_TAG.use")) { Text("Use this proxy") }
+            if (saved != null) OutlinedButton(onClick = { run { port.stop() } }, enabled = !busy,
+                modifier = place.testTag("$PEER_PROXY_TAG.stop")) { Text("Stop using the proxy") }
+        }
         if (busy) Text("Working…", style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$PEER_PROXY_TAG.message")) }
@@ -419,7 +419,7 @@ private fun LocalPeerProxyCarriesChoice(chosen: LocalPeerProxy.Carries, enabled:
                 .selectable(selected = chosen == option, enabled = enabled, role = Role.RadioButton) { choose(option) }
                 .testTag("$PEER_PROXY_TAG.carries.${option.name.lowercase()}"),
                 verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = chosen == option, onClick = null, enabled = enabled)
+                RadioButton("LocalPeerProxySettings.2", selected = chosen == option, onClick = null, enabled = enabled)
                 Text(LocalPeerProxySettings.carriesName(option), style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(start = 12.dp))
             }

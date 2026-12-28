@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import io.github.gamesbyian.chunks.OutlinedButton
@@ -123,25 +124,27 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
         if (enabled && !busy) BrowserDefinitionQr(peerCode) { authorized() && export === plan }
         if (enabled && !busy) BrowserReceiver(plan) { authorized() && export === plan && !busy }
     } else Text("The Chunks browser peer supports a single public file up to 64 MiB with a compatible filename.")
-    OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = { clipboard.copy(plan.hash) }) {
-        Text("Copy V1 hash for receiver setup")
-    }
-    OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = {
-        if (!authorized() || busy) return@OutlinedButton
-        busy = true
-        scope.launch {
-            try {
-                withContext(Dispatchers.Main.immediate) {
-                    OwnedDiagnosticShare.shareReviewed(context, "chunks-created-${plan.hash}.torrent", plan.bytes,
-                        "application/x-bittorrent", "tracker-free definition") { authorized() && export === plan }
-                }
-                message = "Definition handed to Android. Browser delivery remains unverified."
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                message = "Could not confirm definition handoff."
-            } finally { busy = false }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(enabled = enabled && !busy, modifier = place, onClick = { clipboard.copy(plan.hash) }) {
+            Text("Copy V1 hash for receiver setup")
         }
-    }) { Text("Export tracker-free .torrent for external seeder") }
+        OutlinedButton(enabled = enabled && !busy, modifier = place, onClick = {
+            if (!authorized() || busy) return@OutlinedButton
+            busy = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.Main.immediate) {
+                        OwnedDiagnosticShare.shareReviewed(context, "chunks-created-${plan.hash}.torrent", plan.bytes,
+                            "application/x-bittorrent", "tracker-free definition") { authorized() && export === plan }
+                    }
+                    message = "Definition handed to Android. Browser delivery remains unverified."
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    message = "Could not confirm definition handoff."
+                } finally { busy = false }
+            }
+        }) { Text("Export tracker-free .torrent for external seeder") }
+    }
     message?.let { Text(it) }
 }

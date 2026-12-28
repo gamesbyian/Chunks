@@ -183,13 +183,15 @@ private fun PeerTuningEditor() {
             Text("Proposed changes to saved settings", Modifier.semantics { heading() })
             before.saved.changesTo(proposed).forEach { Text(it) }
             Text("Applies to all Local transfers at the next engine start. Transport permissions, connection limits and proxy settings stay unchanged.")
-            OutlinedButton({
-                if (!busy) {
-                    busy = true
-                    scope.launch { refresh(before, proposed) }
-                }
-            }, touch, enabled = !busy) { Text("Save peer settings") }
-            OutlinedButton({ pending = null }, touch, enabled = !busy) { Text("Cancel peer settings") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton({
+                    if (!busy) {
+                        busy = true
+                        scope.launch { refresh(before, proposed) }
+                    }
+                }, place, enabled = !busy) { Text("Save peer settings") }
+                OutlinedButton({ pending = null }, place, enabled = !busy) { Text("Cancel peer settings") }
+            }
         } else if (before.engine == null || before.running != null) {
             fun edit(next: PeerTuningDraft) { draft = next; notice = "" }
             Text("Faster dialing can increase router and battery load. Short timeouts can lose slow peers. Long timeouts can keep slots busy.")

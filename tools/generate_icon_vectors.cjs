@@ -35,6 +35,7 @@ const ICONS = {
   chunks_glyph_filter: solid("new-variants/missing-glyph-icons/filter-funnel.svg"),
   chunks_glyph_bulk_select: solid("new-variants/missing-glyph-icons/bulk-select.svg", { cut: 4.5 }),
   chunks_glyph_search: solid("icons/system/search.svg", { line: 7.5 }),
+  chunks_glyph_feed: solid("icons/navigation/feed.svg", { line: 8 }),
   chunks_glyph_rate_down: solid("icons/transfers/rate-down.svg", { line: 9, heads: true, drop: [2], crop: [6, 2, 53] }),
   chunks_glyph_rate_up: solid("icons/transfers/rate-up.svg", { line: 9, heads: true, drop: [2], crop: [6, 2, 53] }),
   chunks_glyph_peers: solid("icons/connectivity/peers.svg", { body: 1, bodies: [3], crop: [3, 4, 57] }),

@@ -119,18 +119,20 @@ private fun TransferCapEditor(
         }
     } else {
         Text("This transfer · ${rateDescription(reviewed.bytes)} → ${rateDescription(target)}")
-        OutlinedButton({
-            if (current()) LocalDetailsRuns.run(expected.key.infoHash, expected.key.storedIdentity()) {
-                when (engine.applyTransferCap(reviewed, target) { manual() && current() }) {
-                    LocalCapResult.SAVED -> "$title limit verified and saved · ${rateDescription(target)}."
-                    LocalCapResult.LIVE -> "$title limit verified · ${rateDescription(target)}. Saving for restart was not confirmed."
-                    LocalCapResult.UNCHANGED -> "The transfer already has this limit."
-                    LocalCapResult.REFUSED -> "The transfer or its limits changed. Refresh before applying."
-                    LocalCapResult.UNKNOWN -> "Could not confirm the $direction limit. Refresh before another change."
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton({
+                if (current()) LocalDetailsRuns.run(expected.key.infoHash, expected.key.storedIdentity()) {
+                    when (engine.applyTransferCap(reviewed, target) { manual() && current() }) {
+                        LocalCapResult.SAVED -> "$title limit verified and saved · ${rateDescription(target)}."
+                        LocalCapResult.LIVE -> "$title limit verified · ${rateDescription(target)}. Saving for restart was not confirmed."
+                        LocalCapResult.UNCHANGED -> "The transfer already has this limit."
+                        LocalCapResult.REFUSED -> "The transfer or its limits changed. Refresh before applying."
+                        LocalCapResult.UNKNOWN -> "Could not confirm the $direction limit. Refresh before another change."
+                    }
                 }
-            }
-        }, touch, enabled = current()) { Text("Apply $direction limit") }
-        OutlinedButton({ proposed = null }, touch) { Text("Edit limit") }
+            }, place, enabled = current()) { Text("Apply $direction limit") }
+            OutlinedButton({ proposed = null }, place) { Text("Edit limit") }
+        }
     }
 }
 

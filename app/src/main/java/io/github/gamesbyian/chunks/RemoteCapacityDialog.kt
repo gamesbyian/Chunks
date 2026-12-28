@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
@@ -249,18 +248,20 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                         } else if (!plan.permits(Mode.MAKE_ROOM, selected)) {
                             Text("No matching Stop can free this slot. Check the filter and exclusions.")
                         }
-                        OutlinedButton(onClick = {
-                            selected = selected + available
-                            removals = removals - available
-                            deletes = deletes - available
-                        }, enabled = available.isNotEmpty(), modifier = touch) {
-                            Text(when {
-                                filter.isNotBlank() -> "Set eligible matches to Stop"
-                                excluded.isEmpty() -> "Select all for Stop"
-                                else -> "Select all except excluded for Stop"
-                            })
+                        ResponsiveActionGroup(maxColumns = 2) { place ->
+                            OutlinedButton(onClick = {
+                                selected = selected + available
+                                removals = removals - available
+                                deletes = deletes - available
+                            }, enabled = available.isNotEmpty(), modifier = place) {
+                                Text(when {
+                                    filter.isNotBlank() -> "Set eligible matches to Stop"
+                                    excluded.isEmpty() -> "Select all for Stop"
+                                    else -> "Select all except excluded for Stop"
+                                })
+                            }
+                            OutlinedButton(onClick = { selected = emptySet(); removals = emptySet(); deletes = emptySet() }, modifier = place) { Text("Clear selection") }
                         }
-                        OutlinedButton(onClick = { selected = emptySet(); removals = emptySet(); deletes = emptySet() }, modifier = touch) { Text("Clear selection") }
                     }
                 }
                 val visible = if (chosen != null) plan.active else plan.active.filter { it.hash in matches || it.hash in selected }
@@ -291,7 +292,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                                 deletes = deletes - row.hash
                                 selected = if (it) selected + row.hash else selected - row.hash
                             }).semantics { contentDescription = "Select · ${row.name} · ${row.hash} · $label" }) {
-                                Checkbox(checked, onCheckedChange = null)
+                                Checkbox("RemoteCapacityDialog.1", checked, onCheckedChange = null)
                                 Text(when (row.hash) {
                                     in deletes -> "Remove and delete files"
                                     in removals -> "Remove, keep files"
@@ -339,8 +340,10 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                                     "Queue next unavailable. A normal Start could take an active seed’s slot."
                                 else -> "Queue next unavailable. Starting in this position could displace another transfer."
                             })
-                            OutlinedButton(onClick = { mode = Mode.WAIT }, enabled = plan.canWait, modifier = touch) { Text("Queue next") }
-                            OutlinedButton(onClick = { mode = Mode.FORCE }, enabled = plan.canForce, modifier = touch) { Text("Review Start anyway") }
+                            ResponsiveActionGroup(maxColumns = 2) { place ->
+                                OutlinedButton(onClick = { mode = Mode.WAIT }, enabled = plan.canWait, modifier = place) { Text("Queue next") }
+                                OutlinedButton(onClick = { mode = Mode.FORCE }, enabled = plan.canForce, modifier = place) { Text("Review Start anyway") }
+                            }
                             if (plan.deluge) Text("Deluge has no verified forced Start. Choose active transfers to free capacity.")
                             else if (!plan.canForce) Text("Forced Start is unavailable for this combination of limits.")
                         } else {

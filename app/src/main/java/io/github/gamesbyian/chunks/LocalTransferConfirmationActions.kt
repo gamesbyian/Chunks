@@ -16,7 +16,7 @@ internal fun LocalTransferConfirmationActions(
     onConfirm: () -> Unit,
     onCancel: () -> Unit
 ) {
-    ResponsiveActionGroup(maxColumns = 2) { actionModifier ->
+    ResponsiveActionGroup(maxColumns = 2, stackNarrow = false) { actionModifier ->
         Button(onClick = onConfirm, enabled = enabled, modifier = actionModifier) {
             Text(confirmLabel)
         }

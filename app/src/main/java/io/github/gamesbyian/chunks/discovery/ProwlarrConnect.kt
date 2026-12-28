@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
@@ -12,10 +13,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import io.github.gamesbyian.chunks.Button
-import androidx.compose.material3.Checkbox
+import io.github.gamesbyian.chunks.Checkbox
 import androidx.compose.material3.MaterialTheme
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -555,7 +556,7 @@ internal fun ProwlarrConnectSection(
                         }
                     })
                     .testTag("$PROWLARR_TAG.indexer.${ix.id}"), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = ix.id in chosen, onCheckedChange = null, enabled = reason == null)
+                    Checkbox("ProwlarrConnect.1", checked = ix.id in chosen, onCheckedChange = null, enabled = reason == null)
                     Column(Modifier.weight(1f)) {
                         Text(ix.name, style = MaterialTheme.typography.bodyMedium)
                         comparison?.labels?.get(ix.id)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -619,14 +620,16 @@ private fun ProwlarrRefreshControl(review: ProwlarrCheck.Connected, session: Pro
         deliver(session, response)
     }
     val running = session?.active == true
-    if (!running) OutlinedButton({
-        if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(true)
-    }, enabled = available, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh and compare now") }
-    OutlinedButton(onClick = {
-        if (running) stop()
-        else if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(false)
-    }, enabled = running || available, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (running) "Stop refreshing indexers" else "Refresh this sign-in every 15 minutes")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (!running) OutlinedButton({
+            if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(true)
+        }, enabled = available, modifier = place) { Text("Refresh and compare now") }
+        OutlinedButton(onClick = {
+            if (running) stop()
+            else if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(false)
+        }, enabled = running || available, modifier = place) {
+            Text(if (running) "Stop refreshing indexers" else "Refresh this sign-in every 15 minutes")
+        }
     }
     Text("Reads status and indexers only while this review stays open. Selecting an indexer or leaving stops checks. New sources stay off.",
         style = MaterialTheme.typography.bodySmall)

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -266,7 +265,7 @@ internal fun FullIdentityJobRemove(
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = deleteFiles, enabled = !busy,
                     role = Role.Checkbox, onValueChange = { deleteFiles = it }).testTag(FULL_JOB_DELETE_FILES),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = deleteFiles, onCheckedChange = null)
+                    Checkbox("FullIdentityJobMove.1", checked = deleteFiles, onCheckedChange = null)
                     Text("Also delete its downloaded files on $clientLabel", Modifier.padding(start = 8.dp))
                 }
                 if (deleteFiles) {

@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -30,16 +29,12 @@ internal fun RemoteTransfersPrimaryActions(
         // A 412dp local has 376dp after the transfer list's 18dp side
         // gutters. That space fits two normal-text actions; the former 380dp
         // cutoff stacked them and spent an unnecessary extra 52dp row.
-        // Keep genuinely narrow or >=1.5x text layouts stacked.
-        val stacked = maxWidth < 340.dp || LocalDensity.current.fontScale >= 1.5f
-        if (stacked) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onAdd, enabled = !loading && !stale,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text("+ Add torrent")
-                }
-                OutlinedButton(onClick = onRefresh, enabled = !loading,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+        // Narrower than that, two equal halves still fit; large text stacks them.
+        val narrow = maxWidth < 340.dp || LocalDensity.current.fontScale >= 1.5f
+        if (narrow) {
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                Button(onClick = onAdd, enabled = !loading && !stale, modifier = place) { Text("+ Add torrent") }
+                OutlinedButton(onClick = onRefresh, enabled = !loading, modifier = place) {
                     Text(if (loading) "Refreshing…" else "Refresh")
                 }
             }

@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,9 +48,9 @@ internal fun transferNameFormatHint(name: String): TransferNameFormatHint {
 
 /** Small no-network transfer art fallback with text for non-colour identification. */
 @Composable
-internal fun TransferFileTypeBadge(name: String, modifier: Modifier = Modifier, size: Dp = 40.dp) {
+internal fun TransferFileTypeBadge(name: String, modifier: Modifier = Modifier, size: Dp = 40.dp, transfer: String? = null) {
     val hint = transferNameFormatHint(name)
-    val shape = RoundedCornerShape(8.dp)
+    val shape = TransferShapes.artwork(transfer ?: name)
     Box(
         modifier = modifier.size(size).clip(shape)
             .background(ChunksColors.Background)

@@ -59,8 +59,10 @@ internal fun LocalFolderHistoryReview(history: LocalFolderHistory, owner: LocalF
                 "Folder history at review time. No action was repeated. Unconfirmed operations may have changed files.",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             records.drop(page * 5).take(5).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-            if (page > 0) OutlinedButton(onClick = { page-- }) { Text("Newer records") }
-            if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page++ }) { Text("Older records") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                if (page > 0) OutlinedButton(onClick = { page-- }, modifier = place) { Text("Newer records") }
+                if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page++ }, modifier = place) { Text("Older records") }
+            }
         }
     }
 }

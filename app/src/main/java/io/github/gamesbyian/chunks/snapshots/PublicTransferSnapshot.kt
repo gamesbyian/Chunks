@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import androidx.compose.foundation.layout.heightIn
 import io.github.gamesbyian.chunks.OutlinedButton
@@ -184,11 +185,13 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
                 notice = ""
             }
         }
-        OutlinedButton(enabled = !busy, modifier = target, onClick = { review(false) }) {
-            Text("Review snapshot with tracker addresses")
-        }
-        OutlinedButton(enabled = !busy, modifier = target, onClick = { review(true) }) {
-            Text("Review trackers and saved Chunks display name")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(enabled = !busy, modifier = place, onClick = { review(false) }) {
+                Text("Review snapshot with tracker addresses")
+            }
+            OutlinedButton(enabled = !busy, modifier = place, onClick = { review(true) }) {
+                Text("Review trackers and saved Chunks display name")
+            }
         }
         val file = "chunks-${source.wire.removeSuffix("-magnet")}-magnet.chunksnap"
         SaveFileNotice(file)

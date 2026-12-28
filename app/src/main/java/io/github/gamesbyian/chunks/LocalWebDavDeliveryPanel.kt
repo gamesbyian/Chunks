@@ -8,7 +8,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -351,10 +350,12 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         OutlinedButton(onClick = { run(source, false, listOf(record)) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck " + record.name) }
                     }
-                    if (page > 0) OutlinedButton(onClick = { page = (page - 1).coerceAtLeast(0) }, enabled = !busy,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous copies") }
-                    if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page = (page + 1).coerceAtMost(records.lastIndex / 5) }, enabled = !busy,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("More copies") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        if (page > 0) OutlinedButton(onClick = { page = (page - 1).coerceAtLeast(0) }, enabled = !busy,
+                            modifier = place) { Text("Previous copies") }
+                        if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page = (page + 1).coerceAtMost(records.lastIndex / 5) }, enabled = !busy,
+                            modifier = place) { Text("More copies") }
+                    }
                 }
             }
             val total = review?.first?.size

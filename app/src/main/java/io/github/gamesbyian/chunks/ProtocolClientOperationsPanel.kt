@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -984,7 +983,7 @@ private fun ProtocolRemoveConfirmation(
             value = deleteData, enabled = enabled, role = Role.Checkbox, onValueChange = choose),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Checkbox(checked = deleteData, onCheckedChange = null)
+        Checkbox("ProtocolClientOperationsPanel.1", checked = deleteData, onCheckedChange = null)
         Text("Also delete its downloaded files on the remote client", modifier = Modifier.padding(start = 8.dp))
     }
     if (deleteData && folder != null) {
@@ -1197,25 +1196,27 @@ internal fun Aria2AdmissionReview(
                 if (!blocked) Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
                     selected = if (it) selected + job.gid else selected - job.gid
                 })) {
-                    Checkbox(checked, onCheckedChange = null)
+                    Checkbox("ProtocolClientOperationsPanel.2", checked, onCheckedChange = null)
                     Text("Pause · ${display(job)} · ${job.infoHash}")
                 }
             }
         }
     }
-    OutlinedButton(onClick = {
-        if (chosen.isNotEmpty() && !confirming) confirming = true
-        else if (chosen.none { it.gid in excluded }) submit(chosen)
-    }, modifier = touch) {
-        Text(when {
-            confirming -> "Confirm pauses and start"
-            chosen.isNotEmpty() -> "Review pauses and start"
-            shown.startsNow -> "Start in available slot"
-            else -> "Queue when a slot opens"
-        })
-    }
-    OutlinedButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Keep paused")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = {
+            if (chosen.isNotEmpty() && !confirming) confirming = true
+            else if (chosen.none { it.gid in excluded }) submit(chosen)
+        }, modifier = place) {
+            Text(when {
+                confirming -> "Confirm pauses and start"
+                chosen.isNotEmpty() -> "Review pauses and start"
+                shown.startsNow -> "Start in available slot"
+                else -> "Queue when a slot opens"
+            })
+        }
+        OutlinedButton(onClick = cancel, modifier = place) {
+            Text("Keep paused")
+        }
     }
 }
 
@@ -1389,7 +1390,7 @@ internal fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: 
         !io.github.gamesbyian.chunks.rpc.ClientHashes.sameDirectory(target, currentFolder)
     Text("Current folder on $clientLabel: " + (currentFolder ?: "not reported"),
         style = MaterialTheme.typography.bodySmall)
-    androidx.compose.material3.OutlinedTextField(
+    OutlinedTextField(
         value = relocateTo, onValueChange = { relocateTo = it }, singleLine = true,
         label = { Text("New absolute folder on $clientLabel") }, enabled = editable,
         isError = target.isNotEmpty() && !valid,
@@ -1399,7 +1400,7 @@ internal fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: 
         value = moveFiles, enabled = editable, role = Role.Checkbox, onValueChange = { moveFiles = it })
         .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_MOVE_FILES),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Checkbox(checked = moveFiles, onCheckedChange = null)
+        Checkbox("ProtocolClientOperationsPanel.3", checked = moveFiles, onCheckedChange = null)
         Text("Move the downloaded files there too", modifier = Modifier.padding(start = 8.dp))
     }
     Text(if (moveFiles) "$clientLabel itself moves this transfer's files into the new folder. " +

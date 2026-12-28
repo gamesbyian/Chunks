@@ -81,11 +81,13 @@ internal fun LocalReturnedMagnetRecovery(enabled: Boolean, allowed: () -> Boolea
             }
         }, enabled = enabled, modifier = touch) { Text("Restore this magnet stopped") }
     }
-    if (first > 0) OutlinedButton(onClick = { first = (first - 12).coerceAtLeast(0) }, modifier = touch) {
-        Text("Previous magnets")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (first > 0) OutlinedButton(onClick = { first = (first - 12).coerceAtLeast(0) }, modifier = place) {
+            Text("Previous magnets")
+        }
+        if (end < jobs.size) OutlinedButton(onClick = { first = end }, modifier = place) { Text("Next magnets") }
+        OutlinedButton(onClick = { ready = null }, modifier = place) { Text("Close magnet review") }
     }
-    if (end < jobs.size) OutlinedButton(onClick = { first = end }, modifier = touch) { Text("Next magnets") }
-    OutlinedButton(onClick = { ready = null }, modifier = touch) { Text("Close magnet review") }
 }
 
 internal suspend fun restoreReturnedMagnet(engine: LocalTorrentEngine, review: ReturningMagnet): String =

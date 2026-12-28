@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -962,22 +961,24 @@ internal fun LocalCompletionNoticePanel(
 
             val openReview = review
             if (openReview == null) {
-                OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
-                    onClick = {
-                        onError = false
-                        if (name == "Download error") name = LocalCompletionWatches.Rule.SUGGESTED_NAME
-                        checkSelection(null)
-                    }) { Text("Notify when selected files finish") }
-                OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
-                    onClick = {
-                        collection = ""
-                        onError = true
-                        name = "Download error"
-                        offerHandoff = false
-                        webhookMode = false
-                        webhookAction = null
-                        checkSelection(null)
-                    }) { Text("Notify on download error") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(enabled = !pending, modifier = place,
+                        onClick = {
+                            onError = false
+                            if (name == "Download error") name = LocalCompletionWatches.Rule.SUGGESTED_NAME
+                            checkSelection(null)
+                        }) { Text("Notify when selected files finish") }
+                    OutlinedButton(enabled = !pending, modifier = place,
+                        onClick = {
+                            collection = ""
+                            onError = true
+                            name = "Download error"
+                            offerHandoff = false
+                            webhookMode = false
+                            webhookAction = null
+                            checkSelection(null)
+                        }) { Text("Notify on download error") }
+                }
                 androidx.compose.runtime.key(view, TransferPrivacyRuntime.lifecycleRevision) {
                     SavedSelectionRecovery(key, false, !pending, readSelection) { preset, observation ->
                         collection = ""
@@ -1074,34 +1075,36 @@ internal fun LocalCompletionNoticePanel(
                     }
                     SelectableInformation(clipboard) { Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall) }
                 }
-                OutlinedButton(enabled = !pending && valid && validCollection && LocalCompletionWatches.Rule.validName(label) &&
-                    (!webhookMode || webhookAction != null),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    onClick = {
-                        checkSelection(openReview, ruleWithName(label), placement = collectionName?.let {
-                            LocalCompletionWatches.CollectionAction(it, privacyRevision)
-                        }, webhook = webhookAction.takeIf { webhookMode })
-                    }) {
-                    Text(if (onError) "Enable error rule" else "Enable completion rule")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(enabled = !pending && valid && validCollection && LocalCompletionWatches.Rule.validName(label) &&
+                        (!webhookMode || webhookAction != null),
+                        modifier = place,
+                        onClick = {
+                            checkSelection(openReview, ruleWithName(label), placement = collectionName?.let {
+                                LocalCompletionWatches.CollectionAction(it, privacyRevision)
+                            }, webhook = webhookAction.takeIf { webhookMode })
+                        }) {
+                        Text(if (onError) "Enable error rule" else "Enable completion rule")
+                    }
+                    OutlinedButton(enabled = !pending, modifier = place,
+                        onClick = {
+                            review = null
+                            collection = ""
+                            offerHandoff = false
+                            webhookMode = false
+                            webhookAction = null
+                            name = LocalCompletionWatches.Rule.SUGGESTED_NAME
+                            requireCharging = false
+                            requireUnmetered = false
+                            requireWifi = false
+                            sizeText = ""
+                            hoursText = ""
+                            upperText = ""
+                            batteryText = ""
+                            match = LocalCompletionWatches.Rule.Match.ALL
+                            notice = null
+                        }) { Text("Close rule preview") }
                 }
-                OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
-                    onClick = {
-                        review = null
-                        collection = ""
-                        offerHandoff = false
-                        webhookMode = false
-                        webhookAction = null
-                        name = LocalCompletionWatches.Rule.SUGGESTED_NAME
-                        requireCharging = false
-                        requireUnmetered = false
-                        requireWifi = false
-                        sizeText = ""
-                        hoursText = ""
-                        upperText = ""
-                        batteryText = ""
-                        match = LocalCompletionWatches.Rule.Match.ALL
-                        notice = null
-                    }) { Text("Close rule preview") }
             }
         }
     }

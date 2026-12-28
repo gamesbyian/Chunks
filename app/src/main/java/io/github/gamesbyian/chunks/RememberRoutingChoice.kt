@@ -54,24 +54,26 @@ internal fun RememberRoutingChoice(target: ProtocolMoveTarget, hash: String, pat
             policy.autoSelect -> "Add can pre-select this client. You still confirm each Add."
             else -> "Add will ask before selecting the client."
         } + " No jobs or files will move.")
-        OutlinedButton({
-            if (busy || review !== shown || !current()) return@OutlinedButton
-            busy = true
-            scope.launch {
-                try {
-                    val rule = SmartRoutingPreview.Rule(UUID.randomUUID().toString(),
-                        policy.rules.minOfOrNull { it.priority } ?: 1, kind, category.confidence, target.id)
-                    val result = withContext(Dispatchers.IO) {
-                        if (current()) SmartRoutingPolicyStore(context).save(shown.revision,
-                            policy.copy(rules = policy.rules + rule)) else null
-                    }
-                    message = if (result == SmartRoutingPolicyStore.Save.SAVED) "Rule saved in Smart Routing."
-                        else "Rule not confirmed. Check Smart Routing before trying again."
-                    review = null
-                } finally { busy = false }
-            }
-        }, button, enabled = enabled && !busy) { Text("Save as last routing rule") }
-        OutlinedButton({ review = null }, button, enabled = !busy) { Text("Cancel routing rule") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton({
+                if (busy || review !== shown || !current()) return@OutlinedButton
+                busy = true
+                scope.launch {
+                    try {
+                        val rule = SmartRoutingPreview.Rule(UUID.randomUUID().toString(),
+                            policy.rules.minOfOrNull { it.priority } ?: 1, kind, category.confidence, target.id)
+                        val result = withContext(Dispatchers.IO) {
+                            if (current()) SmartRoutingPolicyStore(context).save(shown.revision,
+                                policy.copy(rules = policy.rules + rule)) else null
+                        }
+                        message = if (result == SmartRoutingPolicyStore.Save.SAVED) "Rule saved in Smart Routing."
+                            else "Rule not confirmed. Check Smart Routing before trying again."
+                        review = null
+                    } finally { busy = false }
+                }
+            }, place, enabled = enabled && !busy) { Text("Save as last routing rule") }
+            OutlinedButton({ review = null }, place, enabled = !busy) { Text("Cancel routing rule") }
+        }
     }
     if (message.isNotEmpty()) Text(message)
 }

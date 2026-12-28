@@ -432,15 +432,15 @@ internal fun ServerFinishInOrderPanel(
                     names[it]?.contains(query.trim(), ignoreCase = true) == true
                 }
                 if (upNext.size > 4) {
-                    androidx.compose.material3.OutlinedTextField(value = query, onValueChange = { query = it },
+                    OutlinedTextField(value = query, onValueChange = { query = it },
                         label = { Text("Find a later file by path") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text(if (matches.isEmpty()) "No matching files" else
                         "Showing ${page * 4 + 1}–${minOf(matches.size, page * 4 + 4)} of ${matches.size}")
-                    if (matches.size > 4) Row(Modifier.fillMaxWidth()) {
+                    if (matches.size > 4) ResponsiveActionGroup(maxColumns = 2) { place ->
                         OutlinedButton(onClick = { page = (page - 1).coerceAtLeast(0) }, enabled = page > 0,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous files") }
+                            modifier = place) { Text("Previous files") }
                         OutlinedButton(onClick = { page = (page + 1).coerceAtMost(matches.lastIndex / 4) }, enabled = page * 4 + 4 < matches.size,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next files") }
+                            modifier = place) { Text("Next files") }
                     }
                 }
                 matches.drop(page * 4).take(4).forEach { index ->

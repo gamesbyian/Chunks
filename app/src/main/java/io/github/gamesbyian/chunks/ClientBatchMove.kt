@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -541,7 +540,7 @@ private fun ReviewedClientMoves(shown: List<ReviewedClientMove>, ready: Boolean,
             .toggleable(move in chosen, enabled = ready, role = Role.Checkbox) { on ->
                 chosen = if (on) chosen + move else chosen - move
             }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(move in chosen, onCheckedChange = null, enabled = ready)
+            Checkbox("ClientBatchMove.1", move in chosen, onCheckedChange = null, enabled = ready)
             Column(Modifier.padding(start = 8.dp)) {
                 Text(move.name.take(120), style = MaterialTheme.typography.bodyMedium)
                 Text("Remove from ${move.source.label}, keep on ${move.target.label}" +

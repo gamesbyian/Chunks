@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -186,7 +185,7 @@ internal fun LocalZipExtractionConfirm(
                             onValueChange = { acknowledged = it }),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = acknowledged, onCheckedChange = null)
+                    Checkbox("LocalZipExtractionPanel.1", checked = acknowledged, onCheckedChange = null)
                     Text("This folder can't report free space. " + (if (plan.copy) "Copy" else "Extract") +
                         " anyway; Chunks stops and removes partial files if writing fails.",
                         modifier = Modifier.padding(start = 8.dp))
@@ -195,13 +194,15 @@ internal fun LocalZipExtractionConfirm(
             Text("Existing files and folders are not opened, merged or replaced. " + if (plan.copy)
                 "The downloaded originals stay where they are and keep seeding." else "The ZIP itself is not changed or deleted.",
                 style = MaterialTheme.typography.bodySmall)
-            Button(onClick = { onConfirm(enoughSpace == null && acknowledged) },
-                enabled = enoughSpace == true || enoughSpace == null && acknowledged,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                GlyphLabel(if (plan.copy) R.drawable.chunks_glyph_copy else R.drawable.chunks_glyph_archive, if (plan.copy) "Copy to new folder" else "Extract to new folder")
-            }
-            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                GlyphLabel(R.drawable.chunks_glyph_folder, "Choose a different folder")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                Button(onClick = { onConfirm(enoughSpace == null && acknowledged) },
+                    enabled = enoughSpace == true || enoughSpace == null && acknowledged,
+                    modifier = place) {
+                    GlyphLabel(if (plan.copy) R.drawable.chunks_glyph_copy else R.drawable.chunks_glyph_archive, if (plan.copy) "Copy to new folder" else "Extract to new folder")
+                }
+                OutlinedButton(onClick = onDismiss, modifier = place) {
+                    GlyphLabel(R.drawable.chunks_glyph_folder, "Choose a different folder")
+                }
             }
         }
     }

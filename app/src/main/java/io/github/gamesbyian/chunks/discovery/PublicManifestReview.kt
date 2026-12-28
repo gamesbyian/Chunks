@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.OutlinedButton
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import android.net.Uri
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -251,8 +253,10 @@ private fun PublicFeedSubscription(address: String, watch: DiscoveryWatchStore.S
         else -> "Background checks are off. Turning on checks for all feeds will include this address."
     })
     Text("Subscribing does not create an automatic intake rule.")
-    OutlinedButton(modifier = button, onClick = save) { Text("Subscribe to this address") }
-    TextButton(modifier = button, onClick = { reviewing = false }) { Text("Keep one-time preview") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(modifier = place, onClick = save) { Text("Subscribe to this address") }
+        TextButton(modifier = place, onClick = { reviewing = false }) { Text("Keep one-time preview") }
+    }
 }
 
 /** Both parsers reconstruct a canonical tracker-free magnet containing the full topic set. */
@@ -337,19 +341,21 @@ internal fun SharedCollectionItems(entries: PublicShareManifest.CollectionPrevie
                 }
             }
             Text(item.magnet)
-            OutlinedButton(modifier = button, enabled = accepted, onClick = { clipboard.copy(item.title) }) {
-                Text("Copy title for item ${index + 1}")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(modifier = place, enabled = accepted, onClick = { clipboard.copy(item.title) }) {
+                    Text("Copy title for item ${index + 1}")
+                }
+                if (item.description.isNotEmpty()) OutlinedButton(modifier = place, enabled = accepted,
+                    onClick = { clipboard.copy(item.description) }) {
+                    Text("Copy description for item ${index + 1}")
+                }
+                OutlinedButton(modifier = place, enabled = accepted, onClick = { clipboard.copy(item.magnet) }) {
+                    Text("Copy magnet for item ${index + 1}")
+                }
+                OutlinedButton(modifier = place, enabled = accepted, onClick = {
+                    if (current()) review(item)
+                }) { Text("Review item ${index + 1} in Add") }
             }
-            if (item.description.isNotEmpty()) OutlinedButton(modifier = button, enabled = accepted,
-                onClick = { clipboard.copy(item.description) }) {
-                Text("Copy description for item ${index + 1}")
-            }
-            OutlinedButton(modifier = button, enabled = accepted, onClick = { clipboard.copy(item.magnet) }) {
-                Text("Copy magnet for item ${index + 1}")
-            }
-            OutlinedButton(modifier = button, enabled = accepted, onClick = {
-                if (current()) review(item)
-            }) { Text("Review item ${index + 1} in Add") }
         }
     }
     if (end < matches.size) OutlinedButton(modifier = button, onClick = { start = end }) { Text("More shared items") }

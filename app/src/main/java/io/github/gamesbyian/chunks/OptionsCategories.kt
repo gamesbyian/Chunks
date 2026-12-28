@@ -22,7 +22,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentWithReceiverOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -144,10 +148,17 @@ internal fun boldLeaf(path: String, suffix: String = "") = androidx.compose.ui.t
 /** Keep long-lived reviews composed while another category/search hides their presentation. */
 @Composable
 internal fun OptionsSettingsGroup(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    val current by rememberUpdatedState(content)
+    // Showing or hiding a group must not reset what it remembers.
+    val stable = remember { movableContentWithReceiverOf<ColumnScope> { current() } }
     Column(Modifier.fillMaxWidth().then(if (visible) Modifier.padding(bottom = 12.dp)
         else Modifier.height(0.dp).clipToBounds().focusProperties { canFocus = false }
             .clearAndSetSemantics { }),
-        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Text without height counts as beside every other text, and Compose's selection then cannot order the screen and
+        // throws on a long press. So hidden text takes no part in selecting.
+        if (visible) stable() else DisableSelection { stable() }
+    }
 }
 
 internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) {

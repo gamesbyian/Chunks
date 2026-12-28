@@ -89,7 +89,9 @@ internal fun LocalCandidateSeedReview(row: UnifiedTransferObservation, gate: Det
     Text("A verified copy for ${listOfNotNull(copy.identity.v1, copy.identity.v2).joinToString(" / ")} is in ${copy.folder.path}.")
     Text("Add it as a second transfer on this device. Chunks checks every piece again and never downloads here. " +
         "Seeding contacts that torrent's own trackers and peers. This transfer and its files stay as they are.")
-    OutlinedButton(modifier = touch, onClick = { confirm(true) }) { Text("Add, verify and seed the copy") }
-    OutlinedButton(modifier = touch, onClick = { confirm(false) }) { Text("Add and verify, keep it stopped") }
-    OutlinedButton(modifier = touch, onClick = { LocalCandidateSeed.ready.remove(owner) }) { Text("Not now, keep the files") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(modifier = place, onClick = { confirm(true) }) { Text("Add, verify and seed the copy") }
+        OutlinedButton(modifier = place, onClick = { confirm(false) }) { Text("Add and verify, keep it stopped") }
+        OutlinedButton(modifier = place, onClick = { LocalCandidateSeed.ready.remove(owner) }) { Text("Not now, keep the files") }
+    }
 }

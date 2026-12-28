@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.padding
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
@@ -17,14 +18,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
+import io.github.gamesbyian.chunks.Checkbox
 import androidx.compose.material3.MaterialTheme
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
-import androidx.compose.material3.RadioButton
+import io.github.gamesbyian.chunks.RadioButton
 import io.github.gamesbyian.chunks.ChunksSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -298,7 +299,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 usable.forEach { text ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(filter == text, role = Role.RadioButton) { if (filter != text) { closed = false; folders = false; fileStart = false }; filter = text },
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(filter == text, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                        RadioButton("FeedAutoIntakeSection.1", filter == text, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(text)
                     }
                 }
@@ -307,14 +308,14 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 clients.forEach { (id, name) ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; folder = ""; start = false; links = limitsOf(id).documentsOnly; label = ""; background = false; closed = false; folders = false; fileStart = false } },
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(client == id, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                        RadioButton("FeedAutoIntakeSection.2", client == id, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(name)
                     }
                 }
                 if (limitsOf(client).documentsOnly) Text("Only .torrent links are added here, not magnets.")
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { closed = false; start = it; if (!it) fileStart = false },
                     verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(start, onCheckedChange = null)
+                    Checkbox("FeedAutoIntakeSection.3", start, onCheckedChange = null)
                     Text("Start after adding. Also needs Start automatically after auto-add.")
                 }
                 if (client == "local") {
@@ -328,7 +329,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { closed = false; folders = false; links = it; if (!it) fileStart = false },
                     verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(links, onCheckedChange = null)
+                    Checkbox("FeedAutoIntakeSection.4", links, onCheckedChange = null)
                     Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
                         "The file is added only if it has the v1 hash the feed states. A hybrid file needs a client that takes v2 torrents.")
                 }
@@ -370,7 +371,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(limit == count, role = Role.RadioButton) {
                         limit = count
                     }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(limit == count, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                        RadioButton("FeedAutoIntakeSection.5", limit == count, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(if (count == 1) "1 attempt" else "$count attempts")
                     }
                 }
@@ -455,7 +456,7 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
         if (count > 0) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .selectable(outcome == option, role = Role.RadioButton) { outcome = option },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(outcome == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
+            RadioButton("FeedAutoIntakeSection.6", outcome == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text("${option.label} · $count")
         }
     }
@@ -493,10 +494,12 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
             if (stale) Text("This record changed. Refresh saved records.")
         }
     }
-    if (page > 0) OutlinedButton(onClick = { if (page > 0) page-- }, modifier = button) { Text("Previous records") }
-    if ((page + 1) * 10 < selected.size) OutlinedButton(onClick = {
-        if ((page + 1) * 10 < selected.size) page++
-    }, modifier = button) { Text("More records") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (page > 0) OutlinedButton(onClick = { if (page > 0) page-- }, modifier = place) { Text("Previous records") }
+        if ((page + 1) * 10 < selected.size) OutlinedButton(onClick = {
+            if ((page + 1) * 10 < selected.size) page++
+        }, modifier = place) { Text("More records") }
+    }
 }
 
 private fun intervalLabel(hours: Int) = if (hours == 1) "Every hour" else "Every $hours hours"
@@ -525,7 +528,7 @@ private fun IntakeInterval(hours: Int, choose: (Int) -> Unit) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(hours == value, role = Role.RadioButton) {
             choose(value)
         }, verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(hours == value, onClick = null, modifier = Modifier.padding(end = 10.dp))
+            RadioButton("FeedAutoIntakeSection.7", hours == value, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(intervalLabel(value))
         }
     }

@@ -63,12 +63,14 @@ internal fun ComparisonDocumentPicker(owner: Any, enabled: Boolean, current: () 
         if (failed) Text("Choose a readable document from the Android file picker.")
     } else {
         Text("$explanation The document provider may download the file. No uploads or changes.")
-        OutlinedButton(enabled = enabled, modifier = button, onClick = {
-            if (current() && enabled && selected == file) {
-                selected = null
-                compare(file)
-            }
-        }) { Text(action) }
-        OutlinedButton(enabled = enabled, modifier = button, onClick = { selected = null }) { Text("Clear document") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(enabled = enabled, modifier = place, onClick = {
+                if (current() && enabled && selected == file) {
+                    selected = null
+                    compare(file)
+                }
+            }) { Text(action) }
+            OutlinedButton(enabled = enabled, modifier = place, onClick = { selected = null }) { Text("Clear document") }
+        }
     }
 }

@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -151,9 +149,11 @@ private fun RemoteRenameBack(undo: List<ClientRename>, clientLabel: String, enab
     }
     undo.forEach { Text("${LocalFileRenamePlan.leaf(it.from)} → ${it.name}", style = MaterialTheme.typography.bodySmall) }
     Text("$clientLabel gives these names back on its own disk, after the same checks.", style = MaterialTheme.typography.bodySmall)
-    Button(onClick = onUndo, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .testTag(ChunksSemantics.PROTOCOL_RENAME_CONFIRM)) { Text("Use the earlier names") }
-    TextButton(onClick = { review = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        Button(onClick = onUndo, enabled = enabled, modifier = place
+            .testTag(ChunksSemantics.PROTOCOL_RENAME_CONFIRM)) { Text("Use the earlier names") }
+        TextButton(onClick = { review = false }, modifier = place) { Text("Cancel") }
+    }
 }
 
 @Composable
@@ -194,7 +194,7 @@ private fun RemotePlexNames(files: List<ClientFile>, clientLabel: String, enable
     names.forEach { name ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = name !in left, role = Role.Checkbox,
             onValueChange = { left = if (it) left - name else left + name }), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = name !in left, onCheckedChange = null)
+            Checkbox("RemoteFileRenameEditor.1", checked = name !in left, onCheckedChange = null)
             Column(Modifier.padding(start = 8.dp)) {
                 name.changes.forEach { Text("${LocalFileRenamePlan.leaf(it.from)} → ${it.name}", style = MaterialTheme.typography.bodySmall) }
                 if (!name.certain) Text("Check this one first.", style = MaterialTheme.typography.bodySmall)
@@ -203,9 +203,11 @@ private fun RemotePlexNames(files: List<ClientFile>, clientLabel: String, enable
     }
     Text("$clientLabel renames these files one after another on its own disk and stops at the first one that is not confirmed.",
         style = MaterialTheme.typography.bodySmall)
-    Button(onClick = { onRename(changes) }, enabled = enabled && changes.isNotEmpty(),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(renameLabel(changes.size, clientLabel)) }
-    TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose one file instead") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        Button(onClick = { onRename(changes) }, enabled = enabled && changes.isNotEmpty(),
+            modifier = place) { Text(renameLabel(changes.size, clientLabel)) }
+        TextButton(onClick = onBack, modifier = place) { Text("Choose one file instead") }
+    }
 }
 
 private fun renameLabel(count: Int, clientLabel: String) =
@@ -233,9 +235,11 @@ private fun RemoteRenameReview(files: List<ClientFile>, choice: RemoteFileRename
         "seeding. Chunks first checks that nothing there has the new name and that no other transfer uses it. " +
         (if (choice.index == null) "Other files in this folder may move with it or stay behind. " else "") +
         "Links and libraries that use the old name stop finding it.", style = MaterialTheme.typography.bodySmall)
-    Button(onClick = { onRename(changes) }, enabled = enabled && problem == null,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_RENAME_CONFIRM)) {
-        Text(renameLabel(changes.size, clientLabel))
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        Button(onClick = { onRename(changes) }, enabled = enabled && problem == null,
+            modifier = place.testTag(ChunksSemantics.PROTOCOL_RENAME_CONFIRM)) {
+            Text(renameLabel(changes.size, clientLabel))
+        }
+        TextButton(onClick = onBack, modifier = place) { Text("Choose another") }
     }
-    TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose another") }
 }

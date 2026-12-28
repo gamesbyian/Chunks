@@ -252,12 +252,14 @@ private fun PeerMetadataReview(
                 val count = source.orEmpty().size
                 val extra = if (count == 0) "" else " and $count selected documents"
                 val ready = canChoose() && count + choices.size <= LocalPeerLayers.MAX_COPIES
-                OutlinedButton(enabled = ready, modifier = touch, onClick = { chooseDefinition(choices) }) {
-                    Text("Check $total Local bytes$extra with a .torrent offline")
-                }
-                if (canDiscover) OutlinedButton(enabled = ready,
-                    modifier = touch, onClick = { checkPeers(choices) }) {
-                    Text("Check $total Local bytes$extra with peer metadata")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(enabled = ready, modifier = place, onClick = { chooseDefinition(choices) }) {
+                        Text("Check $total Local bytes$extra with a .torrent offline")
+                    }
+                    if (canDiscover) OutlinedButton(enabled = ready,
+                        modifier = place, onClick = { checkPeers(choices) }) {
+                        Text("Check $total Local bytes$extra with peer metadata")
+                    }
                 }
             }
         }

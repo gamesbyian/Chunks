@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -198,7 +197,7 @@ private fun CleanupChoices(listing: DownloadsCleanupBatch.Listing, chosen: Set<S
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, enabled = enabled, role = Role.Checkbox) {
             choose(if (it) chosen + copy.operationId else chosen - copy.operationId)
         }.testTag("$TAG.copy.${copy.operationId}")) {
-            Checkbox(checked = on, onCheckedChange = null, enabled = enabled)
+            Checkbox("DownloadsCleanupBatch.1", checked = on, onCheckedChange = null, enabled = enabled)
             Text("${copy.name} · ${io.github.gamesbyian.chunks.model.Units.bytes(copy.sizeBytes)}", style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.exactValues { bytes("Size", copy.sizeBytes) })
         }

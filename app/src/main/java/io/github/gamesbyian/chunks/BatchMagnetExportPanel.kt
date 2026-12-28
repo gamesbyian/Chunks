@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -120,7 +119,7 @@ internal fun BatchMagnetExportPanel(
                             }),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Checkbox(checked = key in selected, onCheckedChange = null)
+                        Checkbox("BatchMagnetExportPanel.1", checked = key in selected, onCheckedChange = null)
                         Text(row.originalName, modifier = Modifier.weight(1f), maxLines = 2)
                     }
                 }
@@ -136,7 +135,7 @@ internal fun BatchMagnetExportPanel(
                         }),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = includeTitles, onCheckedChange = null)
+                    Checkbox("BatchMagnetExportPanel.2", checked = includeTitles, onCheckedChange = null)
                     Text("Include original titles (may expose private information)")
                 }
                 if (reviewed) Text(

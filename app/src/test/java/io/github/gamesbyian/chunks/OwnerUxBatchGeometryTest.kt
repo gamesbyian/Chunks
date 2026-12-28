@@ -31,7 +31,7 @@ class OwnerUxBatchGeometryTest {
                     var active by remember { mutableStateOf(FooterDestination.TRANSFERS) }
                     Column(Modifier.fillMaxWidth()) {
                         ChunksBrandHeader()
-                        TransfersInlineToolbar("", {}, false, {}, false, false, false, {}, {})
+                        TransfersInlineToolbar("", {}, false, {}, false, {}, false, 0, true, {})
                         AuthenticatedTransfersFooter(null, onTransfers = { active = FooterDestination.TRANSFERS },
                             onAdd = { active = FooterDestination.ADD }, onConnections = { active = FooterDestination.CONNECTIONS },
                             onOptions = { active = FooterDestination.OPTIONS }, activeDestination = active)

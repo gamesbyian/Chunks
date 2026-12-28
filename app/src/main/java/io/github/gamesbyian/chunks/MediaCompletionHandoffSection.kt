@@ -11,8 +11,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -255,12 +253,12 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(action === option, enabled = !busy, role = Role.RadioButton) { if (action !== option) { key = ""; address = ""; label = ""; action = option } },
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(action === option, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                        RadioButton("MediaCompletionHandoffSection.1", action === option, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(option.title)
                     }
                 }
                 if (webhook) Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(omitTime, { omitTime = it }, enabled = !busy)
+                    Checkbox("MediaCompletionHandoffSection.2", omitTime, { omitTime = it }, enabled = !busy)
                     Text("Omit UTC time from the webhook body")
                 }
                 if (webhook) OutlinedTextField(label, { if (it.length <= 64) label = it }, label = { Text("Receiver name") },
@@ -276,7 +274,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                     label = if (webhook) "Signing secret (optional)" else if (action.plex) "Plex token" else "${action.title} API key", enabled = !busy)
                 if (keeps && here == null) Text("Leave this empty to keep the saved one.", style = MaterialTheme.typography.bodySmall)
                 if (webhook && key.isBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(unsigned, { unsigned = it }, enabled = !busy)
+                    Checkbox("MediaCompletionHandoffSection.3", unsigned, { unsigned = it }, enabled = !busy)
                     Text("Allow unsigned events for this receiver")
                 }
                 if (!device && editing == null) Text("Client", style = MaterialTheme.typography.titleSmall)
@@ -284,7 +282,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(profile === option, enabled = !busy, role = Role.RadioButton) { profile = option },
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(profile === option, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                        RadioButton("MediaCompletionHandoffSection.4", profile === option, onClick = null, modifier = Modifier.padding(end = 10.dp))
                         Text(option.label)
                     }
                 }
@@ -324,7 +322,7 @@ private fun HandoffEvent(errors: Boolean, onlyFailedChecks: Boolean, enabled: Bo
     for (option in listOf(false, true)) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .selectable(errors == option, enabled = enabled, role = Role.RadioButton) { choose(option) },
         verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(errors == option, onClick = null, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
+        RadioButton("MediaCompletionHandoffSection.5", errors == option, onClick = null, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
         Text(if (!option) "A transfer completes" else if (!onlyFailedChecks) "A transfer stops with an error"
             else "A file check fails (the only error rTorrent lists)")
     }
@@ -353,7 +351,7 @@ private fun HandoffConditions(chosen: LocalCompletionWatches.Rule?, enabled: Boo
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .selectable(chosen == option, enabled = enabled, role = Role.RadioButton) { choose(option) },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(chosen == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
+            RadioButton("MediaCompletionHandoffSection.6", chosen == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(option?.conditionText() ?: "Always")
         }
     }

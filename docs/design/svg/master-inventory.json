@@ -10,7 +10,7 @@
   },
   "totals": {
     "approved": 1,
-    "vectorDraft": 825,
+    "vectorDraft": 826,
     "planned": 0,
     "aliases": 20
   },
@@ -2163,6 +2163,14 @@
       "label": "Discover compass",
       "status": "vector-draft",
       "source": "02-iconography-contact-sheet.png"
+    },
+    {
+      "id": "navigation/feed",
+      "path": "docs/design/svg/icons/navigation/feed.svg",
+      "category": "navigation",
+      "label": "Feed (RSS) for Discover",
+      "status": "vector-draft",
+      "source": "owner direction 2026-12-28"
     },
     {
       "id": "navigation/settings",

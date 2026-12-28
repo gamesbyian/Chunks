@@ -3,7 +3,7 @@
   "purpose": "Technical inventory completeness, NOT final optical approval",
   "counts": {
     "approved": 1,
-    "vectorDraft": 825,
+    "vectorDraft": 826,
     "planned": 0,
     "aliases": 20
   },
@@ -4347,6 +4347,22 @@
       "path": "docs/design/svg/icons/navigation/discover.svg",
       "aliasOf": null,
       "svgBytes": 381,
+      "liveSvgText": false,
+      "usesFilter": false,
+      "usesClipOrMask": false,
+      "nestedSvg": false,
+      "provenanceClass": "illustrative-vector-draft",
+      "opticalApproval": "not-verified",
+      "notes": []
+    },
+    {
+      "id": "navigation/feed",
+      "category": "navigation",
+      "inventoryStatus": "vector-draft",
+      "source": "owner direction 2026-12-28",
+      "path": "docs/design/svg/icons/navigation/feed.svg",
+      "aliasOf": null,
+      "svgBytes": 371,
       "liveSvgText": false,
       "usesFilter": false,
       "usesClipOrMask": false,
@@ -13705,14 +13721,14 @@
     "canonical-launcher": 1,
     "exploratory-letter-glyph": 306,
     "font-outline-interpretation": 16,
-    "illustrative-vector-draft": 331,
+    "illustrative-vector-draft": 332,
     "master-alias": 20,
     "native-ui-design-specimen": 96,
     "palette-experiment": 32,
     "raster-contour-draft": 28,
     "vector-recomposition": 3
   },
-  "unverifiedOpticalEntries": 845,
+  "unverifiedOpticalEntries": 846,
   "fontDependentSvgCount": 10,
   "fontDependentIds": [
     "brand/compact-horizontal-lockup",

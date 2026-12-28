@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.exactValues
@@ -30,7 +31,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import io.github.gamesbyian.chunks.ChunksSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -704,13 +705,15 @@ internal fun DiscoverScreen(
                                 }
                             }
                         }
-                        if (queryId != null) OutlinedButton(onClick = { changeSearchWatch(sub, null) },
-                            enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Stop scheduled search on ${sub.label}")
+                        ResponsiveActionGroup(maxColumns = 2) { place ->
+                            if (queryId != null) OutlinedButton(onClick = { changeSearchWatch(sub, null) },
+                                enabled = !watchSourceChanging, modifier = place) {
+                                Text("Stop scheduled search on ${sub.label}")
+                            }
+                            if (typed != null && sub in selectedIndexers) OutlinedButton(
+                                onClick = { searchWatchReview = sub to typed }, enabled = !watchSourceChanging,
+                                modifier = place) { Text("Review scheduling on ${sub.label}") }
                         }
-                        if (typed != null && sub in selectedIndexers) OutlinedButton(
-                            onClick = { searchWatchReview = sub to typed }, enabled = !watchSourceChanging,
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review scheduling on ${sub.label}") }
                     }
                     searchWatchReview?.takeIf { (sub, search) -> sub in selectedIndexers && typed == search }?.let { (sub, search) ->
                         val existing = currentWatch.searches[sub.id]?.let(ScheduledIndexerSearch::parse)
@@ -1070,10 +1073,12 @@ private fun FeedsSection(
                             copyReview === review && review.current(gate, sourceTicket)
                         }
                         SelectableInformation(clipboard, sourceText)
-                        OutlinedButton(onClick = { clipboard.copy(listOf(sub.label, source, status).joinToString("\n")) },
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy source status") }
-                        OutlinedButton(onClick = { copyReview = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Done reviewing source status")
+                        ResponsiveActionGroup(maxColumns = 2) { place ->
+                            OutlinedButton(onClick = { clipboard.copy(listOf(sub.label, source, status).joinToString("\n")) },
+                                modifier = place) { Text("Copy source status") }
+                            OutlinedButton(onClick = { copyReview = null }, modifier = place) {
+                                Text("Done reviewing source status")
+                            }
                         }
                     }
                     if (review == null && enabled && !DiscoveryResults.changingEnabled.value &&
@@ -1272,9 +1277,11 @@ private fun SourceAlertFilter(source: FeedSubscription, sample: FeedRefreshState
                     (if (sample.truncated) " (partial results)." else ".") +
                     " This preview sends no alerts."
             })
-            OutlinedButton(onClick = { select(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Follow all saved filters" + preview(null)) }
-            OutlinedButton(onClick = { select(DiscoveryWatchPolicy.ANY_NEW_ITEM) },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Alert on any new item" + preview(DiscoveryWatchPolicy.ANY_NEW_ITEM)) }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = { select(null) }, modifier = place) { Text("Follow all saved filters" + preview(null)) }
+                OutlinedButton(onClick = { select(DiscoveryWatchPolicy.ANY_NEW_ITEM) },
+                    modifier = place) { Text("Alert on any new item" + preview(DiscoveryWatchPolicy.ANY_NEW_ITEM)) }
+            }
             choices.forEach { (id, text) ->
                 OutlinedButton(onClick = { select(id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use filter · $text" + preview(id)) }
             }

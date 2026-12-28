@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -84,11 +83,13 @@ internal fun LocalWebSeedLimitOptions(modifier: Modifier = Modifier) {
                     Modifier.semantics { heading() })
                 Text("This affects future connections for every Local transfer. More servers may see your address " +
                     "and requested files. This does not change the mirror list or start a transfer.")
-                Button(onClick = {
-                    busy = true
-                    scope.launch { refresh(current, target) }
-                }, enabled = !busy) { Text("Apply web seed limit") }
-                TextButton(onClick = { confirmedTarget = null }, enabled = !busy) { Text("Cancel") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    Button(onClick = {
+                        busy = true
+                        scope.launch { refresh(current, target) }
+                    }, enabled = !busy, modifier = place) { Text("Apply web seed limit") }
+                    TextButton(onClick = { confirmedTarget = null }, enabled = !busy, modifier = place) { Text("Cancel") }
+                }
             } else {
                 val value = draft.toIntOrNull()?.takeIf { it in LocalWebSeedLimit.range && it.toString() == draft }
                 OutlinedTextField(value = draft, onValueChange = { draft = it; notice = "" },
@@ -96,10 +97,12 @@ internal fun LocalWebSeedLimitOptions(modifier: Modifier = Modifier) {
                     supportingText = { Text("1 to 20 · Native default 3") }, isError = value == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().testTag("local.webSeedLimit.value"))
-                TextButton(onClick = { draft = LocalWebSeedLimit.DEFAULT.toString(); notice = "" },
-                    enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use web seed default") }
-                if (value != null && value != current.saved) Button(onClick = { confirmedTarget = value },
-                    enabled = !busy) { Text("Review web seed limit") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    TextButton(onClick = { draft = LocalWebSeedLimit.DEFAULT.toString(); notice = "" },
+                        enabled = !busy, modifier = place) { Text("Use web seed default") }
+                    if (value != null && value != current.saved) Button(onClick = { confirmedTarget = value },
+                        enabled = !busy, modifier = place) { Text("Review web seed limit") }
+                }
             }
         }
         if (!busy && target == null) TextButton(onClick = {

@@ -169,11 +169,11 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
                     }
                     Text("$label: $fact$detail", style = MaterialTheme.typography.bodySmall)
                 }
-                if (lastPage > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (lastPage > 0) ResponsiveActionGroup(maxColumns = 2) { place ->
                     OutlinedButton(onClick = { page-- }, enabled = page > 0,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous ranges") }
+                        modifier = place) { Text("Previous ranges") }
                     OutlinedButton(onClick = { page++ }, enabled = page < lastPage,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next ranges") }
+                        modifier = place) { Text("Next ranges") }
                 }
             }
             OutlinedButton(onClick = ::read, enabled = !busy,

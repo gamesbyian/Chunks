@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -128,7 +126,7 @@ internal fun LocalBatchCollectionPanel(
                         ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Checkbox(checked = transfer.infoHash in selected, onCheckedChange = null)
+                        Checkbox("LocalBatchCollectionPanel.1", checked = transfer.infoHash in selected, onCheckedChange = null)
                         Text(transfer.name, modifier = Modifier.weight(1f), maxLines = 2)
                     }
                 }

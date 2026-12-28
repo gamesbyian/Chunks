@@ -82,8 +82,10 @@ internal fun FinishCategoryChoice(store: FinishInOrderStore, category: FinishOrd
             pending = false
         }
     }
-    OutlinedButton({ save(true) }, button, enabled = enabled && !pending) { Text("Tick for ${category.label}") }
-    OutlinedButton({ save(false) }, button, enabled = enabled && !pending) { Text("Leave unticked for ${category.label}") }
-    if (saved != null) OutlinedButton({ save(null) }, button, enabled = enabled && !pending) { Text("Use general default again") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton({ save(true) }, place, enabled = enabled && !pending) { Text("Tick for ${category.label}") }
+        OutlinedButton({ save(false) }, place, enabled = enabled && !pending) { Text("Leave unticked for ${category.label}") }
+        if (saved != null) OutlinedButton({ save(null) }, place, enabled = enabled && !pending) { Text("Use general default again") }
+    }
     if (failed) Text("Could not confirm the change. Reopen to check the saved default.")
 }

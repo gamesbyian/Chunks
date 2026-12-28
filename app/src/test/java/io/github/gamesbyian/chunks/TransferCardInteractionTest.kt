@@ -236,17 +236,30 @@ class TransferCardInteractionTest {
     fun rendersLargeText() = cards(AppTheme.DARK, 2f, "large", listOf(local(false) to true, remoteRow to false), swiped = 1)
     @Test fun rendersSwiped() = cards(AppTheme.DARK, 1f, "swiped", listOf(local(true) to false, remoteRow to false), swiped = 0)
 
+    /** Neighbouring cards of different clients: one straight left edge, bands of one width, and corners of their own. */
+    @Test fun rendersNeighboursDark() = cards(AppTheme.DARK, 1f, "neighbours-dark", neighbours, swiped = 3)
+    @Test fun rendersNeighboursLight() = cards(AppTheme.LIGHT, 1f, "neighbours-light", neighbours)
+    @Test fun rendersSelecting() = cards(AppTheme.DARK, 1f, "selecting", neighbours, selected = setOf(0, 2))
+    @Test fun rendersSelectingWithoutPictures() = cards(AppTheme.LIGHT, 1f, "selecting-text", neighbours, selected = setOf(1), textOnly = true)
+
+    private val neighbours get() = listOf("Open Movie Archive 2160p", "Field Recordings, Spring Collection.flac", "Public Domain Reader.epub",
+        "Harbour Lights S02E07 1080p", "Linux distribution 42 x86_64.iso", "Garden Atlas").mapIndexed { at, name ->
+        remoteRow.copy(key = UnifiedTransferKey.of(EnvironmentId("client$at"), "%040x".format(at * 77 + 5)), displayName = name,
+            originalName = name, progressPpm = 160_000 * (at + 1)) to (at == 1)
+    }
+
     private val everyday get() = listOf(local(false) to false, local(true, "Disk full").let { it.copy(hasError = false) } to true,
         remoteRow to true)
 
-    private fun cards(theme: AppTheme, text: Float, name: String, rows: List<Pair<UnifiedTransferObservation, Boolean>>, swiped: Int? = null) {
+    private fun cards(theme: AppTheme, text: Float, name: String, rows: List<Pair<UnifiedTransferObservation, Boolean>>, swiped: Int? = null,
+                      selected: Set<Int>? = null, textOnly: Boolean = false) {
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, text)) {
                 ChunksTheme(theme) { Surface(color = ChunksColors.Background) { Column(Modifier.fillMaxWidth().background(ChunksColors.Background)
                     .verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val open = androidx.compose.runtime.remember { mutableStateOf(swiped?.let { "card$it" }) }
                     rows.forEachIndexed { at, (row, expanded) -> TransferRowSwipe("card$at", row.displayName, open, onReview = {}) {
-                        Card(row, expanded)
+                        Card(row, expanded, EnvironmentHue.entries[at * 2 % EnvironmentHue.entries.size], selected?.contains(at), textOnly)
                     } }
                 } } }
             }
@@ -257,12 +270,14 @@ class TransferCardInteractionTest {
     }
 
     @Composable
-    private fun Card(row: UnifiedTransferObservation, expanded: Boolean) {
+    private fun Card(row: UnifiedTransferObservation, expanded: Boolean, hue: EnvironmentHue, selection: Boolean?, textOnly: Boolean) {
         val host = RemovalHost(androidx.compose.runtime.remember { mutableStateOf(null) }, { null }, { null }, { _, _, _ -> })
         val label = if (row.key.environment == EnvironmentSnapshots.LOCAL) "This device" else "Seedbox"
-        CombinedTransferRow(row, label, EnvironmentHue.PURPLE, source = EnvironmentTransferSnapshot(
-            row.key.environment, EnvironmentAvailability.LIVE, true, System.currentTimeMillis(), listOf(row)), onDetails = {}, expanded = expanded, onToggleExpanded = {},
-            controls = { open -> TransferRowControls(row, open, fresh = true, connected = true, removal = host,
+        CombinedTransferRow(row, label, hue, selection = selection,
+            presentation = io.github.gamesbyian.chunks.model.TransferRowPresentation(textOnly = textOnly), source = EnvironmentTransferSnapshot(
+            row.key.environment, EnvironmentAvailability.LIVE, true, System.currentTimeMillis(), listOf(row)), onDetails = {}, expanded = expanded && selection == null,
+            onToggleExpanded = if (selection == null) ({}) else null,
+            controls = if (selection != null) null else { open -> TransferRowControls(row, open, fresh = true, connected = true, removal = host,
                 recheck = rowRecheck(row, true, running = false, busy = false), onRecheck = {}, notes = emptyList(), open = {}) { cell ->
                     ActionTile(if (row.started == true) "Stop" else "Start", if (row.started == true) ChunksColors.Purple else
                         ChunksColors.Green, {}, cell, icon = if (row.started == true) R.drawable.chunks_glyph_stop else

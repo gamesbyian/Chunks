@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -200,12 +199,14 @@ private fun ScopedTransferOutcome(
                                     goalDraft = it
                             }, label = { Text("Your own goal") }, singleLine = true, enabled = !saving,
                                 modifier = Modifier.fillMaxWidth().testTag("transfer-outcome-goal-input"))
-                            OutlinedButton(onClick = { requestSave(current, current.withGoal(goalDraft, clock()),
-                                if (goalDraft.isBlank()) "Your goal removed." else "Your goal saved.") },
-                                enabled = !saving && goalDraft.trim() != goal.orEmpty(),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Save your goal") }
-                            OutlinedButton(onClick = { editingGoal = false }, enabled = !saving,
-                                modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel goal edit") }
+                            ResponsiveActionGroup(maxColumns = 2) { place ->
+                                OutlinedButton(onClick = { requestSave(current, current.withGoal(goalDraft, clock()),
+                                    if (goalDraft.isBlank()) "Your goal removed." else "Your goal saved.") },
+                                    enabled = !saving && goalDraft.trim() != goal.orEmpty(),
+                                    modifier = place) { Text("Save your goal") }
+                                OutlinedButton(onClick = { editingGoal = false }, enabled = !saving,
+                                    modifier = place) { Text("Cancel goal edit") }
+                            }
                         }
                         goal == null -> OutlinedButton(onClick = { goalDraft = ""; editingGoal = true }, enabled = !saving,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Add your own goal") }
@@ -215,14 +216,16 @@ private fun ScopedTransferOutcome(
                             Text(if (marked == null) "Not marked done. Chunks cannot check this goal."
                                 else "Marked done by you, ${outcomeTime(marked)}. Chunks did not verify it.",
                                 modifier = Modifier.exactValues { time("Marked done", marked) })
-                            OutlinedButton(onClick = {
-                                requestSave(current, current.markGoalDone(marked == null, clock()),
-                                    if (marked == null) "Marked done by you." else "Your mark removed.")
-                            }, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(if (marked == null) "Mark your goal done" else "Undo your mark")
+                            ResponsiveActionGroup(maxColumns = 2) { place ->
+                                OutlinedButton(onClick = {
+                                    requestSave(current, current.markGoalDone(marked == null, clock()),
+                                        if (marked == null) "Marked done by you." else "Your mark removed.")
+                                }, enabled = !saving, modifier = place) {
+                                    Text(if (marked == null) "Mark your goal done" else "Undo your mark")
+                                }
+                                OutlinedButton(onClick = { goalDraft = goal; editingGoal = true }, enabled = !saving,
+                                    modifier = place) { Text("Edit your goal") }
                             }
-                            OutlinedButton(onClick = { goalDraft = goal; editingGoal = true }, enabled = !saving,
-                                modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit your goal") }
                         }
                     }
                     if (!editingGoal) TransferTaskCheckpoint(current.checkpoint, observation, saving,
@@ -262,11 +265,13 @@ private fun TransferTaskCheckpoint(
                     value.none { it == '\u0000' || it == '\n' || it == '\r' }) draft = value
             }, label = { Text("Your next step") }, singleLine = true, enabled = !saving,
                 modifier = Modifier.fillMaxWidth())
-            OutlinedButton(onClick = { onSave(text.trim()) { draft = null; opened = true } },
-                enabled = !saving && TransferOutcome.validGoal(text.trim()) && text.trim() != checkpoint?.nextStep,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Save next step") }
-            OutlinedButton(onClick = { draft = null }, enabled = !saving,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel next step edit") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = { onSave(text.trim()) { draft = null; opened = true } },
+                    enabled = !saving && TransferOutcome.validGoal(text.trim()) && text.trim() != checkpoint?.nextStep,
+                    modifier = place) { Text("Save next step") }
+                OutlinedButton(onClick = { draft = null }, enabled = !saving,
+                    modifier = place) { Text("Cancel next step edit") }
+            }
         }
         checkpoint == null -> OutlinedButton(onClick = { draft = "" }, enabled = !saving,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Save a next step") }
@@ -288,10 +293,12 @@ private fun TransferTaskCheckpoint(
                 else -> "Verified progress when saved was ${before / 10_000}%. The client now reports ${now / 10_000}%."
             }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             reviewCopy?.invoke(checkpoint)
-            OutlinedButton(onClick = { draft = checkpoint.nextStep }, enabled = !saving,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit next step") }
-            OutlinedButton(onClick = { onSave(null) { opened = false } }, enabled = !saving,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear next step") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = { draft = checkpoint.nextStep }, enabled = !saving,
+                    modifier = place) { Text("Edit next step") }
+                OutlinedButton(onClick = { onSave(null) { opened = false } }, enabled = !saving,
+                    modifier = place) { Text("Clear next step") }
+            }
         }
     }
 }

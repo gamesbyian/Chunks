@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -291,7 +290,7 @@ internal fun LocalConnectionPresetOptions(
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = choice?.first == preset,
                     enabled = choice != null && !busy, role = Role.RadioButton, onClick = { choose(preset) })
                     .testTag("$CONNECTION_TAG.${preset.name.lowercase()}"), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = choice?.first == preset, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                    RadioButton("LocalConnectionTuning.1", selected = choice?.first == preset, onClick = null, modifier = Modifier.padding(end = 10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(preset.label + " · " + LocalConnectionTuning.describe(preset.limits), style = MaterialTheme.typography.bodyMedium)
                         Text(preset.reason, style = MaterialTheme.typography.bodySmall)

@@ -9,7 +9,6 @@ import io.github.gamesbyian.chunks.rpc.RTorrentTransferField
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -418,23 +417,25 @@ internal fun PortableNativeSettingsControls(
             open && authorized()
         }
         SelectableInformation(clipboard) { Text(exact) }
-        OutlinedButton(onClick = { if (authorized()) clipboard.copy(exact) }, modifier = target) {
-            Text("Copy native settings snapshot")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { if (authorized()) clipboard.copy(exact) }, modifier = place) {
+                Text("Copy native settings snapshot")
+            }
+            if (defaults != null) OutlinedButton(onClick = {
+                if (authorized()) {
+                    saved = defaults
+                    input = ""
+                    invalid = false
+                }
+            }, modifier = place) { Text("Compare with defaults") }
+            if (grouped != null) OutlinedButton(onClick = {
+                if (authorized()) {
+                    saved = grouped
+                    input = ""
+                    invalid = false
+                }
+            }, modifier = place) { Text("Compare loaded ${client.title} section") }
         }
-        if (defaults != null) OutlinedButton(onClick = {
-            if (authorized()) {
-                saved = defaults
-                input = ""
-                invalid = false
-            }
-        }, modifier = target) { Text("Compare with defaults") }
-        if (grouped != null) OutlinedButton(onClick = {
-            if (authorized()) {
-                saved = grouped
-                input = ""
-                invalid = false
-            }
-        }, modifier = target) { Text("Compare loaded ${client.title} section") }
         OutlinedTextField(value = input, onValueChange = {
             if (authorized()) {
                 input = it.take(PortableNativeSettings.MAX_CHARS + 1)

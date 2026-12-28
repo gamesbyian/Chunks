@@ -172,17 +172,19 @@ internal fun LocalCompletionTemplatePicker(
                         if (saved.isEmpty()) Text("No saved templates.")
                         saved.forEachIndexed { index, row ->
                             Text("Template ${index + 1} · ${row.rule.templateDescription()}")
-                            if (applyDraft == null) OutlinedButton(enabled = !busy, onClick = {
-                                submit("Template ${index + 1} · Conditions only. No action scheduled.", test = row.rule) {
-                                    LocalCompletionTemplates.read(context)?.takeIf { it == saved }
-                                }
-                            }) { Text("Test template ${index + 1}") }
-                            if (applyDraft == null) OutlinedButton(enabled = !busy, onClick = {
-                                imported = null
-                                original = row
-                                message = null
-                                editing = true
-                            }) { Text("Edit template ${index + 1}") }
+                            ResponsiveActionGroup(maxColumns = 2) { place ->
+                                if (applyDraft == null) OutlinedButton(enabled = !busy, onClick = {
+                                    submit("Template ${index + 1} · Conditions only. No action scheduled.", test = row.rule) {
+                                        LocalCompletionTemplates.read(context)?.takeIf { it == saved }
+                                    }
+                                }, modifier = place) { Text("Test template ${index + 1}") }
+                                if (applyDraft == null) OutlinedButton(enabled = !busy, onClick = {
+                                    imported = null
+                                    original = row
+                                    message = null
+                                    editing = true
+                                }, modifier = place) { Text("Edit template ${index + 1}") }
+                            }
                             if (applyDraft == null) {
                                 val clipboard = rememberInformationClipboard(row, sensitive = true) {
                                     open && current() && !busy && rows == saved && !editing && removing == null
@@ -230,11 +232,13 @@ internal fun LocalCompletionTemplatePicker(
                                     }
                                 }) { Text("Restrict template ${index + 1} to this selection") }
                             }
-                            if (applyDraft != null && matches && row.rule.onError == onError) OutlinedButton(enabled = !busy, onClick = {
-                                submit("", row.rule) { LocalCompletionTemplates.read(context)?.takeIf { it == saved } }
-                            }) { Text("Use template ${index + 1} in preview") }
-                            OutlinedButton(enabled = !busy, onClick = { removing = row }) {
-                                Text("Delete template ${index + 1}")
+                            ResponsiveActionGroup(maxColumns = 2) { place ->
+                                if (applyDraft != null && matches && row.rule.onError == onError) OutlinedButton(enabled = !busy, onClick = {
+                                    submit("", row.rule) { LocalCompletionTemplates.read(context)?.takeIf { it == saved } }
+                                }, modifier = place) { Text("Use template ${index + 1} in preview") }
+                                OutlinedButton(enabled = !busy, onClick = { removing = row }, modifier = place) {
+                                    Text("Delete template ${index + 1}")
+                                }
                             }
                         }
                     }

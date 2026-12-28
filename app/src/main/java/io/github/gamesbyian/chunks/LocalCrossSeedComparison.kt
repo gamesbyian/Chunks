@@ -1313,8 +1313,10 @@ private fun ReviewedCrossSeedMappingCopy(
                     Text("Pairs ${start + 1}–${start + displayed.size} of ${pairs.size}")
                     SelectableInformation(clipboard) { Text(report) }
                     if (pairs.size > pageSize) {
-                        TextButton(onClick = { page-- }, enabled = page > 0) { Text("Previous pairs") }
-                        TextButton(onClick = { page++ }, enabled = start + pageSize < pairs.size) { Text("Next pairs") }
+                        ResponsiveActionGroup(maxColumns = 2) { place ->
+                            TextButton(onClick = { page-- }, enabled = page > 0, modifier = place) { Text("Previous pairs") }
+                            TextButton(onClick = { page++ }, enabled = start + pageSize < pairs.size, modifier = place) { Text("Next pairs") }
+                        }
                     }
                 }
             },

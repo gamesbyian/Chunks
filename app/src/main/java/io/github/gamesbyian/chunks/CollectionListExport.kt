@@ -47,11 +47,13 @@ internal fun CollectionListExport(scope: String, registry: CollectionNameRegistr
         val clipboard = rememberInformationClipboard(generation, sensitive = true) {
             preview == text && current()
         }
-        OutlinedButton(onClick = {
-            status = if (clipboard.copy(text)) "Collection names copied." else "Could not copy this list."
-            preview = null
-        }, modifier = button) { Text("Copy reviewed names") }
-        OutlinedButton(onClick = { preview = null }, modifier = button) { Text("Cancel list copy") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = {
+                status = if (clipboard.copy(text)) "Collection names copied." else "Could not copy this list."
+                preview = null
+            }, modifier = place) { Text("Copy reviewed names") }
+            OutlinedButton(onClick = { preview = null }, modifier = place) { Text("Cancel list copy") }
+        }
     }
     status?.let { Text(it) }
 }

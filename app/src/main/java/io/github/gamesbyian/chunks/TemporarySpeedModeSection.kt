@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,7 +49,7 @@ internal fun TimedSwitchChoice(selected: Long?, limit: Boolean = false, onSelect
     options.forEach { (millis, label) ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected == millis, role = Role.RadioButton) { onSelect(millis) },
             verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected == millis, onClick = null, modifier = Modifier.padding(end = 10.dp))
+            RadioButton("TemporarySpeedModeSection.1", selected == millis, onClick = null, modifier = Modifier.padding(end = 10.dp))
             Text(if (millis == null) label else if (limit) "For $label, then the earlier limit" else "For $label, then switch back")
         }
     }

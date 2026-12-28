@@ -113,8 +113,10 @@ private fun DiskCheckResults(result: LocalFileDiskCheck.Report, owner: DetailCop
             val title = if (reviewing) "Files ahead of progress" else "Files needing attention"
             Text("$title · ${start + 1}–$end of ${entries.size}",
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            OutlinedButton({ start -= MAX_LISTED }, touch, enabled = start > 0) { Text(if (reviewing) "Previous files" else "Previous problems") }
-            OutlinedButton({ start += MAX_LISTED }, touch, enabled = end < entries.size) { Text(if (reviewing) "Next files" else "Next problems") }
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton({ start -= MAX_LISTED }, place, enabled = start > 0) { Text(if (reviewing) "Previous files" else "Previous problems") }
+                OutlinedButton({ start += MAX_LISTED }, place, enabled = end < entries.size) { Text(if (reviewing) "Next files" else "Next problems") }
+            }
         }
         val lines = entries.subList(start, end).map { entry ->
             val observed = entry.observedBytes?.let { "$it bytes on disk" } ?: "Size on disk unknown"

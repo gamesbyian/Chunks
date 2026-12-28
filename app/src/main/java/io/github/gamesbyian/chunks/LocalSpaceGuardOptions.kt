@@ -159,22 +159,24 @@ internal fun LocalSpaceGuardOptions(
             val report = LocalSpaceGuardText.report(snapshot)
             val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = stillAuthorized)
             SelectableInformation(clipboard) { Text(report) }
-            OutlinedButton(onClick = {
-                val journal = store ?: return@OutlinedButton
-                if (reading || !stillAuthorized()) return@OutlinedButton
-                reading = true
-                scope.launch {
-                    try {
-                        val saved = withContext(Dispatchers.IO) { journal.read() }
-                        if (saved.settings != snapshot.settings) review = null
-                        if (stillAuthorized()) clipboard.copy(report)
-                    } finally {
-                        reading = false
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = {
+                    val journal = store ?: return@OutlinedButton
+                    if (reading || !stillAuthorized()) return@OutlinedButton
+                    reading = true
+                    scope.launch {
+                        try {
+                            val saved = withContext(Dispatchers.IO) { journal.read() }
+                            if (saved.settings != snapshot.settings) review = null
+                            if (stillAuthorized()) clipboard.copy(report)
+                        } finally {
+                            reading = false
+                        }
                     }
+                }, enabled = !reading, modifier = place) { Text("Copy recorded storage report") }
+                OutlinedButton(onClick = { review = null }, modifier = place) {
+                    Text("Done reviewing storage")
                 }
-            }, enabled = !reading, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy recorded storage report") }
-            OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Done reviewing storage")
             }
         } else if (current != null && reviewVisible()) {
             OutlinedButton(onClick = {

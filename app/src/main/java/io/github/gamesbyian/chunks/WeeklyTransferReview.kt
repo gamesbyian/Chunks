@@ -221,8 +221,10 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
         if (expired) return
         val day = now / WeeklyTransferReview.DAY
         Text("Weekly Local review ${expected.indexOf(before) + 1} · ${before.label} · $count · through ${before.until} UTC")
-        OutlinedButton({ change(before.decide(day, true), true) }, button, enabled = !busy) { Text("Apply this Local filter") }
-        OutlinedButton({ change(before.decide(day, false)) }, button, enabled = !busy) { Text("Skip today") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton({ change(before.decide(day, true), true) }, place, enabled = !busy) { Text("Apply this Local filter") }
+            OutlinedButton({ change(before.decide(day, false)) }, place, enabled = !busy) { Text("Skip today") }
+        }
         return
     }
     Text("Once per selected UTC day, Transfers offers a Local filter when a fresh list meets your minimum. " +
@@ -251,11 +253,13 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
                     if (entry.requested) "Filter requested" else "Skipped")
             }
         } else if (before.handled >= 0) Text("Last reviewed or skipped · ${LocalDate.ofEpochDay(before.handled)} UTC")
-        OutlinedButton({ change(before.copy(paused = !before.paused)) }, button, enabled = !busy) {
-            Text(if (before.paused) "Resume weekly review" else "Pause weekly review")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton({ change(before.copy(paused = !before.paused)) }, place, enabled = !busy) {
+                Text(if (before.paused) "Resume weekly review" else "Pause weekly review")
+            }
+            OutlinedButton({ editing = true }, place, enabled = !busy) { Text("Edit schedule and condition") }
+            OutlinedButton({ change(null) }, place, enabled = !busy) { Text("Remove weekly review") }
         }
-        OutlinedButton({ editing = true }, button, enabled = !busy) { Text("Edit schedule and condition") }
-        OutlinedButton({ change(null) }, button, enabled = !busy) { Text("Remove weekly review") }
     } else key(before) {
         WeeklyReviewEditor(before, busy, { editing = false }) { change(it) }
     }
@@ -304,11 +308,13 @@ private fun WeeklyReviewEditor(before: WeeklyTransferReview?, busy: Boolean, can
     val minimum = threshold.toIntOrNull() ?: 0
     Text("Then · Offer the matching Local filter")
     if (before?.paused == true) Text("Saving keeps this review paused.")
-    OutlinedButton({
-        if (minute != null && last != null) save(WeeklyTransferReview(before?.id ?: UUID.randomUUID(), days, filter, minimum,
-            before?.handled ?: -1L, before?.paused ?: false, minute, last, before?.history.orEmpty()))
-    }, button, enabled = !busy && minute != null && last != null && days.isNotEmpty() && minimum in 1..500) {
-        Text(if (before == null) "Enable weekly review" else "Save review changes")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton({
+            if (minute != null && last != null) save(WeeklyTransferReview(before?.id ?: UUID.randomUUID(), days, filter, minimum,
+                before?.handled ?: -1L, before?.paused ?: false, minute, last, before?.history.orEmpty()))
+        }, place, enabled = !busy && minute != null && last != null && days.isNotEmpty() && minimum in 1..500) {
+            Text(if (before == null) "Enable weekly review" else "Save review changes")
+        }
+        if (before != null) OutlinedButton(cancel, place, enabled = !busy) { Text("Cancel edit") }
     }
-    if (before != null) OutlinedButton(cancel, button, enabled = !busy) { Text("Cancel edit") }
 }

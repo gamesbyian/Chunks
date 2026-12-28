@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -68,24 +70,7 @@ class InstalledPinnedTransferViewsTest {
             }
         }
         fun openViews() {
-            val filter = hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
-            rule.waitUntil(20_000) {
-                rule.mainClock.advanceTimeBy(1_200)
-                if (rule.onAllNodes(filter).fetchSemanticsNodes().isEmpty())
-                    runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToNode(filter) }
-                rule.onAllNodes(filter).fetchSemanticsNodes().size == 1
-            }
-            val expanded = filter and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded")
-            if (rule.onAllNodes(expanded).fetchSemanticsNodes().isEmpty())
-                LazyComposeActions.activateOnce(rule, filter)
-            rule.onNode(expanded).fetchSemanticsNode()
-            val views = hasText("Saved views") or hasText("Hide saved views")
-            rule.waitUntil(20_000) {
-                if (rule.onAllNodes(views).fetchSemanticsNodes().isEmpty())
-                    runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToNode(views) }
-                rule.onAllNodes(views).fetchSemanticsNodes().size == 1
-            }
-            if (!contains("Hide saved views")) action("Saved views")
+            TransferViewActions.open(rule, TransferViewTab.SAVED)
         }
 
         try {
@@ -109,6 +94,7 @@ class InstalledPinnedTransferViewsTest {
                 openViews()
                 LazyComposeActions.replaceText(rule, hasText("View name") and hasSetTextAction(), name)
                 action("Save current view")
+                rule.onNode(hasContentDescription("More for $name")).performClick()
                 action("Pin $name")
                 rule.waitUntil(10_000) { store.namedViews()?.singleOrNull()?.pinned == true }
                 val saved = requireNotNull(store.namedViews()).single()
@@ -117,7 +103,8 @@ class InstalledPinnedTransferViewsTest {
 
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 val approved = "$name\n1 selected client\nStopped\n" +
-                    "Size · Largest first · By status · Compact rows · Rows with artwork · Exact size\nPinned"
+                    "Size · Largest first · By status · Compact cards · With artwork · Exact size\nPinned"
+                rule.onNode(hasContentDescription("More for $name")).performClick()
                 action("Review $name")
                 rule.onNode(hasText("Use pinned $name")).assertDoesNotExist()
                 action("Copy saved view settings")
@@ -132,6 +119,7 @@ class InstalledPinnedTransferViewsTest {
                 assertEquals(sentry, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
                 assertTrue(store.setNamedPinned(saved.copy(pinned = false), true))
                 action("Done reviewing view")
+                TransferViewActions.close(rule)
 
                 // An active search is transient and must never be restored with a named view.
                 LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.TRANSFERS_SEARCH), "absent-fixture",
@@ -146,6 +134,8 @@ class InstalledPinnedTransferViewsTest {
                 }
                 openViews()
                 action("Use pinned $name")
+                rule.waitUntil(10_000) { contains("This view is ready to apply.") }
+                TransferViewActions.apply(rule)
                 revealCount()
                 rule.waitUntil(10_000) { store.namedCatalog()?.recent?.singleOrNull()?.id == saved.id }
                 scenario.recreate()
@@ -156,6 +146,8 @@ class InstalledPinnedTransferViewsTest {
                 rule.waitUntil(10_000) { store.namedCatalog()?.recent?.isEmpty() == true }
                 assertEquals(saved, store.namedViews()?.singleOrNull())
                 action("Use pinned $name")
+                rule.waitUntil(10_000) { contains("This view is ready to apply.") }
+                TransferViewActions.apply(rule)
                 revealCount()
                 assertEquals(exact, store.load())
             }

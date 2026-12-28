@@ -289,7 +289,7 @@ internal fun DownloadSignInOptions(
                 }
             }
         }
-        androidx.compose.material3.OutlinedTextField(site, { site = it }, label = { androidx.compose.material3.Text("Site address (https://…)") },
+        OutlinedTextField(site, { site = it }, label = { androidx.compose.material3.Text("Site address (https://…)") },
             singleLine = true, enabled = !busy, modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.site"))
         androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxWidth().selectableGroup()) {
             DownloadSignIn.Kind.entries.forEach { k ->
@@ -297,17 +297,17 @@ internal fun DownloadSignInOptions(
                     .selectable(selected = kind == k, enabled = !busy, role = androidx.compose.ui.semantics.Role.RadioButton,
                         onClick = { kind = k }).testTag("$DOWNLOAD_SIGNIN_TAG.kind.${k.name.lowercase()}"),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    androidx.compose.material3.RadioButton(selected = kind == k, onClick = null, modifier = androidx.compose.ui.Modifier.padding(end = 10.dp))
+                    RadioButton("DownloadSignIns.1", selected = kind == k, onClick = null, modifier = androidx.compose.ui.Modifier.padding(end = 10.dp))
                     androidx.compose.material3.Text(if (k == DownloadSignIn.Kind.HEADER) "Token header" else "Cookie")
                 }
             }
         }
-        androidx.compose.material3.OutlinedTextField(name, { name = it.trim() },
+        OutlinedTextField(name, { name = it.trim() },
             label = { androidx.compose.material3.Text(if (kind == DownloadSignIn.Kind.HEADER) "Header name, e.g. Authorization" else "Cookie name") },
             singleLine = true, enabled = !busy, modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.name"))
         SecurePasswordInput(value, { value = it }, label = "Value", enabled = !busy,
             modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.value"))
-        androidx.compose.material3.OutlinedTextField(days, { days = it.filter(Char::isDigit).take(4) },
+        OutlinedTextField(days, { days = it.filter(Char::isDigit).take(4) },
             label = { androidx.compose.material3.Text("Stop using it after this many days (optional)") }, singleLine = true, enabled = !busy,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
             modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.days"))

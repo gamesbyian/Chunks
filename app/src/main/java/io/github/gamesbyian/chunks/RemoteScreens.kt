@@ -38,11 +38,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -546,13 +544,15 @@ internal fun ConnectionScreen(
                         }
                         Row(Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onLoadConnectedView, enabled = !loading,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Text(if (loading) "Refreshing…" else "Load view")
-                            }
-                            OutlinedButton(onClick = onConnectedSeedingRules,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Text("Seeding rules")
+                            ResponsiveActionGroup(maxColumns = 2) { place ->
+                                OutlinedButton(onClick = onLoadConnectedView, enabled = !loading,
+                                    modifier = place) {
+                                    Text(if (loading) "Refreshing…" else "Load view")
+                                }
+                                OutlinedButton(onClick = onConnectedSeedingRules,
+                                    modifier = place) {
+                                    Text("Seeding rules")
+                                }
                             }
                         }
                     }
@@ -578,18 +578,20 @@ internal fun ConnectionScreen(
                         style = MaterialTheme.typography.bodySmall)
                     val confirmSensitive = rememberSensitiveActionGate(
                         io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAccount(profile.credentials.endpoint, profile.credentials.username))
-                    OutlinedButton(onClick = { confirmSensitive("Change this saved login") {
-                        onAddConnection()
-                        onSelectProfile(profile)
-                        managedProfileId = null
-                        showNewConnectionForm = true
-                    } }, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Edit connection / login")
-                    }
-                    if (!managingConnected && onOpenProfileTransfers != null) OutlinedButton(
-                        onClick = { onOpenProfileTransfers(profile) }, enabled = !loading,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("View available inventory (read only)")
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(onClick = { confirmSensitive("Change this saved login") {
+                            onAddConnection()
+                            onSelectProfile(profile)
+                            managedProfileId = null
+                            showNewConnectionForm = true
+                        } }, enabled = !loading, modifier = place) {
+                            Text("Edit connection / login")
+                        }
+                        if (!managingConnected && onOpenProfileTransfers != null) OutlinedButton(
+                            onClick = { onOpenProfileTransfers(profile) }, enabled = !loading,
+                            modifier = place) {
+                            Text("View available inventory (read only)")
+                        }
                     }
                     if (pendingForget == profile.id) {
                         Text("Forget saved credentials for this account? Torrents are unchanged.",
@@ -935,7 +937,7 @@ internal fun ConnectionScreen(
                     onValueChange = onRememberLogin
                 ), verticalAlignment = Alignment.CenterVertically
             ) {
-                Checkbox(checked = rememberLogin, onCheckedChange = null)
+                Checkbox("RemoteScreens.1", checked = rememberLogin, onCheckedChange = null)
                 Text("Remember this connection and login on this device",
                     modifier = Modifier.padding(start = 8.dp))
             }
@@ -1198,13 +1200,15 @@ internal fun TransfersScreen(
                     onToggleTools = { toolsOpen = !toolsOpen }
                 )
                 if ((optionsOpen || advancedToolsOpen) && toolsOpen) {
-                    OutlinedButton(onClick = onReviewNames,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                        Text("Review suggested queue names")
-                    }
-                    OutlinedButton(onClick = onExportSnapshot, enabled = !loading && !stale,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                        Text("Save inventory-only snapshot")
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(onClick = onReviewNames,
+                            modifier = place) {
+                            Text("Review suggested queue names")
+                        }
+                        OutlinedButton(onClick = onExportSnapshot, enabled = !loading && !stale,
+                            modifier = place) {
+                            Text("Save inventory-only snapshot")
+                        }
                     }
                     RemoteTransferHealthExportPanel(
                         transfers = list, serverView = view, stale = stale || loading
@@ -1504,7 +1508,7 @@ internal fun TransfersScreen(
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = transfer.hash in batchHashes,
+                    Checkbox("RemoteScreens.2", checked = transfer.hash in batchHashes,
                         onCheckedChange = null)
                     Text("Select " + (aliasStore.get(aliasScope, transfer.hash) ?: transfer.name),
                         modifier = Modifier.weight(1f), maxLines = 2,
@@ -1616,7 +1620,7 @@ internal fun TransferCard(
     if (expanded && files != null) RemoteCardFileEvidence(progressEnvironmentId, transfer, files)
     Card(
         colors = CardDefaults.cardColors(containerColor = ChunksColors.Surface),
-        shape = RoundedCornerShape(24.dp),
+        shape = TransferShapes.card(rememberRemoteTransferKey(progressEnvironmentId, transfer.hash)),
         border = androidx.compose.foundation.BorderStroke(2.dp, ChunksColors.Muted),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1981,16 +1985,18 @@ internal fun OrganizeScreen(
             if (pagedMatches.totalPages > 1) {
                 // Full-width controls survive narrow displays and 200% text.
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { collectionPage = (pagedMatches.pageIndex - 1).coerceAtLeast(0) },
-                        enabled = pagedMatches.hasPrevious,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Previous page") }
-                    OutlinedButton(
-                        onClick = { collectionPage = pagedMatches.pageIndex + 1 },
-                        enabled = pagedMatches.hasNext,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Next page") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(
+                            onClick = { collectionPage = (pagedMatches.pageIndex - 1).coerceAtLeast(0) },
+                            enabled = pagedMatches.hasPrevious,
+                            modifier = place
+                        ) { Text("Previous page") }
+                        OutlinedButton(
+                            onClick = { collectionPage = pagedMatches.pageIndex + 1 },
+                            enabled = pagedMatches.hasNext,
+                            modifier = place
+                        ) { Text("Next page") }
+                    }
                 }
             }
         }
@@ -2198,10 +2204,12 @@ private fun RemoteCardFileEvidence(environmentId: String?, transfer: RemoteTrans
 private fun BiglyManageActions(enabled: Boolean, open: (BiglyAccount.Panel) -> Unit) {
     Text("Each review reconnects and checks this account’s inventory first.", style = MaterialTheme.typography.bodySmall)
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    OutlinedButton(onClick = { open(BiglyAccount.Panel.LIMITS) }, enabled = enabled, modifier = button) {
-        Text("Review BiglyBT settings")
-    }
-    OutlinedButton(onClick = { open(BiglyAccount.Panel.ORDER) }, enabled = enabled, modifier = button) {
-        Text("Review BiglyBT queue order")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = { open(BiglyAccount.Panel.LIMITS) }, enabled = enabled, modifier = place) {
+            Text("Review BiglyBT settings")
+        }
+        OutlinedButton(onClick = { open(BiglyAccount.Panel.ORDER) }, enabled = enabled, modifier = place) {
+            Text("Review BiglyBT queue order")
+        }
     }
 }

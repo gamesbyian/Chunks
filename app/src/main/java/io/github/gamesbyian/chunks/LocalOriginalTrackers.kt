@@ -76,20 +76,22 @@ internal fun LocalOriginalTrackers(expected: UnifiedTransferObservation, owner: 
     Text("${source.preview.name} · ${source.preview.trackerCount} trackers\n${expected.key.storedIdentity()}\n${expected.reportedSaveFolder}")
     Text(source.preview.trackerHosts.joinToString(" · "))
     Text("Restore the original tracker tiers and keep this transfer stopped. Only choose a trusted document. Tracker addresses may include passkeys and may reveal your IP when you start.")
-    OutlinedButton(onClick = {
-        if (current() && chosen === source) {
-            chosen = null
-            change { port ->
-                val row = port.sourceOwner(expected)
-                if (row == null || !current() || !source.stillMatchesReviewedSource(source.bytes))
-                    "The transfer or document changed. Nothing was restored."
-                else when (port.restoreTrackers(row, source.bytes, current)) {
-                    LocalTrackerRepairOutcome.VERIFIED -> "Tracker tiers restored and verified. The transfer remains stopped."
-                    LocalTrackerRepairOutcome.UNCERTAIN -> "Saving the tracker list could not be confirmed. Refresh before another change."
-                    else -> "Could not confirm the stopped transfer and empty tracker list. Nothing changed."
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = {
+            if (current() && chosen === source) {
+                chosen = null
+                change { port ->
+                    val row = port.sourceOwner(expected)
+                    if (row == null || !current() || !source.stillMatchesReviewedSource(source.bytes))
+                        "The transfer or document changed. Nothing was restored."
+                    else when (port.restoreTrackers(row, source.bytes, current)) {
+                        LocalTrackerRepairOutcome.VERIFIED -> "Tracker tiers restored and verified. The transfer remains stopped."
+                        LocalTrackerRepairOutcome.UNCERTAIN -> "Saving the tracker list could not be confirmed. Refresh before another change."
+                        else -> "Could not confirm the stopped transfer and empty tracker list. Nothing changed."
+                    }
                 }
             }
-        }
-    }, enabled = !locked, modifier = touch) { Text("Restore tracker tiers") }
-    OutlinedButton(onClick = { chosen = null }, modifier = touch) { Text("Cancel") }
+        }, enabled = !locked, modifier = place) { Text("Restore tracker tiers") }
+        OutlinedButton(onClick = { chosen = null }, modifier = place) { Text("Cancel") }
+    }
 }

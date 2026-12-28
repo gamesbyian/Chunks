@@ -49,7 +49,8 @@ class CombinedNamedViewsTest {
         filter = UnifiedTransferFilter.STOPPED,
         sortKey = UnifiedSortKey.PROGRESS,
         groupByEnvironment = true,
-        rowPresentation = TransferRowPresentation(textOnly = true, fields = setOf(TransferRowField.SIZE_BYTES))
+        rowPresentation = TransferRowPresentation(textOnly = true, fields = setOf(TransferRowField.SIZE_BYTES),
+            density = TransferRowDensity.STANDARD)
     )
 
     @Test fun twoViewsRoundTripWithoutSearchAndRemoveByReviewedIdentity() {
@@ -75,7 +76,7 @@ class CombinedNamedViewsTest {
         val pinned = requireNotNull(store.namedViews()).single()
         assertEquals(
             "$name\n1 selected client\nStopped\n" +
-                "Progress · Least complete first · By client · Standard rows · Text-only rows · Exact size\nPinned",
+                "Progress · Least complete first · By client · Standard cards · Text only · Exact size\nPinned",
             describeSavedTransferView(pinned)
         )
         assertEquals(exact.copy(search = ""), pinned.query)
@@ -128,29 +129,26 @@ class CombinedNamedViewsTest {
                 }
             }
         }
-        rule.onNodeWithText("Standard rows").performScrollTo().assertIsSelected()
-        rule.onNodeWithText("Compact rows").performScrollTo().performClick().assertIsSelected()
+        rule.onNodeWithText("Standard").performScrollTo().assertIsSelected()
+        rule.onNodeWithText("Compact").performScrollTo().performClick().assertIsSelected()
         val dense = initial.copy(rowPresentation = initial.rowPresentation.copy(density = TransferRowDensity.COMPACT))
         rule.runOnIdle { assertEquals(dense, observed) }
-        rule.onNodeWithText("Saved views").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("View name").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("View name").performScrollTo().performTextInput("Compact scope")
         rule.onNodeWithText("Save current view").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Use Compact scope").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Hide saved views").performScrollTo().performClick()
-        rule.onNodeWithText("Roomy rows").performScrollTo().performClick().assertIsSelected()
-        rule.onNodeWithText("Saved views").performScrollTo().performClick()
+        rule.onNodeWithText("Roomy").performScrollTo().performClick().assertIsSelected()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Use Compact scope").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Use Compact scope").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Reopen Compact scope").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Compact rows").performScrollTo().assertIsSelected()
+        rule.onNodeWithText("Compact").performScrollTo().assertIsSelected()
         rule.runOnIdle {
             assertEquals(dense, observed)
             val store = CombinedViewPreferences(context)
             assertEquals(dense, store.namedViews()?.single()?.query)
             val legacy = CombinedViewPreferences.encode(initial)
             assertEquals(initial, CombinedViewPreferences.decode(legacy))
-            assertEquals(initial, CombinedViewPreferences.decode(legacy + ";FUTURE_DENSITY"))
+            assertEquals(initial, CombinedViewPreferences.decode(legacy.replace(";STANDARD", ";FUTURE_DENSITY"), TransferRowDensity.STANDARD))
         }
     }
 
@@ -173,7 +171,6 @@ class CombinedNamedViewsTest {
                 }
             }
         }
-        rule.onNodeWithText("Saved views").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("View name").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("View name").performScrollTo().performTextInput("My stopped jobs")
         rule.onNodeWithText("Save current view").performScrollTo().performClick()
@@ -236,7 +233,6 @@ class CombinedNamedViewsTest {
                 }
             }
         }
-        rule.onNodeWithText("Saved views").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Use pinned Exact client jobs").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Use pinned Exact client jobs").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Reopen Exact client jobs").fetchSemanticsNodes().isNotEmpty() }

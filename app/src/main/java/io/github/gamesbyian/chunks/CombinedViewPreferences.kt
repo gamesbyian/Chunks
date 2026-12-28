@@ -54,7 +54,7 @@ internal class CombinedViewPreferences(context: Context) {
         val current = namedViews() ?: return false
         if (current.size >= MAX_NAMED_VIEWS || current.any { it.name.equals(name, ignoreCase = true) }) return false
         val encoded = encode(query)
-        val reviewed = decodeExact(encoded) ?: return false
+        val reviewed = decodeExact(encoded, TransferRowPresentation().density) ?: return false
         writeNamed(current + Named(UUID.randomUUID(), name, reviewed, pinned = false))
     }
 
@@ -153,7 +153,7 @@ internal class CombinedViewPreferences(context: Context) {
                     val row = rows.optJSONObject(index) ?: return null
                     val name = row.opt("name") as? String ?: return null
                     val encodedQuery = row.opt("view") as? String ?: return null
-                    val query = decodeExact(encodedQuery) ?: return null
+                    val query = decodeExact(encodedQuery, TransferRowDensity.STANDARD) ?: return null
                     if (!validName(name) || views.any { it.name.equals(name, ignoreCase = true) }) return null
                     val id = if (row.has("id")) decodeId(row.opt("id")) ?: return null
                     else UUID.nameUUIDFromBytes(("legacy:$name\u0000$encodedQuery").toByteArray(Charsets.UTF_8))
@@ -203,19 +203,18 @@ internal class CombinedViewPreferences(context: Context) {
             }
             val base = listOf(scope, query.sortKey.name, query.direction.name, grouping, query.filter.name)
             val presentation = query.rowPresentation
-            val extras = if (presentation == TransferRowPresentation()) emptyList() else listOf(
-                if (presentation.textOnly) "1" else "0",
-                TransferRowField.entries.filter { it in presentation.fields }.joinToString(",") { it.name }
-            )
-            val density = presentation.density
-            return (if (density == TransferRowDensity.STANDARD) base + extras else base + extras + density.name)
-                .joinToString(";")
+            // The card size is always written, so a list without one is known to come from before it had a default.
+            return (base + listOf(if (presentation.textOnly) "1" else "0",
+                TransferRowField.entries.filter { it in presentation.fields }.joinToString(",") { it.name },
+                presentation.density.name)).joinToString(";")
         }
 
         /** Anything malformed restores the default view rather than a guessed scope. */
-        fun decode(raw: String?): UnifiedTransferQuery = decodeExact(raw) ?: UnifiedTransferQuery()
+        fun decode(raw: String?, unsaidDensity: TransferRowDensity = TransferRowPresentation().density): UnifiedTransferQuery =
+            decodeExact(raw, unsaidDensity) ?: UnifiedTransferQuery()
 
-        private fun decodeExact(raw: String?): UnifiedTransferQuery? {
+        /** [unsaidDensity] is the card size of a list saved before the size was always written. */
+        private fun decodeExact(raw: String?, unsaidDensity: TransferRowDensity): UnifiedTransferQuery? {
             val parts = raw?.split(';')?.takeIf { it.size in setOf(4, 5, 7, 8) }
                 ?: return null
             val scope = if (parts[0] == "*") EnvironmentViewScope.All
@@ -238,7 +237,7 @@ internal class CombinedViewPreferences(context: Context) {
             // Ignore unreadable presentation extras without widening the user's saved client scope.
             val fields = parts.getOrNull(6)?.split(',').orEmpty().toSet()
             val density = TransferRowDensity.entries.firstOrNull { it.name == parts.getOrNull(7) }
-                ?: TransferRowDensity.STANDARD
+                ?: unsaidDensity
             val presentation = TransferRowPresentation(
                 textOnly = parts.getOrNull(5) == "1",
                 fields = TransferRowField.entries.filterTo(mutableSetOf()) { it.name in fields },

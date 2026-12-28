@@ -140,10 +140,7 @@ class CombinedRowQuickControlsTest {
         clipboard.clearPrimaryClip()
         show()
         val details = "Details for Big Archive on $label"
-        reveal(hasContentDescription("Filters and sort"))
-        rule.onNodeWithContentDescription("Filters and sort").performClick()
-        reveal(hasText("Select transfer text"))
-        rule.onNodeWithText("Select transfer text").performClick()
+        TransferViewActions.tool(rule, "transfers-select-text")
         val key = "transfer-text-copy.${EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value}.${"1".repeat(40)}"
         reveal(hasTestTag(key))
         rule.onNodeWithContentDescription(details).assertDoesNotExist()
@@ -186,10 +183,9 @@ class CombinedRowQuickControlsTest {
                 setOf(EnvironmentSnapshots.LOCAL, io.github.gamesbyian.chunks.model.EnvironmentId(other.id))
         }
         // A status filter composes with the toggles instead of resetting them.
-        reveal(androidx.compose.ui.test.hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT))
-        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_FILTER_SORT).performScrollTo().performClick()
-        reveal(hasText("Started"))
-        rule.onNodeWithText("Started").performClick()
+        TransferViewActions.open(rule)
+        TransferViewActions.choose(rule, "Started")
+        TransferViewActions.apply(rule)
         rule.waitUntil(5_000) { CombinedViewPreferences(context).load().filter == UnifiedTransferFilter.STARTED }
         assertTrue(serverId !in ((CombinedViewPreferences(context).load().scope as EnvironmentViewScope.Only).ids))
         // The last selected source cannot be hidden; avoid a blank catalog.

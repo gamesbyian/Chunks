@@ -25,13 +25,15 @@ internal fun RefreshProblemNotice(
     Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ChunksBanner("Refresh problem", message, ChunksTone.ERROR)
-        OutlinedButton(onClick = onRefresh, enabled = !refreshing,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(if (refreshing) "Refreshing…" else "Refresh list again")
-        }
-        if (onOpenServer != null) OutlinedButton(onClick = onOpenServer,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Open Connections")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = onRefresh, enabled = !refreshing,
+                modifier = place) {
+                Text(if (refreshing) "Refreshing…" else "Refresh list again")
+            }
+            if (onOpenServer != null) OutlinedButton(onClick = onOpenServer,
+                modifier = place) {
+                Text("Open Connections")
+            }
         }
     }
 }

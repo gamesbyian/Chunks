@@ -146,7 +146,7 @@ fun SimilarTransfersSection(
             val label = similarRelationLabel(c, d.environmentName)
             val spoken = listOfNotNull(d.name, label, d.environmentName, d.statusText, if (d.stale) "cached, may be out of date" else null)
                 .joinToString(", ")
-            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).background(ChunksColors.Surface)
+            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).heightIn(min = 56.dp).clip(io.github.gamesbyian.chunks.TransferShapes.card(c.key)).background(ChunksColors.Surface)
                 .clickable(role = Role.Button, onClickLabel = "Open transfer") { onOpen(c.key) }
                 .semantics(mergeDescendants = true) { contentDescription = spoken },
                 verticalAlignment = Alignment.CenterVertically) {

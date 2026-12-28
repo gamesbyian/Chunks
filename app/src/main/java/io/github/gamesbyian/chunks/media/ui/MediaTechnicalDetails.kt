@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media.ui
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -222,12 +223,12 @@ internal fun MediaFileChoices(
             Text(labelFor(hint))
         }
     }
-    if (pageCount > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+    if (pageCount > 1) ResponsiveActionGroup(maxColumns = 2) { place ->
+        TextButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = place) {
             Text("Previous media files")
         }
         TextButton(onClick = { onPage(page + 1) }, enabled = page + 1 < pageCount,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Next media files") }
+            modifier = place) { Text("Next media files") }
     }
 }
 
@@ -457,11 +458,13 @@ private fun MediaFilenameReview(path: String, info: MediaTechnicalInfo, owner: D
             report === snapshot && owner.current() && current()
         }
         SelectableInformation(clipboard) { Text(snapshot) }
-        OutlinedButton(onClick = { clipboard.copy(snapshot) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Copy media filename review")
-        }
-        OutlinedButton(onClick = { report = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Close filename review")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { clipboard.copy(snapshot) }, modifier = place) {
+                Text("Copy media filename review")
+            }
+            OutlinedButton(onClick = { report = null }, modifier = place) {
+                Text("Close filename review")
+            }
         }
     } else {
         OutlinedButton(onClick = {

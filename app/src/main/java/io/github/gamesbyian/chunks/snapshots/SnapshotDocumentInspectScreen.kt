@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -423,16 +424,18 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { pageIndex = (result.pageIndex - 1).coerceAtLeast(0) },
-                        enabled = result.hasPrevious,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text("Previous") }
-                    OutlinedButton(
-                        onClick = { pageIndex = result.pageIndex + 1 },
-                        enabled = result.hasNext,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text("Next") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(
+                            onClick = { pageIndex = (result.pageIndex - 1).coerceAtLeast(0) },
+                            enabled = result.hasPrevious,
+                            modifier = place
+                        ) { Text("Previous") }
+                        OutlinedButton(
+                            onClick = { pageIndex = result.pageIndex + 1 },
+                            enabled = result.hasNext,
+                            modifier = place
+                        ) { Text("Next") }
+                    }
                 }
             }
             Text("Inspection is read-only. No torrent definitions were changed.",

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
@@ -11,7 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
+import io.github.gamesbyian.chunks.Checkbox
 import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,8 +90,10 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                 } finally { busy = false }
             }
         }
-        OutlinedButton(enabled = !busy, onClick = { choose(false) }) { GlyphLabel(R.drawable.chunks_glyph_browse_file, "Choose v1 transfers for snapshot") }
-        OutlinedButton(enabled = !busy, onClick = { choose(true) }) { Text("Choose v2 and hybrid transfers") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(enabled = !busy, onClick = { choose(false) }, modifier = place) { GlyphLabel(R.drawable.chunks_glyph_browse_file, "Choose v1 transfers for snapshot") }
+            OutlinedButton(enabled = !busy, onClick = { choose(true) }, modifier = place) { Text("Choose v2 and hybrid transfers") }
+        }
     } else {
         if (list.isNotEmpty()) SnapshotSelection(list, chosen, !busy, parts = true) {
             if (!busy) {
@@ -110,19 +113,19 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
         originals = it
         prepared = null
     }, verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(originals, onCheckedChange = null)
+        Checkbox("QBittorrentSnapshotExport.1", originals, onCheckedChange = null)
         Text("Include original .torrent definitions. These can contain private tracker addresses and passkeys.")
     }
     if (originals) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .toggleable(priorities, enabled = !busy, role = Role.Checkbox) { priorities = it },
         verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(priorities, onCheckedChange = null)
+        Checkbox("QBittorrentSnapshotExport.2", priorities, onCheckedChange = null)
         Text("Include matching file choices. Skip, Normal and High only. Maximum or renamed files leave out choices for that transfer.")
     }
     if (originals) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .toggleable(aliases, enabled = !busy, role = Role.Checkbox) { aliases = it },
         verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(aliases, onCheckedChange = null)
+        Checkbox("QBittorrentSnapshotExport.3", aliases, onCheckedChange = null)
         Text("Include Chunks display names from this account for verified definitions. These names may be private.")
     }
     fun prepare(bep52: Boolean) {
@@ -294,7 +297,7 @@ internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<St
         items.filter { it.second.contains(query.trim(), true) || it.first.contains(query.trim(), true) }
     }
     var page by remember(items, query) { mutableIntStateOf(0) }
-    androidx.compose.material3.OutlinedTextField(query, { query = it.take(256) }, enabled = enabled,
+    io.github.gamesbyian.chunks.OutlinedTextField(query, { query = it.take(256) }, enabled = enabled,
         label = { Text("Find a transfer by name or hash") }, singleLine = true)
     Text("${chosen.size} selected across all pages · ${matches.size} matching. " +
         if (restoreLimit == null) "Only selected transfers enter the snapshot."
@@ -318,13 +321,13 @@ internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<St
             (checked || chosen.size < limit), role = Role.Checkbox) {
             change(if (it) chosen + (hash to name) else chosen - hash)
         }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked, onCheckedChange = null)
+            Checkbox("QBittorrentSnapshotExport.4", checked, onCheckedChange = null)
             Text("$name · $hash")
         }
     }
-    if (matches.size > 8) Row {
-        TextButton(onClick = { page-- }, enabled = enabled && page > 0) { Text("Previous") }
-        TextButton(onClick = { page++ }, enabled = enabled && (page + 1) * 8 < matches.size) { Text("Next") }
+    if (matches.size > 8) ResponsiveActionGroup(maxColumns = 2) { place ->
+        TextButton(onClick = { page-- }, enabled = enabled && page > 0, modifier = place) { Text("Previous") }
+        TextButton(onClick = { page++ }, enabled = enabled && (page + 1) * 8 < matches.size, modifier = place) { Text("Next") }
     }
     if (chosen.isNotEmpty()) TextButton(onClick = { change(emptyMap()) }, enabled = enabled) { Text(if (restoreLimit == null) "Clear snapshot selection" else "Clear restore selection") }
 }

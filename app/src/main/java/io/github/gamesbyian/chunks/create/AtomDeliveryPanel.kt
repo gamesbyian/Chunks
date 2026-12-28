@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.OutlinedButton
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
@@ -9,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -139,11 +141,13 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                         Text("Copy snapshot filename")
                     }
                     Text("Send ${plan.count} public entries with titles, descriptions, dates and magnets. Anyone with folder access may keep copies. Revisions create new files. Removing saved entries never withdraws remote copies.")
-                    if (!attempted) OutlinedButton(onClick = { perform(true) }, enabled = !busy, modifier = button) {
-                        Text("Create this snapshot once")
-                    }
-                    OutlinedButton(onClick = { perform(false) }, enabled = !busy, modifier = button) {
-                        Text("Check existing file only")
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        if (!attempted) OutlinedButton(onClick = { perform(true) }, enabled = !busy, modifier = place) {
+                            Text("Create this snapshot once")
+                        }
+                        OutlinedButton(onClick = { perform(false) }, enabled = !busy, modifier = place) {
+                            Text("Check existing file only")
+                        }
                     }
                 }
                 if (filename == null && plan != null) AtomWithdrawalPanel(plan.destination, enabled && !busy) {

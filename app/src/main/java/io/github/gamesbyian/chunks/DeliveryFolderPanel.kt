@@ -390,8 +390,10 @@ private fun FolderAttention(shown: List<LocalWebDavDelivery.Source>, results: Li
     val button = Modifier.heightIn(min = 48.dp)
     Text("Needs review · ${index + 1} of ${issues.size}\n${shown[row].memberPath}\n${results[row].message}",
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    OutlinedButton({ if (current()) choose(shown[row]) }, button) { Text("Review this file separately") }
-    if (issues.size > 1) OutlinedButton({ index = (index + 1) % issues.size }, button) {
-        Text(if (index == issues.lastIndex) "First file needing review" else "Next file needing review")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton({ if (current()) choose(shown[row]) }, place) { Text("Review this file separately") }
+        if (issues.size > 1) OutlinedButton({ index = (index + 1) % issues.size }, place) {
+            Text(if (index == issues.lastIndex) "First file needing review" else "Next file needing review")
+        }
     }
 }

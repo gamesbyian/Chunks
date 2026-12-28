@@ -497,11 +497,13 @@ internal fun LocalRenamedFileReview(infoHash: String,
         }
     }
     Text("For a match, Chunks looks for the selected file in this transfer’s folder. It can copy in a matching file from anywhere else.")
-    OutlinedButton(onClick = { begin(false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Check a renamed file…")
-    }
-    if (owner?.identity?.v2 == null) TextButton(onClick = { begin(true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Check with sibling documents…")
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton(onClick = { begin(false) }, enabled = !busy, modifier = place) {
+            Text("Check a renamed file…")
+        }
+        if (owner?.identity?.v2 == null) TextButton(onClick = { begin(true) }, enabled = !busy, modifier = place) {
+            Text("Check with sibling documents…")
+        }
     }
     if (owner != null && copyOwner != null && !busy && !confirmReattach) {
         LocalFolderReattachmentPanel(owner, copyOwner, engine)

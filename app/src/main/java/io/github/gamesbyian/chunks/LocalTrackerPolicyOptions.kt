@@ -115,7 +115,7 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                 if (confirming) Text("Next start · " + draft.bootstrap.ifEmpty { "Library defaults" })
                 else if (observed.editable) {
                     Text("Use up to eight distinct public IPv4 addresses with UDP ports 1024–65535. Clear the list for library defaults.")
-                    androidx.compose.material3.OutlinedTextField(value = nodes, onValueChange = {
+                    OutlinedTextField(value = nodes, onValueChange = {
                         nodes = it
                         notice = ""
                         LocalAnnouncePolicy.parseNodes(it)?.let { value -> draft = draft.copy(bootstrap = value) }
@@ -141,21 +141,23 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                     "to incoming queries. Outgoing queries and torrent announces can still expose your address.")
                 Text("Obscuring the first lookup requests may cost more network traffic. Later requests can reveal " +
                     "the full torrent hash. Neither option makes you anonymous.")
-                Button(onClick = {
-                    busy = true
-                    val target = draft
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) {
-                            try { write(observed, target) }
-                            catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { false }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    Button(onClick = {
+                        busy = true
+                        val target = draft
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                try { write(observed, target) }
+                                catch (cancel: CancellationException) { throw cancel }
+                                catch (_: Exception) { false }
+                            }
+                            refresh()
+                            notice = if (ok && review?.saved == target && review?.editable == true)
+                                "Tracker policy saved." else "Could not confirm the change. Check the latest settings before trying again."
                         }
-                        refresh()
-                        notice = if (ok && review?.saved == target && review?.editable == true)
-                            "Tracker policy saved." else "Could not confirm the change. Check the latest settings before trying again."
-                    }
-                }, enabled = !busy) { Text("Apply tracker policy") }
-                TextButton(onClick = { confirming = false; draft = observed.saved; nodes = observed.saved.bootstrap.replace(',', '\n') }, enabled = !busy) { Text("Cancel") }
+                    }, enabled = !busy, modifier = place) { Text("Apply tracker policy") }
+                    TextButton(onClick = { confirming = false; draft = observed.saved; nodes = observed.saved.bootstrap.replace(',', '\n') }, enabled = !busy, modifier = place) { Text("Cancel") }
+                }
             } else {
                 LocalPolicySwitch("Announce to every tier", draft.allTiers, !busy) { draft = draft.copy(allTiers = it); notice = "" }
                 LocalPolicySwitch("Use all trackers in each selected tier", draft.allTrackers, !busy) {
@@ -174,11 +176,13 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                     draft = draft.copy(dhtPrivacyLookups = it); notice = ""
                 }
                 Text("These DHT choices apply only when DHT is enabled and allowed for the transfer.")
-                TextButton(onClick = { draft = LocalAnnouncePolicy(); nodes = ""; notice = "" }, enabled = !busy) {
-                    Text("Use tracker defaults")
-                }
-                if (draft != observed.saved) Button(onClick = { confirming = true }, enabled = !busy && parsed != null) {
-                    Text("Review tracker policy")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    TextButton(onClick = { draft = LocalAnnouncePolicy(); nodes = ""; notice = "" }, enabled = !busy, modifier = place) {
+                        Text("Use tracker defaults")
+                    }
+                    if (draft != observed.saved) Button(onClick = { confirming = true }, enabled = !busy && parsed != null, modifier = place) {
+                        Text("Review tracker policy")
+                    }
                 }
             }
         }

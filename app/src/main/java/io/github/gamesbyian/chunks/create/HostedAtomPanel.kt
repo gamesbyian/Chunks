@@ -1,9 +1,10 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -110,9 +111,11 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
                 SelectableInformation(copy) { Text(id) }
                 detail.selected?.let { ComparedListing("Selected", it, copy) }
                 detail.published?.let { ComparedListing("Public feed", it, copy) }
-                OutlinedButton({ copy.copy(id) }, button, enabled = enabled && !checking) { Text("Copy share ID") }
-                if (index > 0) OutlinedButton({ index = (index - 1).coerceAtLeast(0) }, button) { Text("Previous difference") }
-                if (index < rows.lastIndex) OutlinedButton({ index = (index + 1).coerceAtMost(rows.lastIndex) }, button) { Text("Next difference") }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton({ copy.copy(id) }, place, enabled = enabled && !checking) { Text("Copy share ID") }
+                    if (index > 0) OutlinedButton({ index = (index - 1).coerceAtLeast(0) }, place) { Text("Previous difference") }
+                    if (index < rows.lastIndex) OutlinedButton({ index = (index + 1).coerceAtMost(rows.lastIndex) }, place) { Text("Next difference") }
+                }
             }
         }
         if (check == Check.Exact && digest != null) {

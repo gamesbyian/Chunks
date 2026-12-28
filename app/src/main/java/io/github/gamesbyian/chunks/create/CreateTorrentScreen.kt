@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.exactValues
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import android.content.Context
@@ -22,11 +23,11 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.RadioButton
+import io.github.gamesbyian.chunks.Checkbox
+import io.github.gamesbyian.chunks.RadioButton
 import androidx.compose.material3.MaterialTheme
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -225,7 +226,7 @@ internal fun CreateTorrentScreen(
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .toggleable(value = private, enabled = !busy, role = Role.Checkbox, onValueChange = { private = it; created = null }),
                 verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = private, enabled = !busy, onCheckedChange = null)
+                Checkbox("CreateTorrentScreen.1", checked = private, enabled = !busy, onCheckedChange = null)
                 Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
                     modifier = Modifier.padding(start = 8.dp))
             }
@@ -307,7 +308,7 @@ internal fun CreateTorrentScreen(
                                 message = null
                             }
                         }).testTag(option.tag), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = format == option, enabled = !busy, onClick = null)
+                        RadioButton("CreateTorrentScreen.2", selected = format == option, enabled = !busy, onClick = null)
                         Text(option.label, modifier = Modifier.padding(start = 8.dp))
                     }
                 }
@@ -329,7 +330,7 @@ internal fun CreateTorrentScreen(
                         seedReview = null
                         message = null
                     }), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = compact, enabled = !busy, onCheckedChange = null)
+                    Checkbox("CreateTorrentScreen.3", checked = compact, enabled = !busy, onCheckedChange = null)
                     Text("Fit the browser peer code in a QR image", modifier = Modifier.padding(start = 8.dp))
                 }
                 Text("Uses larger pieces (${Units.bytes(compactLength.toLong())}) and changes the torrent hash. " +
@@ -342,7 +343,7 @@ internal fun CreateTorrentScreen(
                         created = null
                         seedReview = null
                     }), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = alignFiles, enabled = !busy, onCheckedChange = null)
+                    Checkbox("CreateTorrentScreen.4", checked = alignFiles, enabled = !busy, onCheckedChange = null)
                     Text("Align each file to a piece boundary", modifier = Modifier.padding(start = 8.dp))
                 }
                 Text("Uses virtual padding in the v1 torrent for clients that support BEP 47.",
@@ -480,7 +481,7 @@ internal fun CreateTorrentScreen(
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .toggleable(value = superSeed, role = Role.Checkbox, onValueChange = { superSeed = it }),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = superSeed, onCheckedChange = null)
+                            Checkbox("CreateTorrentScreen.5", checked = superSeed, onCheckedChange = null)
                             Text("Start as a super-seed: offer each peer one piece at a time to spread a new torrent " +
                                 "with less upload. Slower with few peers; some private trackers do not allow it.",
                                 modifier = Modifier.padding(start = 8.dp))
@@ -693,12 +694,14 @@ private fun SelectiveMagnetPicker(result: CreatedFileSelection, copy: (String) -
         Row(button.toggleable(value = checked, role = Role.Checkbox, onValueChange = {
             selected = if (it) selected + file.index else selected - file.index
         }), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = checked, onCheckedChange = null)
+            Checkbox("CreateTorrentScreen.6", checked = checked, onCheckedChange = null)
             Text("#${file.index} · ${file.path} · ${Units.bytes(file.bytes)}", Modifier.padding(start = 8.dp).exactValues { bytes("Size", file.bytes) })
         }
     }
-    if (start > 0) OutlinedButton(onClick = { start -= 12 }, modifier = button) { Text("Previous files") }
-    if (end < files.size) OutlinedButton(onClick = { start = end }, modifier = button) { Text("Next files") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        if (start > 0) OutlinedButton(onClick = { start -= 12 }, modifier = place) { Text("Previous files") }
+        if (end < files.size) OutlinedButton(onClick = { start = end }, modifier = place) { Text("Next files") }
+    }
     val link = result.selectiveMagnet(selected)
     if (link != null) Text("Selected file numbers · " + link.substringAfter("&so="))
     if (selected.size == files.size) Text("For all files, use Copy magnet link above.")

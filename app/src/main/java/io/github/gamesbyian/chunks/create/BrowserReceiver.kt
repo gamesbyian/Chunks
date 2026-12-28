@@ -1,9 +1,11 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.OutlinedButton
 import android.content.Intent
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.*
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -63,16 +65,18 @@ internal fun BrowserReceiver(plan: BrowserSeederExport, current: () -> Boolean) 
     Text("Scanning in a browser can contact $receiver. Local Add can read this QR offline. Share signaling separately.")
     CheckedLinkQr(link, "browser setup") { approved && valid() }
     val clipboard = rememberInformationClipboard(link, sensitive = true) { approved && valid() }
-    OutlinedButton({ error = !clipboard.copy(link) }, button) { Text("Copy browser setup link") }
-    OutlinedButton({
-        if (approved && valid()) try {
-            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
-                .setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), "Share browser setup link"))
-        } catch (_: android.content.ActivityNotFoundException) {
-            error = true
-        } catch (_: SecurityException) {
-            error = true
-        }
-    }, button) { Text("Share browser setup link") }
+    ResponsiveActionGroup(maxColumns = 2) { place ->
+        OutlinedButton({ error = !clipboard.copy(link) }, place) { Text("Copy browser setup link") }
+        OutlinedButton({
+            if (approved && valid()) try {
+                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
+                    .setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), "Share browser setup link"))
+            } catch (_: android.content.ActivityNotFoundException) {
+                error = true
+            } catch (_: SecurityException) {
+                error = true
+            }
+        }, place) { Text("Share browser setup link") }
+    }
     if (error) Text("Could not hand off the link.")
 }

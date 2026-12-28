@@ -215,12 +215,9 @@ open class ChunksServerRenderTest {
         // until a distinct exact-job review and confirmation.
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS))
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS).performScrollTo().performClick()
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Select…"))
-        rule.onNodeWithText("Select…").performClick()
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/chunks-visual/$prefix-batch.png")
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Done selecting"))
-        rule.onNodeWithText("Done selecting").performClick()
+        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS).performClick()
         rule.waitForIdle()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Sci Fi Pack (2024)"))
         rule.onRoot().captureRoboImage("build/chunks-visual/$prefix-scrolled.png")

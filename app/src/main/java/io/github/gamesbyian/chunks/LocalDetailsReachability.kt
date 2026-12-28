@@ -286,11 +286,13 @@ internal fun TransferMagnetShareSection(
             }, style = MaterialTheme.typography.bodyMedium)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedButton(onClick = { offer(copy = false) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.magnet")) {
-                Text("Share magnet link")
-            }
-            OutlinedButton(onClick = { offer(copy = true) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.copy_magnet")) {
-                Text("Copy magnet link")
+            ResponsiveActionGroup(maxColumns = 2) { place ->
+                OutlinedButton(onClick = { offer(copy = false) }, enabled = enabled, modifier = place.testTag("$tag.magnet")) {
+                    Text("Share magnet link")
+                }
+                OutlinedButton(onClick = { offer(copy = true) }, enabled = enabled, modifier = place.testTag("$tag.copy_magnet")) {
+                    Text("Copy magnet link")
+                }
             }
         }
         done?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -398,15 +400,17 @@ internal fun SensitiveDefinitionShare(
             (if (exact.filename != null) "The full file can include comments and other private fields. " else "") +
             "Magnet links flatten tracker tiers. Other apps and synced devices may read your clipboard.",
             color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (exact.filename != null) OutlinedButton({ send(AddressExport.FILE) }, button.testTag("$tag.full_confirm"), enabled = !busy()) {
-            Text("Share full .torrent with addresses")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            if (exact.filename != null) OutlinedButton({ send(AddressExport.FILE) }, place.testTag("$tag.full_confirm"), enabled = !busy()) {
+                Text("Share full .torrent with addresses")
+            }
+            OutlinedButton({ send(AddressExport.SHARE) }, place.testTag("$tag.address_magnet"), enabled = !busy()) {
+                Text("Share magnet with addresses")
+            }
+            OutlinedButton({ send(AddressExport.COPY) }, place.testTag("$tag.address_copy"), enabled = !busy()) {
+                Text("Copy magnet with addresses")
+            }
+            OutlinedButton({ confirmFull = false }, place) { Text("Cancel") }
         }
-        OutlinedButton({ send(AddressExport.SHARE) }, button.testTag("$tag.address_magnet"), enabled = !busy()) {
-            Text("Share magnet with addresses")
-        }
-        OutlinedButton({ send(AddressExport.COPY) }, button.testTag("$tag.address_copy"), enabled = !busy()) {
-            Text("Copy magnet with addresses")
-        }
-        OutlinedButton({ confirmFull = false }, button) { Text("Cancel") }
     }
 }

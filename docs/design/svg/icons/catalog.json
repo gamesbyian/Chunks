@@ -35,6 +35,14 @@
       "reference": "02-iconography-contact-sheet.png"
     },
     {
+      "id": "navigation/feed",
+      "path": "icons/navigation/feed.svg",
+      "label": "Feed (RSS) for Discover",
+      "kind": "navigation",
+      "status": "vector-draft",
+      "reference": "owner direction 2026-12-28"
+    },
+    {
       "id": "navigation/settings",
       "path": "icons/navigation/settings.svg",
       "label": "settings",

@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -402,11 +401,13 @@ private fun LocalStorageReadings(
                         savedCap == advisoryBytes
                 }
                 SelectableInformation(clipboard) { Text(report) }
-                OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Copy exact storage readings")
-                }
-                OutlinedButton(onClick = { storageReviewOpen = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Done reviewing storage readings")
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = place) {
+                        Text("Copy exact storage readings")
+                    }
+                    OutlinedButton(onClick = { storageReviewOpen = false }, modifier = place) {
+                        Text("Done reviewing storage readings")
+                    }
                 }
             } else {
                 OutlinedButton(onClick = { storageReviewOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {

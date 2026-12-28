@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,14 +61,14 @@ internal object LocalDownloadsCopyDialog {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .toggleable(shownPlex, role = Role.Checkbox) { plex = it },
                             verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = shownPlex, onCheckedChange = null)
+                            Checkbox("LocalDownloadsCopyDialog.1", checked = shownPlex, onCheckedChange = null)
                             Text("Use Plex names and a shared unique suffix for matching videos and subtitles")
                         }
                     }
                     DeliveryFileFinder.Field(targets.size, find, true) { find = it }
-                    if (DeliveryFileFinder.offered(targets.size)) Row {
-                        OutlinedButton({ skipped = skipped - names.toSet() }, Modifier.heightIn(min = 48.dp)) { Text("Include ${names.size}") }
-                        OutlinedButton({ skipped = skipped + names }, Modifier.padding(start = 8.dp).heightIn(min = 48.dp)) { Text("Skip ${names.size}") }
+                    if (DeliveryFileFinder.offered(targets.size)) ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton({ skipped = skipped - names.toSet() }, place) { Text("Include ${names.size}") }
+                        OutlinedButton({ skipped = skipped + names }, place) { Text("Skip ${names.size}") }
                     }
                     names.take(FILES_SHOWN).forEach { name ->
                         val include = name !in shownSkipped
@@ -77,7 +76,7 @@ internal object LocalDownloadsCopyDialog {
                             .toggleable(include, role = Role.Checkbox) { checked ->
                                 skipped = if (checked) skipped - name else skipped + name
                             }, verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = include, onCheckedChange = null)
+                            Checkbox("LocalDownloadsCopyDialog.2", checked = include, onCheckedChange = null)
                             val target = targets.getValue(name)
                             val label = if (shownPlex && include) "$name\nCopy as ${proposed?.get(name)} with the shared suffix"
                                 else if (target != name) "$name\nCopy as $target with a unique suffix" else name

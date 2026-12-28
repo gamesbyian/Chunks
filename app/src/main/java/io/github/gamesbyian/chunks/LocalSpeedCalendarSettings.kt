@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -214,7 +212,7 @@ private fun LocalSpeedCalendarFields(saved: LocalSpeedCalendar?, saving: Boolean
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .toggleable(enabled, enabled = !saving, role = Role.Checkbox, onValueChange = { enabled = it }),
         verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = enabled, onCheckedChange = null, enabled = !saving)
+        Checkbox("LocalSpeedCalendarSettings.1", checked = enabled, onCheckedChange = null, enabled = !saving)
         Text("Enable this schedule")
     }
     CalendarField("Profile name", name, !saving) { name = it }

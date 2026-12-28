@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.compose.runtime.remember
-import androidx.compose.material3.OutlinedTextField
 import io.github.gamesbyian.chunks.model.LocalSearchQuery
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -172,7 +171,7 @@ private fun SpaceFinderResults(found: List<LocalSpaceFinder.Found>, review: @Com
     Text("Largest first, by the storage each transfer's own files hold now. Nothing is removed until you confirm it.",
         style = MaterialTheme.typography.bodySmall)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(includeSharing, { includeSharing = it }, Modifier.testTag("space-finder.include-sharing"))
+        Checkbox("LocalSpaceFinder.1", includeSharing, { includeSharing = it }, Modifier.testTag("space-finder.include-sharing"))
         Text("Include active transfers (${found.count { it.sharing }})")
     }
     if (shown.isEmpty()) Text(if (found.isEmpty()) "No transfers on this device." else "No stopped transfers.")

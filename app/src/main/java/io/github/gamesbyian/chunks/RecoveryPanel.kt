@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,7 +56,7 @@ private fun Choices(title: String, rows: List<Row>, chosen: Set<Any>, enabled: B
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(row.key in chosen, enabled = open, role = Role.Checkbox) {
             change(if (it) chosen + row.key else chosen - row.key) },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Checkbox(row.key in chosen, null, enabled = open)
+            Checkbox("RecoveryPanel.1", row.key in chosen, null, enabled = open)
             Column(Modifier.weight(1f)) {
                 Text(row.title)
                 Text(row.detail, style = MaterialTheme.typography.bodySmall)
@@ -297,11 +296,13 @@ internal fun RestoredServerChoice(webDav: Boolean, enabled: Boolean, onFill: (Re
     val saved by produceState(emptyList<RecoveryFile.Server>(), changes) { value = withContext(Dispatchers.IO) { RestoredServerSignIns(app).list().orEmpty() } }
     saved.filter { SftpReadRoutes.isSftp(it.route) != webDav }.forEach { server ->
         val label = serverRouteLabel(server.route) ?: return@forEach
-        OutlinedButton({ gate("Use a restored sign-in") { onFill(server) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) {
-            Text("Fill in restored $label") }
-        OutlinedButton({ gate("Forget a restored sign-in") {
-            scope.launch { withContext(Dispatchers.IO) { RestoredServerSignIns(app).forget(server) }; changes++ } } },
-            Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) { Text("Forget restored $label") }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton({ gate("Use a restored sign-in") { onFill(server) } }, place, enabled = enabled) {
+                Text("Fill in restored $label") }
+            OutlinedButton({ gate("Forget a restored sign-in") {
+                scope.launch { withContext(Dispatchers.IO) { RestoredServerSignIns(app).forget(server) }; changes++ } } },
+                place, enabled = enabled) { Text("Forget restored $label") }
+        }
     }
 }
 

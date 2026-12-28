@@ -43,25 +43,27 @@ internal fun ConnectionStepsSection(address: String, name: String, enabled: Bool
     var failed by remember(target, name) { mutableStateOf(false) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton({
-            results = emptyList()
-            failed = false
-            running = scope.launch {
-                val own = this
-                try {
-                    withContext(Dispatchers.IO) {
-                        check(requireNotNull(target), name, { own.isActive }) { step -> own.launch { results = results + step } }
-                    }
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    failed = true
-                } finally { if (running === own.coroutineContext[Job]) running = null }
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            TextButton({
+                results = emptyList()
+                failed = false
+                running = scope.launch {
+                    val own = this
+                    try {
+                        withContext(Dispatchers.IO) {
+                            check(requireNotNull(target), name, { own.isActive }) { step -> own.launch { results = results + step } }
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally { if (running === own.coroutineContext[Job]) running = null }
+                }
+            }, place.testTag("$CONNECTION_STEPS_TAG.start"), enabled = enabled && target != null && running == null) {
+                Text(if (running == null) "Check the way to this address" else "Checking each step…")
             }
-        }, Modifier.heightIn(min = 48.dp).testTag("$CONNECTION_STEPS_TAG.start"), enabled = enabled && target != null && running == null) {
-            Text(if (running == null) "Check the way to this address" else "Checking each step…")
+            if (running != null) OutlinedButton({ running?.cancel(); running = null }, place.testTag("$CONNECTION_STEPS_TAG.stop")) { Text("Stop checking") }
         }
-        if (running != null) OutlinedButton({ running?.cancel(); running = null }, button.testTag("$CONNECTION_STEPS_TAG.stop")) { Text("Stop checking") }
         if (results.isNotEmpty()) Column(Modifier.testTag("$CONNECTION_STEPS_TAG.results").semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (result in results) ConnectionStep(result)

@@ -39,36 +39,40 @@ internal fun LocalTransferPageControls(
             )
             if (stacked) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onPrevious,
-                        enabled = page.hasPrevious,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .semantics { contentDescription = "Previous local transfers" }
-                    ) { Text("Previous local transfers") }
-                    OutlinedButton(
-                        onClick = onNext,
-                        enabled = page.hasNext,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .semantics { contentDescription = "Next local transfers" }
-                    ) { Text("Next local transfers") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(
+                            onClick = onPrevious,
+                            enabled = page.hasPrevious,
+                            modifier = place
+                                .semantics { contentDescription = "Previous local transfers" }
+                        ) { Text("Previous local transfers") }
+                        OutlinedButton(
+                            onClick = onNext,
+                            enabled = page.hasNext,
+                            modifier = place
+                                .semantics { contentDescription = "Next local transfers" }
+                        ) { Text("Next local transfers") }
+                    }
                 }
             } else {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onPrevious,
-                        enabled = page.hasPrevious,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            .semantics { contentDescription = "Previous local transfers" }
-                    ) { Text("Previous local transfers") }
-                    OutlinedButton(
-                        onClick = onNext,
-                        enabled = page.hasNext,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            .semantics { contentDescription = "Next local transfers" }
-                    ) { Text("Next local transfers") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(
+                            onClick = onPrevious,
+                            enabled = page.hasPrevious,
+                            modifier = place
+                                .semantics { contentDescription = "Previous local transfers" }
+                        ) { Text("Previous local transfers") }
+                        OutlinedButton(
+                            onClick = onNext,
+                            enabled = page.hasNext,
+                            modifier = place
+                                .semantics { contentDescription = "Next local transfers" }
+                        ) { Text("Next local transfers") }
+                    }
                 }
             }
         }

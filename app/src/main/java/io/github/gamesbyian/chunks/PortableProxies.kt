@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -176,7 +175,7 @@ internal fun ProxyPart(entries: List<PortableProxies.Entry>) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(entry in chosen, enabled = open && !busy, role = Role.Checkbox) {
             chosen = if (it) chosen + entry else chosen - entry
         }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(entry in chosen, null, enabled = open && !busy)
+            Checkbox("PortableProxies.1", entry in chosen, null, enabled = open && !busy)
             Text("${PortableProxies.label(entry)}\n${PortableProxies.shown(entry, entry.text)}\n$state")
         }
     }

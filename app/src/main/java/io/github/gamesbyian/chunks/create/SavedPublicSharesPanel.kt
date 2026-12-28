@@ -1,14 +1,15 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
+import io.github.gamesbyian.chunks.Checkbox
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -130,7 +131,7 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                             selected = if (checked) selected + entry.shareId else selected - entry.shareId
                         }
                     ), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = entry.shareId in selected, onCheckedChange = null)
+                        Checkbox("SavedPublicSharesPanel.1", checked = entry.shareId in selected, onCheckedChange = null)
                         Column(Modifier.padding(start = 8.dp)) {
                             Text(entry.title)
                             Text(entry.shareId)
@@ -144,12 +145,14 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                     }
                 }
                 if (only != null) {
-                    OutlinedButton(onClick = {
-                        title = only.title; description = only.description; revised = null
-                        mode = ShareCollectionMode.REVISE; notice = null
-                    }, enabled = !busy, modifier = button) { Text("Revise selected public entry") }
-                    OutlinedButton(onClick = { mode = ShareCollectionMode.REMOVE; notice = null },
-                        enabled = !busy, modifier = button) { Text("Review removal of selected entry") }
+                    ResponsiveActionGroup(maxColumns = 2) { place ->
+                        OutlinedButton(onClick = {
+                            title = only.title; description = only.description; revised = null
+                            mode = ShareCollectionMode.REVISE; notice = null
+                        }, enabled = !busy, modifier = place) { Text("Revise selected public entry") }
+                        OutlinedButton(onClick = { mode = ShareCollectionMode.REMOVE; notice = null },
+                            enabled = !busy, modifier = place) { Text("Review removal of selected entry") }
+                    }
                 }
             }
             ShareCollectionMode.EXPORT -> {

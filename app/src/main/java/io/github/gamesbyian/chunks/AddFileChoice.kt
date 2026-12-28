@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -293,7 +292,7 @@ internal fun AddFileChoice(
                     .toggleable(value = selected, enabled = enabled, role = Role.Checkbox,
                         onValueChange = { want -> onSkippedChange(if (want) skipped - file.index else skipped + file.index) }),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = selected, onCheckedChange = null, enabled = enabled)
+                    Checkbox("AddFileChoice.1", checked = selected, onCheckedChange = null, enabled = enabled)
                     Column(Modifier.padding(start = 8.dp)) {
                         shared[file.index]?.let { bytes ->
                             Text("Skipped · $bytes bytes in selected pieces", style = MaterialTheme.typography.bodySmall)
@@ -328,7 +327,7 @@ private fun AddFileFilter(
     query: String, change: (String) -> Unit, visible: List<DeclaredAddFile>,
     skipped: Set<Int>, enabled: Boolean, onSkippedChange: (Set<Int>) -> Unit
 ) {
-    androidx.compose.material3.OutlinedTextField(
+    OutlinedTextField(
         value = query, onValueChange = { if (it.length <= 512) change(it) },
         label = { Text("Filter by file or folder") }, singleLine = true, modifier = Modifier.fillMaxWidth()
     )

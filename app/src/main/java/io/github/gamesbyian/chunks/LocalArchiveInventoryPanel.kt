@@ -197,17 +197,17 @@ internal fun LocalArchiveInventoryPanel(
                 }
                 CopyDetailValue(volumeCopy, "Copy displayed RAR volume names",
                     displayed.joinToString("\n") { it.file.path.substringAfterLast('/') })
-                if (lastPage > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (lastPage > 0) ResponsiveActionGroup(maxColumns = 2) { place ->
                     OutlinedButton(onClick = { page-- }, enabled = page > 0,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous volumes") }
+                        modifier = place) { Text("Previous volumes") }
                     OutlinedButton(onClick = { page++ }, enabled = page < lastPage,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next volumes") }
+                        modifier = place) { Text("Next volumes") }
                 }
-                if (candidates.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (candidates.size > 1) ResponsiveActionGroup(maxColumns = 2) { place ->
                     OutlinedButton(onClick = { group--; page = 0 }, enabled = group > 0 && !inspecting,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous group") }
+                        modifier = place) { Text("Previous group") }
                     OutlinedButton(onClick = { group++; page = 0 }, enabled = group < candidates.lastIndex && !inspecting,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next group") }
+                        modifier = place) { Text("Next group") }
                 }
             }
         }

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -17,7 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import io.github.gamesbyian.chunks.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -235,11 +236,13 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
             else if (announced) "Tracker running · A peer requested the seed address. Download is unverified."
             else "Tracker running · Waiting for a peer on this network.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        OutlinedButton(onClick = { clipboard.copy(invitation.magnet) }, enabled = sharingOpen && !busy, modifier = button) {
-            Text("Copy tracker invitation")
-        }
-        OutlinedButton(onClick = { clipboard.copy(invitation.announceUrl) }, enabled = sharingOpen && !busy, modifier = button) {
-            Text("Copy announce URL")
+        ResponsiveActionGroup(maxColumns = 2) { place ->
+            OutlinedButton(onClick = { clipboard.copy(invitation.magnet) }, enabled = sharingOpen && !busy, modifier = place) {
+                Text("Copy tracker invitation")
+            }
+            OutlinedButton(onClick = { clipboard.copy(invitation.announceUrl) }, enabled = sharingOpen && !busy, modifier = place) {
+                Text("Copy announce URL")
+            }
         }
         if (tracker != null) {
             if (restrictPeers) Text("Only accepting connections from $addresses")
@@ -264,7 +267,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                 enabled = sharingOpen && !busy, modifier = button,
                 label = { Text("Limit tracker replies to specific devices") })
             if (restrictPeers) {
-                androidx.compose.material3.OutlinedTextField(addresses, {
+                io.github.gamesbyian.chunks.OutlinedTextField(addresses, {
                     if (!busy && active == null) addresses = it
                 }, enabled = sharingOpen && !busy, singleLine = true, isError = !validPeers,
                     label = { Text("Allowed LAN IPv4 addresses") })

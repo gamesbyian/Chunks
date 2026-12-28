@@ -227,7 +227,7 @@ internal fun ActionTile(
     Button(
         onClick = onClick, enabled = enabled,
         modifier = modifier.heightIn(min = 56.dp),
-        shape = MouldedButtonShape(identity, ChunksButtonMould.TileCorner),
+        shape = MouldedShape(identity, ChunksMoulds.Tile),
         colors = if (unavailable) ButtonDefaults.buttonColors(ChunksColors.Muted, ChunksColors.TextSecondary)
             // In a dashboard row a disabled tile's own words stay as readable as an unavailable one's.
             else if (compact) ButtonDefaults.buttonColors(color, ChunksColors.OnAccent, ChunksColors.Muted, ChunksColors.TextSecondary)
@@ -304,8 +304,8 @@ internal fun ChunksBanner(title: String, message: String, tone: ChunksTone, modi
         ChunksTone.COMPLETE -> R.drawable.chunks_ic_completed to ChunksColors.Green
         else -> R.drawable.chunks_ic_warning to ChunksColors.Yellow
     }
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ChunksColors.Surface)
-            .border(2.dp, accent, RoundedCornerShape(16.dp)).padding(14.dp),
+    val shape = MouldedShape(title, ChunksMoulds.Panel)
+    Row(modifier.fillMaxWidth().clip(shape).background(ChunksColors.Surface).border(2.dp, accent, shape).padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(32.dp))
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -384,8 +384,8 @@ internal fun EnvironmentBadge(
     }
     val accent = if (!coloursEnabled) ChunksColors.TextSecondary
         else hue?.let { it.displayColor } ?: if (server) ChunksColors.Blue else ChunksColors.Cyan
-    Row(modifier.clip(RoundedCornerShape(12.dp)).background(ChunksColors.SurfaceRaised)
-            .border(2.dp, accent, RoundedCornerShape(12.dp))
+    val shape = MouldedShape("environment-badge", ChunksMoulds.Panel)
+    Row(modifier.clip(shape).background(ChunksColors.SurfaceRaised).border(2.dp, accent, shape)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ChunksGlyph(if (server) R.drawable.chunks_glyph_connections else R.drawable.chunks_glyph_phone, 20.dp, accent)

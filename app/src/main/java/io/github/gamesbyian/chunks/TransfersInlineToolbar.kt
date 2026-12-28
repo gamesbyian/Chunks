@@ -24,9 +24,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 
 /**
- * Search remains a real editable field; two 48dp tools replace the old stacked
- * full-width Filters and Batch controls. Only opens existing disclosure panels.
- * Neither toolbar action can run a batch operation or alter transfer authority.
+ * Search, refresh, the filter window and selecting. The filter button is marked only while a filter leaves
+ * transfers out of the list. The selection button enters and leaves selecting; neither can run anything.
  */
 @Composable
 internal fun TransfersInlineToolbar(
@@ -34,11 +33,13 @@ internal fun TransfersInlineToolbar(
     onSearchChange: (String) -> Unit,
     refreshing: Boolean,
     onRefresh: () -> Unit,
-    filtersExpanded: Boolean,
-    batchExpanded: Boolean,
     filtersActive: Boolean,
     onFilters: () -> Unit,
-    onBatch: () -> Unit
+    selecting: Boolean,
+    selected: Int,
+    /** False while a batch runs: what it works through stays on screen until its result is known. */
+    selectingEnabled: Boolean,
+    onSelecting: () -> Unit
 ) {
     val field: @Composable (Modifier) -> Unit = { place ->
         ClearableTransferSearchField(
@@ -63,28 +64,26 @@ internal fun TransfersInlineToolbar(
         ) { ToolbarGlyph(R.drawable.chunks_glyph_refresh, active = false) }
         OutlinedIconButton(
             onClick = onFilters,
-            border = toolbarBorder(filtersActive || filtersExpanded),
+            border = toolbarBorder(filtersActive),
             shape = MouldedButtonShape("toolbar.filters", 12.dp),
             modifier = Modifier.size(48.dp)
                 .testTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
                 .semantics {
-                    contentDescription = "Filters and sort"
-                    stateDescription = if (filtersExpanded) "Expanded"
-                        else if (filtersActive) "Collapsed; filters or sorting active"
-                        else "Collapsed"
+                    contentDescription = "Filter, sort and display"
+                    stateDescription = if (filtersActive) "Filters active" else "No filters"
                 }
-        ) { ToolbarGlyph(R.drawable.chunks_glyph_filter, filtersActive || filtersExpanded) }
+        ) { ToolbarGlyph(R.drawable.chunks_glyph_filter, filtersActive) }
         OutlinedIconButton(
-            onClick = onBatch,
-            border = toolbarBorder(batchExpanded),
+            onClick = onSelecting, enabled = selectingEnabled,
+            border = toolbarBorder(selecting),
             shape = MouldedButtonShape("toolbar.batch", 12.dp),
             modifier = Modifier.size(48.dp)
                 .testTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)
                 .semantics {
-                    contentDescription = "Batch tools"
-                    stateDescription = if (batchExpanded) "Expanded" else "Collapsed"
+                    contentDescription = "Select transfers"
+                    stateDescription = if (selecting) "On, $selected selected" else "Off"
                 }
-        ) { ToolbarGlyph(R.drawable.chunks_glyph_bulk_select, batchExpanded) }
+        ) { ToolbarGlyph(R.drawable.chunks_glyph_bulk_select, selecting) }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // The search keeps a readable width: the three buttons take a line of their own when it is tight.
