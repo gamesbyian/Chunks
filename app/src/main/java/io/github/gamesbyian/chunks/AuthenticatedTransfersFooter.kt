@@ -84,8 +84,10 @@ internal fun AuthenticatedTransfersFooter(
             else listOf("Transfers", "Add", "Options")
         val widths = with(density) { names.map {
             measurer.measure(it, base, maxLines = 1, softWrap = false).size.width.toDp() + 1.dp } }
-        fun tab(width: androidx.compose.ui.unit.Dp, scale: Float) = maxOf(width * scale + 4.dp, 48.dp)
-        val equal = widths.all { it + 4.dp <= row / tabs }
+        // The current tab's 2dp outline leans up to 2.4dp inward on each side, and must not touch the name.
+        val outline = 10.dp
+        fun tab(width: androidx.compose.ui.unit.Dp, scale: Float) = maxOf(width * scale + outline, 48.dp)
+        val equal = widths.all { it + outline <= row / tabs }
         var scale = 1f
         while (!equal && scale > .5f && widths.fold(0.dp) { sum, it -> sum + tab(it, scale) } > row) scale -= .02f
         val label = 11.sp * scale

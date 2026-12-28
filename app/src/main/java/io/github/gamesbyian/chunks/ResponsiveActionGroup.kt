@@ -29,12 +29,14 @@ internal fun ResponsiveActionGroup(
     modifier: Modifier = Modifier,
     /** 2 for actions whose labels are long (for example an environment name). */
     maxColumns: Int = 3,
+    /** False for a confirmation that keeps its two choices beside each other at any width. */
+    stackNarrow: Boolean = true,
     content: @Composable (Modifier) -> Unit
 ) {
     require(maxColumns in 2..3)
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = if (maxColumns == 2 && maxWidth / fontScale < LongLabelRow) 1
+        val columns = if (stackNarrow && maxColumns == 2 && maxWidth / fontScale < LongLabelRow) 1
             else minOf(maxColumns, if (maxWidth < 380.dp || fontScale >= 1.5f) 2 else 3)
         val gap = 8.dp
         // Whole pixels, rounded down: rounding each cell up would overflow the row by a pixel at odd

@@ -134,7 +134,7 @@ class InstalledPinnedTransferViewsTest {
                 }
                 openViews()
                 action("Use pinned $name")
-                rule.waitUntil(10_000) { contains("$name is ready to apply.") }
+                rule.waitUntil(10_000) { contains("This view is ready to apply.") }
                 TransferViewActions.apply(rule)
                 revealCount()
                 rule.waitUntil(10_000) { store.namedCatalog()?.recent?.singleOrNull()?.id == saved.id }
@@ -146,7 +146,7 @@ class InstalledPinnedTransferViewsTest {
                 rule.waitUntil(10_000) { store.namedCatalog()?.recent?.isEmpty() == true }
                 assertEquals(saved, store.namedViews()?.singleOrNull())
                 action("Use pinned $name")
-                rule.waitUntil(10_000) { contains("$name is ready to apply.") }
+                rule.waitUntil(10_000) { contains("This view is ready to apply.") }
                 TransferViewActions.apply(rule)
                 revealCount()
                 assertEquals(exact, store.load())

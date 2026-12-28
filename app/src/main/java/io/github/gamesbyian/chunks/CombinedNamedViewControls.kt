@@ -83,7 +83,7 @@ internal fun CombinedNamedViewControls(
                 val recorded = withContext(Dispatchers.IO) { store.recordNamedUse(view) }
                 if (recorded && currentScopeAvailable(view.query.scope)) {
                     currentOnUse(view.query)
-                    status = "${view.name} is ready to apply."
+                    status = "This view is ready to apply."
                 } else {
                     status = "The saved view is unavailable."
                 }

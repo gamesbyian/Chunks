@@ -104,12 +104,10 @@ class CombinedFooterNavigationTest {
         reachLastTransfer()
         rule.onNodeWithContentDescription("Options").assertIsDisplayed().performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_FILTER_SORT).assertIsDisplayed()
-        // Environment choice does not live in the window: it is the always-visible toggle row.
-        rule.onNodeWithTag(ChunksSemantics.MODAL).assertExists()
-        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES).assertExists()
+        // The window opens over the list, so the list keeps its place under it.
+        rule.onNodeWithTag(ChunksSemantics.MODAL).assertIsDisplayed()
         TransferViewActions.close(rule)
-        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_FILTER_SORT).assertIsDisplayed()
+        rule.onNodeWithText(rows.last().name).assertIsDisplayed()
         assertTrue(commands.isEmpty())
     }
 

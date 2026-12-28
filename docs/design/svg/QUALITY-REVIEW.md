@@ -16,7 +16,7 @@ All 826 first-pass SVGs exist and 20 aliases resolve. This is not a declaration 
 | canonical-launcher | 1 |
 | exploratory-letter-glyph | 306 |
 | font-outline-interpretation | 16 |
-| illustrative-vector-draft | 331 |
+| illustrative-vector-draft | 332 |
 | master-alias | 20 |
 | native-ui-design-specimen | 96 |
 | palette-experiment | 32 |
@@ -26,7 +26,7 @@ All 826 first-pass SVGs exist and 20 aliases resolve. This is not a declaration 
 ## Remaining verification
 
 Technical file coverage: 826/826. Missing named first-pass slots: 0.
-Unverified optical entries: 845.
+Unverified optical entries: 846.
 Font-dependent SVGs: 10.
 
 - [ ] Review source overlays for image and lettering fidelity

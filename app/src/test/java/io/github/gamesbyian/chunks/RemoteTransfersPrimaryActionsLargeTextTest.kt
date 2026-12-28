@@ -79,11 +79,13 @@ class RemoteTransfersPrimaryActionsLargeTextTest {
         rule.onRoot().captureRoboImage("build/chunks-visual/remote-add-refresh-412x892-default-inline.png")
     }
 
-    @Test fun narrow320dpScreenStillStacksAfterListGutters() {
+    @Test fun narrow320dpScreenHalvesTheRowAfterListGutters() {
         show(284, 1f)
         val add = rule.onNodeWithText("+ Add torrent").getUnclippedBoundsInRoot()
         val refresh = rule.onNodeWithText("Refresh").getUnclippedBoundsInRoot()
-        assertTrue(refresh.top >= add.bottom)
+        assertEquals(add.top, refresh.top)
+        assertTrue(add.right < refresh.left && refresh.right <= 284.dp)
+        assertTrue(minOf(add.bottom - add.top, refresh.bottom - refresh.top) >= 48.dp)
     }
 
     @Test

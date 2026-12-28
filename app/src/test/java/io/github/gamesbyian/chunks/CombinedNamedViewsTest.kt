@@ -49,7 +49,8 @@ class CombinedNamedViewsTest {
         filter = UnifiedTransferFilter.STOPPED,
         sortKey = UnifiedSortKey.PROGRESS,
         groupByEnvironment = true,
-        rowPresentation = TransferRowPresentation(textOnly = true, fields = setOf(TransferRowField.SIZE_BYTES))
+        rowPresentation = TransferRowPresentation(textOnly = true, fields = setOf(TransferRowField.SIZE_BYTES),
+            density = TransferRowDensity.STANDARD)
     )
 
     @Test fun twoViewsRoundTripWithoutSearchAndRemoveByReviewedIdentity() {

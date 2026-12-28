@@ -171,7 +171,7 @@ class TransferViewModalTest {
         tab(TransferViewTab.SAVED)
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Use Done").fetchSemanticsNodes().isNotEmpty() }
         choose("Use Done")
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Done is ready to apply.").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("This view is ready to apply.").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, applied)
         tab(TransferViewTab.SORT)
         rule.onNodeWithText("Ratio").performScrollTo().assertIsSelected()
