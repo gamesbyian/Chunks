@@ -3272,7 +3272,7 @@ internal fun LocalEngineScreen(
                 else Modifier.height(0.dp).clipToBounds().focusProperties { canFocus = false }
                     .clearAndSetSemantics { })
         ) {
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
         if (optionsCategory == OptionsCategory.DOWNLOADS)
 SettingsCard {
             LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester),
@@ -3299,7 +3299,7 @@ SettingsCard {
 }
         }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE && localOptionsSearch.isBlank()) {
         if (remoteEnvironmentLabel != null && onRemoteNames != null) {
             OutlinedButton(onClick = onRemoteNames,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -3307,7 +3307,7 @@ SettingsCard {
             }
         }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT && localOptionsSearch.isBlank()) {
         if (remoteEnvironmentLabel != null && onRemoteSnapshot != null) {
             OutlinedButton(onClick = onRemoteSnapshot,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -3315,13 +3315,13 @@ SettingsCard {
             }
         }
         } // server tools remain scoped to the authenticated account
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING && localOptionsSearch.isBlank()) {
         if (onSeedingRules != null) OutlinedButton(onClick = onSeedingRules,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).bringIntoViewRequester(toolReturnTargets.seedingReturnIntoView).focusRequester(toolReturnTargets.seedingFocus)) {
             GlyphLabel(R.drawable.chunks_glyph_speed, "Seeding rules…")
         }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.PRIVACY) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.PRIVACY && localOptionsSearch.isBlank()) {
         io.github.gamesbyian.chunks.privacy.LocalPrivacyControls.current?.let { controls ->
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.privacyRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { controls() }
         }
@@ -3399,7 +3399,7 @@ SettingsCard {
             SettingsCard { DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() }) }
         }
         } // privacy and network
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING && localOptionsSearch.isBlank()) {
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ReloadedAfterPreferenceChange {
                     SettingsCard { LocalSpeedLimits() }
@@ -3408,7 +3408,7 @@ SettingsCard {
                 }
             }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             ResponsiveActionGroup(maxColumns = 2) { place ->
                 if (onOpenAdd != null) OutlinedButton(onClick = onOpenAdd,
                     modifier = place) { GlyphLabel(R.drawable.chunks_glyph_folder, "Download location and Save to…") }
@@ -3793,19 +3793,19 @@ SettingsCard {
         )
         } // restore anchor
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT && localOptionsSearch.isBlank()) {
         if (onCreateTorrent != null) OutlinedButton(onClick = onCreateTorrent,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).bringIntoViewRequester(toolReturnTargets.createReturnIntoView).focusRequester(toolReturnTargets.createFocus)) {
             GlyphLabel(R.drawable.chunks_glyph_add_torrent, "Create a torrent…")
         }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
         if (onZipReview != null) OutlinedButton(onClick = onZipReview,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).bringIntoViewRequester(toolReturnTargets.zipReturnIntoView).focusRequester(toolReturnTargets.zipFocus)) {
             GlyphLabel(R.drawable.chunks_glyph_archive, "Review ZIP archives…")
         }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT && localOptionsSearch.isBlank()) {
         SettingsCard { DevicePreferencesPanel(Modifier.bringIntoViewRequester(scrollTargets.devicePreferencesRequester)) }
         SettingsCard { PortableSettingsFilePanel() }
         OutlinedButton(
@@ -3852,7 +3852,7 @@ SettingsCard {
         } // exports anchor
         }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
         SettingsCard {
         CollectionNameManager(
             scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
@@ -3925,10 +3925,10 @@ SettingsCard {
         if (optionsCategory == OptionsCategory.AUTOMATION && localOptionsSearch.isBlank()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalCompletionAutomationOptions(onCombined) }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.NOTIFICATIONS) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.NOTIFICATIONS && localOptionsSearch.isBlank()) {
             AppNotificationOptions(resumeTick, onDiscover)
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE && localOptionsSearch.isBlank()) {
             SettingsCard { AppThemeOptions() }
             LocalNamesReviewPanel(transfers, inventoryStale || busy, aliasStore, aliasRevision) { aliasRevision++ }
 SettingsCard {
@@ -3966,7 +3966,7 @@ SettingsCard {
             Text("Chunks follows Android's text size.",
                 style = MaterialTheme.typography.bodySmall)
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT) {
+        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT && localOptionsSearch.isBlank()) {
             val appVersion = remember(context) {
                 context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
             }
