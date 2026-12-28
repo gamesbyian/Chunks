@@ -41,11 +41,12 @@ internal class ListRefresh {
 internal fun rememberListRefresh(reading: Boolean, failed: Int, read: () -> Unit): ListRefresh {
     val refresh = remember { ListRefresh() }
     refresh.read = read
+    val failures by androidx.compose.runtime.rememberUpdatedState(failed)
     LaunchedEffect(refresh.active, reading) {
         if (refresh.active && !reading) {
             // Long enough to be seen, and for the device's own list to be read again.
             delay(700)
-            refresh.settled(failed)
+            refresh.settled(failures)
         }
     }
     LaunchedEffect(refresh.failed) {

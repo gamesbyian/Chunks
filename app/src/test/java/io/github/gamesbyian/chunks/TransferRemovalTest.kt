@@ -58,6 +58,7 @@ class TransferRemovalTest {
         var name = "Show"
         var lost = false
         var ignored = false
+        var retired = false
         override suspend fun session() = ClientSessionInfo(kind, "5", "/d", ClientCapability.entries.toSet())
         override suspend fun torrents() = jobs.mapNotNull { torrent(it) }
         override suspend fun torrent(hash: String) = if (hash !in jobs) null
@@ -65,6 +66,7 @@ class TransferRemovalTest {
         override suspend fun remove(hash: String, deleteData: Boolean) {
             sent += hash to deleteData
             if (lost) throw IOException("reply lost")
+            if (retired) throw kotlinx.coroutines.CancellationException("The selected connection changed")
             if (!ignored) jobs -= hash
         }
     }
@@ -195,6 +197,17 @@ class TransferRemovalTest {
         rule.runOnIdle { open.value = row().key }
         rule.waitForIdle()
         assertEquals("the same torrent added again can be opened", row().key, open.value)
+    }
+
+    @Test fun leavingTheScreenDuringARemovalNeverLeavesItRunning() {
+        val client = Client(hash).apply { retired = true }
+        rule.setContent { }
+        TransferRemovals.start(row(), target(client), false, ProtocolOperationReceiptOwner()) { _, _ -> }
+        rule.waitUntil(5_000) { rule.waitForIdle(); TransferRemovals.run(row().key)?.phase != RemovalPhase.RUNNING }
+        assertEquals(RemovalPhase.UNCONFIRMED, TransferRemovals.run(row().key)?.phase)
+        assertEquals(1, refreshed)
+        TransferRemovals.dismiss(row().key)
+        assertNull(TransferRemovals.run(row().key))
     }
 
     @Test @Config(qualifiers = "w320dp-h700dp-xhdpi", fontScale = 2f)

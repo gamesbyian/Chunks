@@ -187,6 +187,8 @@ internal fun WatchedAddTimer(
     var waiting by remember(disclosure) { mutableStateOf<String?>(null) }
     var seconds by remember(disclosure) { mutableStateOf(0L) }
     var refused by remember(disclosure) { mutableStateOf(false) }
+    // The permission a timer runs under: taken when Schedule is pressed, never carried over from before leaving.
+    var granted by remember(disclosure) { mutableStateOf(disclosure) }
     fun close() {
         timer?.cancel()
         review = null
@@ -194,7 +196,7 @@ internal fun WatchedAddTimer(
     DisposableEffect(lifecycle, disclosure) {
         val observer = LifecycleEventObserver { _, event ->
             // The timer runs only while this review is visible; the chosen time and conditions stay.
-            if (event == Lifecycle.Event.ON_PAUSE) { timer?.cancel(); timer = null; waiting = null }
+            if (event == Lifecycle.Event.ON_PAUSE) { timer?.cancel(); timer = null; waiting = null; refused = false }
         }
         lifecycle.addObserver(observer)
         onDispose {
@@ -203,7 +205,14 @@ internal fun WatchedAddTimer(
         }
     }
     fun active() = review === disclosure && lifecycle.currentState == Lifecycle.State.RESUMED &&
-        currentFolderDisclosure(context, disclosure) && latestCurrent()
+        currentFolderDisclosure(context, granted) && latestCurrent()
+    /** Renews the permission only while nothing was locked and no privacy setting changed since this review opened. */
+    fun renew(): Boolean {
+        val now = folderDisclosure(context)
+        if (now.copy(lifecycle = disclosure.lifecycle) != disclosure) return false
+        granted = now
+        return active()
+    }
     LaunchedEffect(timer) {
         val scheduled = timer ?: return@LaunchedEffect
         while (true) {
@@ -213,9 +222,9 @@ internal fun WatchedAddTimer(
             delay(minOf(remaining, 1000L))
         }
         if (scheduled.dispatch(LocalWatchedFolder(context), SystemClock::elapsedRealtime, ::active,
-                { currentFolderDisclosure(context, disclosure) }, { latestSubmit(destination) }))
+                { currentFolderDisclosure(context, granted) }, { latestSubmit(destination) }))
             close()
-        else refused = true
+        else if (timer === scheduled) refused = true
     }
     ReviewableAlertDialog(
         onDismissRequest = ::close,
@@ -285,7 +294,7 @@ internal fun WatchedAddTimer(
         },
         confirmButton = {
             if (timer == null) TextButton(onClick = {
-                if (active()) timer = WatchedAddSchedule(draft, destination, SystemClock.elapsedRealtime() + minutes * 60_000L,
+                if (renew()) timer = WatchedAddSchedule(draft, destination, SystemClock.elapsedRealtime() + minutes * 60_000L,
                     conditions, waitForConditions && conditions.enabled, waitForNextSample = { left, missing ->
                         waiting = "Waiting for " + missing.joinToString() + " · up to ${(left + 999) / 1000} seconds left"
                         delay(minOf(left, 10_000L))

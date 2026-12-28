@@ -138,7 +138,7 @@ private fun CancelRemoval(name: String, close: () -> Unit) = IconButton(onClick 
     Text("×", style = MaterialTheme.typography.headlineSmall)
 }
 
-/** Removals whose row is gone but whose files are not proven deleted. Only the person dismisses one. */
+/** Results that no longer have a row to stand on: unproven file deletion, or a removal that was not confirmed. Only the person dismisses one. */
 @Composable
 internal fun TransferRemovalNotices(runs: List<RemovalRun>) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

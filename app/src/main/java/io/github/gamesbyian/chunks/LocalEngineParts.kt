@@ -475,7 +475,11 @@ internal fun LocalTransferCard(
             }
             if (diagnosticsOpen) {
             // Presentation only, keyed by the exact local job; never reads or changes payload files.
-            rememberLocalTransferKey(transfer)?.let { key ->
+            val mediaKey = rememberLocalTransferKey(transfer)
+            // Metadata may still be missing; the list name can be set all the same.
+            if (mediaKey == null && onSaveAlias != null)
+                TransferNameRow(TransferNaming(transfer.name, transfer.infoHash, alias, onSaveAlias))
+            mediaKey?.let { key ->
                 // Files are listed only after the person opens them; until then no local evidence.
                 val localMedia = files?.let { rememberLocalCompletedMediaFiles(transfer.savePath, it) }
                 TransferMediaDetailSection(key, transfer.name, localFiles = localMedia,

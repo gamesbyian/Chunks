@@ -908,7 +908,9 @@ internal fun CombinedTransfersScreen(
     val listRefresh = rememberListRefresh(
         reading = server?.loading == true || listings.values.any { it.loading } ||
             protocolSources.listings.values.any { it.loading },
-        failed = listings.values.count { it.error != null } + protocolSources.listings.values.count { it.failed }) {
+        failed = listings.values.count { it.error != null } + protocolSources.listings.values.count { it.failed } +
+            // An accepted read clears stale; one that failed leaves it set.
+            (if (server?.stale == true && serverPrivacy?.mayShow == true) 1 else 0)) {
         server?.takeIf { serverPrivacy?.mayShow == true }?.refresh?.invoke()
         loadSavedServers(loadable, replace = true)
         protocolAllowed.forEach(protocolSources.reload)
@@ -2580,8 +2582,10 @@ internal fun CombinedTransfersScreen(
             }
         }
         val removalNotices = TransferRemovals.runs.filter {
-            it.phase == RemovalPhase.REMOVED_FILES_UNCONFIRMED && it.key.environment in aliasScopes &&
-                environmentVisible(query.scope, it.key.environment)
+            it.key.environment in aliasScopes && environmentVisible(query.scope, it.key.environment) &&
+                (it.phase == RemovalPhase.REMOVED_FILES_UNCONFIRMED || it.phase == RemovalPhase.UNCONFIRMED &&
+                    // A listed transfer shows this on its own row.
+                    sourcesByEnvironment[it.key.environment]?.transfers.orEmpty().none { row -> row.key == it.key })
         }
         if (removalNotices.isNotEmpty()) item(key = "removal-notices") { TransferRemovalNotices(removalNotices) }
         combinedGroupedTransferRows(query, result, labels, hueFor, showTransferRow, mediaTypes.takeIf { sessionView.byType })

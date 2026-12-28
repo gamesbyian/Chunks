@@ -855,7 +855,7 @@ class TransferMediaController(
             },
             match = result.match ?: result.probable ?: existing?.match?.takeIf { !persist },
             suggestions = result.alternates, lastStatus = result.status, lastMessage = result.message,
-            attempts = result.attempts, updatedAtMs = clock())
+            attempts = result.attempts, updatedAtMs = clock()).keepingImagesOf(existing)
         if (persist && !replaceIfUnchanged(key, existing, assignment, allowed)) {
             f.update { it.copy(busy = false, assignment = store.get(key) ?: it.assignment) }
             return
@@ -865,6 +865,18 @@ class TransferMediaController(
         f.update { it.copy(busy = false, assignment = if (persist) store.get(key) else it.assignment ?: if (quiet) null else assignment,
             message = if (quiet) it.message else result.message) }
         if (assignment.artMatch != null) loadArtwork(key, explicitRequest = origin == MediaLookupOrigin.USER_REQUEST)
+    }
+
+    /** A new lookup may change the identification, never the images a person picked before it. */
+    private fun TransferMediaAssignment.keepingImagesOf(before: TransferMediaAssignment?): TransferMediaAssignment {
+        if (before == null || (before.userArtwork == null && before.userPosterUrl == null && before.userBannerUrl == null)) return this
+        val now = match ?: return before.copy(lastStatus = lastStatus, lastMessage = lastMessage, attempts = attempts, updatedAtMs = updatedAtMs)
+        // Picked provider images are found through the match, so they move to the new one.
+        val picked = before.match?.artwork.orEmpty().filter { (it.url == before.userPosterUrl || it.url == before.userBannerUrl) &&
+            now.artwork.none { a -> a.url == it.url && a.role == it.role } }
+        return copy(match = now.copy(artwork = now.artwork + picked), userArtwork = before.userArtwork, stateBeforeImage = before.stateBeforeImage,
+            userPosterUrl = before.userPosterUrl, userBannerUrl = before.userBannerUrl, posterFocus = before.posterFocus,
+            bannerFocus = before.bannerFocus, squareCrop = before.squareCrop)
     }
 
     /** Manual search with user-typed text (still sanitized). Results are offered, never auto-applied. */
@@ -1304,7 +1316,8 @@ class TransferMediaController(
             prev?.userArtwork?.let { releaseIfUnreferenced(it, except = key) }
             prev?.let { releaseChosenArt(it); releaseDetailImages(it) }
             val a = TransferMediaAssignment(key, MediaAssignmentState.CATEGORY_ART_BY_USER, prev?.match,
-                prev?.suggestions ?: emptyList(), categoryOverride = kind ?: f.value.recognition.kind, updatedAtMs = clock())
+                prev?.suggestions ?: emptyList(), categoryOverride = kind ?: f.value.recognition.kind,
+                stateBeforeImage = prev?.takeIf { it.match != null }?.let { it.stateBeforeImage ?: it.state }, updatedAtMs = clock())
             store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null, searchResults = null) }
@@ -1339,8 +1352,11 @@ class TransferMediaController(
         }
     }
 
-    private fun withUserImage(key: MediaTransferKey, prev: TransferMediaAssignment?, image: ArtworkCandidate, message: String,
+    private fun withUserImage(key: MediaTransferKey, previous: TransferMediaAssignment?, image: ArtworkCandidate, message: String,
                               keepSuggestion: Boolean = false): TransferMediaAssignment {
+        // Built-in art only covered the identification; picking an image brings it back.
+        val prev = previous?.takeIf { it.state == MediaAssignmentState.CATEGORY_ART_BY_USER && it.match != null }
+            ?.let { it.copy(state = it.stateBeforeImage ?: MediaAssignmentState.SUGGESTED, stateBeforeImage = null, categoryOverride = null) } ?: previous
         // Picking a cover does not confirm which of several works this is.
         if (keepSuggestion && prev?.provisionalMatch != null)
             return prev.copy(userArtwork = image, updatedAtMs = clock())
@@ -1729,12 +1745,14 @@ class TransferMediaController(
         prev.userArtwork?.let { releaseIfUnreferenced(it, except = key) }
         releaseDetailImages(prev)
         val state = when {
-            prev.state == MediaAssignmentState.CATEGORY_ART_BY_USER -> null
+            // Art saved before the earlier state was kept has only its match; that is no proof of who chose it.
+            prev.state == MediaAssignmentState.CATEGORY_ART_BY_USER -> prev.match?.let {
+                prev.stateBeforeImage?.takeIf { s -> s != MediaAssignmentState.CATEGORY_ART_BY_USER } ?: MediaAssignmentState.SUGGESTED }
             prev.userArtwork != null && prev.state == MediaAssignmentState.CHOSEN_BY_USER ->
                 prev.stateBeforeImage ?: MediaAssignmentState.CHOSEN_BY_USER.takeIf { prev.match != null }
             else -> prev.state
         }
-        val a = state?.let { prev.copy(state = it, userArtwork = null, stateBeforeImage = null, userPosterUrl = null, userBannerUrl = null,
+        val a = state?.let { prev.copy(state = it, userArtwork = null, categoryOverride = null, stateBeforeImage = null, userPosterUrl = null, userBannerUrl = null,
             posterFocus = null, bannerFocus = null, squareCrop = null, updatedAtMs = clock()) }
         if (a == null) store.remove(key) else store.put(a)
         commitUndo(key, a)

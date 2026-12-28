@@ -263,7 +263,6 @@ class MediaEnrichmentService(
         val until = cooldownUntil[id]
         if (until != null && clock() < until) { attempts.add(ProviderAttempt(id, "Cooling down")); return FetchResult.Cooldown(until) }
         if (!waitTurn(provider)) { attempts.add(ProviderAttempt(id, "Rate limit; deferred")); return FetchResult.Cooldown(nextAllowed(provider)) }
-        lastCall[id] = clock()
         val outcome = provider.search(query, requestHttp)
         if (!requestAllowed()) return FetchResult.Nothing
         val now = clock()
@@ -352,7 +351,6 @@ class MediaEnrichmentService(
         val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && it.offersMoreArtwork &&
             settings.providerOn(it.info) && it.isConfigured() }?.takeIf(::available) ?: return none
         if (!waitTurn(provider)) return none
-        lastCall[provider.info.id] = clock()
         val tracked = Tracked(guarded(requestAllowed))
         val images = runCatching { provider.moreArtwork(candidate, tracked) }.getOrDefault(emptyList())
             .filter { it.provider == provider.info.id && it.url.startsWith("https://") }
@@ -439,7 +437,6 @@ class MediaEnrichmentService(
             it.isConfigured() }?.takeIf(::available) ?: return none
         if (query.season == null && !provider.refinesWithoutSeason) return none
         if (!waitTurn(provider)) return none
-        lastCall[provider.info.id] = clock()
         val tracked = Tracked(guarded(requestAllowed))
         val refined = runCatching { provider.refine(candidate, query, tracked) }.getOrDefault(candidate)
         record(provider, tracked)
@@ -504,7 +501,6 @@ class MediaEnrichmentService(
     private fun refine(provider: MediaMetadataProvider, c: MediaCandidate, q: MediaLookupQuery, requestHttp: MediaHttp): MediaCandidate {
         if (q.season == null && !provider.refinesWithoutSeason) return c
         if (!waitTurn(provider)) return c
-        lastCall[provider.info.id] = clock()
         return runCatching { provider.refine(c, q, requestHttp) }.getOrDefault(c)
     }
 

@@ -44,7 +44,7 @@ internal fun TransferMediaDetailSection(
     if (key != null) TransferMediaDetailSection(key, transfer.originalName, modifier, naming = naming, identity = identity)
     else {
         identity?.invoke()
-        if (naming != null) TransferEditRow(naming, null) {}
+        if (naming != null) TransferNameRow(naming)
         Text("Saved labels, artwork and history are unavailable until the full torrent identity is verified.")
     }
 }
@@ -85,6 +85,10 @@ internal fun TransferMediaDetailSection(
 
 private const val IDENTIFICATION = "identification"
 private const val ARTWORK = "artwork"
+
+/** Only the Name button, for a transfer whose identity is not complete enough for media records yet. */
+@Composable
+internal fun TransferNameRow(naming: TransferNaming) = TransferEditRow(naming, null) {}
 
 /** Name, Identification and Artwork: equal buttons in one row, each opening one focused editor. */
 @Composable

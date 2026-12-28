@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -140,8 +141,12 @@ internal object TransferRemovals {
         current[row.key] = RemovalRun(row.key, row.displayName, deleteFiles, RemovalPhase.RUNNING, "Removing…")
         scope.launch {
             val result = try { removeTransfer(row, target, deleteFiles, receipts, forgetMoves) }
-                catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { unconfirmed() }
+                catch (cancel: CancellationException) {
+                    // Leaving the screen retires the connection's write permission, which also arrives as a
+                    // cancellation. Only this work's own end may leave the result unsaid.
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    unconfirmed()
+                } catch (_: Exception) { unconfirmed() }
             if (result.phase.jobGone) RemovedTransfers.confirm(row)
             val settled = RemovalRun(row.key, row.displayName, deleteFiles, result.phase, result.text)
             current[row.key] = settled

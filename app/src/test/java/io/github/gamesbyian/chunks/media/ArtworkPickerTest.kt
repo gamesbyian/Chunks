@@ -106,6 +106,38 @@ class ArtworkPickerTest {
         assertEquals("and leaves the list image alone", url("b"), flow.value.assignment!!.userArtwork?.url)
     }
 
+    @Test fun builtInArtThenAutomaticKeepsTheIdentificationAPersonMade() {
+        serve("a", picture(1))
+        val c = controller()
+        val flow = c.observe(key, "Babylon.5.S01E01.mkv")
+        c.choose(key, show("475", art("a")))
+        fun apply(choice: ArtworkPickerChoice) {
+            val picker = c.openArtworkPicker(key)
+            picker.choose(choice)
+            assertTrue(runBlocking { c.applyPicker(picker) })
+        }
+        apply(ArtworkPickerChoice.BuiltIn(MediaKind.TV_SERIES))
+        assertEquals(MediaAssignmentState.CATEGORY_ART_BY_USER, flow.value.assignment!!.state)
+        apply(ArtworkPickerChoice.Automatic)
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.assignment!!.state)
+        assertEquals("475", flow.value.assignment!!.match!!.ref.externalId)
+        assertNull(flow.value.assignment!!.categoryOverride)
+    }
+
+    @Test fun lookingUpAgainKeepsAnImagePickedForAProbableMatch() {
+        val mine = art("mine")
+        val store = FileTransferMediaAssignmentStore(File(dir, "assign.json"))
+        store.put(TransferMediaAssignment(key, MediaAssignmentState.SUGGESTED, match = show("475", art("a")),
+            suggestions = listOf(show("475", art("a"))), userArtwork = mine))
+        http.on("api.tvmaze.com", body = "[]")
+        val c = controller()
+        val flow = c.observe(key, "Babylon.5.S01E01.mkv")
+        c.lookup(key)
+        assertFalse(flow.value.busy)
+        assertTrue("the provider was really asked", http.requests.any { "api.tvmaze.com" in it.toString() })
+        assertEquals(mine.url, FileTransferMediaAssignmentStore(File(dir, "assign.json")).get(key)!!.userArtwork?.url)
+    }
+
     @Test fun savedImagesStayChoosableWhenLookupIsOffAndTheReasonIsSaid() {
         serve("a", picture(1))
         val c = controller()

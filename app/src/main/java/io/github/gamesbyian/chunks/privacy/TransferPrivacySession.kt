@@ -47,7 +47,9 @@ internal class TransferPrivacySession(
         var authorized: Boolean = false,
         var challengeNonce: Long? = null,
         var policyChangeNonce: Long? = null,
-        var leftBackgroundAt: Long? = null
+        var leftBackgroundAt: Long? = null,
+        /** Locked by its timer during a check in the background; reported on the next return. */
+        var expiredUnreported: Boolean = false
     )
 
     private val gates = LinkedHashMap<String, Gate>()
@@ -191,7 +193,8 @@ internal class TransferPrivacySession(
         for (gate in gates.values) {
             val before = gate.authorized
             expireBackgroundIfNeeded(gate)
-            revoked = revoked || (before && !gate.authorized)
+            revoked = revoked || (before && !gate.authorized) || gate.expiredUnreported
+            gate.expiredUnreported = false
             gate.leftBackgroundAt = null
         }
         if (revoked) onVisibilityChanged()
@@ -222,6 +225,7 @@ internal class TransferPrivacySession(
         val now = elapsedRealtimeMillis()
         if (now < away || now - away >= FIVE_MINUTES_MS) {
             gate.generation++
+            gate.expiredUnreported = gate.expiredUnreported || gate.authorized
             gate.authorized = false
             gate.challengeNonce = null
             gate.policyChangeNonce = null

@@ -227,12 +227,15 @@ private fun CollectionsDialog(read: CollectionRead, draft: CollectionDraft, avai
     val typedIsNew = typed != null && !draft.selected(typed, saved)
     val fits = total + (if (typedIsNew) 1 else 0) <= CollectionMembershipRules.MAX_PER_TRANSFER
     fun change(name: String, on: Boolean) { if (ready) { read.message = null; draft.change(name, on, saved) } }
-    ChunksModal("Collections", draft::close, footer = {
-        ModalActions("Cancel", draft::close, if (read.saving) "Saving…" else "Save",
+    // A save under way can no longer be cancelled, so the editor stays until its result is known.
+    fun close() { if (!read.saving) draft.close() }
+    ChunksModal("Collections", ::close, footer = {
+        ModalActions("Cancel", ::close, if (read.saving) "Saving…" else "Save",
             ready && fits && (draft.adds.isNotEmpty() || draft.removes.isNotEmpty() || typedIsNew)) {
             // A name still in the field is meant too; pressing Save must not drop it.
             if (typed != null && typedIsNew) { draft.change(typed, true, saved); draft.name = "" }
-            coroutines.launch {
+            // Leaving the screen must not lose the result of a write that already happened.
+            coroutines.launch { withContext(kotlinx.coroutines.NonCancellable) {
                 if (read.save(draft.removes.toSet(), draft.adds.toSet(), canEdit)) {
                     draft.close()
                     onMembershipChanged()
@@ -242,7 +245,7 @@ private fun CollectionsDialog(read: CollectionRead, draft: CollectionDraft, avai
                     draft.adds = draft.adds.filter { a -> now.none { it.equals(a, true) } }
                     draft.removes = draft.removes.filter { r -> now.any { it.equals(r, true) } }
                 }
-            }
+            } }
         }
     }) { place ->
         Column(place.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

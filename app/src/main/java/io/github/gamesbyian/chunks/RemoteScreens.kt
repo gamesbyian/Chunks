@@ -1746,10 +1746,9 @@ internal fun TransferCard(
             }
             // Presentation only, keyed by the exact authenticated account + hash. No remote
             // payload is read and no RPC is issued for identification or artwork.
-            rememberRemoteTransferKey(progressEnvironmentId, transfer.hash)?.let { key ->
-                TransferMediaDetailSection(key, transfer.name,
-                    naming = TransferNaming(transfer.name, transfer.hash, alias, onAliasSave, aliasSession))
-            }
+            val mediaKey = rememberRemoteTransferKey(progressEnvironmentId, transfer.hash)
+            val naming = TransferNaming(transfer.name, transfer.hash, alias, onAliasSave, aliasSession)
+            if (mediaKey != null) TransferMediaDetailSection(mediaKey, transfer.name, naming = naming) else TransferNameRow(naming)
             similar?.invoke()
             ActionTile(if (expanded) "Hide files" else "Inspect files", ChunksColors.Cyan,
                 onClick = onInspect, modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_folder, stacked = false)
