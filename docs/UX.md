@@ -550,7 +550,7 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 
 ### Transfer cards (2026-12-28)
 
-- **Collapsed** is for watching: artwork, name, client, status, progress, rates, ratio and Details. The added date is not shown there, and it is no longer a choice in View options.
+- **Collapsed** is for watching: artwork, name, client, status, progress, rates, ratio and Details. The added date is not shown there unless the person chose it as a field.
 - **Expanded** adds the date added, size, bytes uploaded, connected peers and, while the client's list is live, a time estimate. A value that the client does not report says so.
 - **Six controls at most**, three across, or two with large text: Start or Stop, Limits, Priority, Files, Organize, Recheck. While the client reports an error, Diagnose takes the place of Organize.
 - Limits, Priority, Files, Organize and Diagnose open the matching Details view. Back from there returns to the list at the same place.

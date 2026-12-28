@@ -43,9 +43,8 @@ class CombinedExpertFieldsTest {
         EnvironmentTransferSnapshot(env, EnvironmentAvailability.LIVE, true, 1L, rows.toList())
 
     @Test fun everyFieldShowsTheClientsOwnValueAndUnknownIsNeverZero() {
-        // The added date is not a card field any more: every expanded card shows it.
         rule.setContent { CombinedExpertRowFields(full, TransferRowField.entries.toSet()) }
-        rule.onNodeWithText(listOf("Exact size · 100 bytes", "Connected peers · 7",
+        rule.onNodeWithText(listOf("Exact size · 100 bytes", "Connected peers · 7", "Added date · Not reported",
             "Remaining bytes · 60 bytes", "Connected seeds · 3", "Tracker-reported seeds · 20",
             "Tracker-reported leechers · 9", "Available copies · 1.25",
             "Tracker status · 1 working, 0 updating, 1 failing, 1 not contacted", "Save folder · /data",

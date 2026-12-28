@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TransferRowField
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.Units
@@ -137,6 +138,9 @@ private fun CardTiles(tiles: List<@Composable (Modifier) -> Unit>) {
         }
     }
 }
+
+/** Fields that the expanded card always shows, so a chosen one is not shown twice. */
+internal val statisticsFields = setOf(TransferRowField.ADDED_DATE, TransferRowField.CONNECTED_PEERS)
 
 /** Facts beyond the collapsed card, as its client reports them. A time estimate shows only while one can be made. */
 @Composable

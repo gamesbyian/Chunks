@@ -505,7 +505,7 @@ internal fun CombinedTransferRow(
             TransferMetrics(row.downloadBytesPerSecond, row.uploadBytesPerSecond,
                 Modifier.exactRowRates(row), ratioThousandths = row.ratioThousandths?.toLong(),
                 showUnreported = true, fresh = fresh)
-            CombinedExpertRowFields(row, if (expanded) presentation.fields - io.github.gamesbyian.chunks.model.TransferRowField.CONNECTED_PEERS else presentation.fields)
+            CombinedExpertRowFields(row, if (expanded) presentation.fields - statisticsFields else presentation.fields)
             combinedRowFreshnessLabel(source)?.let { warning ->
                 Text(warning, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
