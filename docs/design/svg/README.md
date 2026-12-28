@@ -22,8 +22,8 @@ This is an original, **all-variants-preserved** SVG collection. No source PNG is
 - `scenes/`: 36 character combinations, promotional scenes and editable empty sticker shapes.
 - `brand/reference-traced/`: original PNG-silhouette-derived Chunks lettering, fixed taglines and alternate logo lockups, including constituent glyphs. Only source-contour precision is measured; manual approval remains open.
 - `fidelity/`: 12 additional independently renderable sticker and brand-screen SVG candidates, generated deterministically from original reference contours, checked-in Chunks font outlines and approved SVG geometry; no live text or embedded PNGs. [Fidelity and review notes](fidelity/README.md).
-- `master-inventory.json`: 846 named targets: 825 distinct SVG drafts, 20 exact graphic aliases, zero missing first-pass slots (optical review and native integration are still outstanding), 1 protected launcher source.
-- `gallery.html`: fully searchable static library of 825 current SVG drafts, with category filters, dark/light/checkerboard surfaces, side-by-side comparison and an experimental layer preview.
+- `master-inventory.json`: 847 named targets: 826 distinct SVG drafts, 20 exact graphic aliases, zero missing first-pass slots (optical review and native integration are still outstanding), 1 protected launcher source.
+- `gallery.html`: fully searchable static library of 826 current SVG drafts, with category filters, dark/light/checkerboard surfaces, side-by-side comparison and an experimental layer preview.
 - `python3 tools/validate_svg_library.py`: validates manifest, XML, self-contained SVG structure, gallery coverage and file coverage. CI runs it on relevant PRs.
 
 ## In-app icons (generated Android vectors)

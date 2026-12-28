@@ -193,6 +193,7 @@ class TransferViewModalTest {
     }
 
     private val label = "https://box.example/RPC2\u0000reader".let { it to serverEnvironmentLabel(it) }
+    private var discovers = 0
     private val commands = mutableListOf<String>()
 
     private fun list() {
@@ -202,7 +203,7 @@ class TransferViewModalTest {
             CombinedTransfersScreen(server = CombinedServerSource(label.first, rows, stale = false, fullView = true,
                 observedAtEpochMillis = System.currentTimeMillis(), lifecycle = CombinedServerLifecycle(begin = { true }, settled = {},
                     setStarted = { hash, _ -> commands += hash; io.github.gamesbyian.chunks.rpc.LifecycleOutcome.Verified(true) })),
-                savedProfiles = emptyList(), onOpenLocal = {}, onOpenServer = {}, onBack = {})
+                savedProfiles = emptyList(), onOpenLocal = {}, onOpenServer = {}, onDiscover = { discovers++ }, onBack = {})
         } } }
         reveal(hasContentDescription("Big Archive on ${label.second}"))
     }
@@ -243,6 +244,8 @@ class TransferViewModalTest {
         list()
         assertEquals("No filters", state(ChunksSemantics.TRANSFERS_FILTER_SORT))
         rule.onRoot().captureRoboImage("build/chunks-visual/toolbar-neutral.png")
+        rule.onNodeWithTag("transfers-discover").performClick()
+        assertEquals("Discover opens at once", 1, discovers)
         TransferViewActions.open(rule, TransferViewTab.SORT)
         choose("Size")
         TransferViewActions.apply(rule)
