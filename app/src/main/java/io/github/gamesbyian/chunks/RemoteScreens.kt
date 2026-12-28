@@ -477,11 +477,6 @@ internal fun ConnectionScreen(
                 }
             }
             if (error != null) item { Notice("Connection needs attention", error) }
-            // This device has no login to manage, so its own colour is here, beside the other clients.
-            item(key = "this-device-colour") { SettingsCard {
-                Text("This device", style = MaterialTheme.typography.titleMedium)
-                EnvironmentColourPreference(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "Local")
-            } }
         }
         if (managingConnected) item {
             Card(colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {

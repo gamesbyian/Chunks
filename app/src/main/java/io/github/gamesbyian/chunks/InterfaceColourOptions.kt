@@ -219,5 +219,7 @@ private fun ClientColourOptions(onClients: (() -> Unit)?) {
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("colours.clients")) {
             GlyphLabel(R.drawable.chunks_glyph_connections, "Client settings")
         }
+        // Connections holds remote clients only, so this device's own colour is here.
+        EnvironmentColourPreference(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "Local")
     }
 }

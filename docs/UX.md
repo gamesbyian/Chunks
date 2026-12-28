@@ -574,7 +574,7 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 - **Ratios.** The label and value have one colour: green when the two decimals shown are 1.00 or more, red when they are less. An unknown ratio has no colour. A value from an old report is dimmed like the card's other values.
 - **Colours** are in Options, Appearance: status badges, progress bars, transfer rates, ratio, piece map, storage, switches and choices, and the interface accent. The accent also colours main buttons. Each choice applies and is saved at once, and two example cards, drawn by the transfer list itself, show it. A chosen hue follows the theme and is moved toward the text colour only as far as it needs to stay readable.
 - **Theme colour** is the default everywhere. Each group and the whole page can be reset. A reset keeps every other setting, including whether ratios have a colour at all.
-- **Client colours** belong to each client. Appearance has only their on/off switch and a button to Connections. The colour for this device is on the Connections page itself, because it has no login of its own. No reset of the interface colours changes a client's colour.
+- **Client colours** belong to each client. Appearance has their on/off switch, a button to Connections, and the colour of this device, which has no entry in Connections. No reset of the interface colours changes a client's colour.
 
 ### Going back (2026-12-28)
 
