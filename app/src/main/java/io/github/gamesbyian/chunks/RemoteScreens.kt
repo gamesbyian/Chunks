@@ -235,8 +235,7 @@ internal fun ConnectionScreen(
         }
     }
     var pendingForget by remember { mutableStateOf<String?>(null) }
-    var extraToolsOpen by rememberSaveable { mutableStateOf(false) }
-    var currentServerToolsOpen by rememberSaveable { mutableStateOf(false) }
+    var tool by rememberSaveable { mutableStateOf<ConnectionTool?>(null) }
     var editingRemoteDefault by remember(remoteForDefaultFolder) { mutableStateOf(false) }
     var remoteDefaultNotice by remember(remoteForDefaultFolder) { mutableStateOf<String?>(null) }
     if (editingRemoteDefault && remoteForDefaultFolder != null) {
@@ -265,18 +264,20 @@ internal fun ConnectionScreen(
     var showNewConnectionForm by rememberSaveable { mutableStateOf(loginRequested) }
     LaunchedEffect(loginRequested) { if (loginRequested) showNewConnectionForm = true }
     var managedProfileId by rememberSaveable { mutableStateOf<String?>(null) }
-    val settingsShortcut = currentRTorrentSettingsTarget(remoteForDefaultFolder, connectedProfileId,
-        connectedSessionName != null && connectedSessionVerified && !loading, readOnlyConnectedProfileId)
-    val currentShortcut = androidx.compose.runtime.rememberUpdatedState(settingsShortcut)
     val activeCardId = connectedProfileId ?: "transient-verified-session"
     val managingConnected = managedProfileId == activeCardId && connectedSessionName != null
-    val rosterVisible = managedProfileId == null && !showNewConnectionForm
+    val rosterVisible = managedProfileId == null && !showNewConnectionForm && tool == null
+    // The one open subject of the client being managed.
+    var openSection by rememberSaveable(managedProfileId) { mutableStateOf<String?>(null) }
+    val toggleSection: (String) -> Unit = { openSection = if (openSection == it) null else it }
     val openNewConnection = {
         onAddConnection()
         managedProfileId = null
+        tool = null
         showNewConnectionForm = true
     }
     fun returnToRoster() {
+        tool = null
         addLogin?.abandon()
         managedProfileId = null
         showNewConnectionForm = false
@@ -302,7 +303,7 @@ internal fun ConnectionScreen(
             showNewConnectionForm = false
         }
     }
-    LaunchedEffect(showNewConnectionForm, managedProfileId) { connectionList.scrollToItem(0) }
+    LaunchedEffect(showNewConnectionForm, managedProfileId, tool) { connectionList.scrollToItem(0) }
     // Only a verified connected client has readable settings; otherwise the roster is shown as before.
     // Navigation only: no read or write is sent until the settings section itself loads.
     val transientProtocol = connectedTransientProtocolProfile?.takeIf { profile ->
@@ -344,6 +345,7 @@ internal fun ConnectionScreen(
         }
         if (target != null) {
             showNewConnectionForm = false
+            tool = null
             pendingForget = null
             managedProfileId = target
             openedDirectly = target
@@ -376,13 +378,14 @@ internal fun ConnectionScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = connectionList,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        // No room above the first entry: the list would show there, past the pinned Add button.
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(if (rosterVisible) "Connections" else if (showNewConnectionForm) "Connect client" else "Manage client",
+                Text(if (rosterVisible) "Connections" else if (showNewConnectionForm) "Connect client" else tool?.title ?: "Client settings",
                     style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (!rosterVisible) OutlinedButton(onClick = ::returnToRoster, modifier = Modifier.heightIn(min = 48.dp)) { Text("Connections") }
             }
@@ -407,7 +410,8 @@ internal fun ConnectionScreen(
             } else stickyHeader(key = "add-connection") {
                 Surface(color = ChunksColors.Background) {
                 Button(onClick = openNewConnection, enabled = !loading,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.CONNECTION_ADD)) {
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp)
+                        .testTag(ChunksSemantics.CONNECTION_ADD)) {
                     Text("+ Add connection")
                 }
                 }
@@ -431,6 +435,7 @@ internal fun ConnectionScreen(
                     }
                 }
             }
+            if (total > 0) item(key = "torrent-clients") { ConnectionHeading("Torrent clients") }
             items(visible, key = { it.id }) { entry ->
                 ConnectionRosterCard(entry, loading = loading,
                     onPrimary = {
@@ -442,50 +447,34 @@ internal fun ConnectionScreen(
                             showNewConnectionForm = true
                         }
                     },
-                    onManage = { managedProfileId = entry.id },
-                    onSettings = if (!entry.connected || entry.id != activeCardId || settingsShortcut == null) null else ({
-                        if (currentShortcut.value?.remote === settingsShortcut.remote) {
-                            settingsOpenFor = settingsShortcut
-                            managedProfileId = entry.id
-                        }
-                    }))
+                    onSettings = { managedProfileId = entry.id })
             }
             items(protocols, key = { "readonly-profile-" + it.id }) { profile ->
-                Card(colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(profile.label, style = MaterialTheme.typography.titleMedium)
-                        protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
-                        val kindName = RemoteProtocolLabels.kind(profile.backend)
-                        Text(kindName + " · " +
-                            if (readOnlyConnectedProfileId == profile.id) "Recently verified"
-                            else "Saved connection",
-                            style = MaterialTheme.typography.bodySmall)
-                        ResponsiveActionGroup(maxColumns = 2) { cell ->
-                            OutlinedButton(onClick = { onViewReadOnlyProfile(profile, BiglyAccount.Panel.INVENTORY) },
-                                enabled = !loading, modifier = cell.heightIn(min = 48.dp)
-                                    .testTag("protocol-profile-view-" + profile.id)) {
-                                Text(if (profile.backend == RemoteBackendKind.BIGLYBT) "Read inventory" else "View transfers")
-                            }
-                            OutlinedButton(onClick = { managedProfileId = profile.id },
-                                modifier = cell.heightIn(min = 48.dp)
-                                    .testTag("protocol-profile-manage-" + profile.id)) {
-                                Text("Manage")
-                            }
-                        }
+                val verified = readOnlyConnectedProfileId == profile.id
+                ConnectionCard(profile.label, listOfNotNull(RemoteProtocolLabels.kind(profile.backend),
+                        protocolAccountReference(profile.id)?.let { "Account $it" }).joinToString(" · "),
+                    status = if (verified) "Recently verified" else "Not connected",
+                    tone = if (verified) ChunksTone.COMPLETE else ChunksTone.INACTIVE) { cell ->
+                    Button(onClick = { onViewReadOnlyProfile(profile, BiglyAccount.Panel.INVENTORY) },
+                        enabled = !loading, contentPadding = CompactButtonPadding, modifier = cell
+                            .testTag("protocol-profile-view-" + profile.id)
+                            .semantics { contentDescription = "View transfers on " + profile.label }) {
+                        GlyphLabel(R.drawable.chunks_glyph_transfers, "Transfers")
+                    }
+                    OutlinedButton(onClick = { managedProfileId = profile.id }, contentPadding = CompactButtonPadding,
+                        modifier = cell.testTag("protocol-profile-manage-" + profile.id)
+                            .semantics { contentDescription = "Settings for " + profile.label }) {
+                        GlyphLabel(R.drawable.chunks_glyph_settings, "Settings")
                     }
                 }
             }
             if (error != null) item { Notice("Connection needs attention", error) }
         }
         if (managingConnected) item {
-            Card(colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {
-                Column(Modifier.fillMaxWidth().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsCard(raised = true) {
                     Text((if (connectedSessionVerified) "Connected · " else "Connection unverified · ") + connectedSessionName,
                         style = MaterialTheme.typography.titleMedium)
-                    Text(if (connectedSessionVerified) "This verified session is available in Transfers."
-                        else "Last connection is unverified. Inventory may be out of date.",
+                    if (!connectedSessionVerified) Text("Last connection is unverified. Inventory may be out of date.",
                         style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onViewConnectedTransfers,
@@ -498,92 +487,21 @@ internal fun ConnectionScreen(
                             Text("Disconnect")
                         }
                     }
-                    if (remoteForDefaultFolder != null) {
-                        Text(
-                            "New downloads: " + (savedDefaultFolder ?: "rTorrent default folder"),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                editingRemoteDefault = true
-                                remoteDefaultNotice = null
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) { GlyphLabel(R.drawable.chunks_glyph_folder, "Choose default download folder") }
-                        if (savedDefaultFolder != null) {
-                            TextButton(
-                                onClick = {
-                                    remoteDefaultNotice =
-                                        if (onSaveDefaultFolder(null))
-                                            "This remote client will use its rTorrent default again."
-                                        else "Could not clear the saved default folder."
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) { Text("Use rTorrent default") }
-                        }
-                        remoteDefaultNotice?.let { notice ->
-                            Text(notice, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    if (connectedSessionVerified && connectedSessionName != null && remoteForDefaultFolder != null) {
-                        RTorrentBandwidthSettingsEntry(connectedSessionName, connectedProfileId, remoteForDefaultFolder,
-                            initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.RTorrent)?.remote === remoteForDefaultFolder)
-                    }
-                    OutlinedButton(onClick = { currentServerToolsOpen = !currentServerToolsOpen },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .semantics {
-                                stateDescription = if (currentServerToolsOpen) "Expanded" else "Collapsed"
-                            }) {
-                        Text(if (currentServerToolsOpen) "Hide current remote client tools" else "Current remote client tools")
-                    }
-                    if (connectedSessionVerified && connectedProfileId != null)
-                        ServerToolsEntry(connectedProfileId, connectedSessionName.orEmpty())
-                    if (currentServerToolsOpen) {
-                        Text("rTorrent " + connectedVersion + " · selected view " + connectedRequestedView,
-                            style = MaterialTheme.typography.bodySmall)
-                        Text("A filtered rTorrent view is not proof of a complete account inventory.",
-                            style = MaterialTheme.typography.bodySmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("main", "default", "started", "stopped").forEach { view ->
-                                FilterChip(selected = connectedRequestedView == view,
-                                    onClick = { onSelectConnectedView(view) }, label = { Text(view) },
-                                    modifier = Modifier.heightIn(min = 48.dp))
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ResponsiveActionGroup(maxColumns = 2) { place ->
-                                OutlinedButton(onClick = onLoadConnectedView, enabled = !loading,
-                                    modifier = place) {
-                                    Text(if (loading) "Refreshing…" else "Load view")
-                                }
-                                OutlinedButton(onClick = onConnectedSeedingRules,
-                                    modifier = place) {
-                                    Text("Seeding rules")
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
         if (managedProfileId != null &&
             (savedProfiles.isNotEmpty() || readOnlySavedProfiles.isNotEmpty())) {
             /* Secondary profile settings, available independently of remembered-login preference. */
-            item {
-                Text("Profile settings", style = MaterialTheme.typography.titleMedium)
-            }
             items(savedProfiles.filter { it.id == managedProfileId }, key = { "manage-profile-" + it.id }) { profile ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(profile.label, style = MaterialTheme.typography.titleMedium)
+                SettingsCard {
+                    Text(if (managingConnected) "Connection and login" else profile.label, style = MaterialTheme.typography.titleMedium)
                     protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
                     Text(profile.address, style = MaterialTheme.typography.bodySmall)
                     if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             savedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
                     }
-                    if (!managingConnected) Text("Disconnected · connect to use remote folder browsing and remote client tools.",
+                    if (!managingConnected) Text("Not connected. Connect to change settings on the client itself.",
                         style = MaterialTheme.typography.bodySmall)
                     val confirmSensitive = rememberSensitiveActionGate(
                         io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAccount(profile.credentials.endpoint, profile.credentials.username))
@@ -601,6 +519,22 @@ internal fun ConnectionScreen(
                             modifier = place) {
                             Text("View available inventory (read only)")
                         }
+                        if (pendingForget != profile.id) {
+                            OutlinedButton(onClick = {
+                                renameProfileId = profile.id
+                                renameDraft = profile.label
+                                renameNotice = null
+                                pendingForget = null
+                            }, enabled = !loading && !renameBusy, modifier = place.semantics {
+                                contentDescription = "Rename saved " + profile.label + " on " + profile.address
+                            }) { GlyphLabel(R.drawable.chunks_glyph_rename, "Rename") }
+                            OutlinedButton(onClick = {
+                                pendingForget = profile.id
+                                renameProfileId = null
+                            }, enabled = !loading && !renameBusy, modifier = place.semantics {
+                                contentDescription = "Forget saved " + profile.label + " on " + profile.address
+                            }) { Text("Forget " + profile.label) }
+                        }
                     }
                     if (pendingForget == profile.id) {
                         Text("Forget saved credentials for this account? Torrents are unchanged.",
@@ -614,34 +548,6 @@ internal fun ConnectionScreen(
                             OutlinedButton(onClick = { pendingForget = null },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                 Text("Cancel")
-                            }
-                        }
-                    } else {
-                        Row(Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
-                                renameProfileId = profile.id
-                                renameDraft = profile.label
-                                renameNotice = null
-                                pendingForget = null
-                            }, enabled = !loading && !renameBusy,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                    .semantics {
-                                        contentDescription =
-                                            "Rename saved " + profile.label + " on " + profile.address
-                                    }) {
-                                GlyphLabel(R.drawable.chunks_glyph_rename, "Rename")
-                            }
-                            OutlinedButton(onClick = {
-                                pendingForget = profile.id
-                                renameProfileId = null
-                            }, enabled = !loading && !renameBusy,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                    .semantics {
-                                        contentDescription =
-                                            "Forget saved " + profile.label + " on " + profile.address
-                                    }) {
-                                Text("Forget " + profile.label)
                             }
                         }
                     }
@@ -680,6 +586,34 @@ internal fun ConnectionScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+        if (managingConnected && remoteForDefaultFolder != null) item(key = "manage-on-client") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (connectedSessionVerified && connectedSessionName != null)
+                    RTorrentBandwidthSettingsEntry(connectedSessionName, connectedProfileId, remoteForDefaultFolder,
+                        initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.RTorrent)?.remote === remoteForDefaultFolder)
+                ClientSettingsSection("Download folder", savedDefaultFolder ?: "rTorrent default folder", openSection == "folder",
+                    { toggleSection("folder") }) {
+                    OutlinedButton(onClick = {
+                        editingRemoteDefault = true
+                        remoteDefaultNotice = null
+                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        GlyphLabel(R.drawable.chunks_glyph_folder, "Choose default download folder")
+                    }
+                    if (savedDefaultFolder != null) TextButton(onClick = {
+                        remoteDefaultNotice = if (onSaveDefaultFolder(null)) "This remote client will use its rTorrent default again."
+                            else "Could not clear the saved default folder."
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use rTorrent default") }
+                    remoteDefaultNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+        items(savedProfiles.filter { it.id == managedProfileId }, key = { "manage-more-" + it.id }) { profile ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ClientAutomationSections(profile.id, openSection, toggleSection)
+                SettingsCard {
                     // Saved profile colour belongs with the exact connection, not
                     // in the Transfers catalog. The immutable profile ID is authority.
                     EnvironmentColourPreference(
@@ -688,6 +622,31 @@ internal fun ConnectionScreen(
                         configuredIds = listOf(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) +
                             savedProfiles.map { io.github.gamesbyian.chunks.model.EnvironmentId(it.id) },
                         accessibilityLabel = profile.label + " on " + profile.address)
+                }
+            }
+        }
+        if (managingConnected) item(key = "manage-client-tools") {
+            ClientSettingsSection("Client tools", "Server status, other views and seeding rules", openSection == "tools",
+                { toggleSection("tools") }) {
+                if (connectedSessionVerified && connectedProfileId != null)
+                    ServerToolsEntry(connectedProfileId, connectedSessionName.orEmpty())
+                Text("rTorrent " + connectedVersion + " · selected view " + connectedRequestedView,
+                    style = MaterialTheme.typography.bodySmall)
+                Text("A filtered rTorrent view is not proof of a complete account inventory.",
+                    style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("main", "default", "started", "stopped").forEach { view ->
+                        FilterChip(selected = connectedRequestedView == view,
+                            onClick = { onSelectConnectedView(view) }, label = { Text(view) },
+                            modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                }
+                ResponsiveActionGroup(maxColumns = 2) { place ->
+                    OutlinedButton(onClick = onLoadConnectedView, enabled = !loading, modifier = place) {
+                        Text(if (loading) "Refreshing…" else "Load view")
+                    }
+                    OutlinedButton(onClick = onConnectedSeedingRules, modifier = place) { Text("Seeding rules") }
                 }
             }
         }
@@ -705,17 +664,17 @@ internal fun ConnectionScreen(
         if (managedProfileId != null) {
             items(readOnlySavedProfiles.filter { it.id == managedProfileId },
                 key = { "manage-readonly-profile-" + it.id }) { profile ->
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsCard {
                     Text(profile.label, style = MaterialTheme.typography.titleMedium)
                     protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
-                    if (profile.id == readOnlyConnectedProfileId && pendingForget != profile.id)
-                        ServerToolsEntry(profile.id, profile.label)
                     if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
                     }
-                    val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT
-                    Text(if (profile.backend == RemoteBackendKind.ARIA2)
+                    AboutToggle(RemoteProtocolLabels.kind(profile.backend), openSection == "about") { toggleSection("about") }
+                    if (openSection == "about") Text(if (profile.backend == RemoteBackendKind.ARIA2)
                         "Add a paused v1 .torrent in the default folder or a folder you enter. Details offers eligible Start, Stop, file choices, limits and removal while keeping files. Client settings include defaults for new transfers."
                         else if (inventoryOnly) "Read inventory to review queue order and limits. Open Transfers for eligible actions or enable stopped Add for a public v1 .torrent."
                         else "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
@@ -724,17 +683,6 @@ internal fun ConnectionScreen(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text(if (profile.backend == RemoteBackendKind.BIGLYBT) "Read inventory" else "View transfers")
                     }
-                    if (inventoryOnly && pendingForget != profile.id) {
-                        BiglyManageActions(!loading) { panel -> onViewReadOnlyProfile(profile, panel) }
-                        BiglyReportImport(profile, !loading) { panel -> onViewReadOnlyProfile(profile, panel) }
-                        io.github.gamesbyian.chunks.snapshots.BiglySnapshotImport(profile, !loading) { panel -> onViewReadOnlyProfile(profile, panel) }
-                    }
-                    if (!inventoryOnly && pendingForget != profile.id && !loading)
-                        ProtocolBandwidthSettingsEntry(profile,
-                            initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == profile.id ||
-                                (readOnlyConnectedProfileId != profile.id &&
-                                    (settingsOpenFor as? NativeClientSettingsTarget.Saved)?.profileId == profile.id),
-                            reconnect = readOnlyConnectedProfileId != profile.id)
                     if (pendingForget == profile.id) {
                         Text("Forget this connection's saved login? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
@@ -789,6 +737,20 @@ internal fun ConnectionScreen(
                                 modifier = cell.heightIn(min = 48.dp)) { Text("Cancel") }
                         }
                     }
+                }
+                if (inventoryOnly && pendingForget != profile.id) SettingsCard {
+                    BiglyManageActions(!loading) { panel -> onViewReadOnlyProfile(profile, panel) }
+                    BiglyReportImport(profile, !loading) { panel -> onViewReadOnlyProfile(profile, panel) }
+                    io.github.gamesbyian.chunks.snapshots.BiglySnapshotImport(profile, !loading) { panel -> onViewReadOnlyProfile(profile, panel) }
+                }
+                if (!inventoryOnly && pendingForget != profile.id && !loading)
+                    ProtocolBandwidthSettingsEntry(profile,
+                        initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == profile.id ||
+                            (readOnlyConnectedProfileId != profile.id &&
+                                (settingsOpenFor as? NativeClientSettingsTarget.Saved)?.profileId == profile.id),
+                        reconnect = readOnlyConnectedProfileId != profile.id)
+                ClientAutomationSections(profile.id, openSection, toggleSection)
+                SettingsCard {
                     EnvironmentColourPreference(
                         id = io.github.gamesbyian.chunks.model.EnvironmentId(profile.id),
                         label = profile.label,
@@ -796,6 +758,9 @@ internal fun ConnectionScreen(
                             (savedProfiles.map { io.github.gamesbyian.chunks.model.EnvironmentId(it.id) } +
                                 readOnlySavedProfiles.map { io.github.gamesbyian.chunks.model.EnvironmentId(it.id) }),
                         accessibilityLabel = profile.label + " connection")
+                }
+                if (profile.id == readOnlyConnectedProfileId && pendingForget != profile.id)
+                    ServerToolsEntry(profile.id, profile.label)
                 }
             }
         }
@@ -1012,25 +977,18 @@ internal fun ConnectionScreen(
                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
         } // Explicit Add/Edit connection form.
-        if (android.os.Build.VERSION.SDK_INT >= 37) item(key = "connection-network-access") {
-            ConnectionNetworkAccess()
+        if (showNewConnectionForm && android.os.Build.VERSION.SDK_INT >= 37 || tool == ConnectionTool.NETWORK)
+            item(key = "connection-network-access") { ConnectionNetworkAccess() }
+        if (rosterVisible) {
+            item(key = "connection-tools-heading") { ConnectionHeading("Services and tools") }
+            item(key = "connection-tools") { ConnectionToolList(ConnectionTool.available(enableAdditionalProtocols)) { tool = it } }
+            item(key = "remote-background-monitor") { RemoteBackgroundMonitorSection() }
         }
-        if (rosterVisible) item(key = "remote-background-monitor") { RemoteBackgroundMonitorSection() }
-        item { MediaManagerConnectionPanel() }
-        if (rosterVisible && enableAdditionalProtocols) item(key = "additional-client-inspection") {
-            AdditionalClientInspection()
-        }
-        // Offline tools need no connection: keep them reachable from the roster itself
-        // (zero profiles included), not only after starting "+ Add connection".
-        item {
-            OutlinedButton(
-                onClick = { extraToolsOpen = !extraToolsOpen },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .semantics {
-                        stateDescription = if (extraToolsOpen) "Expanded" else "Collapsed"
-                    }
-            ) { GlyphLabel(R.drawable.chunks_glyph_collection, if (extraToolsOpen) "Hide offline tools" else "More offline tools") }
-            if (extraToolsOpen) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (tool == ConnectionTool.MANAGERS) item(key = "media-managers") { MediaManagerConnectionPanel() }
+        if (tool == ConnectionTool.OTHER_CLIENTS) item(key = "additional-client-inspection") { AdditionalClientInspection() }
+        // Offline tools need no connection: they are reachable with no saved client at all.
+        if (tool == ConnectionTool.OFFLINE) item(key = "offline-tools") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionTile("Inspect a local ZIP without connecting", ChunksColors.Yellow,
                     onClick = onLocalZipReview, modifier = Modifier.fillMaxWidth(),
                     icon = R.drawable.chunks_glyph_archive, stacked = false)

@@ -281,7 +281,7 @@ internal fun savedSettingsReady(profile: CombinedReadOnlyProtocolProfile): Boole
 @Composable
 private fun BandwidthSettingsToggle(opened: Boolean, onToggle: () -> Unit) {
     OutlinedButton(onClick = onToggle, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (opened) "Close client settings" else "Client settings")
+        Text(if (opened) "Close speed, queue and network" else "Speed, queue and network")
     }
 }
 

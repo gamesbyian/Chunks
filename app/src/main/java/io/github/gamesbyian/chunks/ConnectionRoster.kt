@@ -1,14 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +10,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.FlowRow
 
 /** Search only display facts. Never index a login, address, full ID or daemon locator. */
 internal fun matchesAccountSearch(query: String, name: String, client: String, id: String): Boolean {
@@ -58,37 +52,38 @@ internal fun unifiedConnectionRoster(
     return (transient + saved).sortedByDescending { it.connected }
 }
 
+/** A saved or signed-in client in the Connections list: who it is, how it stands, its transfers and its settings. */
 @Composable
-internal fun ConnectionRosterCard(entry: ConnectionRosterEntry, loading: Boolean,
-                                  onPrimary: () -> Unit, onManage: () -> Unit, onSettings: (() -> Unit)? = null) {
-    Card(Modifier.fillMaxWidth().testTag("connection-profile-" + entry.id),
-        colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ChunksGlyph(R.drawable.chunks_glyph_connections, 24.dp,
-                    if (entry.connected) ChunksColors.Green else ChunksColors.TextSecondary)
-                Text(entry.name, style = TransferTitleStyle, modifier = Modifier.weight(1f))
-            }
-            protocolAccountReference(entry.id)?.let { Text("rTorrent · Account $it", style = MaterialTheme.typography.bodySmall) }
-            entry.disambiguation?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-            StatusPill(if (entry.connected) "Connected" + (if (entry.profile == null) " · login not remembered" else "")
-                else if (entry.needsAttention) "Needs attention · connection unverified"
-                else "Disconnected · saved profile",
-                if (entry.connected) ChunksTone.COMPLETE else if (entry.needsAttention) ChunksTone.PAUSED else ChunksTone.INACTIVE, chosen = null)
-            ResponsiveActionGroup(maxColumns = 2) { cell ->
-                Button(onClick = onPrimary, enabled = !loading, modifier = cell
-                    .then(if (entry.connected) Modifier.testTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS) else Modifier)
-                    .semantics {
-                    contentDescription = (if (entry.connected) "View transfers on " else "Connect to ") + entry.name + (entry.disambiguation?.let { ", $it" } ?: "")
-                }) { Text(if (entry.connected) "View transfers" else "Connect") }
-                OutlinedButton(onClick = onManage, modifier = cell.semantics {
-                    contentDescription = "Manage " + entry.name + (entry.disambiguation?.let { ", $it" } ?: "")
-                }) { GlyphLabel(R.drawable.chunks_glyph_settings, "Manage") }
-            }
-            if (entry.connected && onSettings != null) OutlinedButton(onClick = onSettings,
-                enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Review client settings")
-            }
+internal fun ConnectionRosterCard(entry: ConnectionRosterEntry, loading: Boolean, onPrimary: () -> Unit, onSettings: () -> Unit) {
+    val spoken = entry.name + (entry.disambiguation?.let { ", $it" } ?: "")
+    ConnectionCard(entry.name, listOfNotNull("rTorrent", protocolAccountReference(entry.id)?.let { "Account $it" },
+            entry.disambiguation).joinToString(" · "),
+        status = if (entry.connected) "Connected" + (if (entry.profile == null) " · login not remembered" else "")
+            else if (entry.needsAttention) "Needs attention · connection unverified" else "Not connected",
+        tone = if (entry.connected) ChunksTone.COMPLETE else if (entry.needsAttention) ChunksTone.PAUSED else ChunksTone.INACTIVE,
+        Modifier.testTag("connection-profile-" + entry.id)) { cell ->
+        Button(onClick = onPrimary, enabled = !loading, contentPadding = CompactButtonPadding, modifier = cell
+            .then(if (entry.connected) Modifier.testTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS) else Modifier)
+            .semantics { contentDescription = (if (entry.connected) "View transfers on " else "Connect to ") + spoken }) {
+            if (entry.connected) GlyphLabel(R.drawable.chunks_glyph_transfers, "Transfers")
+            else GlyphLabel(R.drawable.chunks_glyph_connections, "Connect")
         }
+        OutlinedButton(onClick = onSettings, contentPadding = CompactButtonPadding, modifier = cell
+            .testTag("connection-settings-" + entry.id)
+            .semantics { contentDescription = "Settings for $spoken" }) { GlyphLabel(R.drawable.chunks_glyph_settings, "Settings") }
     }
 }
+
+/** The one look of a client in the Connections list, whichever kind it is. */
+@Composable
+internal fun ConnectionCard(name: String, client: String, status: String, tone: ChunksTone, modifier: Modifier = Modifier,
+                            actions: @Composable (Modifier) -> Unit) =
+    SettingsCard(modifier, raised = true) {
+        Text(name, style = TransferTitleStyle)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            StatusPill(status, tone, chosen = null)
+            Text(client, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        }
+        ResponsiveActionGroup(maxColumns = 2, content = actions)
+    }

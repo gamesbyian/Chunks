@@ -316,7 +316,7 @@ class ChunksMainActivityAtlasTest {
             }
             rule.onNodeWithText("Continue to Connections").performClick()
             rule.waitUntil(60_000) {
-                rule.onAllNodesWithText("View transfers").fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS)).fetchSemanticsNodes().isNotEmpty()
             }
             LazyComposeActions.activateOnce(rule,
                 androidx.compose.ui.test.hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS))

@@ -3912,7 +3912,7 @@ SettingsCard {
         SettingsCard { LocalZipInterruptedExtractions() }
         }
         if (optionsCategory == OptionsCategory.AUTOMATION && localOptionsSearch.isBlank()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalCompletionAutomationOptions(onCombined) }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalCompletionAutomationOptions(onCombined, onConnections) }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.NOTIFICATIONS && localOptionsSearch.isBlank()) {
             AppNotificationOptions(resumeTick, onDiscover)

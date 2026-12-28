@@ -10,6 +10,6 @@ internal fun ComposeTestRule.openConnectionFormIfNeeded(allowConnected: Boolean 
     if (add.fetchSemanticsNodes().isNotEmpty()) add.onFirst().performScrollTo().performClick()
 }
 internal fun ComposeTestRule.openConnectedManageIfNeeded() {
-    val manage = onAllNodesWithText("Manage")
+    val manage = onAllNodes(hasContentDescription("Settings for ", substring = true))
     if (manage.fetchSemanticsNodes().isNotEmpty()) manage.onFirst().performScrollTo().performClick()
 }

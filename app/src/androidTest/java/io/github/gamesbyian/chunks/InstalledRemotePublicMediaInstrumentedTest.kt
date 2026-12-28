@@ -187,7 +187,7 @@ class InstalledRemotePublicMediaInstrumentedTest {
                 rule.onNodeWithText("Continue to Connections").performClick()
                 waitFor("connected card") {
                     runCatching { scrollTo("Connected") }
-                    visible("Connected") && visible("View transfers")
+                    visible("Connected") && rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS)).fetchSemanticsNodes().isNotEmpty()
                 }
                 rule.onNodeWithTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS).performClick()
                 waitFor("remote fixture row in canonical Transfers", 60_000) {

@@ -1081,7 +1081,7 @@ class ProtocolClientInstalledJourneyTest {
         val profileId = profiles.list().single { it.backend == kind && it.credentials.endpoint == url }.id
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
         clickOnce("protocol-profile-manage-$profileId", "Manage exact bandwidth profile")
-        val entry = hasText("Client settings") and isEnabled()
+        val entry = hasText("Speed, queue and network") and isEnabled()
         waitFor("exact profile client settings") {
             runCatching { scrollToNode(entry); true }.getOrDefault(false)
         }

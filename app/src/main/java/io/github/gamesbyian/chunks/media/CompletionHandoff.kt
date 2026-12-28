@@ -396,13 +396,14 @@ internal object CompletionHandoff {
             write { putString(K_JOURNAL, encodeJournal(current.filter { it.key != record.key })).putString(K_SENT, encodeSent(sent)) }
         }
 
-        /** Remove finished records, or with [includeUnconfirmed] all. Sent hashes stay, so nothing is resent. */
-        fun clear(includeUnconfirmed: Boolean, device: Boolean = false): Boolean = synchronized(LOCK) {
+        /** Remove finished records, or with [includeUnconfirmed] all, of [rules] or of every rule. Sent hashes stay, so nothing is resent. */
+        fun clear(includeUnconfirmed: Boolean, device: Boolean = false, rules: Set<String>? = null): Boolean = synchronized(LOCK) {
             if (inFlight.isNotEmpty()) return@synchronized false
             val current = journalOrNull() ?: return@synchronized false
             val sent = retained(current) ?: return@synchronized false
             write {
-                putString(K_JOURNAL, encodeJournal(current.filter { it.device != device || it.state.open && !includeUnconfirmed }))
+                putString(K_JOURNAL, encodeJournal(current.filter { it.device != device || rules != null && it.ruleId !in rules ||
+                    it.state.open && !includeUnconfirmed }))
                     .putString(K_SENT, encodeSent(sent))
             }
         }

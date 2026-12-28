@@ -57,17 +57,17 @@ class ConnectionsRemoteIntroTest {
         val selected = mutableListOf<String>(); val viewed = mutableListOf<String>()
         render(listOf(first, second), onProfile = { selected += it.id }, onView = { viewed += it.id })
         rule.onNodeWithText("Connect to a remote client").assertDoesNotExist()
-        rule.onAllNodesWithText("View transfers").assertCountEquals(0)
+        rule.onAllNodesWithText("Transfers").assertCountEquals(0)
         action(second.id, "Connect").performClick()
         assertEquals(listOf(second.id), selected)
         assertTrue(viewed.isEmpty())
         rule.onNodeWithTag(ChunksSemantics.CONNECTION_NAME).assertExists()
     }
-    @Test fun readOnlyInventoryRemainsDistinctFromExplicitConnectUnderManage() {
+    @Test fun readOnlyInventoryRemainsDistinctFromExplicitConnectUnderSettings() {
         val first = profile(1); val second = profile(2)
         val selected = mutableListOf<String>(); val viewed = mutableListOf<String>()
         render(listOf(first, second), onProfile = { selected += it.id }, onView = { viewed += it.id })
-        action(second.id, "Manage").performClick()
+        action(second.id, "Settings").performClick()
         rule.onNodeWithText(second.address).assertExists()
         rule.onNodeWithText("View available inventory (read only)").performScrollTo().performClick()
         assertEquals(listOf(second.id), viewed)
@@ -75,7 +75,7 @@ class ConnectionsRemoteIntroTest {
         rule.onNodeWithText("Edit connection / login").performScrollTo().performClick()
         assertEquals(listOf(second.id), selected)
     }
-    @Test fun connectedProfileAppearsOnceWithViewAndManageAndDisconnectIsSecondary() {
+    @Test fun connectedProfileAppearsOnceWithTransfersAndSettingsAndDisconnectIsSecondary() {
         var views = 0; var disconnects = 0
         val profile = profile(1)
         render(listOf(profile), "Studio", onCurrent = { views++ }, onDisconnect = { disconnects++ })
@@ -83,9 +83,9 @@ class ConnectionsRemoteIntroTest {
         rule.onNodeWithText("Connected").assertExists()
         rule.onNodeWithText("Saved servers").assertDoesNotExist()
         rule.onNodeWithText("Disconnect").assertDoesNotExist()
-        rule.onNodeWithText("View transfers").performClick()
+        rule.onNodeWithText("Transfers").performClick()
         assertEquals(1, views); assertEquals(0, disconnects)
-        action(profile.id, "Manage").performClick()
+        action(profile.id, "Settings").performClick()
         rule.onNodeWithText("Disconnect").performScrollTo().performClick()
         assertEquals(1, disconnects)
     }
@@ -94,7 +94,7 @@ class ConnectionsRemoteIntroTest {
         val p = profile(1)
         render(listOf(p), scale = 2f)
         action(p.id, "Connect").performScrollTo().assertHeightIsAtLeast(48.dp)
-        action(p.id, "Manage").performScrollTo().assertHeightIsAtLeast(48.dp)
+        action(p.id, "Settings").performScrollTo().assertHeightIsAtLeast(48.dp)
         rule.onNodeWithText(p.address).assertDoesNotExist()
     }
 }

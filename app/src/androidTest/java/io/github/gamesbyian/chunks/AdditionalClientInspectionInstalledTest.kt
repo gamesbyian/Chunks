@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
@@ -38,7 +39,8 @@ class AdditionalClientInspectionInstalledTest {
         val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
         val before = profiles.list().map { it.id }
         rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
-        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Inspect an additional client"))
+        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasTestTag(ConnectionTool.OTHER_CLIENTS.tag))
+        rule.onNodeWithTag(ConnectionTool.OTHER_CLIENTS.tag).performClick()
         rule.onNodeWithText("Inspect an additional client").performClick()
         rule.onNodeWithText("BitComet").performScrollTo().performClick()
         LazyComposeActions.replaceText(rule, hasText("HTTPS WebUI root"), "http://127.0.0.1:19098")
@@ -68,7 +70,8 @@ class AdditionalClientInspectionInstalledTest {
         val before = profiles.list().map { it.id }
 
         rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
-        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Inspect an additional client"))
+        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasTestTag(ConnectionTool.OTHER_CLIENTS.tag))
+        rule.onNodeWithTag(ConnectionTool.OTHER_CLIENTS.tag).performClick()
         rule.onNodeWithText("Inspect an additional client").performClick()
         rule.onNodeWithText("BiglyBT").performScrollTo().performClick()
         LazyComposeActions.replaceText(rule, hasText("HTTPS RPC address"), "http://127.0.0.1:19096/transmission/rpc")
@@ -103,7 +106,8 @@ class AdditionalClientInspectionInstalledTest {
         val before = profiles.list().map { it.id }
 
         rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
-        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Inspect an additional client"))
+        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasTestTag(ConnectionTool.OTHER_CLIENTS.tag))
+        rule.onNodeWithTag(ConnectionTool.OTHER_CLIENTS.tag).performClick()
         rule.onNodeWithText("Inspect an additional client").performClick()
         rule.onNodeWithText("aria2").performScrollTo().performClick()
         rule.onNodeWithText("HTTPS RPC address").performScrollTo().performTextInput("http://127.0.0.1:19092/jsonrpc")

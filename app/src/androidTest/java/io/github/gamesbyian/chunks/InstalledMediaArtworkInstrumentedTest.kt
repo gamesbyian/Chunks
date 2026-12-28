@@ -207,7 +207,7 @@ class InstalledMediaArtworkInstrumentedTest {
         }
         rule.onNodeWithText("Continue to Connections").performClick()
         rule.waitUntil(60_000) {
-            rule.onAllNodesWithText("View transfers").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS)).fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS).performScrollTo().performClick()
         rule.waitUntil(30_000) { rule.onAllNodesWithText("2 transfers", substring = true).fetchSemanticsNodes().isNotEmpty() }
