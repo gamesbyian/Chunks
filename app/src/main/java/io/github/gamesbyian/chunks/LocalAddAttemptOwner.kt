@@ -35,7 +35,7 @@ internal class LocalAddAttemptOwner : ViewModel() {
     val addDestination = mutableStateOf<UniversalAddRouteTarget>(UniversalAddRouteTarget.Local)
     val routingAutoAppliedFor = mutableStateOf<String?>(null)
     val routingPersonChoiceFor = mutableStateOf<String?>(null)
-    val artworkExpanded = mutableStateOf(false)
+    val disclosures = UniversalAddDisclosures()
     val sharedTorrentError = mutableStateOf<String?>(null)
     var remoteHandoff by mutableStateOf<PreparedRemoteTorrent?>(null)
         private set

@@ -119,7 +119,7 @@ internal fun VerifiedAddScreen(
     /** Parent-owned choice shared with local Add; no extra Save/Apply interaction. */
     addStartState: androidx.compose.runtime.MutableState<Boolean>? = null,
     addArtworkState: androidx.compose.runtime.MutableState<Boolean>? = null,
-    addArtworkExpandedState: androidx.compose.runtime.MutableState<Boolean>? = null,
+    addDisclosures: UniversalAddDisclosures? = null,
     addAliasState: androidx.compose.runtime.MutableState<String>? = null,
     /** Saves only the confirmed new exact-account Chunks list alias. */
     onVerifiedAlias: (String, String) -> Boolean = { _, _ -> false },
@@ -912,7 +912,7 @@ internal fun VerifiedAddScreen(
             automaticArtwork = it
             awaitingConfirmation = false
         },
-        artworkExpandedState = addArtworkExpandedState,
+        disclosures = addDisclosures,
         originalHandling = originalHandling?.takeIf { !alreadyAttempted && originalDocument != null },
         onBack = onBack,
         // Standalone calls may own the write scope. Production always retains it.

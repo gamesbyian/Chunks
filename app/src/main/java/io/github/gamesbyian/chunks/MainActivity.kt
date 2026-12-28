@@ -481,7 +481,7 @@ internal fun ChunksApp(
         if (section != Section.ADD_CHOOSE) localSnapshotAddReview = false
         if (section != Section.SERVER) connectionUi.addLogin.abandon()
     }
-    val artworkExpanded = retainedAddOwner.artworkExpanded
+    val addDisclosures = retainedAddOwner.disclosures
     // The Transmission/qBittorrent/Deluge attempt lives in the same app-owned owner as
     // Local and rTorrent: its write already runs in that owner's scope, so the receipt,
     // busy state and one-Add claim must survive Activity recreation with it.
@@ -1438,7 +1438,7 @@ internal fun ChunksApp(
                 attemptScope = retainedAddOwner.addAttemptScope,
                 attemptController = retainedAddOwner.attempts,
                 aliasState = addAliasDraft,
-                artworkExpandedState = artworkExpanded,
+                disclosures = addDisclosures,
                 onBack = ::returnFromAdd,
                 onDiscover = { openTool(Section.DISCOVER, Section.ADD_CHOOSE) },
                 externalSourceReading = sharedTorrentReading,
@@ -1476,7 +1476,7 @@ internal fun ChunksApp(
                 addPlaceState = localAddPlace, addFolderState = localAddFolder, addStartState = localAddStart,
                 addArtworkState = addArtworkChoices.onLocal(),
                 addDestinationPicker = if (pane == LocalPane.ADD) addDestinationPicker else null,
-                addArtworkExpandedState = artworkExpanded,
+                addDisclosures = addDisclosures,
                 onLeaveAdd = ::returnFromAdd,
                 addAliasState = addAliasDraft,
                 externalSourceReading = sharedTorrentReading,
@@ -1686,7 +1686,7 @@ internal fun ChunksApp(
                     else verifiedAliasStore.saveVerifiedNewAddAlias(aliasScope, hash, value)
                 },
                 onBack = ::returnFromAdd,
-                addArtworkExpandedState = artworkExpanded,
+                addDisclosures = addDisclosures,
                 onComplete = refresh,
                 onVerifiedAdd = { hash ->
                     if (server === connectedRemote) {

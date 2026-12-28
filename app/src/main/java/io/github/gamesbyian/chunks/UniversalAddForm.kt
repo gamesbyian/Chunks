@@ -51,6 +51,26 @@ internal data class UniversalAddAction(
     val unavailableReason: String? = null
 )
 
+/** Which optional parts of the one Add form are open. Holds no source, folder or other entry. */
+internal class UniversalAddDisclosures(options: Boolean = false, place: Boolean = false, artwork: Boolean = false,
+    private var source: Int? = null) {
+    val options = mutableStateOf(options)
+    val place = mutableStateOf(place)
+    val artwork = mutableStateOf(artwork)
+
+    /** [source] only tells one accepted source from the next. */
+    fun accept(source: Int) {
+        if (this.source != null && this.source != source) { options.value = false; place.value = false }
+        this.source = source
+    }
+
+    companion object {
+        val Saver = androidx.compose.runtime.saveable.listSaver<UniversalAddDisclosures, Any?>(
+            save = { listOf(it.options.value, it.place.value, it.artwork.value, it.source) },
+            restore = { UniversalAddDisclosures(it[0] as Boolean, it[1] as Boolean, it[2] as Boolean, it[3] as Int?) })
+    }
+}
+
 /**
  * The one Add form. With an accepted source it opens on what will be added, where, and Add transfer; the source
  * controls appear only without one or on Change source. Rarely needed choices wait under Additional options.
@@ -81,7 +101,7 @@ internal fun UniversalAddForm(
     lazy: Boolean = false,
     /** Names the transfer in Chunks; null hides the choice. */
     displayName: MutableState<String>? = null,
-    artworkExpandedState: MutableState<Boolean>? = null,
+    disclosures: UniversalAddDisclosures? = null,
     originalHandling: OriginalTorrentHandling? = null,
     onBack: (() -> Unit)? = null,
     backEnabled: Boolean = true,
@@ -91,9 +111,13 @@ internal fun UniversalAddForm(
     val artworkOffered = capabilities.artworkChoice && rememberAddArtworkChoiceOffered()
     // Owned outside all LazyColumn items. A temporary change of Add status
     // or lazy disposal must never collapse what the person is using.
-    val artworkDisclosure = artworkExpandedState ?: rememberSaveable { mutableStateOf(false) }
-    var moreOptions by rememberSaveable { mutableStateOf(false) }
-    var changingPlace by rememberSaveable { mutableStateOf(false) }
+    val open = disclosures ?: rememberSaveable(saver = UniversalAddDisclosures.Saver) { UniversalAddDisclosures() }
+    var moreOptions by open.options
+    var changingPlace by open.place
+    // Leaving Add and coming back keeps what was open. A different source starts compact again.
+    // A file read again for the same Add is still the same source.
+    val sourceMark = chosen?.let { (it.key as? String ?: (it.name + it.facts)).hashCode() }
+    LaunchedEffect(sourceMark) { sourceMark?.let(open::accept) }
     val typing = remember { mutableStateOf(false) }
     // A newly accepted source closes the source controls.
     var changingSource by remember(chosen?.key) { mutableStateOf(false) }
@@ -137,7 +161,7 @@ internal fun UniversalAddForm(
             if (moreOptions) {
                 displayName?.let { UniversalAddDisplayName(it.value, { text -> it.value = text }, chosen?.name, start?.enabled != false) }
                 artwork?.let { AddArtworkChoice(it.checked, it.enabled, artworkOffered,
-                    expandedState = artworkDisclosure, onAutomatic = it.onChange) }
+                    expandedState = open.artwork, onAutomatic = it.onChange) }
                 if (capabilities.originalSourcePolicy && originalHandling != null)
                     OriginalTorrentHandlingSummary(originalHandling)
                 options()

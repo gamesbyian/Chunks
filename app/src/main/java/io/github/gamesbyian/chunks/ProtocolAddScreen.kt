@@ -198,7 +198,7 @@ internal fun ProtocolAddScreen(
     reviewedTorrent: MutableState<PendingLocalAdd?>,
     startState: MutableState<Boolean>,
     artworkState: MutableState<Boolean>? = null,
-    artworkExpandedState: MutableState<Boolean>? = null,
+    disclosures: UniversalAddDisclosures? = null,
     onBack: (() -> Unit)? = null,
     onDiscover: (() -> Unit)? = null,
     attempt: ProtocolAddAttempt,
@@ -679,7 +679,7 @@ internal fun ProtocolAddScreen(
         artwork = UniversalAddToggle(automaticArtwork, !attempt.busy && mine && !unresolved) {
             automaticArtwork = it
         },
-        artworkExpandedState = artworkExpandedState,
+        disclosures = disclosures,
         originalHandling = originalHandling?.takeIf { originalDocument != null && !attempt.busy },
         onBack = onBack,
         options = {

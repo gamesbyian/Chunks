@@ -314,7 +314,7 @@ internal fun LocalEngineScreen(
     addFolderState: androidx.compose.runtime.MutableState<String>? = null,
     addStartState: androidx.compose.runtime.MutableState<Boolean>? = null,
     addArtworkState: androidx.compose.runtime.MutableState<Boolean>? = null,
-    addArtworkExpandedState: androidx.compose.runtime.MutableState<Boolean>? = null,
+    addDisclosures: UniversalAddDisclosures? = null,
     onLeaveAdd: (() -> Unit)? = null,
     /** Shared source-first Add target selector, embedded without creating a second route. */
     addDestinationPicker: (@Composable () -> Unit)? = null,
@@ -1839,7 +1839,7 @@ internal fun LocalEngineScreen(
                             onSkippedChange = { skippedFiles = it; fileLevels = fileLevels - it })
                 },
                 artwork = UniversalAddToggle(automaticArtwork, sourceEnabled) { automaticArtwork = it },
-                artworkExpandedState = addArtworkExpandedState,
+                disclosures = addDisclosures,
                 originalHandling = originalHandling?.takeIf {
                     magnet.isBlank() && add?.originalDocument != null && destination != null
                 },
