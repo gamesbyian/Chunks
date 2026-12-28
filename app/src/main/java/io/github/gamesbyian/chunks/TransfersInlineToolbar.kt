@@ -39,7 +39,9 @@ internal fun TransfersInlineToolbar(
     selected: Int,
     /** False while a batch runs: what it works through stays on screen until its result is known. */
     selectingEnabled: Boolean,
-    onSelecting: () -> Unit
+    onSelecting: () -> Unit,
+    /** Points at the filter button while it is what hides a new transfer. */
+    highlight: RevealHighlight? = null
 ) {
     val field: @Composable (Modifier) -> Unit = { place ->
         ClearableTransferSearchField(
@@ -66,7 +68,9 @@ internal fun TransfersInlineToolbar(
             onClick = onFilters,
             border = toolbarBorder(filtersActive),
             shape = MouldedButtonShape("toolbar.filters", 12.dp),
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier.anchorFilter(highlight)
+                .pulsing(highlight?.filter == true, MouldedButtonShape("toolbar.filters", 12.dp)) { highlight?.strength ?: 0f }
+                .size(48.dp)
                 .testTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
                 .semantics {
                     contentDescription = "Filter, sort and display"

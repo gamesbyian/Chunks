@@ -346,6 +346,7 @@ class InstalledRemotePublicMediaInstrumentedTest {
         val next = hasTestTag(ChunksSemantics.ADD_ANOTHER)
         rule.waitUntil(45_000) {
             runCatching {
+                add.backToAdd()
                 if (rule.onAllNodes(next).fetchSemanticsNodes().isEmpty()) rule.onNode(scroller).performScrollToNode(next)
                 rule.onAllNodes(next).fetchSemanticsNodes().size == 1
             }.getOrDefault(false)

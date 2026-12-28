@@ -238,7 +238,7 @@ class RepeatedAndroidIntakeTest {
         waitForText("first-torrent.mkv")
         submitEnabled()
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_SUBMIT))
-        waitForText("Verified: added")
+        awaitTransfers()
         assertTrue(server.jobs.containsKey(first))
 
         val second = openWith("second-torrent.mkv")
@@ -250,10 +250,63 @@ class RepeatedAndroidIntakeTest {
         submitEnabled()
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_SUBMIT))
         awaitExactRegistration(second)
-        waitForText("Verified: added")
+        awaitTransfers()
         assertEquals("Exactly one load per explicit Add, never a replay of the first",
             2, server.loads().size)
         assertEquals(setOf(first, second), server.jobs.keys)
+    }
+
+    /** The person's own verified Add leaves for Transfers by itself, and says so. */
+    private fun awaitTransfers() {
+        waitForText("Transfer added to")
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertDoesNotExist()
+        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN).assertExists()
+    }
+
+    /** A torrent the client already had isn't a new one. Nothing moves. */
+    @Test fun aDuplicateAddStaysInAdd() {
+        connect()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_REMOTE).performScrollTo().performClick()
+        rule.waitForIdle()
+        val hash = openWith("already-there.mkv")
+        waitForText("already-there.mkv")
+        submitEnabled()
+        server.seed(hash, "already-there.mkv")
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_SUBMIT))
+        waitForText("Already present")
+        rule.mainClock.advanceTimeBy(3_000)
+        rule.waitForIdle()
+        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN).assertDoesNotExist()
+        rule.runOnIdle { assertEquals(null, owner.reveal.confirmation) }
+    }
+
+    /** Someone who left Add while it was still being sent isn't pulled anywhere, then or later. */
+    @Test fun leavingAddBeforeTheReplyIsNotFollowedByAMove() {
+        connect()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_REMOTE).performScrollTo().performClick()
+        rule.waitForIdle()
+        val hash = openWith("walked-away.mkv")
+        waitForText("walked-away.mkv")
+        submitEnabled()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        server.loadReplyGate = gate
+        try {
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_SUBMIT))
+            awaitExactRegistration(hash)
+            rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).performClick()
+            rule.waitForIdle()
+        } finally {
+            gate.countDown()
+            server.loadReplyGate = null
+        }
+        waitForText("walked-away.mkv")
+        rule.onNodeWithTag("just-added").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(null, owner.reveal.confirmation)
+            assertEquals(null, owner.reveal.arrived)
+        }
     }
 
     /**

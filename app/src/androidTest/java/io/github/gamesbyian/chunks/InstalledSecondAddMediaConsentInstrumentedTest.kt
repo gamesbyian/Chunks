@@ -303,7 +303,10 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
         }
         add.submit()
         awaitStoppedRegistration(scenario, expectedHash)
-        waitForTag(ChunksSemantics.ADD_ANOTHER)
+        rule.waitUntil(30_000) {
+            add.backToAdd()
+            rule.onAllNodesWithTag(ChunksSemantics.ADD_ANOTHER).fetchSemanticsNodes().size == 1
+        }
     }
 
     private fun awaitStoppedRegistration(scenario: ActivityScenario<MainActivity>, expectedHash: String) {

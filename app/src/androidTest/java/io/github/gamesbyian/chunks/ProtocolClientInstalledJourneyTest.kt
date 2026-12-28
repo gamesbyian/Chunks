@@ -1438,20 +1438,20 @@ class ProtocolClientInstalledJourneyTest {
             stage("add-dispatched-once")
             val submitting = addJourney.hasReceiptState("Adding")
             if (submitting) {
-                addJourney.activate(ChunksSemantics.ADD_BACK_TO_TRANSFERS)
+                addJourney.activate(ChunksSemantics.FOOTER_TRANSFERS)
                 addJourney.awaitTransferReceipt("Adding", "Verified")
             }
             it.recreate()
             if (submitting) {
                 addJourney.awaitTransferReceipt("Adding", "Verified")
-                addJourney.activate(ChunksSemantics.TRANSFERS_ADD_REVIEW + "." + profileId)
+                addJourney.backToAdd()
                 stage("transfer-receipt-kept-across-recreation")
             }
-            waitFor("Add verified (shared receipt)", 90_000) { receiptVerified() }
+            waitFor("Add verified (shared receipt)", 90_000) { addJourney.backToAdd(); receiptVerified() }
             // The attempt is app-owned like Local and rTorrent: Activity recreation must
             // keep this exact receipt and must not re-enable a second Add of the same source.
             it.recreate()
-            waitFor("receipt kept across recreation", 30_000) { receiptVerified() }
+            waitFor("receipt kept across recreation", 30_000) { addJourney.backToAdd(); receiptVerified() }
             stage("add-receipt-kept-across-recreation")
             // Newly registered magnets may briefly report a queue/check state while
             // the daemon settles the explicitly requested Start-off option. Never
@@ -1492,7 +1492,7 @@ class ProtocolClientInstalledJourneyTest {
 
             // Start a separate review and deliberately request an existing hash.
             // This must refuse while the exact independently witnessed job stays stopped.
-            addJourney.activate(ChunksSemantics.TRANSFERS_ADD_REVIEW + "." + profileId)
+            addJourney.backToAdd()
             addJourney.activate(ChunksSemantics.ADD_ANOTHER)
             typeInto(UniversalAddSourceText.FIELD_LABEL, magnet)
             ensureStartWhenAddedOff()
@@ -1668,7 +1668,7 @@ class ProtocolClientInstalledJourneyTest {
                     files.single { f -> f.path.endsWith(kept) }.priority ==
                         io.github.gamesbyian.chunks.rpc.ClientFilePriority.HIGH
             }
-            waitFor("Add receipt verified", 60_000) { receiptVerified() }
+            waitFor("Add receipt verified", 60_000) { addJourney.backToAdd(); receiptVerified() }
             val customJob = runBlocking { independentRead(choicesHash) }
             assertEquals("Add with file choices stayed stopped", ClientRunState.STOPPED, customJob?.runState)
             assertTrue("Exact custom folder independently verified",
@@ -2340,12 +2340,12 @@ class ProtocolClientInstalledJourneyTest {
                 responseFault.releaseDelayedResponse()
                 scenario.recreate()
                 addJourney.awaitTransferReceipt("Adding", "Verified")
-                addJourney.activate(ChunksSemantics.TRANSFERS_ADD_REVIEW + ".$profileId")
+                addJourney.backToAdd()
                 addJourney.awaitAddReceipt("Verified")
                 addJourney.viewExactTransfer(profileId, delayedHash)
                 responseFault.requireOneWriteAndNoStart()
                 stage("add-delayed-valid-ack-then-exact-verified-readback")
-                addJourney.activate(ChunksSemantics.TRANSFERS_ADD_REVIEW + ".$profileId")
+                addJourney.backToAdd()
                 addJourney.activate(ChunksSemantics.ADD_ANOTHER)
                 runBlocking { witness.remove(delayedHash, deleteData = false) }
 

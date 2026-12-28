@@ -30,7 +30,9 @@ import kotlinx.coroutines.withContext
  * performed here: it becomes a separate request the person must confirm.
  */
 internal object OriginalSourceRetirement {
-    class Result(val note: String?, val deletion: OriginalDeletionRequest?)
+    class Result(val note: String?, val deletion: OriginalDeletionRequest?,
+        /** The person chose something for the file that did not happen. */
+        val problem: Boolean = false)
 
     suspend fun afterAdd(
         context: Context,
@@ -42,15 +44,15 @@ internal object OriginalSourceRetirement {
     ): Result {
         if (frozen.handling == OriginalTorrentHandling.KEEP) return Result(null, null)
         val verifiedNew = verifiedNewHash
-            ?: return Result("The original .torrent file was kept because this Add did not verify a new transfer.", null)
+            ?: return Result("The original .torrent file was kept because this Add did not verify a new transfer.", null, true)
         val reported = verifiedIdentity?.let {
             if (exactEnvironmentId == EnvironmentSnapshots.LOCAL.value) it.legacyLocator() else it.v2 ?: it.v1
         }
         if (reported != null && verifiedNew != reported)
-            return Result("The original .torrent file was kept because the reported identity changed.", null)
+            return Result("The original .torrent file was kept because the reported identity changed.", null, true)
         // The archive and the separate deletion review must bind the same immutable snapshot.
         if (frozen.bytes.size !in 1..TorrentMetainfoReader.MAX_BYTES)
-            return Result("The original .torrent file was kept because its size could not be verified.", null)
+            return Result("The original .torrent file was kept because its size could not be verified.", null, true)
         val definition = frozen.bytes.copyOf()
         val archived = try {
             withContext(Dispatchers.IO) {
@@ -75,7 +77,8 @@ internal object OriginalSourceRetirement {
         // Archive prefers a move: removing an original its app lets us delete is a separate question.
         val deletion = if (archived is SourceArchiveOutcome.ArchivedCopy && frozen.deletable)
             request(archivedCopy = true) else null
-        return Result(archiveOutcomeMessage(archived, frozen.handling), deletion)
+        return Result(archiveOutcomeMessage(archived, frozen.handling), deletion,
+            archived !is SourceArchiveOutcome.ArchivedCopy && archived != SourceArchiveOutcome.OriginalKept)
     }
 }
 
@@ -83,6 +86,8 @@ internal object OriginalSourceRetirement {
 internal class OriginalAddDocumentState {
     var deletion by mutableStateOf<OriginalDeletionRequest?>(null)
     var note by mutableStateOf<String?>(null)
+    /** [note] says something the person should read before Add is left for them. */
+    var problem by mutableStateOf(false)
     var deleting by mutableStateOf(false)
         private set
 
@@ -102,7 +107,10 @@ internal class OriginalAddDocumentState {
                 val result = withContext(Dispatchers.IO) {
                     OriginalTorrentDocuments.deleteReviewed(resolver, request)
                 }
-                if (deletion === request) note = originalDeletionMessage(result, request.archived)
+                if (deletion === request) {
+                    note = originalDeletionMessage(result, request.archived)
+                    problem = result != OriginalDeletionOutcome.DELETED
+                }
             } finally {
                 if (deletion === request) deletion = null
                 deleting = false

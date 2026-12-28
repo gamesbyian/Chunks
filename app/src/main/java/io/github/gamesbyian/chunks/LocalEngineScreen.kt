@@ -521,8 +521,13 @@ internal fun LocalEngineScreen(
         // is removed. Other mutations keep their existing screen lifetime.
         val executionScope = if (retainAddAfterNavigation)
             UniversalAddExecutionScope.select(addAttemptScope, scope) else scope
+        val adding = localAddAttemptSession?.takeIf { retainAddAfterNavigation }
+        adding?.working = true
+        adding?.attention = false
         executionScope.launch {
             try { operation() } finally {
+                adding?.attention = problemOutcome != null && problemOutcome == message
+                adding?.working = false
                 LocalScreenReader.revision.settledMutation()
                 inventoryFrame = inventoryFrame.copy(stale = true)
                 busy = false
@@ -1527,6 +1532,7 @@ internal fun LocalEngineScreen(
                                     added.status.infoHash, verifiedIdentity = add.preview.identity)
                                 originalAddDocument.deletion = retired.deletion
                                 originalAddDocument.note = retired.note
+                                originalAddDocument.problem = retired.problem
                             }
                             rememberAdded(added.status.infoHash, message, LocalAddNotice.from(added, add.preview.identity), added.status.verifiedV2Identity)
                         }

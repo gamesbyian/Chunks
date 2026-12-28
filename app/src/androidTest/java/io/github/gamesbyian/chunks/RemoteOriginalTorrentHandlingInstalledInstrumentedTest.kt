@@ -200,7 +200,7 @@ class RemoteOriginalTorrentHandlingInstalledInstrumentedTest {
                 stage("archived")
                 addJourney.activate(ChunksSemantics.ADD_ORIGINAL_DELETE_CONFIRM)
                 waitFor("confirmed move into Chunks") {
-                    runCatching { scrollTo("was moved into Chunks") }
+                    runCatching { addJourney.backToAdd(); scrollTo("was moved into Chunks") }
                     visible("was moved into Chunks")
                 }
                 stage("original-removed")

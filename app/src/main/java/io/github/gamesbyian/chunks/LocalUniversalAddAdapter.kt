@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
@@ -216,6 +218,10 @@ internal class LocalAddAttemptSession(
     val coordinator: UniversalAddCoordinator = UniversalAddCoordinator()
 ) {
     val originalDocument = OriginalAddDocumentState()
+    /** The Add's own steps after the engine's answer, such as its name and its original file, are still running. */
+    var working by androidx.compose.runtime.mutableStateOf(false)
+    /** They ended with something the person should read in Add. */
+    var attention by androidx.compose.runtime.mutableStateOf(false)
     private var ticketWithReceipt: UniversalAddCoordinator.Ticket? = null
     private var nativeGenerationReceipt: String? = null
     private var returnedNotice: LocalAddNotice? = null

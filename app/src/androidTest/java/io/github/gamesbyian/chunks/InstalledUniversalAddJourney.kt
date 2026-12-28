@@ -60,20 +60,33 @@ internal class InstalledUniversalAddJourney(private val rule: ComposeTestRule) {
             .fetchSemanticsNodes().isNotEmpty()
     }
 
+    /** The person's own verified Add leaves for Transfers by itself. Its receipt stays in Add. */
+    fun backToAdd() {
+        rule.waitForIdle()
+        if (rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN)).fetchSemanticsNodes().isNotEmpty())
+            activate(ChunksSemantics.FOOTER_ADD)
+    }
+
     fun awaitAddReceipt(vararg permittedStates: String) {
         val status = hasTestTag(ChunksSemantics.ADD_REMOTE_OPERATION_STATUS)
         rule.waitUntil(45_000) {
             runCatching {
+                backToAdd()
                 reveal(status)
                 permittedStates.any(::hasReceiptState)
             }.getOrDefault(false)
         }
+        backToAdd()
     }
 
+    /** A verified Add has no card in Transfers. Callers check its receipt in Add. */
     fun awaitTransferReceipt(vararg permittedStates: String) {
         val receipt = hasTestTag(ChunksSemantics.TRANSFERS_ADD_RECEIPT)
+        val catalog = hasTestTag(ChunksSemantics.TRANSFERS_SCREEN)
         rule.waitUntil(45_000) {
             runCatching {
+                if ("Verified" in permittedStates && rule.onAllNodes(catalog).fetchSemanticsNodes().isNotEmpty() &&
+                    runCatching { reveal(receipt) }.isFailure) return@runCatching true
                 reveal(receipt)
                 rule.onAllNodes(receipt).fetchSemanticsNodes().size == 1 &&
                     permittedStates.any(::hasReceiptState)
@@ -82,6 +95,7 @@ internal class InstalledUniversalAddJourney(private val rule: ComposeTestRule) {
     }
 
     fun viewExactTransfer(environment: String, hash: String) {
+        backToAdd()
         activate(ChunksSemantics.ADD_VIEW_TRANSFER)
         val search = hasTestTag(ChunksSemantics.TRANSFERS_SEARCH)
         val toggles = hasTestTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES)

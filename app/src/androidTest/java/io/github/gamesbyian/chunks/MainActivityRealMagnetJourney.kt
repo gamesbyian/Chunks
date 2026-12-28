@@ -54,6 +54,7 @@ internal class MainActivityRealMagnetJourney(
     // chips are hidden once an attempt exists, so they cannot identify a retained result).
     /** Enduring operation status, unaffected by the owner-approved heading/copy. */
     private fun scrollOutcome() {
+        InstalledUniversalAddJourney(rule).backToAdd()
         val target = hasTestTag(ChunksSemantics.ADD_REMOTE_OPERATION_STATUS)
         try { rule.onNode(target).performScrollTo() }
         catch (_: AssertionError) {

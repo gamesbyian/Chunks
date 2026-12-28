@@ -45,12 +45,13 @@ import org.junit.runner.RunWith
 class CombinedAddedBrowsingInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun exactAddedNoticeClearsOnlyTheViewAtLargeType() {
+    @Test fun aHiddenNewTransferIsPointedAtWithoutChangingTheViewAtLargeType() {
         CombinedViewPreferences(rule.activity).save(UnifiedTransferQuery())
         val scope = "https://box.example/rutorrent2/RPC2\u0000reader"
         val key = UnifiedTransferKey.of(EnvironmentSnapshots.serverIdOfAliasScope(scope)!!, "a".repeat(40))
         val search = mutableStateOf("unrelated search")
         val commands = AtomicInteger()
+        val reveal = AddReveal().apply { pointAt(AddReveal.Added(key)) }
         val row = RemoteTransfer(key.infoHash, "Visible after Show all", 100, 0, false, "/downloads", 0, 0)
         rule.setContent {
             val density = LocalDensity.current
@@ -62,24 +63,18 @@ class CombinedAddedBrowsingInstrumentedTest {
                                 begin = { commands.incrementAndGet(); false }, settled = {},
                                 setStarted = { _, _ -> error("Browsing must never issue a command") })),
                         savedProfiles = emptyList(), onOpenLocal = {}, onOpenServer = {}, onBack = {},
-                        searchState = search, recentlyAddedTransfer = key)
+                        searchState = search, addReveal = reveal)
                 } } }
             }
         }
         rule.onNodeWithTag("combined-browsing-viewport").assertWidthIsEqualTo(320.dp).assertHeightIsEqualTo(700.dp)
-        val notice = "Your new transfer on ${serverEnvironmentLabel(scope)} is hidden by the current search, filter or client view."
-        rule.waitUntil(10_000) {
-            runCatching {
-                rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(notice))
-            }.isSuccess
-        }
-        rule.onNodeWithText(notice).assertExists()
+        rule.waitUntil(20_000) { rule.onAllNodes(hasText("Clear the search to see your added transfer"), true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("unrelated search", search.value)
         save("combined-hidden-added-200pct")
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Show all transfers"))
         rule.onNodeWithText("Show all transfers").performClick()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(row.name))
         rule.onNodeWithText(row.name).assertExists()
-        rule.onNodeWithText(notice).assertDoesNotExist()
         assertEquals("", search.value)
         assertEquals(0, commands.get())
     }

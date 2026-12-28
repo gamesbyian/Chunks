@@ -16,6 +16,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -43,8 +45,12 @@ import kotlinx.coroutines.delay
 /** One thing under way, or its brief result. [done] of [total] only when both are really known. */
 internal data class StripItem(
     val id: String, val text: String, val running: Boolean, val done: Int? = null, val total: Int? = null,
-    val problem: Boolean = false, val details: List<String> = emptyList()
+    val problem: Boolean = false, val details: List<String> = emptyList(),
+    /** What the person just did, said for a few seconds ahead of anything that runs by itself. */
+    val justNow: Boolean = false, val action: StripAction? = null
 )
+
+internal class StripAction(val label: String, val spoken: String, val run: () -> Unit)
 
 /**
  * What Chunks is doing now, in its own space directly above the footer. It takes no room when nothing is going
@@ -65,7 +71,7 @@ internal fun ActivityStrip(items: List<StripItem>, modifier: Modifier = Modifier
 private fun StripContent(items: List<StripItem>) {
     var open by remember { mutableStateOf(false) }
     val running = items.filter { it.running }
-    val lead = running.firstOrNull() ?: items.firstOrNull { it.problem } ?: items.firstOrNull() ?: return
+    val lead = items.firstOrNull { it.justNow } ?: running.firstOrNull() ?: items.firstOrNull { it.problem } ?: items.firstOrNull() ?: return
     val more = items.size > 1 || items.any { it.details.isNotEmpty() }
     Surface(color = ChunksColors.Surface, contentColor = ChunksColors.Text) {
         Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.ACTIVITY_STRIP)) {
@@ -83,9 +89,11 @@ private fun StripContent(items: List<StripItem>) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(lead.summary(), Modifier.weight(1f)
                     // Spoken when something ends. Progress is there to read, not announced step by step.
-                    .semantics { if (running.isEmpty()) liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    .semantics { if (running.isEmpty() || lead.justNow) liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall, maxLines = if (lead.justNow) 5 else 2, overflow = TextOverflow.Ellipsis,
                     color = if (lead.problem) MaterialTheme.colorScheme.error else ChunksColors.Text)
+                lead.action?.let { action ->
+                    TextButton(action.run, Modifier.heightIn(min = 48.dp).semantics { contentDescription = action.spoken }) { Text(action.label) } }
                 if (items.size > 1) Text("+${items.size - 1}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 if (more) Text(if (open) "▾" else "▴", style = MaterialTheme.typography.labelLarge)
             }

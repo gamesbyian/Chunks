@@ -55,6 +55,20 @@ internal fun combinedStatusGroups(result: UnifiedTransferQueryResult): Map<Strin
     }.toSortedMap()
 }
 
+/** The keys of [combinedGroupedTransferRows], in the order it lists them. */
+internal fun combinedRowKeys(query: UnifiedTransferQuery, result: UnifiedTransferQueryResult,
+    types: Map<io.github.gamesbyian.chunks.model.UnifiedTransferKey, io.github.gamesbyian.chunks.media.MediaTypeGroup>? = null
+): List<String> {
+    fun keys(rows: List<UnifiedTransferObservation>) = rows.map { combinedRowKey(it.key) }
+    return when {
+        types != null -> combinedTypeGroups(result, types).flatMap { (type, rows) ->
+            listOf("type-header-$type").filter { type.isNotEmpty() } + keys(rows) }
+        query.groupByStatus -> combinedStatusGroups(result).flatMap { (status, rows) -> listOf("status-header-$status") + keys(rows) }
+        query.groupByEnvironment -> result.groups.flatMap { listOf("header-" + it.source.environment.value) + keys(it.transfers) }
+        else -> keys(result.transfers)
+    }
+}
+
 internal fun LazyListScope.combinedGroupedTransferRows(
     query: UnifiedTransferQuery, result: UnifiedTransferQueryResult, labels: Map<EnvironmentId, String>,
     hueFor: (EnvironmentId) -> EnvironmentHue?, show: @Composable (UnifiedTransferObservation) -> Unit,
@@ -62,7 +76,7 @@ internal fun LazyListScope.combinedGroupedTransferRows(
     types: Map<io.github.gamesbyian.chunks.model.UnifiedTransferKey, io.github.gamesbyian.chunks.media.MediaTypeGroup>? = null
 ) {
     fun entries(rows: List<UnifiedTransferObservation>) {
-        items(rows, key = { "row-" + it.key.environment.value + it.key.infoHash }) { show(it) }
+        items(rows, key = { combinedRowKey(it.key) }) { show(it) }
     }
     when {
         types != null -> combinedTypeGroups(result, types).forEach { (type, rows) ->

@@ -1632,6 +1632,8 @@ internal fun ChunksApp(
         catalogUi.returnToCatalogRevision++
         refresh()
     }
+    LeaveAddWhenVerified(retainedAddOwner.reveal, section == Section.ADD_CHOOSE, section == Section.COMBINED,
+        finished = retainedAddOwner::addFinished, toTransfers = ::returnFromAdd)
     val protocolAddContent: (@Composable () -> Unit)? = if (protocolAddProfile == null) null else {
         val profile = protocolAddProfile
         val savedOwner = savedProtocolProfiles.firstOrNull { it.id == profile.id }
@@ -2121,6 +2123,7 @@ internal fun ChunksApp(
                 onManualSearchEdited = addTransferSearch::clear,
                 savedListingsState = combinedSavedListings,
                 // Only this session's positively verified Add on the current account.
+                addReveal = retainedAddOwner.reveal,
                 recentlyAddedTransfer = retainedAddOwner.postAdd.latestFor(server, aliasScope),
                 server = server?.let { remote ->
                     CombinedServerSource(aliasScope, transfers, stale = stale || loading, loading = loading,

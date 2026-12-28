@@ -28,7 +28,13 @@ import kotlinx.coroutines.launch
  * The shared [UniversalAddLifecycle] settles each ticket. Process death loses
  * an in-flight entry. It is never persisted or automatically resubmitted.
  */
-internal class UniversalAddAttemptController(private val scope: () -> CoroutineScope) {
+internal class UniversalAddAttemptController(
+    /** One Add is about to be sent. */
+    private val onSent: (UniversalAddCoordinator, UniversalAddCoordinator.Ticket) -> Unit = { _, _ -> },
+    /** An Add settled, or a read-only check of it ended. The coordinator holds what is known. */
+    private val onObserved: (UniversalAddCoordinator) -> Unit = {},
+    private val scope: () -> CoroutineScope
+) {
     private val writing = mutableStateMapOf<EnvironmentId, UniversalAddCoordinator.Ticket>()
     private val checking = mutableStateMapOf<EnvironmentId, Boolean>()
     // Compose-observable count of read-only observations applied per client, so
@@ -103,6 +109,7 @@ internal class UniversalAddAttemptController(private val scope: () -> CoroutineS
             } finally {
                 release(environment, ticket)
                 onFinished()
+                onObserved(coordinator)
             }
             if (followUp != null) followUp(coordinator, followUp, followUpSchedule)
         }
@@ -129,6 +136,7 @@ internal class UniversalAddAttemptController(private val scope: () -> CoroutineS
             UniversalAddLifecycle.run(coordinator, ticket, executor)
         } finally {
             release(environment, ticket)
+            onObserved(coordinator)
         }
         if (followUp != null) followUp(coordinator, followUp, followUpSchedule)
         return run
@@ -174,6 +182,7 @@ internal class UniversalAddAttemptController(private val scope: () -> CoroutineS
                 note("follow-up:" + (readback?.name ?: "none"))
                 if (readback != null) observations[environment] = observationRevision(environment) + 1
                 onResult(readback)
+                onObserved(coordinator)
             }
         }
         return true
@@ -216,6 +225,7 @@ internal class UniversalAddAttemptController(private val scope: () -> CoroutineS
                 note("manual:" + (readback?.name ?: "none"))
                 if (readback != null) observations[environment] = observationRevision(environment) + 1
                 onResult(readback)
+                onObserved(coordinator)
             } finally {
                 checking.remove(environment)
             }
@@ -246,6 +256,7 @@ internal class UniversalAddAttemptController(private val scope: () -> CoroutineS
             return false
         }
         writing[environment] = ticket
+        onSent(coordinator, ticket)
         return true
     }
 

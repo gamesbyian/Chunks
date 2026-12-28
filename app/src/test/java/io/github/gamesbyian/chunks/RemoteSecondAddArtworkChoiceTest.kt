@@ -112,7 +112,7 @@ class RemoteSecondAddArtworkChoiceTest {
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
     }
 
-    @Test fun secondAddKeepsItsArtworkOptOut() = secondAddKeepsItsArtworkOptOut(firstOutcome = "Verified: added")
+    @Test fun secondAddKeepsItsArtworkOptOut() = secondAddKeepsItsArtworkOptOut(firstOutcome = "Transfer added to")
 
     private fun secondAddKeepsItsArtworkOptOut(firstOutcome: String) {
         connect()
@@ -123,7 +123,10 @@ class RemoteSecondAddArtworkChoiceTest {
         // First Add, artwork left at its default, verified.
         enterSource(magnet('1', "first-episode"))
         submit()
+        // The person is taken to the new transfer, and comes back for another.
         waitForText(firstOutcome)
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
+        rule.waitForIdle()
 
         // Second Add of a new source: a single opt-out must hold.
         listOf("Start another Add", "Acknowledge session and start another Add",
