@@ -45,6 +45,8 @@ internal class LocalScreenObservationPump<T>(
     /** A completed read is consumed once; a missing result is not an empty inventory. */
     fun takeCompleted(): LocalScreenPollOutcome<T>? = latest.getAndSet(null)
 
+    fun hasCompleted(): Boolean = latest.get() != null
+
     /** Monotonic age; null when no JNI observation is outstanding. */
     fun inFlightMillis(nowNanos: Long = System.nanoTime()): Long? =
         admission.inFlightMillis(nowNanos)
@@ -52,6 +54,26 @@ internal class LocalScreenObservationPump<T>(
     fun shutdown() {
         executor.shutdown()
     }
+}
+
+/**
+ * One native read a second, whose result is shown as soon as it is ready rather than at the next read.
+ * Counts its own waits, so it never depends on which clock drives the screen.
+ */
+internal class LocalScreenReadPace(private val periodMillis: Long = 1_000L) {
+    private var waited = periodMillis
+
+    /** True when the next read may start; starts its period. */
+    fun begin(): Boolean = (waited >= periodMillis).also { if (it) waited = 0L }
+
+    suspend fun rest(ready: () -> Boolean) {
+        do {
+            kotlinx.coroutines.delay(STEP_MILLIS)
+            waited += STEP_MILLIS
+        } while (waited < periodMillis && !ready())
+    }
+
+    private companion object { const val STEP_MILLIS = 50L }
 }
 
 /**

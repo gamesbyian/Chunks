@@ -47,3 +47,21 @@ internal suspend fun verifiedSavedProfileMainInventory(
     requireRemoteConnectIdentityEvidence(credentials, connection)
     return transfers
 }
+
+/**
+ * Progress reads for one saved account on a session of its own. The account is verified before the first
+ * answer is used, exactly as for its list, and again whenever a caller starts a new session.
+ */
+internal fun verifiedLiveProgress(credentials: RemoteCredentials): io.github.gamesbyian.chunks.LiveProgressRead {
+    val connection = RTorrentRemote(credentials)
+    var verified = false
+    return io.github.gamesbyian.chunks.LiveProgressRead { hashes ->
+        if (!verified) {
+            val version = connection.version()
+            check(version.isNotBlank() && version.length <= 120) { "Invalid rTorrent version response" }
+            requireRemoteConnectIdentityEvidence(credentials, connection)
+            verified = true
+        }
+        connection.readLiveProgress(hashes)
+    }
+}

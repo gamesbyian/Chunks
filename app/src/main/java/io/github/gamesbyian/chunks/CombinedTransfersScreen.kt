@@ -189,7 +189,9 @@ internal data class CombinedServerSource(
     /** Read-only refresh. Unlike lifecycle.settled, it does not release a mutation lease. */
     val refresh: () -> Unit = {},
     /** A read of this list is under way, as opposed to a list that is merely out of date. */
-    val loading: Boolean = false
+    val loading: Boolean = false,
+    /** Progress and speeds of the asked transfers only, on this same signed-in session. */
+    val liveProgress: LiveProgressRead? = null
 )
 
 /**
@@ -247,6 +249,8 @@ internal data class CombinedSavedProfile(
     val aliasScope: String? = null,
     /** The person's friendly profile name alone, for compact rows; [label] stays exact. */
     val shortLabel: String? = null,
+    /** Starts one verified session for progress reads; only used where [listOnly] is allowed. */
+    val liveProgress: (() -> LiveProgressRead)? = null,
     /** Read-only list of its "main" view with its own saved credentials; null when unavailable. */
     val listOnly: (suspend () -> List<RemoteTransfer>)? = null
 )
@@ -1041,7 +1045,14 @@ internal fun CombinedTransfersScreen(
         addAll(protocolSources.sources)
     }
     }
-    val rawSources = rememberListedSources(observedSources)
+    val liveReaders = liveProgressReaders(server?.takeIf { serverPrivacy?.mayShow == true }, serverId,
+        savedProfiles.filter { activeSavedScopes[EnvironmentId(it.id)] == it.aliasScope && it.aliasScope != null },
+        protocolProfiles.filter { it.environment in protocolAllowed })
+    val rawSources = rememberListedSources(rememberLiveProgress(observedSources, liveReaders, refreshMode) { id ->
+        if (id == serverId) server?.refresh?.invoke()
+        else if (protocolSources.listings.containsKey(id)) protocolSources.reload(id)
+        else loadSavedServers(loadable.filter { it.id == id.value })
+    })
     // Resolve labels only from explicitly authorized owner scopes. An account
     // or privacy change makes a previous alias map unusable immediately, even
     // before the new asynchronous read has finished.
@@ -2797,6 +2808,7 @@ private fun rememberCombinedObservedInventory(
     now: Long
 ): List<EnvironmentTransferSnapshot> {
     RecordSeenChanges(rawSources)
+    RecordProgressChunks(rawSources)
     val aliasRequests = remember(rawSources, aliasScopes) {
         CombinedAliasProjection.requests(rawSources, aliasScopes)
     }
@@ -3132,6 +3144,7 @@ private fun ObserveLocalInventory(
 ) {
     LaunchedEffect(inventory) {
         with(inventory) {
+            val pace = LocalScreenReadPace()
             while (true) {
                 when (val outcome = CombinedLocalReader.pump.takeCompleted()) {
                     is LocalScreenPollOutcome.Fresh -> {
@@ -3159,7 +3172,7 @@ private fun ObserveLocalInventory(
                 if ((CombinedLocalReader.pump.inFlightMillis() ?: 0L) >= 15_000L)
                     localFrame = localFrame.copy(stale = true)
                 val sample = LocalMutationFence.revision.snapshot()
-                CombinedLocalReader.pump.tryObserve {
+                if (pace.begin()) CombinedLocalReader.pump.tryObserve {
                     // Reuse the existing stopped-only restore path. Fresh/remote-only
                     // installs with no saved local session never open a native engine.
                     // Unknown/locked privacy cannot initiate restoration.
@@ -3167,7 +3180,7 @@ private fun ObserveLocalInventory(
                         LocalEngineHolder.restoreIfSaved(context) else null
                     engine?.list() to sample
                 }
-                delay(1_000)
+                pace.rest(CombinedLocalReader.pump::hasCompleted)
             }
         }
     }

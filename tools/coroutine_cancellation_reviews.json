@@ -846,5 +846,13 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Non-suspend engine deletion, sent once. A failure becomes an uncertain receipt."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferProgressChunks.kt",
+  "kind": "runCatching",
+  "fingerprint": "8ee36402d8e790033a17593e",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "privateTransferRecordKey is a plain digest function; there is no suspension point inside runCatching."
  }
 ]

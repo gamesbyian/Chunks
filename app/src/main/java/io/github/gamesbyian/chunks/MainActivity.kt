@@ -90,6 +90,7 @@ import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteSmartConnect
 import io.github.gamesbyian.chunks.rpc.requireRemoteConnectIdentityEvidence
+import io.github.gamesbyian.chunks.rpc.verifiedLiveProgress
 import io.github.gamesbyian.chunks.rpc.verifiedSavedProfileMainInventory
 import io.github.gamesbyian.chunks.rpc.RemoteProviderCatalog
 import io.github.gamesbyian.chunks.rpc.RemoteFile
@@ -1931,7 +1932,8 @@ internal fun ChunksApp(
                             ownerSession = remote),
                         authenticatedSession = remote,
                         snapshotRevision = snapshotRevision,
-                        refresh = { if (server === remote) refresh() })
+                        refresh = { if (server === remote) refresh() },
+                        liveProgress = remote::readLiveProgress)
                 },
                 savedProfiles = combinedSavedProfiles(savedProfiles),
                 protocolProfiles = combinedProtocolProfiles,
@@ -3480,7 +3482,8 @@ private fun combinedSavedProfiles(savedProfiles: List<RememberedRemoteProfileRos
             aliasScope = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials),
             // Read-only "main" list with this profile's own saved credentials (HTTPS enforced).
             listOnly = { verifiedSavedProfileMainInventory(profile.credentials) },
-            shortLabel = profile.label)
+            shortLabel = profile.label,
+            liveProgress = { verifiedLiveProgress(profile.credentials) })
     }
 
 private fun protocolAddDestinations(combinedProtocolProfiles: List<CombinedReadOnlyProtocolProfile>) =
