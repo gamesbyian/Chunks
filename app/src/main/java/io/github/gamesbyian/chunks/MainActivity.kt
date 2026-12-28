@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
         DownloadSignInSource.install(applicationContext)
         // Read before the first frame so a saved light theme never flashes dark.
         AppThemePreference.load(applicationContext)
+        ColourChoices.load(applicationContext)
         // An Android share is a one-shot event. After an Activity recreation,
         // the original launch Intent is still attached to this Activity, but
         // its source may already have been consumed or superseded. Replaying
@@ -490,28 +491,30 @@ internal fun ChunksApp(
     // One safe navigation return edge only, never an Add draft or authority.
     // When entering local from Combined, the local device's own Back returns there.
     var localFromCombined by rememberSaveable { mutableStateOf(false) }
-    // A tool (Seeding rules, Create, ZIP review) returns to the screen that
-    // opened it, e.g. the local device or Server, instead of always to the
-    // server/connection entry. Navigation only; no command or draft.
-    var toolOrigin by rememberSaveable { mutableStateOf<String?>(null) }
+    // A screen that another screen opened (Seeding rules, Create, Connections from Options)
+    // returns to it, by its own Back and by the system's. Navigation only; no command or draft.
+    var screensBehind by rememberSaveable { mutableStateOf("") }
     fun openTool(tool: Section, from: Section) {
-        toolOrigin = from.name
+        screensBehind = ScreenReturns.open(screensBehind, tool, from)
         section = tool
     }
     fun openFromLocal(tool: Section) = openTool(tool, Section.LOCAL)
     fun leaveTool() {
         // Returning to the local device: the button that opened this tool regains focus.
-        if (toolOrigin == Section.LOCAL.name || toolOrigin == Section.OPTIONS.name)
-            catalogUi.localReturnFocus = section.name
-        section = toolOrigin?.let { origin -> Section.entries.firstOrNull { it.name == origin } }
-            ?: Section.LOCAL
-        toolOrigin = null
+        val origin = ScreenReturns.nearest(screensBehind) ?: Section.LOCAL
+        if (origin == Section.LOCAL || origin == Section.OPTIONS) catalogUi.localReturnFocus = section.name
+        screensBehind = ScreenReturns.leave(screensBehind)
+        section = origin
     }
+    /** For screens that the connected client's own list opens too. */
+    fun leaveClientScreen() { if (screensBehind.isEmpty()) section = Section.TRANSFERS else leaveTool() }
+    LaunchedEffect(section) { if (ScreenReturns.root(section)) screensBehind = "" }
     fun leaveLocal() {
         val returnToCombined = localFromCombined
         localFromCombined = false
         section = if (returnToCombined) Section.COMBINED else Section.LOCAL
     }
+    ScreenBack(section, screensBehind, localFromCombined, ::leaveTool, ::leaveLocal)
     var query by remember { mutableStateOf("") }
     // Secondary destinations appear only when requested on the ordinary list.
     var optionsOpen by rememberSaveable { mutableStateOf(false) }
@@ -912,7 +915,7 @@ internal fun ChunksApp(
         when (delivery) {
             is ExternalIntakeDelivery.Create -> {
                 createRequest = delivery
-                toolOrigin = null
+                screensBehind = ""
                 section = Section.CREATE
             }
             is ExternalIntakeDelivery.Add -> {
@@ -1510,17 +1513,17 @@ internal fun ChunksApp(
                     section = Section.COMBINED
                 },
                 showFirstRunWelcome = savedProfiles.isEmpty() && server == null,
-                onConnections = { section = Section.SERVER },
+                onConnections = { openTool(Section.SERVER, section) },
                 onRemoteClientSettings = {
                     catalogUi.clientSettingsRequested = NativeClientSettingsTarget.capture(verifiedReadOnlyProfileId, server, !stale && error == null)
-                    section = Section.SERVER
+                    openTool(Section.SERVER, section)
                 },
                 savedClientSettings = remember(savedProfiles, savedProtocolProfiles) {
                     settingsShortcuts(savedProtocolProfiles, savedProfiles)
                 },
                 onSavedClientSettings = { profileId ->
                     catalogUi.clientSettingsRequested = NativeClientSettingsTarget.Saved(profileId)
-                    section = Section.SERVER
+                    openTool(Section.SERVER, section)
                 },
                 onOpenAdd = { selectLocalAddTarget() },
                 onShowLocalSnapshotReview = {
@@ -1532,10 +1535,10 @@ internal fun ChunksApp(
                 },
                 onOpenOptions = { section = Section.OPTIONS },
                 remoteEnvironmentLabel = aliasScope.takeIf { localRemoteScope != null }?.let(::serverEnvironmentLabel),
-                onRemotePlaces = if (localRemoteScope != null) ({ section = Section.PLACES }) else null,
-                onRemoteOrganize = if (localRemoteScope != null) ({ section = Section.ORGANIZE }) else null,
-                onRemoteNames = if (localRemoteScope != null) ({ section = Section.NAMES }) else null,
-                onRemoteSnapshot = if (localRemoteScope != null) ({ section = Section.SNAPSHOT }) else null,
+                onRemotePlaces = if (localRemoteScope != null) ({ openTool(Section.PLACES, section) }) else null,
+                onRemoteOrganize = if (localRemoteScope != null) ({ openTool(Section.ORGANIZE, section) }) else null,
+                onRemoteNames = if (localRemoteScope != null) ({ openTool(Section.NAMES, section) }) else null,
+                onRemoteSnapshot = if (localRemoteScope != null) ({ openTool(Section.SNAPSHOT, section) }) else null,
                 initialMagnet = localHandoff?.magnet,
                 initialSearch = localSearchPrefill,
                 onSearchConsumed = { localSearchPrefill = null },
@@ -1824,9 +1827,9 @@ internal fun ChunksApp(
         } else if (section == Section.SNAPSHOT_INSPECT) {
             LocalTransferPrivacyGate(
                 scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                onBack = { section = Section.TRANSFERS }
+                onBack = { leaveClientScreen() }
             ) {
-                SnapshotDocumentInspectScreen(::reviewSnapshotSource, onBack = { section = Section.TRANSFERS })
+                SnapshotDocumentInspectScreen(::reviewSnapshotSource, onBack = { leaveClientScreen() })
             }
         } else if (section == Section.COMBINED) {
             val addController = retainedAddOwner.attempts
@@ -1969,7 +1972,7 @@ internal fun ChunksApp(
                 pendingSharedTorrent = incomingTorrent != null,
                 readingSharedTorrent = sharedTorrentReading,
                 sharedTorrentError = sharedTorrentError,
-                onConnections = { section = Section.SERVER },
+                onConnections = { openTool(Section.SERVER, Section.COMBINED) },
                 onOpenServer = if (server != null) ({ section = Section.TRANSFERS }) else null,
                 onAddToRemoteClient = if (server != null) (addRemote@{
                     val sharedDocument = incomingTorrent
@@ -2153,6 +2156,7 @@ internal fun ChunksApp(
                 },
                 openClientSettings = catalogUi.clientSettingsRequested,
                 onClientSettingsOpened = { catalogUi.clientSettingsRequested = null },
+                onLeaveClientSettings = { if (screensBehind.isNotEmpty()) leaveTool() },
                 connectedSessionName = server?.let {
                     savedProfiles.firstOrNull { profile ->
                         profile.id == io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -3096,7 +3100,7 @@ internal fun ChunksApp(
                     transfers = transfers, view = currentView,
                     snapshotRevision = snapshotRevision,
                     stale = stale, loading = loading,
-                    onBack = { section = Section.TRANSFERS },
+                    onBack = { leaveClientScreen() },
                     readOriginalMetainfo = if (snapshotAccount == null) null else originalReader,
                     sourceSessionIdentity = snapshotAccount,
                     accountStillCurrent = { server === snapshotAccount && aliasScope == snapshotAliasScope },
@@ -3256,10 +3260,10 @@ internal fun ChunksApp(
                 }
                 Section.SNAPSHOT_INSPECT -> LocalTransferPrivacyGate(
                     scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                    onBack = { section = Section.TRANSFERS }
+                    onBack = { leaveClientScreen() }
                 ) {
                     SnapshotDocumentInspectScreen(::reviewSnapshotSource,
-                        onBack = { section = Section.TRANSFERS })
+                        onBack = { leaveClientScreen() })
                 }
                 Section.ARCHIVES -> LocalTransferPrivacyGate(
                     scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
@@ -3289,7 +3293,7 @@ internal fun ChunksApp(
                             section == Section.NAMES && server === connectedRemote && aliasScope == nameScope &&
                                 snapshotRevision == nameGeneration && !loading && !stale
                         },
-                        onBack = { section = Section.TRANSFERS }
+                        onBack = { leaveClientScreen() }
                     )
                 }
                 Section.ORGANIZE -> OrganizeScreen(transfers, aliasScope, aliasStore, aliasRevision)
@@ -3377,10 +3381,11 @@ internal fun ChunksApp(
             },
             onConnections = {
                 connectionUi.returnFromStartupConnectToCanonical = false
+                screensBehind = ""
                 section = Section.SERVER
             },
             addDescription = "Add a torrent",
-            activeDestination = footerDestinationForVisibleScreen(section.name, server != null, toolOrigin)
+            activeDestination = footerDestinationForVisibleScreen(section.name, server != null, ScreenReturns.nearest(screensBehind)?.name)
         )
     }
 }

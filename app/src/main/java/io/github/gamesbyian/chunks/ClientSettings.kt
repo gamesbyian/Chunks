@@ -58,6 +58,7 @@ internal fun <T> findNamed(settings: List<T>, query: String, descriptor: (T) -> 
 internal val SettingDescriptor.shortcut: LocalOptionsShortcut get() = when (this) {
     SettingsRegistry.appTheme -> LocalOptionsShortcut.APP_THEME
     SettingsRegistry.clientColours -> LocalOptionsShortcut.CLIENT_COLOURS
+    SettingsRegistry.interfaceColours, SettingsRegistry.ratioColours -> LocalOptionsShortcut.INTERFACE_COLOURS
     SettingsRegistry.remoteRefresh -> LocalOptionsShortcut.REMOTE_INVENTORY_REFRESH
     SettingsRegistry.localDht -> LocalOptionsShortcut.DHT
     SettingsRegistry.localAnonymousMode -> LocalOptionsShortcut.ANONYMOUS_MODE

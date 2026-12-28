@@ -102,11 +102,11 @@ internal fun TransfersInlineToolbar(
 @Composable
 private fun ToolbarGlyph(@DrawableRes icon: Int, active: Boolean) {
     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-        ChunksGlyph(icon, 26.dp, if (active) ChunksColors.PurpleLight else ChunksColors.Text)
+        ChunksGlyph(icon, 26.dp, if (active) ColourRole.ACCENT.color else ChunksColors.Text)
         if (active) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(ChunksColors.Pink, CircleShape))
     }
 }
 
 @Composable
 private fun toolbarBorder(active: Boolean) = BorderStroke(if (active) 2.dp else 1.dp,
-    if (active) ChunksColors.PurpleLight else ChunksColors.Outline)
+    if (active) ColourRole.ACCENT.color else ChunksColors.Outline)

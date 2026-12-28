@@ -51,7 +51,7 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
         val lines = localCounterLines(view)
         SelectableDetailText(copyOwner, lines) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall)
+                for (line in lines) Text(ratioColoured(line), style = MaterialTheme.typography.bodySmall)
             }
         }
         view?.let { CopyDetailValue(copyOwner, "Copy exact transfer statistics", exactTransferStatistics(it)) }
@@ -59,6 +59,16 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH)
         ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh statistics") }
     }
+}
+
+private const val PAYLOAD_RATIO = "All-time payload ratio · "
+
+/** Colours the ratio's own label and value; the rest of its sentence stays as it is. */
+private fun ratioColoured(line: String) = androidx.compose.ui.text.buildAnnotatedString {
+    append(line)
+    val value = line.substringAfter(PAYLOAD_RATIO, "").substringBefore(" sent per byte")
+    RatioDisplay.color(value.removePrefix("less than ")).takeIf { value.isNotEmpty() }?.let {
+        addStyle(androidx.compose.ui.text.SpanStyle(color = it), 0, PAYLOAD_RATIO.length + value.length) }
 }
 
 internal fun localCounterLines(view: LocalTransferCounters?): List<String> {
@@ -93,7 +103,7 @@ internal fun localTrafficRatio(sent: Long, received: Long): String {
     if (received == 0L) return "All-time payload ratio unavailable because no download traffic was recorded."
     val ratio = sent.toBigDecimal().divide(received.toBigDecimal(), 3, java.math.RoundingMode.HALF_UP)
     val label = if (sent > 0 && ratio.signum() == 0) "less than 0.001" else ratio.toPlainString()
-    return "All-time payload ratio · $label sent per byte received. Local file recovery adds no network traffic."
+    return "$PAYLOAD_RATIO$label sent per byte received. Local file recovery adds no network traffic."
 }
 
 internal fun exactTransferStatistics(sample: LocalTransferCounters): String = with(sample) {

@@ -150,8 +150,13 @@ private fun TransferRowStatistics(row: UnifiedTransferObservation, fresh: Boolea
     CardFact("Size", row.sizeBytes?.let(Units::bytes), Modifier.exactValues { bytes("Size", row.sizeBytes) })
     CardFact("Uploaded", row.uploadedBytes?.let(Units::bytes), Modifier.exactValues { bytes("Uploaded", row.uploadedBytes) })
     CardFact("Peers", row.peers?.toString())
+    row.finishedIn?.let { CardFact("Finished in", it) }
     if (fresh) combinedTimeLeft(row)?.let { CardFact("ETA", it.removeSuffix(" left")) }
 }
+
+/** How long this transfer took, by its own client's dates. See [Units.finishedIn]. */
+internal val UnifiedTransferObservation.finishedIn: String?
+    get() = Units.finishedIn(addedAtEpochMillis, finishedAtEpochMillis, progressPpm)
 
 @Composable
 private fun CardFact(name: String, value: String?, modifier: Modifier = Modifier) =

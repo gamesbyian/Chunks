@@ -210,6 +210,11 @@ internal object SettingsRegistry {
         SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.PRIVACY, setOf("vpn", "leak", "network"))
     val clientColours = SettingDescriptor("display.clientColours", "Show client colours",
         SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.APPEARANCE, setOf("colour", "color", "hue", "badge"))
+    val interfaceColours = SettingDescriptor("display.interfaceColours", "Interface colours",
+        SettingControl.CHOICE, SettingScope.GLOBAL, OptionsCategory.APPEARANCE, setOf("colour", "color", "status", "badge", "progress",
+            "rate", "piece", "storage", "switch", "slider", "checkbox", "accent", "palette"))
+    val ratioColours = SettingDescriptor("display.ratioColours", "Colour ratios",
+        SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.APPEARANCE, setOf("ratio", "colour", "color", "green", "red"))
     val rollingWarning = SettingDescriptor("downloads.rollingWarning", "Rolling data warning",
         SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("data", "warning", "usage"))
     val rollingWarningLimit = SettingDescriptor("downloads.rollingWarningLimit", "Rolling data warning threshold",
@@ -263,7 +268,7 @@ internal object SettingsRegistry {
             SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.ARTWORK,
             setOf("images", "posters")
         ),
-        appTheme, clientColours, localDownloadLimit, localUploadLimit, localDht, localAnonymousMode, remoteRefresh,
+        appTheme, clientColours, interfaceColours, ratioColours, localDownloadLimit, localUploadLimit, localDht, localAnonymousMode, remoteRefresh,
         localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort, vpnRequired, speedCalendar
     ) + queueSlots + queueTuning + peerTuning + storageAndAdd + networkSpeed
 
@@ -277,7 +282,7 @@ internal object SettingsRegistry {
         ),
         SettingsPageDefinition(OptionsCategory.SEEDING,
             listOf(localDownloadLimit.id, localUploadLimit.id, localCountSlow.id, speedCalendar.id) + (queueSlots + queueTuning + peerTuning + networkSpeed).map { it.id }),
-        SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id, clientColours.id)),
+        SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id, interfaceColours.id, ratioColours.id, clientColours.id)),
         SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(remoteRefresh.id, localDht.id, localAnonymousMode.id, localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id, vpnRequired.id)),
         SettingsPageDefinition(OptionsCategory.DOWNLOADS, storageAndAdd.map { it.id })
     )

@@ -311,6 +311,10 @@ and the `InstalledAria2QueueTest` relay. The relay independently checks the
 two other torrent registrations and the restored values. Readback proves
 configuration only. Actual throughput and peer counts depend on the swarm.
 
+## Interface colours
+
+`display.interfaceColours` holds only the chosen colours, as `ROLE=HUE` pairs in a fixed order; empty means the theme's own. `display.ratioColours` turns ratio colours on or off. `ColourChoices` owns both, and an import is refused when it names an unknown role or hue. Client colours are not part of either.
+
 ## Queue slots, rolling warning, order defaults and client colours
 
 These device settings are registered and bound in `DevicePreferences`, so export, compare and reset cover them. Their stores and editors are unchanged. `queue.slots.*` reads and saves the count used at the next engine start; `default` leaves libtorrent's own number, and `-1` means unlimited. Changing a running queue stays with its reviewed activity control. `downloads.finishInOrder.*` has one three-way value per kind of content (general default, on, off). Turning `downloads.rollingWarning` off, or changing which networks it counts, clears its history as the existing control does.

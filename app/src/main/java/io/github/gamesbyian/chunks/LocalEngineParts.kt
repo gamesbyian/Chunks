@@ -283,6 +283,7 @@ private fun stateTone(transfer: LocalTransferStatus): ChunksTone = when {
     transfer.stopped || transfer.waitingForSlot -> ChunksTone.PAUSED
     transfer.state == LocalTransferState.SEEDING || transfer.state == LocalTransferState.FINISHED -> ChunksTone.COMPLETE
     transfer.state == LocalTransferState.UNKNOWN -> ChunksTone.INACTIVE
+    transfer.state == LocalTransferState.CHECKING -> ChunksTone.CHECKING
     else -> ChunksTone.ACTIVE
 }
 
@@ -407,6 +408,8 @@ internal fun LocalTransferCard(
                 }
                 seeding?.let { SeedingSnapshotSummary(transfer.localRecordIdentity(), it) }
             }
+            if (diagnosticsOpen) Units.finishedIn(transfer.addedAtEpochMillis, transfer.finishedAtEpochMillis,
+                transfer.progressPpm.takeIf { transfer.metadataKnown })?.let { Text("Finished in $it", style = MaterialTheme.typography.bodySmall) }
             // totalWantedDone is hash-verified completed payload; allTimeDownload
             // is a libtorrent network counter and may exclude HTTPS web seeds.
             val verifiedText = "Verified on disk " + Units.bytes(transfer.doneBytes) + " of " +

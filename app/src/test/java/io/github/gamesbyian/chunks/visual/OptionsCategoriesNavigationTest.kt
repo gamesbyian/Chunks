@@ -17,6 +17,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.MainActivity
 import io.github.gamesbyian.chunks.OptionsCategory
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,5 +64,42 @@ class OptionsCategoriesNavigationTest {
         rule.onNodeWithText("All options").performScrollTo().performClick()
         rule.onNode(hasSetTextAction() and hasText("speed")).assertExists()
         rule.onNodeWithText("Download and upload limits for this device · in Options").assertExists()
+    }
+
+    private fun back() {
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+    }
+    private fun index() = rule.onNode(hasSetTextAction() and hasText("Search options")).assertExists()
+
+    @Test fun systemBackReturnsToTheOptionsIndexFromEverySection() {
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+        for (category in OptionsCategory.entries) {
+            rule.onNodeWithTag(category.tag).performScrollTo().performClick()
+            rule.onNodeWithTag(category.tag).assertDoesNotExist()
+            back()
+            assertFalse("$category keeps the app open", rule.activity.isFinishing)
+            rule.onNodeWithTag(category.tag).assertExists()
+            index()
+        }
+    }
+
+    @Test fun connectionsReturnsWhereItWasOpenedAndIsAFirstScreenFromTheFooter() {
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+        rule.onNodeWithTag(OptionsCategory.APPEARANCE.tag).performScrollTo().performClick()
+        rule.onNodeWithTag("colours.clients").performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.CONNECTION_ADD).assertIsDisplayed().performClick()
+        // The form for a new client closes first, then Connections itself.
+        back()
+        rule.onNodeWithTag(ChunksSemantics.CONNECTION_ADD).assertIsDisplayed()
+        back()
+        rule.onNodeWithTag("colours.clients").assertIsDisplayed()
+        back()
+        index()
+        assertFalse("Options is a first screen", rule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
+        rule.onNodeWithTag(ChunksSemantics.CONNECTION_ADD).assertIsDisplayed()
+        assertFalse("so is Connections from the footer", rule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
     }
 }

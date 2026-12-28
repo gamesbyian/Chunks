@@ -57,18 +57,29 @@ internal enum class ChunksTone {
     PAUSED,
     /** Complete and sharing. */
     COMPLETE,
+    /** Checking data that is already there. */
+    CHECKING,
     /** An engine or tracker error the user should look at. */
     ERROR,
     /** Waiting, unknown or not applicable. */
     INACTIVE;
 
-    /** Read on each use, so a tone follows the applied theme. */
-    val color: Color get() = when (this) {
-        ACTIVE -> ChunksColors.Cyan
-        PAUSED -> ChunksColors.Yellow
-        COMPLETE -> ChunksColors.Green
-        ERROR -> ChunksColors.Red
-        INACTIVE -> ChunksColors.Outline
+    /** What a status badge and a progress bar in this state are coloured by. */
+    val badge: ColourRole get() = when (this) {
+        ACTIVE -> ColourRole.STATUS_ACTIVE
+        PAUSED -> ColourRole.STATUS_PAUSED
+        COMPLETE -> ColourRole.STATUS_COMPLETE
+        CHECKING -> ColourRole.STATUS_CHECKING
+        ERROR -> ColourRole.STATUS_ERROR
+        INACTIVE -> ColourRole.STATUS_WAITING
+    }
+    val progress: ColourRole get() = when (this) {
+        ACTIVE -> ColourRole.PROGRESS_ACTIVE
+        PAUSED -> ColourRole.PROGRESS_PAUSED
+        COMPLETE -> ColourRole.PROGRESS_COMPLETE
+        CHECKING -> ColourRole.PROGRESS_CHECKING
+        ERROR -> ColourRole.PROGRESS_ERROR
+        INACTIVE -> ColourRole.PROGRESS_WAITING
     }
 }
 
@@ -86,13 +97,16 @@ internal fun ChunksGlyph(
 
 /** Compact rounded status label: accent fill with near-black text. */
 @Composable
-internal fun StatusPill(label: String, tone: ChunksTone, modifier: Modifier = Modifier) {
+internal fun StatusPill(label: String, tone: ChunksTone, modifier: Modifier = Modifier,
+    /** The colour chosen for this transfer state. Null keeps the theme's, for a pill about something else. */
+    chosen: io.github.gamesbyian.chunks.model.EnvironmentHue? = ColourChoices.state.hues[tone.badge]) {
     Text(
         label,
         modifier = modifier
-            .background(if (tone == ChunksTone.INACTIVE) ChunksColors.Muted else tone.color, RoundedCornerShape(8.dp))
+            .background(tone.badge.shown(chosen), RoundedCornerShape(8.dp))
             .padding(horizontal = 9.dp, vertical = 2.dp),
-        color = if (tone == ChunksTone.INACTIVE) ChunksColors.Text else ChunksColors.OnAccent,
+        // The neutral badge is the one without an accent behind its words.
+        color = if (tone == ChunksTone.INACTIVE && chosen == null) ChunksColors.Text else ChunksColors.OnAccent,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.Bold
     )
@@ -163,7 +177,10 @@ internal fun WrapRow(modifier: Modifier = Modifier, gap: Dp = 8.dp, lineGap: Dp 
     })
 }
 
-/** Rates, ratio and peers as one wrapping line: cyan down, pink up, neutral extras. Moving rates take their colour too. */
+/** A colour for a last-known value: nearer the quiet text, and still readable. */
+private fun staleTint(color: Color) = androidx.compose.ui.graphics.lerp(color, ChunksColors.TextSecondary, .5f)
+
+/** Rates, ratio and peers as one wrapping line, each in its own colour (see [ColourRole]) beside neutral extras. Moving rates take their colour too. */
 @Composable
 internal fun TransferMetrics(
     down: Long?, up: Long?, modifier: Modifier = Modifier,
@@ -180,12 +197,14 @@ internal fun TransferMetrics(
                 ?: "not reported".takeIf { showUnreported }
         }
         rate(down)?.let { TransferMetric(R.drawable.chunks_glyph_rate_down, "Download", it,
-            if (fresh && down != null) ChunksColors.Cyan else quiet, fresh && down != null && down > 0) }
+            if (fresh && down != null) ColourRole.RATE_DOWN.color else quiet, fresh && down != null && down > 0) }
         rate(up)?.let { TransferMetric(R.drawable.chunks_glyph_rate_up, "Upload", it,
-            if (fresh && up != null) ChunksColors.Pink else quiet, fresh && up != null && up > 0) }
+            if (fresh && up != null) ColourRole.RATE_UP.color else quiet, fresh && up != null && up > 0) }
         if (ratioThousandths != null || showUnreported) Text("Ratio " + (ratioThousandths?.let {
-            String.format(java.util.Locale.US, "%.2f", it / 1_000.0) } ?: "not reported"),
-            style = MaterialTheme.typography.bodySmall, color = quiet)
+            RatioDisplay.text(it) } ?: "not reported"), style = MaterialTheme.typography.bodySmall,
+            // A last-known ratio is still the client's own figure, but it is not live.
+            color = RatioDisplay.color(ratioThousandths)?.let { if (fresh) it else staleTint(it) }
+                ?: if (ratioThousandths == null) quiet else ChunksColors.Text)
         peers?.let { TransferMetric(R.drawable.chunks_glyph_peers, "Connected peers", it.toString(), quiet) }
     }
 }
@@ -283,8 +302,8 @@ internal fun FileProgressLine(fraction: Float, wanted: Boolean, modifier: Modifi
     val value = safeProgressFraction(fraction)
     val fill = when {
         !wanted -> ChunksColors.Outline
-        value >= 1f -> ChunksColors.Green
-        else -> ChunksColors.Purple
+        value >= 1f -> ColourRole.PROGRESS_COMPLETE.color
+        else -> ColourRole.PROGRESS_ACTIVE.or(ChunksColors.Purple)
     }
     androidx.compose.foundation.layout.Box(modifier.height(6.dp).clip(RoundedCornerShape(3.dp))
         .background(ChunksColors.Muted)) {

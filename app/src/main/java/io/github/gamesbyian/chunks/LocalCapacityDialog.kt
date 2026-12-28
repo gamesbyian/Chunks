@@ -175,8 +175,9 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                         Text("This device · ${row.queueTopics()}")
                         Text("${plan.activeSlot(row)?.label ?: "Other"} · Overall · ${row.progressPpm / 10_000}%")
                         Text("Down ${row.downloadPayloadRateBytesPerSecond} B/s · Up ${row.uploadPayloadRateBytesPerSecond} B/s")
-                        if (row.payloadDownloadedBytes > 0) Text("Ratio · " +
-                            String.format(java.util.Locale.ROOT, "%.2f", row.payloadUploadedBytes.toDouble() / row.payloadDownloadedBytes))
+                        if (row.payloadDownloadedBytes > 0) String.format(java.util.Locale.ROOT, "%.2f",
+                            row.payloadUploadedBytes.toDouble() / row.payloadDownloadedBytes).let { Text("Ratio · $it",
+                                color = RatioDisplay.color(it) ?: androidx.compose.ui.graphics.Color.Unspecified) }
                         if (preview) {
                             Text(if (waiting) "Keep downloading" else requireNotNull(chosen).label)
                             if (chosen == Action.DELETE) Text("Delete ${request.deletionScopes.getValue(id).files.size} files permanently")

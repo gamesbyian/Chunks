@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 internal const val ROCKER_WIDTH = 116f
 internal const val ROCKER_HEIGHT = 65f
 internal const val ROCKER_ON = 63f
-internal const val ROCKER_TOP = 3f
 internal const val ROCKER_TRACK_TOP = 13f
 
 /**
@@ -44,11 +43,12 @@ internal const val ROCKER_TRACK_TOP = 13f
 @Composable
 internal fun ChunksSwitch(
     identity: String, checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier,
-    enabled: Boolean = true, accent: Color = ChunksColors.PurpleLight
+    enabled: Boolean = true, accent: Color = ColourRole.CONTROL_THUMB.color
 ) {
     val seed = MouldedShapes.seed(identity)
     val track = remember(seed) { MouldedShapes.track(seed, ROCKER_WIDTH - MouldedShapes.TRACK_INSET) }
     val thumb = remember(seed) { MouldedShapes.block(seed) }
+    val top = remember(seed) { MouldedShapes.levelTop(seed, ROCKER_TRACK_TOP) }
     val on by animateFloatAsState(if (checked) 1f else 0f, label = "switch")
     val act = if (onCheckedChange == null) Modifier else Modifier.minimumInteractiveComponentSize()
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
@@ -64,7 +64,7 @@ internal fun ChunksSwitch(
                     drawPath(track, ground)
                     drawPath(track, edge, style = Stroke(1.5f))
                 }
-                translate(ROCKER_ON * on, ROCKER_TOP) { with(MouldedShapes) { drawBlock(thumb, block) } }
+                translate(ROCKER_ON * on, top) { with(MouldedShapes) { drawBlock(thumb, block) } }
             }
         }
     }
@@ -78,7 +78,7 @@ internal fun ChunksSwitch(
 @Composable
 internal fun ChunksSlider(
     identity: String, value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0, accent: Color = ChunksColors.PurpleLight
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0, accent: Color = ColourRole.CONTROL_THUMB.color
 ) {
     val seed = MouldedShapes.seed(identity)
     val thumb = remember(seed) { MouldedShapes.block(seed) }

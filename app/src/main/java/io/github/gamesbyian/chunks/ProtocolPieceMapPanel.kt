@@ -285,10 +285,10 @@ private fun RemotePieceMapReport(source: PieceSource, transfer: String, ownerCur
                     lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
-            val empty = MaterialTheme.colorScheme.outlineVariant
-            val downloading = MaterialTheme.colorScheme.tertiary
-            val downloaded = MaterialTheme.colorScheme.primary
-            val available = MaterialTheme.colorScheme.secondary
+            val empty = ColourRole.PIECE_MISSING.color
+            val downloading = ColourRole.PIECE_REQUESTED.or(ChunksColors.Green)
+            val downloaded = ColourRole.PIECE_VERIFIED.or(ChunksColors.PurpleLight)
+            val available = ColourRole.PIECE_AVAILABLE.color
             Text(when {
                 source.includesAvailability -> "Ranges are in torrent order. Deluge reports checked pieces, downloads in progress, " +
                     "pieces available from known peers and missing pieces. Peer availability can change."

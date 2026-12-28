@@ -476,8 +476,8 @@ private fun StorageOverviewCard(total: Long?, free: Long?, occupied: Float?) {
             else if (occupied != null) {
                 StorageCapacityBar(occupied, Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StorageLegend(StorageInk.blue, "Occupied", Units.bytes(total - free))
-                    StorageLegend(StorageInk.progressSlot, "Free", Units.bytes(free))
+                    StorageLegend(ColourRole.STORAGE_USED.color, "Occupied", Units.bytes(total - free))
+                    StorageLegend(ColourRole.STORAGE_FREE.color, "Free", Units.bytes(free))
                 }
             }
             Text("Space used or reserved by this device, including other apps. This isn't just Chunks downloads, " +
@@ -496,9 +496,9 @@ private fun StorageCapacityBar(occupied: Float, modifier: Modifier = Modifier) {
         .clip(RoundedCornerShape(12.dp)).background(StorageInk.onAccent).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         if (value > 0f) Box(Modifier.weight(value).height(26.dp)
-            .clip(RoundedCornerShape(8.dp)).background(StorageInk.blue))
+            .clip(RoundedCornerShape(8.dp)).background(ColourRole.STORAGE_USED.color))
         if (value < 1f) Box(Modifier.weight(1f - value).height(26.dp)
-            .clip(RoundedCornerShape(8.dp)).background(StorageInk.progressSlot))
+            .clip(RoundedCornerShape(8.dp)).background(ColourRole.STORAGE_FREE.color))
     }
 }
 

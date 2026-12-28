@@ -1,14 +1,8 @@
 package io.github.gamesbyian.chunks
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,10 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -80,31 +71,14 @@ internal fun EnvironmentColourPreference(
         if (expanded) {
             Text("Display only. This never changes the connection or its transfers.",
                 style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                EnvironmentHue.entries.forEach { hue ->
-                    FilterChip(selected = selected == hue, enabled = !saving,
-                        onClick = {
-                            saving = true
-                            scope.launch {
-                                val saved = withContext(Dispatchers.IO) {
-                                    EnvironmentColourStore(context).choose(id, hue)
-                                }
-                                notice = if (saved) null else "Could not save this colour."
-                                saving = false
-                            }
-                        },
-                        label = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                androidx.compose.foundation.layout.Box(Modifier.size(12.dp)
-                                    .clip(CircleShape).background(hue.displayColor))
-                                Text(hue.label)
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp).semantics {
-                            contentDescription = accessibilityLabel + " colour " + hue.label
-                        })
+            HueChoices(selected, { it!!.displayColor }, accessibilityLabel, !saving) { hue ->
+                saving = true
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        EnvironmentColourStore(context).choose(id, hue!!)
+                    }
+                    notice = if (saved) null else "Could not save this colour."
+                    saving = false
                 }
             }
             if (id in palette.chosen) {

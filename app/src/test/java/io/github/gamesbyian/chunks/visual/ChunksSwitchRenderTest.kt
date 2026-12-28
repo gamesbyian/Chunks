@@ -50,7 +50,6 @@ import io.github.gamesbyian.chunks.ChunksSwitch
 import io.github.gamesbyian.chunks.ChunksTheme
 import io.github.gamesbyian.chunks.MouldedShapes
 import io.github.gamesbyian.chunks.ROCKER_ON
-import io.github.gamesbyian.chunks.ROCKER_TOP
 import io.github.gamesbyian.chunks.ROCKER_TRACK_TOP
 import io.github.gamesbyian.chunks.ROCKER_WIDTH
 import org.junit.Assert.assertEquals
@@ -118,7 +117,7 @@ class ChunksSwitchRenderTest {
 
     @Test fun aBlockAtEitherEndHidesThatEndOfItsTrackInEveryVariant() {
         for (seed in 0 until 400) for (on in listOf(false, true)) {
-            val at = Offset(if (on) ROCKER_ON else 0f, ROCKER_TOP)
+            val at = Offset(if (on) ROCKER_ON else 0f, MouldedShapes.levelTop(seed, ROCKER_TRACK_TOP))
             val block = Path.combine(PathOperation.Union, MouldedShapes.block(seed).apply { translate(at) },
                 MouldedShapes.block(seed).apply { translate(at + Offset(0f, MouldedShapes.LIP)) })
             val middle = if (on) ROCKER_ON + 25f else 25f
@@ -132,6 +131,42 @@ class ChunksSwitchRenderTest {
             }
         }
     }
+
+    @Test fun everyBlockIsLevelWithItsTrackAndStaysInsideTheControl() {
+        for (seed in 0 until 400) {
+            val top = MouldedShapes.levelTop(seed, ROCKER_TRACK_TOP)
+            val block = MouldedShapes.block(seed).getBounds().translate(0f, top)
+            // Each shape leans, so its middle is measured where it is: halfway along it.
+            fun middle(shape: Path, x: Float) = Path.combine(PathOperation.Intersect, shape,
+                Path().apply { addRect(Rect(x - 0.5f, -50f, x + 0.5f, 150f)) }).getBounds().center.y
+            assertEquals("$seed", ROCKER_TRACK_TOP + middle(MouldedShapes.track(seed, ROCKER_WIDTH - MouldedShapes.TRACK_INSET), ROCKER_WIDTH / 2f),
+                top + middle(MouldedShapes.block(seed), block.center.x), 1.5f)
+            assertTrue("$seed $block", block.top >= 0f && block.bottom + MouldedShapes.LIP <= 65f)
+        }
+    }
+
+    private fun shownLevel() {
+        rule.setContent { ChunksTheme(AppTheme.DARK) { Column(Modifier.background(ChunksColors.Background)) {
+            for (name in names) for (on in listOf(false, true)) ChunksSwitch(name, on, null, Modifier.testTag("$name $on"))
+        } } }
+        val off = names.flatMap { name -> listOf(false, true).map { on ->
+            val map = rule.onNodeWithTag("$name $on").captureToImage().toPixelMap()
+            val face = if (on) ChunksColors.PurpleLight else ChunksColors.TextSecondary
+            fun middle(x: Float, colour: Color): Float {
+                val column = (x / 116 * map.width).toInt()
+                return (0 until map.height).filter { map[column, it] == colour }.let { (it.first() + it.last()) / 2f } / map.height * 65
+            }
+            // Measured away from the leaning ends: the middle of the block and the middle of the bare track.
+            middle(if (on) 88f else 25f, face) - middle(if (on) 30f else 86f, ChunksColors.Muted)
+        } }
+        assertEquals("level on average $off", 0f, off.average().toFloat(), 1f)
+        assertTrue("$off", off.all { kotlin.math.abs(it) < 2.5f })
+    }
+    private val names = listOf("client-colours", "ratio-colours", "vpn", "dht", "a", "b")
+
+    @Test fun theBlockLooksLevelOnADensePhone() = shownLevel()
+    @Test @Config(qualifiers = "w320dp-h500dp-mdpi") fun theBlockLooksLevelOnACoarseScreen() = shownLevel()
+    @Test @Config(qualifiers = "w320dp-h400dp-420dpi") fun theBlockLooksLevelOnAnOrdinaryPhone() = shownLevel()
 
     @Test fun neighboursDifferAndEachKeepsItsShape() {
         var on by mutableStateOf(false)
