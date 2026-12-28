@@ -13,6 +13,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -478,7 +480,10 @@ class ProtocolClientOperationsPanelTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Check job on Destination").fetchSemanticsNodes().size == 1 }
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
         rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
-        rule.waitForIdle()
+        // The button is off while a check runs, and a tap then would be lost.
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasText("Check job on Destination") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
         rule.runOnIdle { allowClear = true }
         rule.onNodeWithText("Check job on Destination").performScrollTo().performClick()
