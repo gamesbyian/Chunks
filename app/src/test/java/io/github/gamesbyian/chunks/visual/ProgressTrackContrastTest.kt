@@ -17,7 +17,6 @@ import io.github.gamesbyian.chunks.ChunkedProgressBar
 import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.ChunksTheme
 import io.github.gamesbyian.chunks.ChunksTone
-import io.github.gamesbyian.chunks.progressFill
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,7 +51,7 @@ class ProgressTrackContrastTest {
             assertTrue("track edge on $name is $ratio:1", ratio >= 3f)
         }
         for (tone in ChunksTone.entries) {
-            val ratio = contrast(tone.progressFill, ChunksColors.ProgressSlot)
+            val ratio = contrast(tone.progress.color, ChunksColors.ProgressSlot)
             assertTrue("$tone fill on an empty chunk is $ratio:1", ratio >= 3f)
         }
     }

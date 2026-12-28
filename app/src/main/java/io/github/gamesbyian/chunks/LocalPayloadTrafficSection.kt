@@ -104,8 +104,8 @@ internal fun LocalPayloadTrafficSection(
 
 @Composable
 private fun LocalPayloadTrafficChart(samples: List<LocalPayloadTrafficHistory.Sample>, summary: String) {
-    val down = MaterialTheme.colorScheme.primary
-    val up = MaterialTheme.colorScheme.tertiary
+    val down = ColourRole.RATE_DOWN.or(ChunksColors.PurpleLight)
+    val up = ColourRole.RATE_UP.or(ChunksColors.Green)
     val gap = MaterialTheme.colorScheme.surfaceVariant
     val start = samples.first().at
     val span = (samples.last().at - start).coerceAtLeast(1L)

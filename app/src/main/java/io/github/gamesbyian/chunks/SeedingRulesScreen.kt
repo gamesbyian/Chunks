@@ -169,6 +169,8 @@ internal fun SeedingRulesScreen(
         }
         val rule = editing
         val defaultFor = editingDefault
+        // System Back leaves an open editor as its Cancel does, before it leaves this screen.
+        androidx.activity.compose.BackHandler(rule != null || defaultFor != null) { editing = null; editingDefault = null }
         when {
             rule != null -> SeedingRuleEditor(rule, environments, snapshot.rules,
                 snapshot.defaults, source, colours, onCancel = { editing = null },

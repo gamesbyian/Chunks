@@ -186,8 +186,8 @@ internal fun TransferSpeedHistorySection(
             if (detail.readState != TransferDetailReadState.CURRENT)
                 Text("No sample now: ${detail.readState.explanation}", style = MaterialTheme.typography.bodySmall)
             if (summary.samples >= 2) {
-                val down = MaterialTheme.colorScheme.primary
-                val up = MaterialTheme.colorScheme.tertiary
+                val down = ColourRole.RATE_DOWN.or(ChunksColors.PurpleLight)
+                val up = ColourRole.RATE_UP.or(ChunksColors.Green)
                 val gap = MaterialTheme.colorScheme.surfaceVariant
                 Canvas(Modifier.fillMaxWidth().height(96.dp).testTag("transfer-speed-history-chart")
                     .semantics { contentDescription = "Speed history chart. " + lines.joinToString(" ") }) {

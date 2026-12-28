@@ -140,7 +140,7 @@ internal fun TransferViewModal(
 private fun ViewTabs(chosen: TransferViewTab, filtered: Boolean, choose: (TransferViewTab) -> Unit) {
     val tabs: @Composable () -> Unit = {
         TransferViewTab.entries.forEach { tab ->
-            Tab(tab == chosen, onClick = { choose(tab) }, selectedContentColor = ChunksColors.PurpleLight,
+            Tab(tab == chosen, onClick = { choose(tab) }, selectedContentColor = ColourRole.ACCENT.color,
                 unselectedContentColor = ChunksColors.Text, modifier = Modifier.testTag("transfers-view-tab.${tab.name}")) {
                 // Material's own tab text keeps 16 dp on both sides, which cuts a word off on a narrow screen.
                 Text(if (tab == TransferViewTab.FILTER && filtered) "Filter •" else tab.label, maxLines = 1,
@@ -152,8 +152,8 @@ private fun ViewTabs(chosen: TransferViewTab, filtered: Boolean, choose: (Transf
         }
     }
     if (LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 260f) SecondaryScrollableTabRow(chosen.ordinal, containerColor = ChunksColors.Background,
-        contentColor = ChunksColors.PurpleLight, edgePadding = 0.dp, divider = {}, tabs = tabs)
-    else SecondaryTabRow(chosen.ordinal, containerColor = ChunksColors.Background, contentColor = ChunksColors.PurpleLight,
+        contentColor = ColourRole.ACCENT.color, edgePadding = 0.dp, divider = {}, tabs = tabs)
+    else SecondaryTabRow(chosen.ordinal, containerColor = ChunksColors.Background, contentColor = ColourRole.ACCENT.color,
         divider = {}, tabs = tabs)
 }
 

@@ -203,7 +203,9 @@ internal fun ConnectionScreen(
     /** One-shot request from Options search: open the connected client's settings directly. */
     setupImport: SetupImportReview? = null,
     openClientSettings: NativeClientSettingsTarget? = null,
-    onClientSettingsOpened: () -> Unit = {}
+    onClientSettingsOpened: () -> Unit = {},
+    /** Back to the screen that asked for one client's settings, which never showed this list. */
+    onLeaveClientSettings: () -> Unit = {}
 ) {
     // Submitting the form closes the keyboard, as forms conventionally do,
     // so the next screen's persistent footer is not waiting on an IME hide.
@@ -280,7 +282,13 @@ internal fun ConnectionScreen(
         showNewConnectionForm = false
         pendingForget = null
     }
-    androidx.activity.compose.BackHandler(!rosterVisible) { returnToRoster() }
+    var openedDirectly by rememberSaveable { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(!rosterVisible) {
+        val direct = managedProfileId != null && managedProfileId == openedDirectly
+        returnToRoster()
+        if (direct) onLeaveClientSettings()
+    }
+    LaunchedEffect(rosterVisible) { if (rosterVisible) openedDirectly = null }
     if (showNewConnectionForm && needsDaemonId && !loading && daemonChoices.value.isNotEmpty()) {
         DelugeDaemonChoice(daemonChoices.value, { daemonChoices.value = emptyList() }) { selected ->
             if (selected in daemonChoices.value) {
@@ -338,6 +346,7 @@ internal fun ConnectionScreen(
             showNewConnectionForm = false
             pendingForget = null
             managedProfileId = target
+            openedDirectly = target
             // A disconnected typed account opens only its gated manual reconnect prompt.
             // A Saved request never stands in for a verified Protocol connection.
             settingsOpenFor = when (request) {
@@ -468,6 +477,11 @@ internal fun ConnectionScreen(
                 }
             }
             if (error != null) item { Notice("Connection needs attention", error) }
+            // This device has no login to manage, so its own colour is here, beside the other clients.
+            item(key = "this-device-colour") { SettingsCard {
+                Text("This device", style = MaterialTheme.typography.titleMedium)
+                EnvironmentColourPreference(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "Local")
+            } }
         }
         if (managingConnected) item {
             Card(colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {
@@ -1736,8 +1750,12 @@ internal fun TransferCard(
                 )
             }
             RemoteRateEvidence.detailLines(transfer).forEach { fact ->
-                Text(fact, style = MaterialTheme.typography.bodySmall)
+                val ratio = fact.substringAfter("Ratio: ", "").takeIf { it.toDoubleOrNull() != null }?.let(RatioDisplay::color)
+                Text(fact, style = MaterialTheme.typography.bodySmall, color = ratio ?: Color.Unspecified)
             }
+            Units.finishedIn(transfer.addedAtEpochMillis, transfer.finishedAtEpochMillis,
+                1_000_000.takeIf { transfer.sizeBytes > 0 && transfer.completedBytes == transfer.sizeBytes })
+                ?.let { Text("Finished in $it", style = MaterialTheme.typography.bodySmall) }
             // Collapsed rows stay scannable; expanded details show the whole
             // Place, because the exact destination is what a person checks.
             Text("Place: " + transfer.directory, style = MaterialTheme.typography.bodySmall,

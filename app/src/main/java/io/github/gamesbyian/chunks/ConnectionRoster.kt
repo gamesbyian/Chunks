@@ -74,7 +74,7 @@ internal fun ConnectionRosterCard(entry: ConnectionRosterEntry, loading: Boolean
             StatusPill(if (entry.connected) "Connected" + (if (entry.profile == null) " · login not remembered" else "")
                 else if (entry.needsAttention) "Needs attention · connection unverified"
                 else "Disconnected · saved profile",
-                if (entry.connected) ChunksTone.COMPLETE else if (entry.needsAttention) ChunksTone.PAUSED else ChunksTone.INACTIVE)
+                if (entry.connected) ChunksTone.COMPLETE else if (entry.needsAttention) ChunksTone.PAUSED else ChunksTone.INACTIVE, chosen = null)
             ResponsiveActionGroup(maxColumns = 2) { cell ->
                 Button(onClick = onPrimary, enabled = !loading, modifier = cell
                     .then(if (entry.connected) Modifier.testTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS) else Modifier)

@@ -153,7 +153,7 @@ private fun FooterTab(@androidx.annotation.DrawableRes icon: Int, label: String,
 @Composable
 private fun footerTabColors(isCurrent: Boolean) = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
     containerColor = ChunksColors.Text.copy(alpha = .05f),
-    contentColor = if (isCurrent) ChunksColors.PurpleLight else ChunksColors.TextSecondary)
+    contentColor = if (isCurrent) ColourRole.ACCENT.color else ChunksColors.TextSecondary)
 
 @Composable
 private fun FooterTransfers(

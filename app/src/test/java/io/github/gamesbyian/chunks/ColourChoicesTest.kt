@@ -1,0 +1,120 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.model.EnvironmentHue
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ColourChoicesTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private fun choose(state: ColourChoices.State) = assertTrue(runBlocking { ColourChoices.choose(context, state) })
+
+    @After fun themeColoursAgain() {
+        choose(ColourChoices.State())
+        ChunksColors.palette = ChunksDarkPalette
+    }
+
+    @Test fun nothingLooksDifferentUntilAColourIsChosen() {
+        for (palette in listOf(ChunksDarkPalette, ChunksLightPalette)) {
+            ChunksColors.palette = palette
+            assertEquals(palette.cyan, ColourRole.STATUS_ACTIVE.color)
+            assertEquals(palette.cyan, ColourRole.PROGRESS_CHECKING.color)
+            assertEquals(palette.muted, ColourRole.STATUS_WAITING.color)
+            assertEquals(palette.textSecondary, ColourRole.PROGRESS_WAITING.color)
+            assertEquals(palette.pink, ColourRole.RATE_UP.color)
+            assertEquals(palette.purpleLight, ColourRole.ACCENT.color)
+            assertEquals(ChunksDarkPalette.blue, ColourRole.STORAGE_USED.color)
+        }
+    }
+
+    @Test fun aRatioIsColouredByTheTwoDecimalsThatAreShown() {
+        fun colour(thousandths: Long) = RatioDisplay.text(thousandths) to RatioDisplay.color(thousandths)
+        for (palette in listOf(ChunksDarkPalette, ChunksLightPalette)) {
+            ChunksColors.palette = palette
+            val green = ColourRole.RATIO_REACHED.color
+            val red = ColourRole.RATIO_BELOW.color
+            assertTrue("$green is green", green.green > green.red && green.green > green.blue)
+            assertTrue("$red is red", red.red > red.green && red.red > red.blue)
+            assertEquals("0.99" to red, colour(994))
+            assertEquals("1.00" to green, colour(995))
+            assertEquals("1.00" to green, colour(1_000))
+            assertEquals("0.00" to red, colour(0))
+            assertEquals("12.35" to green, colour(12_345))
+            for (ground in listOf(palette.surface, palette.surfaceRaised, palette.background))
+                for (ink in listOf(red, green)) assertTrue(contrast(ink, ground) >= 4.5f)
+        }
+        assertNull("no ratio, no colour", RatioDisplay.color(null as Long?))
+        choose(ColourChoices.State(ratio = false))
+        assertNull(RatioDisplay.color(2_000))
+        choose(ColourChoices.State(mapOf(ColourRole.RATIO_REACHED to EnvironmentHue.CYAN)))
+        ChunksColors.palette = ChunksDarkPalette
+        assertEquals(ChunksDarkPalette.cyan, RatioDisplay.color(2_000))
+        assertEquals("the other band keeps its own", ColourRole.RATIO_BELOW.shown(null), RatioDisplay.color(500))
+    }
+
+    @Test fun everyChosenColourStaysReadable() {
+        for (palette in listOf(ChunksDarkPalette, ChunksLightPalette)) {
+            ChunksColors.palette = palette
+            for (role in ColourRole.entries.filter { it.group != ColourGroup.STORAGE }) for (hue in EnvironmentHue.entries) {
+                val shown = role.shown(hue)
+                for (ground in listOf(palette.background, palette.surface, palette.surfaceRaised))
+                    assertTrue("$role $hue", contrast(shown, ground) >= 4.5f)
+                assertTrue("words on a badge: $role $hue", contrast(palette.onAccent, shown) >= 4.5f)
+                if (role.group == ColourGroup.PROGRESS)
+                    assertTrue("beside an empty chunk: $role $hue", contrast(shown, ChunksColors.ProgressSlot) >= 3f)
+            }
+        }
+        for (hue in EnvironmentHue.entries)
+            assertTrue("$hue on the storage bar", contrast(ColourRole.STORAGE_USED.shown(hue), ChunksDarkPalette.onAccent) >= 3f)
+    }
+
+    @Test fun badgesAndBarsAreIndependent() {
+        choose(ColourChoices.State(mapOf(ColourRole.STATUS_COMPLETE to EnvironmentHue.PINK)))
+        assertEquals(ChunksDarkPalette.pink, ChunksTone.COMPLETE.badge.color)
+        assertEquals(ChunksDarkPalette.green, ChunksTone.COMPLETE.progress.color)
+        val fixed = Color.Gray
+        assertEquals("a place with its own usual colour keeps it", fixed, ColourRole.RATE_DOWN.or(fixed))
+        choose(ColourChoices.State(mapOf(ColourRole.RATE_DOWN to EnvironmentHue.GREEN)))
+        assertEquals(ChunksDarkPalette.green, ColourRole.RATE_DOWN.or(fixed))
+    }
+
+    @Test fun choicesSurviveARestartAndResettingKeepsEverythingElse() {
+        runBlocking { AppThemePreference.choose(context, AppTheme.LIGHT) }
+        val chosen = ColourChoices.State(mapOf(ColourRole.ACCENT to EnvironmentHue.GREEN, ColourRole.RATE_UP to EnvironmentHue.RED), ratio = false)
+        choose(chosen)
+        ColourChoices.load(context)
+        assertEquals(chosen, ColourChoices.state)
+        val group = chosen.without(ColourGroup.RATES.roles)
+        assertEquals(setOf(ColourRole.ACCENT), group.hues.keys)
+        val all = chosen.without(ColourRole.entries)
+        assertEquals(ColourChoices.State(ratio = false), all)
+        choose(all)
+        AppThemePreference.load(context)
+        assertEquals(AppTheme.LIGHT, AppThemePreference.current)
+        runBlocking { AppThemePreference.choose(context, AppTheme.DARK) }
+    }
+
+    @Test fun aSavedTextIsReadStrictlyFromAFileAndLenientlyFromThisDevice() {
+        val hues = mapOf(ColourRole.STATUS_ERROR to EnvironmentHue.ORANGE, ColourRole.ACCENT to EnvironmentHue.BLUE)
+        assertEquals(hues, ColourChoices.read(ColourChoices.write(hues), strict = true))
+        assertEquals("", ColourChoices.write(emptyMap()))
+        val later = ColourChoices.write(hues) + ",SOMETHING_NEW=BLUE"
+        assertNull(ColourChoices.read(later, strict = true))
+        assertEquals(hues, ColourChoices.read(later, strict = false))
+        val entry = DevicePreferences.all.single { it.setting == SettingsRegistry.interfaceColours }
+        assertTrue(entry.accepts(ColourChoices.write(hues)))
+        assertTrue(!entry.accepts("ACCENT=BLUE,STATUS_ERROR=ORANGE")) // not the one written form
+        assertEquals("Theme colours", entry.describe(""))
+    }
+}

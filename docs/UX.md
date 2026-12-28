@@ -568,6 +568,21 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 - **Selecting.** One tap on Select starts it and the next leaves it, dropping the selection without running anything. The mark sits on the corner of a card's artwork, or beside the name on cards without artwork, so nothing moves. The whole card is the touch target, and a screen reader hears one checkbox per card. The count, Start, Stop and Clear stand between the list and the footer; **More actions** opens the rest there. Batch actions, their scope and their confirmations are unchanged.
 - **Actions side by side.** Related actions of similar weight share a row and stack only when text is large or the space is narrow. Confirmations of destructive actions, and a screen's single primary action, keep their own layout.
 
+### Colours, ratios and finish times (2026-12-28)
+
+- **Finished in.** The expanded card and Details of a complete transfer say how long it took, as in “Finished in 4 minutes, 23 seconds”: from when it was added to when its client recorded it complete, pauses included. It uses the largest unit and the next one, cut off rather than rounded up, without a zero part. It is left out when the client does not give both dates, or when they disagree. BiglyBT gives only the first and aria2 neither.
+- **Ratios.** The label and value have one colour: green when the two decimals shown are 1.00 or more, red when they are less. An unknown ratio has no colour. A value from an old report is dimmed like the card's other values.
+- **Colours** are in Options, Appearance: status badges, progress bars, transfer rates, ratio, piece map, storage, switches and choices, and the interface accent. The accent also colours main buttons. Each choice applies and is saved at once, and two example cards, drawn by the transfer list itself, show it. A chosen hue follows the theme and is moved toward the text colour only as far as it needs to stay readable.
+- **Theme colour** is the default everywhere. Each group and the whole page can be reset. A reset keeps every other setting, including whether ratios have a colour at all.
+- **Client colours** belong to each client. Appearance has only their on/off switch and a button to Connections. The colour for this device is on the Connections page itself, because it has no login of its own. No reset of the interface colours changes a client's colour.
+
+### Going back (2026-12-28)
+
+- Back, by gesture or button, returns to the screen that opened this one. Connections, Artwork & info, Seeding rules and every other screen opened from Options return to the same place in Options. One client's settings opened directly from Options return there too, not to the list of clients.
+- A dialog, an open editor or a page inside a screen closes first.
+- Transfers, Add and Options, and Connections opened from the footer, are first screens. Back there leaves the app as Android does.
+- Chunks handles only Android's own Back. It never reacts to the gesture for switching apps.
+
 **Details dashboard and views (2026-12-28).** Details opens on a compact dashboard: the header above, the name of the client, Start or Stop, Files, Recheck and Remove where this client offers them, a small Pin control, and buttons to the other views. Views open inside Details and Back returns to the dashboard:
 
 | View | Holds |

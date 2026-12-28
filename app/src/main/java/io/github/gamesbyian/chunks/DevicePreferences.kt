@@ -88,6 +88,9 @@ internal object DevicePreferences {
             AppThemePreference.current == reviewed && AppThemePreference.choose(context, target)
         }
     }
+    private val interfaceColours = PreferenceOwner(NOW, { ColourChoices.state }) { context, reviewed, target ->
+        withContext(Dispatchers.Main.immediate) { ColourChoices.state == reviewed && ColourChoices.choose(context, target) }
+    }
     private val refresh = PreferenceOwner(NOW, { RemoteInventoryRefreshStore(it).read() }) { context, reviewed, target ->
         RemoteInventoryRefreshStore(context).let { it.read() == reviewed && it.save(target) }
     }
@@ -303,6 +306,13 @@ internal object DevicePreferences {
     val all: List<DevicePreference<*, *>> = listOf(
         DevicePreference(theme, SettingsRegistry.appTheme, AppTheme.DARK,
             PreferenceCodec.choice(AppTheme.entries) { it.name.lowercase() }, { it }, { _, value -> value }, show = { it.label }),
+        DevicePreference(interfaceColours, SettingsRegistry.interfaceColours, emptyMap(),
+            PreferenceCodec({ ColourChoices.write(it) }, { ColourChoices.read(it, strict = true) }),
+            { it.hues }, { all, hues -> all.copy(hues = hues) },
+            show = { hues -> if (hues.isEmpty()) "Theme colours" else hues.entries.joinToString(", ") {
+                "${it.key.group.title} · ${it.key.label}: ${it.value.label}" } }),
+        DevicePreference(interfaceColours, SettingsRegistry.ratioColours, true, PreferenceCodec.switch, { it.ratio },
+            { all, on -> all.copy(ratio = on) }),
         artwork("artwork.automaticLookup", { it.automaticLookup }) { all, on -> all.copy(automaticLookup = on) },
         artwork("artwork.showArtwork", { it.showArtwork }) { all, on -> all.copy(showArtwork = on) },
         artwork("artwork.downloadArtwork", { it.downloadArtwork }) { all, on -> all.copy(downloadArtwork = on) },

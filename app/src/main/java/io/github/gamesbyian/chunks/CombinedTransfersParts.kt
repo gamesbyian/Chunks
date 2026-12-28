@@ -321,8 +321,7 @@ internal fun combinedRowFacts(row: UnifiedTransferObservation, fresh: Boolean = 
     "↓ " + (row.downloadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: "not reported"),
     "↑ " + (row.uploadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: "not reported")
 ).plus(listOfNotNull(combinedTimeLeft(row).takeIf { fresh })).plus(row.ratioThousandths?.let {
-    listOf("Ratio " + String.format(java.util.Locale.US, "%.2f",
-        it.toDouble() / 1_000.0))
+    listOf("Ratio " + RatioDisplay.text(it.toLong()))
 } ?: emptyList()).joinToString(" · ")
 
 /**
@@ -336,7 +335,7 @@ internal fun combinedCompactRowFacts(row: UnifiedTransferObservation, fresh: Boo
     "↓ " + (row.downloadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: "not reported"),
     "↑ " + (row.uploadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: "not reported"),
     row.ratioThousandths?.let {
-        "Ratio " + String.format(java.util.Locale.US, "%.2f", it.toDouble() / 1_000.0)
+        "Ratio " + RatioDisplay.text(it.toLong())
     } ?: "Ratio not reported"
 ).joinToString(" · ")
 
@@ -823,6 +822,7 @@ internal fun combinedTotalsText(t: io.github.gamesbyian.chunks.model.UnifiedTran
 /** Progress colour shared with the local device and rTorrent cards; colour is never the only signal. */
 internal fun combinedProgressTone(row: UnifiedTransferObservation): ChunksTone = when {
     row.hasError -> ChunksTone.ERROR
+    row.started == true && row.checkingExistingData == true -> ChunksTone.CHECKING
     (row.progressPpm ?: 0) >= 1_000_000 -> ChunksTone.COMPLETE
     row.started == false -> ChunksTone.PAUSED
     else -> ChunksTone.ACTIVE

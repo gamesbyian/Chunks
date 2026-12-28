@@ -198,6 +198,7 @@ class TransferCardInteractionTest {
         displayName = "Open Movie Archive 2160p", originalName = "Open Movie Archive 2160p", sizeBytes = 61_000_000_000,
         progressPpm = 1_000_000, started = true, downloadBytesPerSecond = 0, uploadBytesPerSecond = 1_900_000, peers = 31,
         hasError = false, ratioThousandths = 2_410, uploadedBytes = 147_000_000_000, addedAtEpochMillis = 1_764_000_000_000,
+        finishedAtEpochMillis = 1_764_000_000_000 + 8_279_000,
         reportedSaveFolder = "/d")
 
     @Test fun recheckFollowsTheRulesOfItsClient() {
@@ -230,7 +231,11 @@ class TransferCardInteractionTest {
         rule.onNodeWithText("Organize").assertDoesNotExist()
     }
 
-    @Test fun rendersDark() = cards(AppTheme.DARK, 1f, "dark", everyday)
+    @Test fun rendersDark() {
+        cards(AppTheme.DARK, 1f, "dark", everyday)
+        // Only the complete transfer, whose client recorded both dates, says how long it took.
+        rule.onNode(hasText("Finished in 2 hours, 17 minutes", substring = true)).assertExists()
+    }
     @Test fun rendersLight() = cards(AppTheme.LIGHT, 1f, "light", everyday)
     @Test @Config(sdk = [35], qualifiers = "w320dp-h1400dp-xhdpi")
     fun rendersLargeText() = cards(AppTheme.DARK, 2f, "large", listOf(local(false) to true, remoteRow to false), swiped = 1)

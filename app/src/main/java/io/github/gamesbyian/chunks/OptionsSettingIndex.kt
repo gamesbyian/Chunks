@@ -13,7 +13,7 @@ internal enum class OptionsShortcut(val title: String, val where: String, privat
         "seeding seed ratio share sharing time rule rules stop upload goal"),
     LOCAL_SETTINGS("Device settings", "Speed limits and DHT are in Options; per-transfer download location is in Add · opens Options on this device",
         "speed limit limits bandwidth throttle rate dht peer peers discovery download location place local device storage"),
-    ENVIRONMENT_COLOURS("Client colours", "Global display toggle and Local colour in Appearance; each remote client colour in Connections",
+    ENVIRONMENT_COLOURS("Client colours", "Show or hide them in Appearance; each client has its own colour in Connections",
         "colour colours color colors palette client clients environment environments identity combined all"),
     MEDIA("Artwork & media info", "Online lookup consent, providers, artwork downloads and cache · opens Artwork & info",
         "artwork art poster cover image picture media metadata info identify identification match provider providers tmdb key tvmaze musicbrainz lookup online cache consent rule rules future category categories automatic wikidata"),
@@ -164,6 +164,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         SettingsRegistry.appTheme.searchAliases.joinToString(" ")),
     CLIENT_COLOURS("Client colours", "Show or hide client colours · in Appearance",
         "client colour colours color colors environment"),
+    INTERFACE_COLOURS("Colours", "Status, progress, rate, ratio and other colours · in Appearance",
+        (SettingsRegistry.interfaceColours.searchAliases + SettingsRegistry.ratioColours.searchAliases).joinToString(" ")),
     TRANSFER_NAMES("Transfer names", "Review list names for transfers on this device · in Appearance",
         "transfer alias aliases name names rename title clean cleanup tidy display list label identified");
 

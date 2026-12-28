@@ -127,6 +127,25 @@ object Units {
         }
         return "about $text left"
     }
+
+    /** A length of time in its largest unit and the next smaller one, without a zero unit. The rest is cut off, not rounded. */
+    fun elapsed(seconds: Long): String {
+        val units = listOf("day" to 86_400L, "hour" to 3_600L, "minute" to 60L, "second" to 1L)
+        fun say(count: Long, name: String) = "$count $name" + if (count == 1L) "" else "s"
+        val at = units.indexOfFirst { seconds >= it.second }
+        if (at < 0) return "under a second"
+        val (name, size) = units[at]
+        val next = units.getOrNull(at + 1)?.let { (smaller, length) -> say(seconds % size / length, smaller).takeIf { seconds % size >= length } }
+        return listOfNotNull(say(seconds / size, name), next).joinToString(", ")
+    }
+
+    /**
+     * How long a complete transfer took from its own client's time of adding to its time of finishing, pauses included.
+     * Null while it is incomplete, or when either time is missing or they contradict each other.
+     */
+    fun finishedIn(addedAtMillis: Long?, finishedAtMillis: Long?, progressPpm: Int?): String? =
+        if (progressPpm != 1_000_000 || addedAtMillis == null || finishedAtMillis == null || addedAtMillis <= 0 || finishedAtMillis < addedAtMillis) null
+        else elapsed((finishedAtMillis - addedAtMillis) / 1_000)
 }
 
 data class AddDraft(val magnet: String, val destination: String) {

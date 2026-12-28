@@ -334,18 +334,6 @@ internal fun LocalEngineScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val colourRevision = EnvironmentColourStore.revision
-    var showEnvironmentColours by remember { mutableStateOf(true) }
-    var savingEnvironmentColours by remember { mutableStateOf(false) }
-    var colourPreferenceNotice by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(context, colourRevision) {
-        try {
-            showEnvironmentColours = withContext(Dispatchers.IO) {
-                EnvironmentColourStore(context).showEnvironmentColours()
-            }
-        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-        catch (_: Exception) { colourPreferenceNotice = "Colour preference could not be read." }
-    }
     val finishInOrderStore = remember { FinishInOrderStore(context) }
     val seedingAssignments = remember { io.github.gamesbyian.chunks.seeding.PreferencesAssignmentStore(context) }
     val moveStore = remember { TransferMoveStore(context) }
@@ -3171,7 +3159,8 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
                     LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
-                    LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME, LocalOptionsShortcut.CLIENT_COLOURS -> Unit // Opens Appearance, where they live.
+                    LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME, LocalOptionsShortcut.CLIENT_COLOURS,
+                    LocalOptionsShortcut.INTERFACE_COLOURS -> Unit // Opens Appearance, where they live.
                     LocalOptionsShortcut.SERVER_BACKUP -> onRemoteSnapshot?.invoke()
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent?.invoke()
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview?.invoke()
@@ -3931,36 +3920,7 @@ SettingsCard {
         OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE && localOptionsSearch.isBlank()) {
             SettingsCard { AppThemeOptions() }
             LocalNamesReviewPanel(transfers, inventoryStale || busy, aliasStore, aliasRevision) { aliasRevision++ }
-SettingsCard {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .toggleable(value = showEnvironmentColours,
-                    enabled = !savingEnvironmentColours, role = Role.Switch,
-                    onValueChange = { requested ->
-                        savingEnvironmentColours = true
-                        scope.launch {
-                            val saved = withContext(Dispatchers.IO) {
-                                EnvironmentColourStore(context).setShowEnvironmentColours(requested)
-                            }
-                            if (saved) {
-                                showEnvironmentColours = requested
-                                colourPreferenceNotice = null
-                            } else colourPreferenceNotice = "Could not save Show client colours."
-                            savingEnvironmentColours = false
-                        }
-                    }), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Show client colours", modifier = Modifier.weight(1f))
-                ChunksSwitch(identity = "client-colours", checked = showEnvironmentColours, onCheckedChange = null)
-            }
-            colourPreferenceNotice?.let {
-                SelectableMessage(it, color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            EnvironmentColourPreference(
-                io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "Local")
-            Text("Each remote connection's colour is configured in Connections. Names and status remain visible when colours are off.",
-                style = MaterialTheme.typography.bodySmall)
-}
+            InterfaceColourOptions(onConnections)
             if (onMediaSettings != null) OutlinedButton(onClick = onMediaSettings,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_video, "Artwork size and display…") }
             Text("Chunks follows Android's text size.",

@@ -187,13 +187,13 @@ private val ChunksShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-private fun chunksColorScheme(c: ChunksPalette) = (if (c === ChunksLightPalette) lightColorScheme() else darkColorScheme()).copy(
-    primary = c.purpleLight, onPrimary = c.onAccent,
+private fun chunksColorScheme(c: ChunksPalette, accent: Color) = (if (c === ChunksLightPalette) lightColorScheme() else darkColorScheme()).copy(
+    primary = accent, onPrimary = c.onAccent,
     primaryContainer = c.purple, onPrimaryContainer = c.onAccent,
     secondary = c.cyan, onSecondary = c.onAccent,
     // Selected chips/tabs and tonal buttons: light purple with near-black text,
     // as in the design sheet's tab bar (9.1:1).
-    secondaryContainer = c.purpleLight, onSecondaryContainer = c.onAccent,
+    secondaryContainer = accent, onSecondaryContainer = c.onAccent,
     tertiary = c.green, onTertiary = c.onAccent,
     tertiaryContainer = c.green, onTertiaryContainer = c.onAccent,
     background = c.background, onBackground = c.text,
@@ -209,15 +209,13 @@ private fun chunksColorScheme(c: ChunksPalette) = (if (c === ChunksLightPalette)
     errorContainer = c.red, onErrorContainer = c.onAccent
 )
 
-private val DarkScheme = chunksColorScheme(ChunksDarkPalette)
-private val LightScheme = chunksColorScheme(ChunksLightPalette)
-
 @Composable
 internal fun ChunksTheme(theme: AppTheme = AppTheme.DARK, content: @Composable () -> Unit) {
     val light = theme.light(isSystemInDarkTheme())
     val palette = if (light) ChunksLightPalette else ChunksDarkPalette
     // Applied before any child reads a token, so one frame never mixes two palettes.
     if (ChunksColors.palette !== palette) ChunksColors.palette = palette
-    MaterialTheme(colorScheme = if (light) LightScheme else DarkScheme, typography = ChunksTypography,
+    val accent = ColourRole.ACCENT.color
+    MaterialTheme(colorScheme = androidx.compose.runtime.remember(palette, accent) { chunksColorScheme(palette, accent) }, typography = ChunksTypography,
         shapes = ChunksShapes, content = content)
 }

@@ -36,14 +36,15 @@ internal object MouldedShapes {
 
     private fun Random.near(range: Float) = (nextFloat() * 2 - 1) * range
 
-    private fun draw(corners: List<Corner>, seed: Int, crown: Offset?): Path {
+    private fun own(corners: List<Corner>, seed: Int): List<Corner> {
         val random = Random(seed)
-        val own = corners.map {
+        return corners.map {
             val curve = 0.75f + random.nextFloat() * 0.6f
             Corner(it.x + random.near(1.2f), it.y + random.near(1.4f), it.before * curve, it.after * curve)
         }
-        return outline(own, crown)
     }
+
+    private fun draw(corners: List<Corner>, seed: Int, crown: Offset?): Path = outline(own(corners, seed), crown)
 
     /** Four corners, clockwise from the top left, joined by straight sides. */
     fun outline(corners: List<Corner>, crown: Offset? = null): Path = Path().apply {
@@ -74,8 +75,17 @@ internal object MouldedShapes {
     /** The raised block of a switch or slider. */
     fun block(seed: Int): Path = draw(block, seed, Offset(28f, 2f))
 
+    /**
+     * How far down a switch's block stands for its lit face to be level with the middle of its track, whose top is at
+     * [trackTop]. Every block and track leans in its own way, so both middles come from their own corners.
+     */
+    fun levelTop(seed: Int, trackTop: Float): Float = trackTop + middle(own(track(0f), trackSeed(seed))) - middle(own(block, seed))
+
+    private fun middle(corners: List<Corner>) = corners.sumOf { it.y.toDouble() }.toFloat() / corners.size
+    private fun trackSeed(seed: Int) = seed xor 0x5bd1e995
+
     /** The low track below it, from [TRACK_INSET] to [end], in the same units and at its own height. */
-    fun track(seed: Int, end: Float): Path = draw(track(end - TRACK_INSET), seed xor 0x5bd1e995, null)
+    fun track(seed: Int, end: Float): Path = draw(track(end - TRACK_INSET), trackSeed(seed), null)
         .apply { translate(Offset(TRACK_INSET, 0f)) }
 
     /** A block with its shallow lower lip, whose top left is the current origin. */

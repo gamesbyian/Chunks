@@ -77,8 +77,8 @@ internal fun Checkbox(identity: String, checked: Boolean, onCheckedChange: ((Boo
     val act = if (onCheckedChange == null) Modifier else Modifier.minimumInteractiveComponentSize().toggleable(checked,
         remember { MutableInteractionSource() }, choiceRipple(), enabled, Role.Checkbox, onCheckedChange)
     val shape = remember(identity) { MouldedShape(identity, ChunksMoulds.Check) }
-    val fill = MaterialTheme.colorScheme.primary
-    val mark = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.surface
+    val fill = ColourRole.CONTROL_CHOICE.color
+    val mark = if (enabled) ChunksColors.OnAccent else MaterialTheme.colorScheme.surface
     val edge = MaterialTheme.colorScheme.onSurfaceVariant
     val off = MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED)
     Canvas(modifier.then(act).padding(2.dp).requiredSize(ChoiceSize)) {
@@ -102,7 +102,7 @@ internal fun RadioButton(identity: String, selected: Boolean, onClick: (() -> Un
         remember { MutableInteractionSource() }, choiceRipple(), enabled, Role.RadioButton, onClick)
     val shape = remember(identity) { MouldedShapes.seed(identity) }
     val ink = if (!enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED)
-        else if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        else if (selected) ColourRole.CONTROL_CHOICE.color else MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(modifier.then(act).padding(2.dp).requiredSize(ChoiceSize)) {
         inset(1.dp.toPx()) { drawPath(MouldedShapes.round(shape, size), ink, style = Stroke(2.dp.toPx())) }
         if (selected) inset(size.width * .27f) { drawPath(MouldedShapes.round(shape xor 0x2f, size), ink) }

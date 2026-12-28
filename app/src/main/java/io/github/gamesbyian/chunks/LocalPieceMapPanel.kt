@@ -32,15 +32,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 
-private enum class LocalPieceLayer(val label: String, val detail: String, val highlight: Color) {
-    VERIFIED("Verified", "Native pieces that passed their hash check.", ChunksColors.Green),
-    RECEIVED("Received blocks", "Unverified pieces with at least one block the engine reports received.", ChunksColors.Blue),
-    REQUESTED("Requested blocks", "Unverified pieces with a block currently requested by the engine.", ChunksColors.Purple),
-    AVAILABLE("Peer availability", "Pieces reported by at least one currently connected peer.", ChunksColors.Cyan),
-    ABSENT("Wanted with no peer", "Unverified pieces needed by selected files that no connected peer reported. This can change as peers connect.", ChunksColors.Orange),
-    RARE("Wanted with one peer", "Unverified pieces needed by selected files that just one connected peer reported. Shared boundaries count once.", ChunksColors.Purple),
-    SKIPPED("Skipped file pieces", "Pieces belonging only to files currently marked Skip.", ChunksColors.Orange),
-    SHARED("Shared boundaries", "Pieces shared by two or more real files, excluding padding.", ChunksColors.PurpleLight);
+private enum class LocalPieceLayer(val label: String, val detail: String, val role: ColourRole) {
+    VERIFIED("Verified", "Native pieces that passed their hash check.", ColourRole.PIECE_VERIFIED),
+    RECEIVED("Received blocks", "Unverified pieces with at least one block the engine reports received.", ColourRole.PIECE_RECEIVED),
+    REQUESTED("Requested blocks", "Unverified pieces with a block currently requested by the engine.", ColourRole.PIECE_REQUESTED),
+    AVAILABLE("Peer availability", "Pieces reported by at least one currently connected peer.", ColourRole.PIECE_AVAILABLE),
+    ABSENT("Wanted with no peer", "Unverified pieces needed by selected files that no connected peer reported. This can change as peers connect.", ColourRole.PIECE_ABSENT),
+    RARE("Wanted with one peer", "Unverified pieces needed by selected files that just one connected peer reported. Shared boundaries count once.", ColourRole.PIECE_RARE),
+    SKIPPED("Skipped file pieces", "Pieces belonging only to files currently marked Skip.", ColourRole.PIECE_SKIPPED),
+    SHARED("Shared boundaries", "Pieces shared by two or more real files, excluding padding.", ColourRole.PIECE_SHARED);
 
     fun count(range: LocalVerifiedPieceMap.Range): Int? = when (this) {
         VERIFIED -> range.verified
@@ -136,14 +136,15 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
                     Text("Each cell represents up to " + map.ranges.maxOf { it.count } +
                         " consecutive pieces. The highlighted share shows the exact count.",
                         style = MaterialTheme.typography.bodySmall)
-                    val base = MaterialTheme.colorScheme.outlineVariant
+                    val base = ColourRole.PIECE_MISSING.color
+                    val highlight = selectedLayer.role.color
                     Spacer(with(MouldedShapes) { Modifier.fillMaxWidth().gridRoom(map.ranges.size) }.drawWithCache {
                         val grid = MouldedShapes.Grid(map.ranges.size, size.width, density)
                         val tiles = grid.tiles(status.infoHash)
                         onDrawBehind {
                         map.ranges.forEachIndexed { index, range ->
                             with(tiles) { drawTile(range.first, grid.at(index), base,
-                                selectedLayer.highlight to counts[index].toFloat() / range.count) }
+                                highlight to counts[index].toFloat() / range.count) }
                         }
                         }
                     })

@@ -32,7 +32,7 @@ internal fun ChunkedProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
     tone: ChunksTone = ChunksTone.ACTIVE,
-    activeColor: Color = tone.progressFill,
+    activeColor: Color = tone.progress.color,
     fresh: Boolean = true,
     height: Dp = ChunksProgressStyle.Height,
     chunkEnds: List<Int> = emptyList(),
@@ -182,12 +182,6 @@ internal object ChunksProgressStyle {
     const val ChunkLean = .045f
 }
 
-/**
- * Fill for a tone on the dark [ChunksColors.ProgressSlot]. The neutral inactive outline is too
- * faint to show how much is complete, so waiting/unknown bars use the secondary text grey.
- */
-internal val ChunksTone.progressFill: Color
-    get() = if (this == ChunksTone.INACTIVE) ChunksColors.TextSecondary else color
 
 internal fun safeProgressFraction(value: Float): Float =
     if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
