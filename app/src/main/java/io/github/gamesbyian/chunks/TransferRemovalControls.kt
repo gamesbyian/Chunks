@@ -53,7 +53,8 @@ internal fun TransferRemoveControl(
             modifier = Modifier.fillMaxWidth().then(if (compact) Modifier.weight(1f) else Modifier).testTag(ChunksSemantics.TRANSFER_REMOVE).semantics {
                 contentDescription = "Remove ${row.displayName}"
                 if (running) stateDescription = "In progress"
-            }, icon = R.drawable.chunks_glyph_remove, stacked = compact, compact = compact, unavailable = target == null)
+            }, icon = R.drawable.chunks_glyph_remove, stacked = compact, compact = compact, unavailable = target == null,
+            identity = "Remove")
         else RemovalChoices(row, target, privacyScope, problemWithFiles, close = { setOpen(false) }) { deleteFiles ->
             setOpen(false)
             onRemove(requireNotNull(target), deleteFiles)
@@ -171,15 +172,6 @@ internal fun HostedRemoveControl(host: RemovalHost, row: UnifiedTransferObservat
                                  compact: Boolean = false) =
     TransferRemoveControl(row, host.target(row), host.asking(row.key), { host.ask(row.key, it) },
         host.privacyScope(row.key), modifier, compact = compact) { target, deleteFiles -> host.start(row, target, deleteFiles) }
-
-/** Move and Remove of one expanded row, with this row's own last removal result below them. */
-@Composable
-internal fun HostedRowActions(host: RemovalHost, row: UnifiedTransferObservation, available: Boolean, onMove: () -> Unit) {
-    TransferRowActions(row.displayName, available, removalChoosing(row.key, host.asking(row.key)), onMove) {
-        HostedRemoveControl(host, row, it)
-    }
-    TransferRemovalResult(row.key)
-}
 
 /**
  * Leaves Details once its transfer is confirmed gone while it is open. An earlier removal whose result is still

@@ -136,7 +136,8 @@ internal fun QBittorrentRunControl(
         DashboardAction(DetailsAction.START_STOP, touch) { cell ->
             if (inDetails) ActionTile(if (stop) "Stop" else "Start", if (stop) ChunksColors.Purple else ChunksColors.Green,
                 onClick = runNow, enabled = enabled, modifier = cell.semantics { contentDescription = runLabel },
-                icon = if (stop) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_play, compact = true)
+                icon = if (stop) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_play, compact = true,
+                identity = "Start/Stop")
             else OutlinedButton(enabled = enabled, modifier = cell, onClick = runNow) { Text(runLabel) }
         }
         if (stopLookup || startLookup) return
@@ -170,7 +171,7 @@ internal fun QBittorrentRunControl(
         ReportedTransferDetails(profile, registration, copyOwner, { latest() }, ::dispatch, writable = enabled, fileCheck = fileCheck)
         val queue = (operations.client as? QBittorrentClient)
             ?.takeIf { it.ownsProfile(profile.id) } ?: return
-        InSection(DetailsSection.SPEED) {
+        InSection(DetailsSection.PRIORITY) {
             Text("Queue order needs qBittorrent 4.6.3, 5.1.0, 5.1.4 or 5.3.1 with queueing on. It does not start or stop this job.")
             ReviewedQueueOrderActions(queue, registration.locator, registration.queueOwner.token, enabled, { latest() },
                 local = registration.queueOwner) { reviewed, target ->

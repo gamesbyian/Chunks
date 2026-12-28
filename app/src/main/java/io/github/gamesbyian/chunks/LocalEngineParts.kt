@@ -513,7 +513,7 @@ internal fun LocalTransferCard(
                             transfer.name + " on this device"
                     },
                     icon = if (transfer.stopped) R.drawable.chunks_glyph_play else R.drawable.chunks_glyph_stop,
-                    stacked = !wideText)
+                    stacked = !wideText, identity = "Start/Stop")
                 ActionTile("Remove…", ChunksColors.Orange, onClick = { confirmRemove = true },
                     enabled = !busy && !confirmRemove,
                     modifier = each.semantics {
@@ -526,7 +526,7 @@ internal fun LocalTransferCard(
                         contentDescription = (if (filesShown) "Hide files for " else "Show files for ") +
                             transfer.name + " on this device"
                     },
-                    icon = R.drawable.chunks_glyph_folder, stacked = !wideText)
+                    icon = R.drawable.chunks_glyph_folder, stacked = !wideText, identity = "Files")
             }
             if (wideText) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { actions(tile) }
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

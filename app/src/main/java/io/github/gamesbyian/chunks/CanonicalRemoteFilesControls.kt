@@ -79,8 +79,10 @@ internal fun CanonicalRemoteFilesControls(
 ) {
     val identityMatches = canonicalRemoteFilesIdentityMatches(remote, transfer, aliasScope, mainView)
     val permitted = !snapshotStale && identityMatches
-    if (identityMatches) InSection(DetailsSection.SPEED) {
+    if (identityMatches) InSection(DetailsSection.PRIORITY) {
         RTorrentTransferPriorityControl(remote, transfer, permitted, onMutationStarted, onSettled)
+    }
+    if (identityMatches) InSection(DetailsSection.SPEED) {
         RTorrentJobSettings(remote, transfer, permitted, onMutationStarted, onSettled)
     }
     if (identityMatches) InSection(DetailsSection.STORAGE) {

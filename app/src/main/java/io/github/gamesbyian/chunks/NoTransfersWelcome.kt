@@ -52,7 +52,7 @@ internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?)
                 }
                 val connect: (@Composable (Modifier) -> Unit)? = onConnections?.let { open -> { each ->
                     OutlinedButton(onClick = open, contentPadding = CompactButtonPadding,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MouldedButtonShape("welcome.connections", ChunksButtonMould.TileCorner),
                         modifier = each.heightIn(min = 56.dp).testTag(ChunksSemantics.WELCOME_CONNECTIONS)) {
                         GlyphLabel(R.drawable.chunks_glyph_connections, "Connections")
                     }

@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -60,6 +61,7 @@ class TransferRowSwipeTest {
         rule.onNodeWithTag("body1").performTouchInput { swipeLeft() }
         rule.waitForIdle()
         assertEquals("row1", opened.value)
+        for (action in listOf("Move", "Remove", "Share")) rule.onNodeWithText(action).assertIsDisplayed()
         rule.onNodeWithText("Remove").performClick()
         assertEquals(listOf("row1" to TransferRowReview.REMOVE), reviews)
         assertNull(opened.value)

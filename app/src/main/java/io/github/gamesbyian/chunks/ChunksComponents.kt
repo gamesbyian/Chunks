@@ -220,12 +220,14 @@ internal fun ActionTile(
     /** Can't act yet: a neutral tile that still opens its explanation, never the bright "go" colour. */
     unavailable: Boolean = false,
     /** Up to four across: a smaller label and less side room, icon above. */
-    compact: Boolean = false
+    compact: Boolean = false,
+    /** What the tile is for, wherever its label also tells its state. It decides the tile's outline. */
+    identity: String = label
 ) {
     Button(
         onClick = onClick, enabled = enabled,
         modifier = modifier.heightIn(min = 56.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = MouldedButtonShape(identity, ChunksButtonMould.TileCorner),
         colors = if (unavailable) ButtonDefaults.buttonColors(ChunksColors.Muted, ChunksColors.TextSecondary)
             // In a dashboard row a disabled tile's own words stay as readable as an unavailable one's.
             else if (compact) ButtonDefaults.buttonColors(color, ChunksColors.OnAccent, ChunksColors.Muted, ChunksColors.TextSecondary)

@@ -2,7 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -117,12 +117,16 @@ internal fun footerDestinationForVisibleScreen(
 ): FooterDestination = if (section == "TRANSFERS" && !authenticated)
     FooterDestination.CONNECTIONS else footerDestinationForRoute(section, origin)
 
-private fun Modifier.currentDestination(isCurrent: Boolean): Modifier =
-    this.then(if (isCurrent) Modifier.border(2.dp, ChunksColors.Text,
-        FooterButtonShape) else Modifier)
+private fun Modifier.currentDestination(isCurrent: Boolean, tab: Shape): Modifier =
+    this.then(if (isCurrent) Modifier.border(2.dp, ChunksColors.Text, tab) else Modifier)
         .semantics { selected = isCurrent }
 
-internal val FooterButtonShape = RoundedCornerShape(16.dp)
+/** Each tab's own outline, the same whether or not it is the current one. */
+private fun footerShape(tab: String): Shape = MouldedButtonShape("footer.$tab", ChunksButtonMould.TileCorner)
+private val TransfersShape = footerShape("transfers")
+private val AddShape = footerShape("add")
+private val ConnectionsShape = footerShape("connections")
+private val OptionsShape = footerShape("options")
 
 private val FourItemPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 1.dp, vertical = 6.dp)
 
@@ -153,9 +157,9 @@ private fun FooterTransfers(
     compact: Boolean = false,
     isCurrent: Boolean = false
 ) {
-    OutlinedButton(onClick = onClick, shape = FooterButtonShape, colors = footerTabColors(isCurrent), border = null, contentPadding = contentPadding, modifier = modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = onClick, shape = TransfersShape, colors = footerTabColors(isCurrent), border = null, contentPadding = contentPadding, modifier = modifier.heightIn(min = 48.dp)
         .testTag(ChunksSemantics.FOOTER_TRANSFERS)
-        .currentDestination(isCurrent)
+        .currentDestination(isCurrent, TransfersShape)
         .then(if (environmentLabel == null) Modifier else Modifier.semantics {
             contentDescription = "Show transfers on $environmentLabel"
         })) {
@@ -171,9 +175,9 @@ private fun FooterAdd(
     isCurrent: Boolean = false
 ) {
     val spoken = description ?: environmentLabel?.let { "Add torrent on $it" } ?: "Add torrent"
-    Button(onClick = onClick, shape = FooterButtonShape, contentPadding = contentPadding, modifier = modifier.heightIn(min = 48.dp)
+    Button(onClick = onClick, shape = AddShape, contentPadding = contentPadding, modifier = modifier.heightIn(min = 48.dp)
         .testTag(ChunksSemantics.FOOTER_ADD)
-        .currentDestination(isCurrent)
+        .currentDestination(isCurrent, AddShape)
         .semantics { contentDescription = spoken }) {
         FooterTab(R.drawable.chunks_glyph_add, "Add", isCurrent, compact)
     }
@@ -184,10 +188,10 @@ private fun FooterConnections(onClick: () -> Unit, modifier: Modifier,
     contentPadding: androidx.compose.foundation.layout.PaddingValues = androidx.compose.material3.ButtonDefaults.ContentPadding,
     compact: Boolean = false,
     isCurrent: Boolean = false) {
-    OutlinedButton(onClick = onClick, shape = FooterButtonShape, colors = footerTabColors(isCurrent), border = null, contentPadding = contentPadding,
+    OutlinedButton(onClick = onClick, shape = ConnectionsShape, colors = footerTabColors(isCurrent), border = null, contentPadding = contentPadding,
         modifier = modifier.heightIn(min = 48.dp)
         .testTag(ChunksSemantics.FOOTER_CONNECTIONS)
-        .currentDestination(isCurrent)
+        .currentDestination(isCurrent, ConnectionsShape)
         .semantics { contentDescription = "Connections" }) {
         FooterTab(R.drawable.chunks_glyph_connections, "Connections", isCurrent, compact)
     }
@@ -201,14 +205,14 @@ private fun FooterOptions(
     isCurrent: Boolean = false
 ) {
     OutlinedButton(
-        shape = FooterButtonShape,
+        shape = OptionsShape,
         colors = footerTabColors(isCurrent),
         border = null,
         contentPadding = contentPadding,
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp)
             .testTag(ChunksSemantics.FOOTER_OPTIONS)
-        .currentDestination(isCurrent)
+        .currentDestination(isCurrent, OptionsShape)
             .semantics {
                 contentDescription = if (environmentLabel == null) "Options"
                     else "Options on $environmentLabel"

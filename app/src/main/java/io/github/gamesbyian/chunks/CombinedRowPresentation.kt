@@ -46,7 +46,7 @@ internal fun CombinedRowPresentationControls(
                 label = { Text("Text-only rows") },
                 modifier = touchTarget
             )
-            TransferRowField.entries.forEach { field ->
+            rowFieldChoices.forEach { field ->
                 val shown = field in presentation.fields
                 FilterChip(
                     selected = shown,
@@ -83,14 +83,16 @@ internal fun TransferRowDensity.label() = when (this) {
     TransferRowDensity.ROOMY -> "Roomy rows"
 }
 
+/** What a card can show besides its everyday facts. An expanded card always shows the added date, so it is no choice here. */
+internal val rowFieldChoices = TransferRowField.entries - TransferRowField.ADDED_DATE
+
 @Composable
 internal fun CombinedExpertRowFields(row: UnifiedTransferObservation, fields: Set<TransferRowField>) {
-    if (fields.isEmpty()) return
-    val values = TransferRowField.entries.filter { it in fields }.map { field ->
+    if (fields.none { it in rowFieldChoices }) return
+    val values = rowFieldChoices.filter { it in fields }.map { field ->
         field.label() + " · " + (field.reported(row) ?: "Not reported")
     }
     Text(values.joinToString("\n"), style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues {
-        if (TransferRowField.ADDED_DATE in fields) time("Added", row.addedAtEpochMillis)
         if (TransferRowField.FINISHED_DATE in fields) time("Finished", row.finishedAtEpochMillis)
         if (TransferRowField.LAST_ACTIVE in fields) time("Last activity", row.lastActiveAtEpochMillis)
         if (TransferRowField.AVAILABILITY in fields) ratio("Available copies", row.swarm?.availabilityThousandths?.toLong())
@@ -164,7 +166,7 @@ internal fun unreportedFacts(sources: List<EnvironmentTransferSnapshot>, labels:
     val sort = CombinedSortChoices.first { it.first == query.sortKey }.second
     if (query.sortKey != UnifiedSortKey.NAME) wanted[sort] = { UnifiedTransferCatalog.sortValue(it, query.sortKey) != null }
     if (query.filter == UnifiedTransferFilter.TRACKER_ERROR) wanted[TransferRowField.TRACKERS.label()] = { it.trackers != null }
-    TransferRowField.entries.filter { it in query.rowPresentation.fields }
+    rowFieldChoices.filter { it in query.rowPresentation.fields }
         .forEach { field -> wanted[field.label()] = { field.reported(it) != null } }
     return sources.filter { it.transfers.isNotEmpty() }.mapNotNull { source ->
         val missing = wanted.filterValues { reports -> source.transfers.none(reports) }.keys

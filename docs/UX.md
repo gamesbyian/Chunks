@@ -257,11 +257,11 @@ Clearly distinguish Remote server offline, Auth failed, RPC unsupported, Filesys
 
 **Compact rows with in-place expansion (owner correction, 2026-11-12):**
 - Transfers rows are compact by default. Tapping a row expands it in place; tapping again collapses it.
-- An expanded row offers **Start** for a stopped transfer or **Stop** for a running one. The action goes through the canonical single-key lifecycle path (exact environment + hash, per-environment gate, authoritative readback, no blind retry) and reports a truthful per-row outcome (confirmed, refused, uncertain).
+- An expanded row offers the controls in [Transfer cards](#transfer-cards-2026-12-28). It offers **Start** for a stopped transfer or **Stop** for a running one. The action goes through the canonical single-key lifecycle path (exact environment + hash, per-environment gate, authoritative readback, no blind retry) and reports a truthful per-row outcome (confirmed, refused, uncertain).
 - An unknown running state, a non-live environment or a server that is not signed in shows why no action is available.
 - The row header keeps a nested 48dp **Details** control (accessible name "Details for <name> on <environment>"). It opens full Details and never toggles the row.
 - Pause appears only where an engine defines it.
-- Per-transfer priority and speed-limit quick controls are not yet available: no canonical per-transfer adapter exists, so they must not be imitated.
+- Limits and Priority open their own Details views. The row never imitates a control that its client does not offer.
 
 The row shows a short profile name beside its colour; the exact server identity stays in the spoken name, Details and Connections. A magnet still fetching metadata (`<infohash>.meta`) shows as "Magnet abcd1234… (fetching metadata)".
 
@@ -548,6 +548,17 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 
 **Details.** Order: compact media line, transfer name, progress with the percentage on the same row, then controls. Media details is collapsed by default. A line under the bar appears only for an error, missing metadata, a stopped transfer, unknown progress or an old reading. Whether sharing is confirmed stays in the facts below.
 
+### Transfer cards (2026-12-28)
+
+- **Collapsed** is for watching: artwork, name, client, status, progress, rates, ratio and Details. The added date is not shown there, and it is no longer a choice in View options.
+- **Expanded** adds the date added, size, bytes uploaded, connected peers and, while the client's list is live, a time estimate. A value that the client does not report says so.
+- **Six controls at most**, three across, or two with large text: Start or Stop, Limits, Priority, Files, Organize, Recheck. While the client reports an error, Diagnose takes the place of Organize.
+- Limits, Priority, Files, Organize and Diagnose open the matching Details view. Back from there returns to the list at the same place.
+- Recheck uses the same check as Details on this device, and the batch file check on a remote client. It sends one request and never repeats it. When it cannot be sent, pressing it says why.
+- **Swiping** shows Move, Remove and Share, which the expanded card does not repeat. Move and Share open their Details views. Remove asks in the card, expanded or not, with the same choices to keep or delete the files.
+- Without a gesture: Move, Remove and Share are also accessibility actions of the card, and all three are in Details.
+- Start and Stop are the everyday words. Pause appears only in Details, for a client where it is a different action.
+
 **Details dashboard and views (2026-12-28).** Details opens on a compact dashboard: the header above, the name of the client, Start or Stop, Files, Recheck and Remove where this client offers them, a small Pin control, and buttons to the other views. Views open inside Details and Back returns to the dashboard:
 
 | View | Holds |
@@ -555,9 +566,11 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 | Files | Dense file rows with a small priority button each |
 | Collections & labels | Collections in Chunks; the client's own label, kept separate |
 | Peers & trackers | Peers, trackers, peer discovery, swarm health, bans |
-| Speed & seeding | Speed history, limits, seeding rules, sequential download, queue order |
+| Speed & limits | Limits, seeding rules, sequential download, speed history |
+| Priority & queue | Queue order, and the client's own transfer priority where it has one |
 | Storage & delivery | Save location, files on this device, SFTP/WebDAV, Sonarr/Radarr |
-| Copy, move & share | Copy or move the job, magnet and torrent file |
+| Copy & move | Copy or move the job to another client |
+| Share | Magnet, torrent file and reported address, each behind the existing private-tracker review |
 | Notes & goals | Private note, annotations, outcomes |
 | History | Changes, commands and events seen by Chunks |
 | Diagnostics | Inactivity, piece states, capabilities, technical details |

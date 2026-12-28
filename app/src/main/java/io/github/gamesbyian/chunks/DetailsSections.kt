@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,9 +54,11 @@ import kotlinx.coroutines.delay
 internal enum class DetailsSection(val label: String, @DrawableRes val icon: Int) {
     FILES("Files", R.drawable.chunks_glyph_file),
     PEERS("Peers & trackers", R.drawable.chunks_glyph_peers),
-    SPEED("Speed & seeding", R.drawable.chunks_glyph_speed),
+    SPEED("Speed & limits", R.drawable.chunks_glyph_speed),
+    PRIORITY("Priority & queue", R.drawable.chunks_glyph_queue),
     STORAGE("Storage & delivery", R.drawable.chunks_glyph_storage),
-    COPY("Copy, move & share", R.drawable.chunks_glyph_move),
+    COPY("Copy & move", R.drawable.chunks_glyph_move),
+    SHARE("Share", R.drawable.chunks_glyph_share),
     COLLECTIONS("Collections & labels", R.drawable.chunks_glyph_collection),
     NOTES("Notes & goals", R.drawable.chunks_glyph_document),
     HISTORY("History", R.drawable.chunks_glyph_restore),
@@ -97,7 +98,7 @@ internal class DetailsNav(private val opened: MutableState<String?>) {
     /** Every part of the open view has been laid out, and none of them has anything to show for this transfer now. */
     val openIsEmpty: Boolean get() = open?.let { section ->
         val shown = heights.values.filter { it.first == section }
-        shown.isNotEmpty() && shown.size >= (parts[section] ?: 0) && shown.all { it.second == 0 }
+        shown.size >= (parts[section] ?: 0) && shown.all { it.second == 0 }
     } == true
 }
 
@@ -286,7 +287,7 @@ internal fun DetailsSectionHeader(section: DetailsSection, transferName: String?
 @Composable
 internal fun DetailsSectionButtons(nav: DetailsNav) = ResponsiveActionGroup(maxColumns = 2) { cell ->
     DetailsSection.entries.filter { it != DetailsSection.FILES && nav.offers(it) }.forEach { section ->
-        OutlinedButton(onClick = { nav.show(section) }, modifier = cell.testTag(section.tag),
+        OutlinedButton(onClick = { nav.show(section) }, modifier = cell.testTag(section.tag), shape = MouldedButtonShape(section.tag),
             contentPadding = CompactButtonPadding) { GlyphLabel(section.icon, section.label) }
     }
 }
