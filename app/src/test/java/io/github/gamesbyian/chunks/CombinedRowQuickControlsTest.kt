@@ -227,16 +227,15 @@ class CombinedRowQuickControlsTest {
         val details = "Details for $release on $label"
         reveal(hasContentDescription(details))
         rule.onNodeWithContentDescription(details).performClick()
-        rule.onNodeWithText("Change list name").performScrollTo().performClick()
-        rule.onNodeWithText("Show name suggestions", substring = true).performScrollTo().performClick()
+        rule.onNodeWithText("Name").performScrollTo().performClick()
         rule.onNodeWithContentDescription("Use list-name suggestion: Away We Go (2009)")
             .performScrollTo().performClick()
-        rule.onNodeWithText("Save name").performScrollTo().performClick()
+        rule.onNodeWithText("Save name").performClick()
         rule.waitUntil(5_000) { TransferAliasStore(context).get(aliasScope, hash) == "Away We Go (2009)" }
         // The list now shows the display name; the original release name stays inspectable.
         rule.waitUntil(5_000) { rule.onAllNodes(hasText("Original torrent name: $release"))
             .fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Change list name").performScrollTo().performClick()
+        rule.onNodeWithText("Name").performScrollTo().performClick()
         rule.onNodeWithText("Use original torrent name").performScrollTo().performClick()
         rule.waitUntil(5_000) { TransferAliasStore(context).get(aliasScope, hash) == null }
         assertTrue("A display rename never commands or renames the torrent", commands.isEmpty())

@@ -90,7 +90,7 @@ internal fun ExportSeedingRuleTemplate(rule: SeedingRule) {
     val privacy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val credential = RemoteCredentialLock.capture()
-    var open by remember(rule, privacy, lifecycle, credential) { mutableStateOf(false) }
+    var open by remember(rule, privacy, TransferPrivacyRuntime.visibilityRevision, credential) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
         GlyphLabel(R.drawable.chunks_glyph_save, if (open) "Hide seeding template export" else "Review seeding template export")
     }

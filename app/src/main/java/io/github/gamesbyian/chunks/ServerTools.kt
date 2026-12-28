@@ -45,7 +45,7 @@ internal fun ServerToolsEntry(profileId: String, label: String) {
     val policy = TransferPrivacyPolicyStore.revision
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
-    var open by remember(profileId, label, policy, visibility, lifecycle) { mutableStateOf(false) }
+    var open by remember(profileId, label, policy, visibility) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("Server tools")
     }

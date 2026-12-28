@@ -24,6 +24,12 @@ internal object TransferPrivacyRuntime {
     var visibilityRevision by mutableIntStateOf(0)
         private set
     val session = TransferPrivacySession(onVisibilityChanged = { visibilityRevision++ }) { SystemClock.elapsedRealtime() }
+    /**
+     * Bumped on every background and foreground transition. Consequential writes and one-shot
+     * reviews compare it so nothing authorized before an app switch runs after it. Drafts, open
+     * editors and results must NOT be keyed on it: they follow [visibilityRevision], which
+     * changes only when a scope is actually locked or unlocked.
+     */
     var lifecycleRevision by mutableIntStateOf(0)
         private set
 

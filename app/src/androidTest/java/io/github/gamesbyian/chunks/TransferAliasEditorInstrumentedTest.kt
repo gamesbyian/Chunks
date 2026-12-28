@@ -13,12 +13,10 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToIndex
-import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
@@ -37,8 +35,15 @@ import org.junit.runner.RunWith
 class TransferAliasEditorInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The Name button and its dialog, as Details hosts them. */
+    @androidx.compose.runtime.Composable private fun NameButton(naming: TransferNaming) {
+        val editor = rememberNamingSession(naming)
+        androidx.compose.material3.OutlinedButton(onClick = { editor.begin(naming.alias) }) { Text("Name") }
+        TransferNameDialog(naming, editor)
+    }
+
     private fun capture(name: String) {
-        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+        val bitmap = rule.onAllNodes(androidx.compose.ui.test.isRoot()).onLast().captureToImage().asAndroidBitmap()
         val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
@@ -62,12 +67,12 @@ class TransferAliasEditorInstrumentedTest {
             MaterialTheme {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     item(key = "editor") {
-                        TransferAliasEditor(
+                        NameButton(TransferNaming(
                             originalName = "Celebrity.Jeopardy.S04E02.720p.HEVC.x265-MeGusta.mkv",
                             hash = "C".repeat(40),
                             alias = alias,
                             onSave = { alias = it; true }
-                        )
+                        ))
                     }
                     items(40) { index ->
                         Text("Other row $index", modifier = Modifier.height(120.dp))
@@ -75,13 +80,11 @@ class TransferAliasEditorInstrumentedTest {
                 }
             }
         }
-        rule.onNodeWithText("Change list name").performClick()
-        rule.onNodeWithText("Show name suggestions", substring = true).performClick()
+        rule.onNodeWithText("Name").performClick()
         rule.onNodeWithText("Celebrity Jeopardy S04E02").performClick()
-        // Detach the entire editor item, not just scroll within it.
+        // Detach the entire item that owns the editor: its dialog and draft come back with it.
         rule.onNode(hasScrollToIndexAction()).performScrollToIndex(25)
         rule.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Save name"))
         rule.onNodeWithText("Save name").performClick()
         rule.runOnIdle { assertEquals("Celebrity Jeopardy S04E02", alias) }
     }
@@ -93,7 +96,7 @@ class TransferAliasEditorInstrumentedTest {
         rule.setContent {
             MaterialTheme {
                 Box(Modifier.fillMaxSize()) {
-                    TransferAliasEditor(
+                    NameButton(TransferNaming(
                         originalName = torrentName,
                         hash = "A".repeat(40),
                         alias = alias,
@@ -102,14 +105,12 @@ class TransferAliasEditorInstrumentedTest {
                             alias = it
                             true
                         }
-                    )
+                    ))
                 }
             }
         }
 
-        rule.onNodeWithText("Change list name").performClick()
-        rule.onNodeWithText("Show name suggestions", substring = true).performClick()
-        rule.onNodeWithText("Extracted show title, season and episode from filename").assertExists()
+        rule.onNodeWithText("Name").performClick()
         capture("alias-suggestions-real-compose")
         rule.onNodeWithText("Celebrity Jeopardy S04E02").performClick()
         rule.runOnIdle { assertEquals(0, committed.size) } // recommendation never auto-applies
@@ -119,12 +120,12 @@ class TransferAliasEditorInstrumentedTest {
             assertEquals("Celebrity Jeopardy S04E02", alias)
         }
         capture("alias-saved-real-compose")
-        rule.onNodeWithText("Change list name").performClick()
+        rule.onNodeWithText("Name").performClick()
         rule.onNodeWithText("Use original torrent name").performClick()
         rule.runOnIdle {
             assertEquals(listOf("Celebrity Jeopardy S04E02", null), committed)
             assertEquals(null, alias)
         }
-        rule.onNodeWithText("Change list name").assertExists()
+        rule.onNodeWithText("Name").assertExists()
     }
 }

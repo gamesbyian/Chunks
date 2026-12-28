@@ -25,7 +25,7 @@ internal enum class TransferUnlockMethod(val label: String) {
 
 internal class TransferPrivacySession(
     /**
-     * Called after a grant or a manual/EVERY_ENTRY lock changes what a scope may show, so
+     * Called after a grant, a manual/EVERY_ENTRY lock or a background expiry changes what a scope may show, so
      * surfaces that read [mayView] outside the gate that changed it (combined Transfers'
      * typed-client rows) redraw at once. Never called from [configure] or [mayView], which run
      * during composition.
@@ -157,6 +157,7 @@ internal class TransferPrivacySession(
     @Synchronized
     fun onBackground() {
         val now = elapsedRealtimeMillis()
+        var revoked = false
         for (gate in gates.values) {
             // A platform prompt that leaves the foreground must not deliver a
             // delayed success to this session. Keep an existing once-per-process
@@ -168,6 +169,7 @@ internal class TransferPrivacySession(
             }
             when (gate.mode) {
                 TransferLockMode.EACH_FOREGROUND_RETURN -> {
+                    revoked = revoked || gate.authorized
                     gate.generation++
                     gate.authorized = false
                     gate.challengeNonce = null
@@ -179,15 +181,20 @@ internal class TransferPrivacySession(
                 else -> Unit
             }
         }
+        if (revoked) onVisibilityChanged()
     }
 
     /** A bad/reversed monotonic clock fails closed when expiry matters. */
     @Synchronized
     fun onForeground() {
+        var revoked = false
         for (gate in gates.values) {
+            val before = gate.authorized
             expireBackgroundIfNeeded(gate)
+            revoked = revoked || (before && !gate.authorized)
             gate.leftBackgroundAt = null
         }
+        if (revoked) onVisibilityChanged()
     }
 
     /** Called when leaving a protected transfer surface, not during rotation. */

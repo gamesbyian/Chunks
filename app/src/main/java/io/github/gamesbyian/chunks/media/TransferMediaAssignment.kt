@@ -78,10 +78,19 @@ data class TransferMediaAssignment(
     val posterFocus: Int? = null,
     val bannerFocus: Int? = null
 ) {
-    /** Real art may be shown only for a confident automatic match or an explicit user choice. */
+    /** The identification: a confident automatic match or an explicit user choice. */
     val displayMatch: MediaCandidate? get() = match?.takeIf {
         state == MediaAssignmentState.AUTOMATIC || state == MediaAssignmentState.CHOSEN_BY_USER
     }
+    /**
+     * The likeliest of several suggestions. Its artwork may be shown, labelled as probable. It is never an
+     * identification: naming, search, collections and rules use only [displayMatch].
+     */
+    val provisionalMatch: MediaCandidate? get() = match?.takeIf {
+        state == MediaAssignmentState.SUGGESTED && it.kind != MediaKind.ADULT
+    }
+    /** The record whose images this transfer may show. */
+    val artMatch: MediaCandidate? get() = displayMatch ?: provisionalMatch
 }
 
 interface TransferMediaAssignmentStore {

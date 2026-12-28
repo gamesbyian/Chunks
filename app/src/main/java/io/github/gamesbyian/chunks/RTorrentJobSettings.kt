@@ -27,7 +27,7 @@ internal fun RTorrentJobSettings(
         val editor = remember { RTorrentTransferEditor(remote, job) }
         var busy by remember { mutableStateOf(false) }
         var limits by remember { mutableStateOf<RTorrentTransferLimits?>(null) }
-        var message by remember(lifecycle) { mutableStateOf("") }
+        var message by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf("") }
         val comparison = rememberSettingsComparison(editor, "rtorrent-transfer")
         fun owned() = policy == TransferPrivacyPolicyStore.revision &&
             lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(ticket)
@@ -93,8 +93,8 @@ private fun RTorrentLimitDraft(
     before: RTorrentTransferLimits, lifecycle: Int, comparison: MutableState<Map<String, Long>?>,
     current: () -> Boolean, apply: (RTorrentTransferField, Long) -> Unit
 ) {
-    var selected by remember(before, lifecycle) { mutableStateOf<RTorrentTransferField?>(null) }
-    var input by remember(before, lifecycle) { mutableStateOf("") }
+    var selected by remember(before, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<RTorrentTransferField?>(null) }
+    var input by remember(before, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf("") }
     val keys = RTorrentTransferField.entries.associateBy { it.method }
     fun valid(field: RTorrentTransferField, value: Long) =
         value != before.values[field] && before.proposed(field, value).valid()

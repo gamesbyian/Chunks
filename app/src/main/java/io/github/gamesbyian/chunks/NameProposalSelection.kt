@@ -20,7 +20,7 @@ internal fun NameProposalSelection(item: AliasReviewProposal, proposed: String, 
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val enabled = current()
-    var open by remember(item, proposed, aliases, policy, foreground, visibility, enabled, generation) { mutableStateOf(false) }
+    var open by remember(item, proposed, aliases, policy, visibility, enabled, generation) { mutableStateOf(false) }
     fun allowed() = aliases == TransferAliasStore.revision && policy == TransferPrivacyPolicyStore.revision &&
         foreground == TransferPrivacyRuntime.lifecycleRevision && visibility == TransferPrivacyRuntime.visibilityRevision &&
         current()

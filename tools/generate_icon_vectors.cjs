@@ -40,6 +40,7 @@ const ICONS = {
   chunks_glyph_peers: solid("icons/connectivity/peers.svg", { body: 1, bodies: [3], crop: [3, 4, 57] }),
   chunks_glyph_storage: solid("icons/storage/database.svg", { bodies: [1], body: 1, cut: 4, shift: { 2: 5, 3: 4 } }),
   chunks_glyph_speed: solid("icons/transfers/speed-lightning.svg"),
+  chunks_glyph_image: solid("icons/files/image.svg"),
   chunks_glyph_video: solid("icons/files/video.svg"),
   chunks_glyph_broadcast: solid("icons/connectivity/broadcast.svg", { line: 8 }),
   chunks_glyph_privacy: solid("new-variants/missing-glyph-icons/shield-with-check.svg", { cut: 7 }),

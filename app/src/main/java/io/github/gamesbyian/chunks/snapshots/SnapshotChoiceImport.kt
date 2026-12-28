@@ -39,8 +39,8 @@ internal fun SnapshotChoiceImport(source: PendingLocalAdd, enabled: Boolean): Sn
         val scope = rememberCoroutineScope()
         val guard = rememberGuardedSettingApply(source) { enabled }
         val lifecycle = TransferPrivacyRuntime.lifecycleRevision
-        var choices by remember(lifecycle) { mutableStateOf<SnapshotAddChoices?>(null) }
-        var notice by remember(lifecycle) { mutableStateOf("") }
+        var choices by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<SnapshotAddChoices?>(null) }
+        var notice by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf("") }
         var awaiting by remember { mutableStateOf(false) }
         var reading by remember { mutableStateOf(false) }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

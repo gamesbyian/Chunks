@@ -226,10 +226,11 @@ internal fun rememberCombinedProtocolSources(
     fun authorizationCurrent() = policyEpoch == TransferPrivacyPolicyStore.revision &&
         lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
 
-    fun refresh(id: EnvironmentId) {
+    /** [replace] starts a newer read even while one is under way: a change makes that older one worthless. */
+    fun refresh(id: EnvironmentId, replace: Boolean = false) {
         val profile = currentProfiles.value[id] ?: return
         val witness = profile.identityWitness
-        if (!authorizationCurrent() || currentActive.value[id] != witness || listings[id]?.loading == true) return
+        if (!authorizationCurrent() || currentActive.value[id] != witness || !replace && listings[id]?.loading == true) return
         val ticket = fence.begin(SavedListingResponseFence.Source(id, witness))
         attempts[SavedProfileAutoRead.Key(id, witness)] = SystemClock.elapsedRealtime()
         val old = listings[id]?.takeIf { it.witness == witness }
@@ -282,7 +283,9 @@ internal fun rememberCombinedProtocolSources(
         CombinedProtocolRefreshPolicy.project(profile, listings[id], unlocked,
             maxOf(nowMillis, System.currentTimeMillis()), refreshMode ?: RemoteInventoryRefresh.MANUAL)
     }
-    return CombinedProtocolSources(sources, listings, latestRefresh.value)
+    val latestReload = rememberUpdatedState<(EnvironmentId) -> Unit>({ refresh(it, replace = true) })
+    // Looked up when it is called, so a removal that outlives this frame still uses the current session.
+    return CombinedProtocolSources(sources, listings, remember { { id -> latestReload.value(id) } })
 }
 
 /**

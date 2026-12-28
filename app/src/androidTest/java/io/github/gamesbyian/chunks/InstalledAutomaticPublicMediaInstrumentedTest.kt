@@ -198,7 +198,7 @@ class InstalledAutomaticPublicMediaInstrumentedTest {
                 rule.onNode(hasContentDescription("Details for $originalName", substring = true))
                     .performScrollTo().performClick()
                 rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
-        rule.onNodeWithText("Choose artwork").assertExists()
+                rule.onNodeWithText("Artwork").assertExists()
                 rule.waitUntil(30_000) { media.controller.observe(key(), originalName).value.poster != null }
                 assertTrue(prefs.edit().putInt("pid", android.os.Process.myPid()).commit())
                 android.util.Log.i("ChunksAutoMedia", "CHUNKS_AUTO_PUBLIC phase=online consent=true automatic=true verified=true row_pixels=true details_poster=true sanitized=true")
@@ -237,7 +237,7 @@ class InstalledAutomaticPublicMediaInstrumentedTest {
                 rule.onNode(hasContentDescription("Details for $originalName", substring = true))
                     .performScrollTo().performClick()
                 rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
-        rule.onNodeWithText("Choose artwork").assertExists()
+                rule.onNodeWithText("Artwork").assertExists()
                 rule.waitUntil(30_000) { media.controller.observe(key(), originalName).value.poster != null }
                 assertTrue("Offline list + full Details must make zero HTTPS requests", network.uris.isEmpty())
                 android.util.Log.i("ChunksAutoMedia", "CHUNKS_AUTO_PUBLIC phase=offline new_process=true persisted=true row_pixels=true requests=0")

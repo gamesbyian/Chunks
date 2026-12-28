@@ -390,12 +390,6 @@ internal fun LocalTransferCard(
                     Text("Original torrent: " + transfer.name,
                         style = MaterialTheme.typography.bodySmall)
                 }
-                if (onSaveAlias != null) {
-                    TransferAliasEditor(
-                        originalName = transfer.name, hash = transfer.infoHash,
-                        alias = alias, onSave = onSaveAlias
-                    )
-                }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -484,7 +478,8 @@ internal fun LocalTransferCard(
             rememberLocalTransferKey(transfer)?.let { key ->
                 // Files are listed only after the person opens them; until then no local evidence.
                 val localMedia = files?.let { rememberLocalCompletedMediaFiles(transfer.savePath, it) }
-                TransferMediaDetailSection(key, transfer.name, localFiles = localMedia)
+                TransferMediaDetailSection(key, transfer.name, localFiles = localMedia,
+                    naming = onSaveAlias?.let { TransferNaming(transfer.name, transfer.infoHash, alias, it) })
             }
             similar?.invoke()
             if (transfer.payloadDownloadedBytes > 0L) {

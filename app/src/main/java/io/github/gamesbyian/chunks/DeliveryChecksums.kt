@@ -76,7 +76,7 @@ internal fun FolderChecksumTools(plan: List<DeliveryFolderCheck.Plan>, results: 
 private fun ChecksumTools(rows: List<Pending>, text: String, scope: String, enabled: Boolean, current: () -> Boolean) {
     val limit = maxOf(LocalChecksumComparison.MAX_INPUT, rows.size * 256)
     val foreground = TransferPrivacyRuntime.lifecycleRevision
-    var expanded by remember(rows, foreground) { mutableStateOf(false) }
+    var expanded by remember(rows, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = { if (current()) expanded = !expanded }, enabled = enabled, modifier = button) {
         Text(if (expanded) "Hide checksum tools" else "Compare or copy checksums for $scope")
@@ -92,7 +92,7 @@ private fun ChecksumTools(rows: List<Pending>, text: String, scope: String, enab
     OutlinedButton(onClick = { clipboard.copy(text) }, enabled = enabled, modifier = button) {
         Text("Copy SHA256SUMS for $scope")
     }
-    var supplied by remember(rows, foreground, expanded) { mutableStateOf("") }
+    var supplied by remember(rows, TransferPrivacyRuntime.visibilityRevision, expanded) { mutableStateOf("") }
     OutlinedTextField(supplied, { supplied = it.take(limit + 1) },
         enabled = enabled, maxLines = 6, label = { Text("Paste SHA-256 or SHA256SUMS rows") })
     val report = remember(rows, supplied) { compareManifest(rows, supplied, limit, scope) }

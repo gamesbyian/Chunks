@@ -202,6 +202,21 @@ internal object ChunksSemantics {
     const val REMOTE_REMOVAL_STATUS = "chunks.remote.removal.status"
 
     /** Canonical list surface; its screen name is semantic, without a redundant visible title. */
+    /** Remove, its two outcomes and its result, the same in a list row and in Details. */
+    const val TRANSFER_REMOVE = "chunks.transfer.remove"
+    const val TRANSFER_REMOVE_KEEP = "chunks.transfer.remove.keep-files"
+    const val TRANSFER_REMOVE_DATA = "chunks.transfer.remove.with-data"
+    const val TRANSFER_REMOVE_RESULT = "chunks.transfer.remove.result"
+    const val TRANSFERS_REFRESH = "chunks.transfers.refresh"
+    const val ACTIVITY_STRIP = "chunks.activity.strip"
+    const val MODAL = "chunks-modal"
+    const val MODAL_CLOSE = "chunks-modal-close"
+    const val MODAL_APPLY = "chunks-modal-apply"
+    const val DETAILS_NAME = "details-name"
+    const val DETAILS_IDENTIFICATION = "details-identification"
+    const val DETAILS_ARTWORK = "details-artwork"
+    const val DETAILS_COLLECTIONS = "details-collections"
+    const val DETAILS_MEDIA = "details-media"
     const val TRANSFERS_SCREEN = "chunks.transfers.screen"
     const val DETAILS_SCREEN = "chunks.details.screen"
 

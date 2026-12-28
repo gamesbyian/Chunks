@@ -1,5 +1,7 @@
 # Transfer Details: unified identity-first screen (owner-approved, 2026-11-15)
 
+> **Compacted by the owner · 2026-12-27:** a wide banner replaces the portrait poster, media facts sit behind Media details, and the three actions are one row: **Name**, **Identification**, **Artwork**. See [everyday-use refinements](../UX.md#everyday-use-refinements-owner-2026-12-27), which wins where the hierarchy below differs.
+
 > **Terminology clarification · 2026-11-15:** Show short client name **Wood** or **Local** and its optional colour marker, never *Environment* or *Server · Wood · endpoint* in primary Details. See [client terminology contract](CLIENT-TERMINOLOGY-AND-INCLUDED-SCOPE.md); keep internal exact environment IDs and connection security controls.
 
 

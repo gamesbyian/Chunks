@@ -18,6 +18,8 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -99,13 +101,13 @@ class TransferRowArtworkTest {
 
     private val format = "Name suggests .mkv; actual file type not verified"
 
-    @Test fun openDetailsRequestsPosterWhenSameVerifiedWorkLaterGainsArt() {
+    @Test fun openDetailsRequestsTheWideImageWhenTheSameWorkLaterGainsOne() {
         val mediaKey = MediaTransferKey.of(server)
         val verified = MediaCandidate(
             io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("wikidata", "item", "Q12345"),
             MediaKind.MOVIE, "Hackers", 1995,
             attribution = MediaAttribution("Wikidata", "CC0", null))
-        val poster = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w500/hackers.jpg", ArtworkRole.POSTER)
+        val poster = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w500/hackers.jpg", ArtworkRole.BANNER)
         var state by androidx.compose.runtime.mutableStateOf(
             TransferMediaUiState(mediaKey, MediaRecognizer.recognize("Hackers.1995.mkv"),
                 assignment = TransferMediaAssignment(mediaKey, MediaAssignmentState.AUTOMATIC, match = verified)))
@@ -114,7 +116,7 @@ class TransferRowArtworkTest {
             ChunksTheme {
                 Surface {
                     io.github.gamesbyian.chunks.media.ui.MediaMetadataSummary(
-                        state, onChange = {}, onRequestPoster = { requested++ })
+                        state, onRequestBanner = { requested++ })
                 }
             }
         }
@@ -132,7 +134,7 @@ class TransferRowArtworkTest {
         rule.waitForIdle()
         assertEquals("Unrelated status changes must not repeatedly fetch art", 1, requested)
         rule.runOnUiThread {
-            state = state.copy(poster = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888))
+            state = state.copy(banner = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888))
         }
         rule.waitForIdle()
         assertEquals("Painting the loaded poster must not re-fetch it", 1, requested)
@@ -224,11 +226,11 @@ class TransferRowArtworkTest {
         rule.onRoot().captureRoboImage("build/chunks-visual/media-row-local-320dp-200pct.png")
         rule.onNodeWithContentDescription("More details for $name on this device").performScrollTo().performClick()
         rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
-        rule.onNodeWithText("Choose artwork").performScrollTo().assertExists()
-        rule.onNodeWithText("Edit identification").performScrollTo().performClick()
-        rule.onNodeWithText("Identify this transfer").performScrollTo().assertExists()
+        rule.onNodeWithText("Artwork").performScrollTo().assertExists()
+        rule.onNodeWithText("Identification").performScrollTo().performClick()
+        rule.onNodeWithText("More options").performScrollTo().performClick()
         rule.onNodeWithText("Reset to automatic").performScrollTo().assertExists()
-        rule.onRoot().captureRoboImage("build/chunks-visual/media-identify-local-320dp-200pct.png")
+        rule.onNodeWithTag(io.github.gamesbyian.chunks.ChunksSemantics.MODAL).captureRoboImage("build/chunks-visual/media-identify-local-320dp-200pct.png")
         assertEquals("Media actions never toggle, remove or open files", 0, mutations)
         assertTrue(http.requests.none { it.contains("My show") || it.contains("My%20show") })
     }
@@ -307,8 +309,11 @@ class TransferRowArtworkTest {
             }
         }
         rule.onNodeWithContentDescription("More details for $album on this device").performScrollTo().performClick()
-        rule.onNodeWithText("Edit identification").performScrollTo().performClick()
-        rule.onNodeWithText("Use cover.jpg from this transfer").performScrollTo().performClick()
+        rule.onNodeWithText("Artwork").performScrollTo().performClick()
+        rule.onAllNodesWithText("cover.jpg").onLast().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("This transfer's files", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("Adding an image to the grid applies nothing", null, c.observe(MediaTransferKey.of(local), album).value.assignment?.userArtwork)
+        rule.onNodeWithText("Use this image").performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Your artwork", substring = true))
                 .fetchSemanticsNodes().isNotEmpty()
@@ -412,34 +417,6 @@ class TransferRowArtworkTest {
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.state)
     }
 
-    @Test fun bannerGalleryMarksTheChoiceAndOffersRemoval() {
-        val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize(name))
-        val a = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/a.jpg", ArtworkRole.BANNER)
-        val b = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/b.jpg", ArtworkRole.BANNER)
-        val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "tv", "3137"), MediaKind.TV_SERIES, "Babylon 5",
-            artwork = listOf(a, b), attribution = MediaAttribution("TMDB", "CC BY-NC", null))
-        val st = st0.copy(assignment = TransferMediaAssignment(st0.key, MediaAssignmentState.CHOSEN_BY_USER, m, userBannerUrl = b.url))
-        val bmp = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
-        var picked: ArtworkCandidate? = null
-        var removed = false
-        rule.setContent {
-            ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
-                io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
-                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {},
-                    onLoadBanners = {}, banners = listOf(TransferMediaController.ArtworkAlternative(a, bmp), TransferMediaController.ArtworkAlternative(b, bmp)),
-                    onChooseBanner = { picked = it }, onRemoveBanner = { removed = true })
-                io.github.gamesbyian.chunks.media.ui.MediaMetadataSummary(st.copy(banner = bmp), onChange = {})
-            } } }
-        }
-        rule.onNodeWithText("Detail banner").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithContentDescription("Banner 2 of 2 from TMDB").performScrollTo().assertIsSelected()
-        rule.onNodeWithContentDescription("Banner 1 of 2 from TMDB").performScrollTo().performClick()
-        assertEquals(a, picked)
-        rule.onNodeWithText("Remove banner").performScrollTo().performClick()
-        assertTrue(removed)
-        rule.onNodeWithTag("media-detail-banner").performScrollTo().assertIsDisplayed()
-    }
-
     @Test fun applyToRelatedOffersTheSeasonFirstAndTheWholeShowSeparately() {
         val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize("Babylon.5.S01E01.720p.mkv"))
         assertEquals(1, st0.recognition.season)
@@ -450,21 +427,14 @@ class TransferRowArtworkTest {
             TransferMediaController.RelatedCandidate(MediaTransferKey("b"), "Babylon.5.S01E03", 1, 3),
             TransferMediaController.RelatedCandidate(MediaTransferKey("c"), "Babylon.5.S02E01", 2, 1))
         var applied: List<MediaTransferKey>? = null
-        var findMore = 0
-        var frames = 0
         rule.setContent {
             ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
                 io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
-                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {},
-                    related = related, relatedKept = 2, onApplyToRelated = { t, _ -> applied = t },
-                    onFindMoreImages = { findMore++ }, onUseVideoFrame = { frames++ }, onPickImage = {})
+                    onSearch = { _, _, _ -> }, onChoose = {}, onReset = {},
+                    related = related, relatedKept = 2, onApplyToRelated = { t, _ -> applied = t })
             } } }
         }
         rule.onNodeWithText("2 more you already set yourself stay as they are.").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Find more images from TVmaze").performScrollTo().performClick()
-        assertEquals(1, findMore)
-        rule.onNodeWithText("Use a frame from the video").performScrollTo().performClick()
-        assertEquals(1, frames)
         rule.onNodeWithText("Season 1 (2)").performScrollTo().assertIsSelected()
         assertTrue(rule.onAllNodesWithText("Babylon.5.S02E01").fetchSemanticsNodes().isEmpty())
         rule.onNodeWithText("Whole show (3)").performScrollTo().performClick()
@@ -482,7 +452,7 @@ class TransferRowArtworkTest {
         rule.setContent {
             ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
                 io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
-                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {}, onSaveRule = { saved += it })
+                    onSearch = { _, _, _ -> }, onChoose = {}, onReset = {}, onSaveRule = { saved += it })
             } } }
         }
         rule.onNodeWithText("Use for future season 1").performScrollTo().performClick()
@@ -500,11 +470,12 @@ class TransferRowArtworkTest {
         rule.setContent {
             ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
                 io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
-                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {}, onSquareCrop = { chosen += it })
+                    onSearch = { _, _, _ -> }, onChoose = {}, onReset = {}, onSquareCrop = { chosen += it })
                 io.github.gamesbyian.chunks.media.ui.TransferMediaArtwork(st, 48.dp, width = 60.dp, height = 48.dp,
                     modifier = Modifier.testTag("tile"))
             } } }
         }
+        rule.onNodeWithText("More options").performScrollTo().performClick()
         rule.onNodeWithText("Fill, centre").performScrollTo().assertIsSelected()
         rule.onNodeWithText("Fill, top").performScrollTo().performClick()
         rule.onNodeWithText("Whole image").performScrollTo().performClick()
@@ -515,30 +486,6 @@ class TransferRowArtworkTest {
         rule.onNodeWithText("Use preview position").performScrollTo().performClick()
         assertEquals(TileFocus.encode(37), chosen.last())
         rule.onNodeWithTag("tile").performScrollTo().assertIsDisplayed()
-    }
-
-    @Test fun posterGalleryAppearsOnlyForSeveralPostersAndMarksTheChoice() {
-        val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize(name))
-        val a = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/a.jpg", ArtworkRole.POSTER)
-        val b = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/b.jpg", ArtworkRole.POSTER)
-        val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES, "Babylon 5",
-            artwork = listOf(a, b), attribution = MediaAttribution("TVmaze", "CC BY-SA", null))
-        val st = st0.copy(assignment = TransferMediaAssignment(st0.key, MediaAssignmentState.CHOSEN_BY_USER, m, userPosterUrl = b.url))
-        val bmp = Bitmap.createBitmap(68, 100, Bitmap.Config.ARGB_8888)
-        var picked: ArtworkCandidate? = null
-        rule.setContent {
-            ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
-                io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
-                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {},
-                    onLoadPosters = {}, posters = listOf(TransferMediaController.ArtworkAlternative(a, bmp), TransferMediaController.ArtworkAlternative(b, bmp)),
-                    onChoosePoster = { picked = it })
-            } } }
-        }
-        rule.onNodeWithText("Detail poster").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithContentDescription("Poster 2 of 2 from TVmaze").performScrollTo()
-            .assertIsSelected()
-        rule.onNodeWithContentDescription("Poster 1 of 2 from TVmaze").performScrollTo().performClick()
-        assertEquals(a, picked)
     }
 
     @Test fun galleryShowsOnlyOnRequestAndRespectsDownloadSettings() {
@@ -623,7 +570,7 @@ class TransferRowArtworkTest {
                     androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
                         io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, MediaPrivacySettings(onlineLookupConsent = true),
                             onEnableLookup = {}, onLookup = {}, onSearch = { _, _, _ -> }, onChoose = {},
-                            onUseCategoryArt = {}, onReset = {}, onPickImage = {})
+                            onReset = {})
                     }
                 } }
             }

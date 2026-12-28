@@ -192,7 +192,10 @@ internal fun WatchedAddTimer(
         review = null
     }
     DisposableEffect(lifecycle, disclosure) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) close() }
+        val observer = LifecycleEventObserver { _, event ->
+            // The timer runs only while this review is visible; the chosen time and conditions stay.
+            if (event == Lifecycle.Event.ON_PAUSE) { timer?.cancel(); timer = null; waiting = null }
+        }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)

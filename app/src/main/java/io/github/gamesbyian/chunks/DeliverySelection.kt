@@ -19,7 +19,7 @@ internal fun DeliverySelection(
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val fence = remember(sources) { LocalMutationFence.revision.snapshot() }
-    var selecting by remember(sources, foreground, visibility, enabled) { mutableStateOf(false) }
+    var selecting by remember(sources, visibility, enabled) { mutableStateOf(false) }
     fun allowed() = enabled && current() && TransferPrivacyRuntime.lifecycleRevision == foreground &&
         TransferPrivacyRuntime.visibilityRevision == visibility && LocalMutationFence.revision.isCurrent(fence)
     val button = Modifier.heightIn(min = 48.dp)

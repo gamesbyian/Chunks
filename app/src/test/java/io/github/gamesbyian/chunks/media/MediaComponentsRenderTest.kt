@@ -27,7 +27,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onNodeWithText
@@ -137,9 +136,8 @@ class MediaComponentsRenderTest {
     }
 
     @Test fun detailSummaryStates() {
-        var changed = 0
         rule.setContent { ChunksTheme { Surface { Column(Modifier.background(ChunksColors.Background).padding(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            MediaMetadataSummary(matched(1, "Babylon.5.S02E07.Soul.Mates.1080p.WEB-DL.mkv", b5), onChange = { changed++ })
+            MediaMetadataSummary(matched(1, "Babylon.5.S02E07.Soul.Mates.1080p.WEB-DL.mkv", b5))
             MediaMetadataSummary(matched(5, "Blade.Runner.1982.The.Final.Cut.REMASTERED.1080p.BluRay.mkv", MediaCandidate(
                 MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE, "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null),
                 genres = listOf("Science Fiction", "Drama"), overview = "In the smog-choked dystopian Los Angeles of 2019, blade runner Rick Deckard is " +
@@ -148,39 +146,55 @@ class MediaComponentsRenderTest {
                 creatorRefs = listOf(MediaCreatorRef("tmdb:writer:5", "Hampton Fancher"), MediaCreatorRef("tmdb:cast:3", "Harrison Ford"),
                     MediaCreatorRef("tmdb:cast:585", "Rutger Hauer")),
                 franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection")))
-                .copy(poster = Bitmap.createScaledBitmap(fakePoster(), 260, 390, true)), onChange = {})
+                .copy(poster = Bitmap.createScaledBitmap(fakePoster(), 260, 390, true)))
             MediaMetadataSummary(matched(2, "Radiohead - OK Computer (1997) [FLAC]", MediaCandidate(MediaMetadataCacheKey("musicbrainz", "release-group", "b1392450-e666-3926-a536-22c65f834433"),
                 MediaKind.MUSIC_ALBUM, "OK Computer", 1997, creators = listOf("Radiohead"), attribution = MediaAttribution("MusicBrainz", "CC0", null)),
-                MediaAssignmentState.CHOSEN_BY_USER), onChange = {})
+                MediaAssignmentState.CHOSEN_BY_USER))
             MediaMetadataSummary(state(3, "The.Office.S03.720p.WEB-DL").copy(assignment = TransferMediaAssignment(key(3), MediaAssignmentState.SUGGESTED,
-                suggestions = listOf(b5))), onChange = {})
-            MediaMetadataSummary(state(4, "random_stuff").copy(assignment = TransferMediaAssignment(key(4), MediaAssignmentState.COULDNT_IDENTIFY)), onChange = {})
+                suggestions = listOf(b5))))
+            MediaMetadataSummary(state(4, "random_stuff").copy(assignment = TransferMediaAssignment(key(4), MediaAssignmentState.COULDNT_IDENTIFY)))
         } } } }
         rule.onRoot().captureRoboImage("build/chunks-visual/media-detail-summary.png")
-        rule.onAllNodesWithText("Edit identification").fetchSemanticsNodes().let { assertEquals(5, it.size) }
-        rule.onNodeWithText("Couldn't identify").assertExists()
+        rule.onNodeWithText("Blade Runner").assertExists()
+        rule.onNodeWithText("Movie · 1982").assertExists()
+        // Nothing beyond the title, type and year stands in the header.
+        for (later in listOf("Genres", "Starring", "Deckard", "Chosen by you", "TVmaze"))
+            rule.onAllNodesWithText(later, substring = true).fetchSemanticsNodes().let { assertTrue(later, it.isEmpty()) }
+    }
+
+    @Test fun mediaDetailsStayClosedUntilAskedForAndThenHoldEverything() {
+        val m = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE, "Blade Runner", 1982,
+            attribution = MediaAttribution("TMDB", "TMDB", null), genres = listOf("Science Fiction", "Drama"),
+            overview = "In the smog-choked dystopian Los Angeles of 2019, blade runner Rick Deckard is called out of retirement to terminate a " +
+                "quartet of replicants who have escaped to Earth seeking their creator for a way to extend their short life spans, while he " +
+                "falls for a replicant who does not know what she is.",
+            creatorRefs = listOf(MediaCreatorRef("tmdb:writer:5", "Hampton Fancher"), MediaCreatorRef("tmdb:cast:3", "Harrison Ford"),
+                MediaCreatorRef("tmdb:cast:585", "Rutger Hauer")), franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"))
+        rule.setContent { ChunksTheme { Surface { Column(Modifier.background(ChunksColors.Background).padding(12.dp)) {
+            io.github.gamesbyian.chunks.media.ui.MediaDetailsDisclosure(matched(5, "Blade.Runner.1982.mkv", m, MediaAssignmentState.CHOSEN_BY_USER))
+        } } } }
+        rule.onNodeWithText("Genres: Science Fiction, Drama").assertDoesNotExist()
+        rule.onNodeWithText("Media details", substring = true).assertHeightIsAtLeast(48.dp).performClick()
         rule.onNodeWithText("Chosen by you").assertExists()
-        rule.onNodeWithText("Suggested").assertExists()
-        rule.onAllNodesWithText("Edit identification")[0].assertHeightIsAtLeast(48.dp).performClick()
-        assertEquals(1, changed)
         rule.onNodeWithText("Part of: Blade Runner Collection").assertExists()
         rule.onNodeWithText("Written by: Hampton Fancher").assertExists()
         rule.onNodeWithText("Starring: Harrison Ford, Rutger Hauer").assertExists()
         rule.onNodeWithText("Genres: Science Fiction, Drama").assertExists()
+        rule.onNodeWithText("Source: TMDB").assertExists()
         rule.onNodeWithText("Show full summary").assertHeightIsAtLeast(48.dp).performClick()
         rule.onNodeWithText("Show less").assertExists()
+        rule.onRoot().captureRoboImage("build/chunks-visual/media-details-open.png")
     }
 
     @Test fun identifiedFactsAndSummaryAreSelectableAndCopy() {
         val m = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE, "Blade Runner", 1982,
             attribution = MediaAttribution("TMDB", "TMDB", null), overview = "Deckard hunts replicants.", genres = listOf("Drama"))
-        rule.setContent { ChunksTheme { Surface { MediaMetadataSummary(matched(5, "Blade.Runner.1982.mkv", m), onChange = {}) } } }
+        rule.setContent { ChunksTheme { Surface { io.github.gamesbyian.chunks.media.ui.MediaDetailsDisclosure(matched(5, "Blade.Runner.1982.mkv", m)) } } }
+        rule.onNodeWithText("Media details", substring = true).performClick()
         fun action(label: String) = rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("has $label") { n ->
             n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.CustomActions)?.any { it.label == label } == true
         })
-        // Title block and facts block each offer selection.
-        assertEquals(2, action("Select all text").fetchSemanticsNodes().size)
-        val facts = action("Select all text").fetchSemanticsNodes()[1]
+        val facts = action("Select all text").fetchSemanticsNodes().single()
         rule.runOnIdle { assertTrue(facts.config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].single { it.label == "Select all text" }.action()) }
         rule.waitForIdle()
         rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
@@ -205,7 +219,8 @@ class MediaComponentsRenderTest {
         assertEquals(emptyList<Pair<String, String>>(), io.github.gamesbyian.chunks.media.ui.matchLinks(m.copy(
             attribution = MediaAttribution("TVmaze", "CC", "https://evil.example/x"), crossReferences = emptyList())))
         assertEquals(emptyList<Pair<String, String>>(), io.github.gamesbyian.chunks.media.ui.matchLinks(m.copy(kind = MediaKind.ADULT)))
-        rule.setContent { ChunksTheme { Surface { MediaMetadataSummary(matched(6, "Babylon.5.S02E07.mkv", m), onChange = {}) } } }
+        rule.setContent { ChunksTheme { Surface { io.github.gamesbyian.chunks.media.ui.MediaDetailsDisclosure(matched(6, "Babylon.5.S02E07.mkv", m)) } } }
+        rule.onNodeWithText("Media details", substring = true).performClick()
         rule.onNodeWithText("Open on TVmaze").assertHeightIsAtLeast(48.dp)
         rule.onNodeWithText("Open on IMDb").assertHeightIsAtLeast(48.dp)
     }
@@ -229,17 +244,18 @@ class MediaComponentsRenderTest {
         val guessed = state(9, "Hackers.1995.1080p.BluRay.mkv")
             .copy(automaticMessage = "Online identification needs your consent in Options")
         rule.setContent { ChunksTheme { Surface {
-            MediaMetadataSummary(guessed, onChange = {})
+            Column { MediaMetadataSummary(guessed); io.github.gamesbyian.chunks.media.ui.MediaDetailsDisclosure(guessed) }
         } } }
-        rule.onNodeWithText("Looks like: Hackers", substring = true).assertExists()
-        rule.onNodeWithText("Recognized from filename · unverified").assertExists()
+        rule.onNodeWithText("Hackers").assertDoesNotExist()
+        rule.onNodeWithText("Movie · 1995 · Not identified").assertExists()
+        rule.onNodeWithText("Media details", substring = true).performClick()
+        rule.onNodeWithText("Looks like: Hackers (from the name, unverified)").assertExists()
         rule.onNodeWithText("Online identification needs your consent in Options").assertExists()
         assertTrue(rule.onAllNodesWithText("Not identified").fetchSemanticsNodes().isEmpty())
-        rule.onNodeWithText("Edit identification").assertHeightIsAtLeast(48.dp)
     }
 
     @Test fun identifyPanelConsentOffThenSuggestions() {
-        var enabled = 0; var chosen: MediaCandidate? = null; var category: MediaKind? = null
+        var enabled = 0; var chosen: MediaCandidate? = null
         val office = { id: String, year: Int -> MediaCandidate(MediaMetadataCacheKey("tvmaze", "show", id), MediaKind.TV_SERIES, "The Office", year,
             creators = listOf(if (id == "526") "NBC" else "BBC Two"), attribution = attribution) }
         val suggested = state(3, "The.Office.S03.720p.WEB-DL").copy(assignment = TransferMediaAssignment(key(3), MediaAssignmentState.SUGGESTED,
@@ -247,7 +263,7 @@ class MediaComponentsRenderTest {
         var consent by androidx.compose.runtime.mutableStateOf(false)
         rule.setContent { ChunksTheme { Surface { Column(Modifier.background(ChunksColors.Background).padding(12.dp).verticalScroll(rememberScrollState())) {
             MediaIdentifyPanel(suggested, MediaPrivacySettings(onlineLookupConsent = consent), onEnableLookup = { enabled++ }, onLookup = {},
-                onSearch = { _, _, _ -> }, onChoose = { chosen = it }, onUseCategoryArt = { category = it }, onReset = {})
+                onSearch = { _, _, _ -> }, onChoose = { chosen = it }, onReset = {})
         } } } }
         rule.onRoot().captureRoboImage("build/chunks-visual/media-identify-consent-off.png")
         rule.onNodeWithText("Turn on online lookup…").performClick(); assertEquals(1, enabled)
@@ -256,7 +272,7 @@ class MediaComponentsRenderTest {
         rule.onRoot().captureRoboImage("build/chunks-visual/media-identify-suggestions.png")
         rule.onNodeWithText("BBC Two", substring = true).performClick()
         assertEquals("1292", chosen!!.ref.externalId)
-        rule.onNodeWithContentDescription("Use Book art").performClick(); assertEquals(MediaKind.BOOK, category)
+        rule.onNodeWithText("More options").performClick()
         rule.onNodeWithText("Look up again").assertHeightIsAtLeast(48.dp)
         rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading).and(SemanticsMatcher.expectValue(SemanticsProperties.Text,
             listOf(androidx.compose.ui.text.AnnotatedString("Possible matches"))))).assertExists()

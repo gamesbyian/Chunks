@@ -44,7 +44,7 @@ internal fun LocalCompletionTemplatePicker(
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var open by remember(policy, foreground, enabled) { mutableStateOf(false) }
+    var open by remember(policy, TransferPrivacyRuntime.visibilityRevision, enabled) { mutableStateOf(false) }
     fun current() = policy == TransferPrivacyPolicyStore.revision &&
         foreground == TransferPrivacyRuntime.lifecycleRevision && lifecycle.currentState == Lifecycle.State.RESUMED &&
         LocalCompletionNotices.activityVisible(context)

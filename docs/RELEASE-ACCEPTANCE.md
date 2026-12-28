@@ -70,4 +70,5 @@ All apply regardless of cosmetic readiness:
 
 ## Subsequent owner-directed UX acceptance
 
-- [ ] [Activity Strip](UX.md#owner-approved-activity-strip-2026-12-26): verify truthful artwork activity and terminal outcomes, idle collapse, concurrent status expansion, privacy and accessible non-obstructive layout. Implementation held for consolidated owner feedback; this remains a pre-release acceptance item, not a new scoring denominator.
+- [ ] [Activity Strip](UX.md#owner-approved-activity-strip-2026-12-26): verify truthful artwork activity and terminal outcomes, idle collapse, concurrent status expansion, privacy and accessible non-obstructive layout. Implemented 2026-12-27 with JVM behavior and render tests; owner acceptance on a device is open. This is a pre-release acceptance item, not a new scoring denominator.
+- [ ] [Everyday-use refinements](UX.md#everyday-use-refinements-owner-2026-12-27): continuity across app switching, removal and refresh, artwork picker, provisional artwork, compact Details and unified Collections. Implemented 2026-12-27 with JVM behavior and render tests; still to check on a device: real app switching and document-picker return, live provider results (including The Odyssey, 2026), and removal on live clients.

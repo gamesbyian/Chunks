@@ -42,20 +42,20 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val latest by rememberUpdatedState(current)
     val available by rememberUpdatedState(enabled)
-    var open by remember(entry, saved, foreground) { mutableStateOf(false) }
-    var busy by remember(entry, saved, foreground, open) { mutableStateOf(false) }
+    var open by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
+    var busy by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision, open) { mutableStateOf(false) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton({ open = !open }, button, enabled = enabled) {
         Text(if (!open) "Compare public releases" else if (busy) "Stop checking releases" else "Hide comparison")
     }
     if (!open) return
     val scope = rememberCoroutineScope()
-    var pageText by remember(entry, saved, foreground) { mutableStateOf(emptyMap<PublicPublisherProfile, String>()) }
+    var pageText by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(emptyMap<PublicPublisherProfile, String>()) }
     val readable = remember(entry) { PublicReleaseListing.topic(entry.title, PublicReleaseListing.body(entry)) == entry.magnet }
-    var tags by remember(entry, saved, foreground) { mutableStateOf(emptyMap<PublicPublisherProfile, String>()) }
-    var lookups by remember(entry, saved, foreground) { mutableStateOf(emptySet<PublicPublisherProfile>()) }
-    var results by remember(entry, saved, foreground) { mutableStateOf<Map<PublicPublisherProfile, Result>?>(null) }
-    var failed by remember(entry, saved, foreground) { mutableStateOf(false) }
+    var tags by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(emptyMap<PublicPublisherProfile, String>()) }
+    var lookups by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(emptySet<PublicPublisherProfile>()) }
+    var results by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<Map<PublicPublisherProfile, Result>?>(null) }
+    var failed by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
     Text("Enter tags for two to four different repositories. Leave others blank. Each selected site sees your IP, " +
         "repository and requests for one selected page of ten public releases and any matching detail. GitHub uses api.github.com. " +
         "The comparison is anonymous. For a missing tag on page 1 with a visibility check, you can then sign in and " +

@@ -1,5 +1,7 @@
 # Transfer artwork and media identification contract
 
+> **One-step picker · 2026-12-27:** **Artwork** opens one picker for posters, wide images, device images and links. See [everyday-use refinements](UX.md#everyday-use-refinements-owner-2026-12-27), which wins over older picker steps and button names below.
+
 > **BINDING ARTWORK-SHAPE CORRECTION · 2026-11-15:** Transfer rows use category-appropriate source-native artwork: video/books/comics 2:3; music/audiobooks/software 1:1; magazines 3:4; other media preserve suitable native or user-selected geometry within compact row bounds. See [artwork aspect-ratio design](design/TRANSFER-ARTWORK-ASPECT-RATIOS.md). This supersedes *every* earlier universal-square film/TV row directive. The existing implementation provides category-aware row sizing; physical Android/200%-type/TalkBack appearance is not yet accepted. Details uses appropriate full-size image and only the short connection alias, never a raw endpoint.
 
 A user can opt into a square list tile for a specific assignment. For non-square images, the preview moves along the longer axis in one-percent steps. Choose **Use preview position** to save the position or **Whole image** to return to fit. This leaves the original image intact.

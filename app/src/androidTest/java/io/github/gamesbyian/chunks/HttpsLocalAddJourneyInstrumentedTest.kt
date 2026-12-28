@@ -498,7 +498,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 // No intermediate expansion or All-details CTA.
                 rule.onNode(localRow).performClick()
                 rule.waitUntil(30_000) {
-                    visible("Edit identification") && visible("Local")
+                    visible("Identification") && visible("Local")
                 }
                 rule.onNodeWithText("Show technical details").performScrollTo().performClick()
                 assertTrue("Local Details lost the exact native transfer ID",

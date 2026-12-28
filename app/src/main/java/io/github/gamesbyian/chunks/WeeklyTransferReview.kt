@@ -145,11 +145,11 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(snapshot)
     val apply by rememberUpdatedState(applyFilter)
-    var rules by remember(policy, lifecycle) { mutableStateOf(emptyList<WeeklyTransferReview>()) }
-    var selected by remember(policy, lifecycle) { mutableStateOf<UUID?>(null) }
-    var adding by remember(policy, lifecycle) { mutableStateOf(false) }
-    var ready by remember(policy, lifecycle) { mutableStateOf(false) }
-    var failure by remember(policy, lifecycle) { mutableStateOf(false) }
+    var rules by remember(policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(emptyList<WeeklyTransferReview>()) }
+    var selected by remember(policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<UUID?>(null) }
+    var adding by remember(policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
+    var ready by remember(policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
+    var failure by remember(policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     fun current() = policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
     LaunchedEffect(policy, lifecycle) {

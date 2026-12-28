@@ -439,7 +439,7 @@ class CombinedTwoRealServersInstrumentedTest {
                 rule.onNode(row).performClick()
                 waitFor("exact-client Details for $port") {
                     rule.onAllNodesWithTag(ChunksSemantics.DETAILS_SCREEN).fetchSemanticsNodes().isNotEmpty() &&
-                        visible("Edit identification")
+                        visible("Identification")
                 }
                 assertTrue("Details lost the selected transfer name on $port", visible(shared))
                 rule.onNodeWithText("Show technical details").performScrollTo().performClick()

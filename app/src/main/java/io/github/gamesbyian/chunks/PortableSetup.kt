@@ -237,14 +237,14 @@ internal object PortableSetup {
     }
 }
 
-/** Never retain raw paste, document grants or credentials. Invalidate when the app leaves the foreground. */
+/** Never retain raw paste, document grants or credentials. A lock or policy change drops the review; merely switching apps does not. */
 internal class SetupImportReview {
     var templates by mutableStateOf<PortableSetup.Parsed.Ok?>(null)
 }
 
 @Composable
 internal fun rememberSetupImportReview() =
-    remember(TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) { SetupImportReview() }
+    remember(TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.visibilityRevision) { SetupImportReview() }
 
 @Composable
 internal fun PortableSetupPanel(

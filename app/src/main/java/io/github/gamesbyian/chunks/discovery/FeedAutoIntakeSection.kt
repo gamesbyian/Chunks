@@ -440,7 +440,7 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
     val privacy = TransferPrivacyPolicyStore.revision
     val ticket = remember(gate, records, foreground, privacy) { gate.begin() }
     var outcome by remember(records) { mutableStateOf(IntakeOutcome.ALL) }
-    var query by remember(foreground, privacy) { mutableStateOf("") }
+    var query by remember(TransferPrivacyRuntime.visibilityRevision, privacy) { mutableStateOf("") }
     fun feedName(id: String) = feeds.singleOrNull { it.id == id }?.label
     fun clientName(id: String) = clients.singleOrNull { it.first == id }?.second
     val selected = remember(records, feeds, clients, outcome, query) {

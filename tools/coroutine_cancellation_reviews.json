@@ -408,14 +408,6 @@
   "reason": "MediaEnrichmentService.lookup is a plain (blocking) fun; settings and network are non-suspend () -> ... lambdas. The job.isActive check is cooperative and inside requestAllowed, not a thrown cancellation."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/ui/TransferMediaRoutes.kt",
-  "kind": "runCatching",
-  "fingerprint": "d9107595adc1726867de836b",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "readLocalFile is a non-suspend (MediaFileHint) -> ByteArray? lambda."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/model/BatchRemoteCopy.kt",
   "kind": "broad-catch",
   "fingerprint": "62f83f29cd9fccafe339a42c",
@@ -806,5 +798,53 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Body calls sources, a plain (Context) -> List function that reads saved profiles and folders; no suspension point inside the try."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferRemoval.kt",
+  "kind": "broad-catch",
+  "fingerprint": "c56c246c30d2d134b8cd9c48",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "LocalDetailsPort.reviewedStatus is a non-suspend engine read. A failed read refuses the removal before any write."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferRemoval.kt",
+  "kind": "runCatching",
+  "fingerprint": "f2b06ad5d3df5f009fe39d18",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Non-suspend engine readback. A failed read is unknown, which is never reported as removed."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferRemoval.kt",
+  "kind": "runCatching",
+  "fingerprint": "7791f6d605a16e3c5307c315",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Non-suspend engine removal, sent once. A failure is not repeated and is settled by the readback as unconfirmed."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferRemoval.kt",
+  "kind": "runCatching",
+  "fingerprint": "32c9c43ad4e892731392735f",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "LocalDetailsPort.reviewVerifiedDeletion is non-suspend. A failure refuses the deletion before any write."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferRemoval.kt",
+  "kind": "runCatching",
+  "fingerprint": "3ae5484ef6451960d778fabb",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "LocalDetailsPort.removeVerifiedPayload is non-suspend and sent once. A failure becomes an uncertain receipt."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferRemoval.kt",
+  "kind": "runCatching",
+  "fingerprint": "7c1093d69b8c0a024c4142fc",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Non-suspend engine deletion, sent once. A failure becomes an uncertain receipt."
  }
 ]

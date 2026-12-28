@@ -344,7 +344,7 @@ internal object PortableNativeSettings {
  * Never save the pasted text, a write target or a previous client's authority. */
 @Composable
 internal fun rememberSettingsComparison(owner: Any?, kind: String) =
-    remember(owner, kind, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision,
+    remember(owner, kind, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.visibilityRevision,
         RemoteCredentialLock.capture()) { mutableStateOf<Map<String, Long>?>(null) }
 
 @Composable
@@ -365,14 +365,14 @@ internal fun PortableNativeSettingsControls(
         lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(ticket)
     if (!authorized() || values.isEmpty()) return
 
-    var open by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
-    var input by remember(owner, policy, lifecycle, ticket) { mutableStateOf("") }
+    var open by remember(owner, policy, TransferPrivacyRuntime.visibilityRevision, ticket) { mutableStateOf(false) }
+    var input by remember(owner, policy, TransferPrivacyRuntime.visibilityRevision, ticket) { mutableStateOf("") }
     val local = rememberSettingsComparison(owner, client.wire)
     var saved by (comparison ?: local)
-    var invalid by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
+    var invalid by remember(owner, policy, TransferPrivacyRuntime.visibilityRevision, ticket) { mutableStateOf(false) }
     val defaults = remember(client) { ClientSettingDefaults.values(client) }
     val comparisonAnchor = remember { BringIntoViewRequester() }
-    var revealComparison by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
+    var revealComparison by remember(owner, policy, TransferPrivacyRuntime.visibilityRevision, ticket) { mutableStateOf(false) }
     val sectionAnchor = remember { BringIntoViewRequester() }
     val grouped = groupedSettings(client, owner, values, { authorized() }, sectionAnchor) { report ->
         if (authorized()) {

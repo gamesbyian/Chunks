@@ -62,9 +62,9 @@ class LocalTransferAliasInstrumentedTest {
             "More details for Original release name on this device"
         ).performClick()
         compose.onNodeWithText("Original torrent: " + original).assertExists()
-        compose.onNodeWithText("Change list name").performClick()
+        compose.onNodeWithText("Name").performClick()
         compose.onNodeWithText(
-            "Only the name shown in Chunks changes. The torrent, files and seeding remain untouched."
+            "Files and sharing keep the original name."
         ).assertExists()
         compose.onNodeWithText("Use original torrent name").performClick()
         compose.onNodeWithText(original).assertExists()

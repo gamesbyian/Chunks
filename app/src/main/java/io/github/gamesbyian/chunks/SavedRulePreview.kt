@@ -90,7 +90,7 @@ internal fun SavedRulePreview(env: SeedingEnvironment, rules: List<SeedingRule>,
         Text("Connect to ${env.label} to check saved rules.")
         return
     }
-    key(env, rules, source, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+    key(env, rules, source, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.visibilityRevision) {
         val scope = rememberCoroutineScope()
         var busy by remember { mutableStateOf(false) }
         var report by remember { mutableStateOf("") }

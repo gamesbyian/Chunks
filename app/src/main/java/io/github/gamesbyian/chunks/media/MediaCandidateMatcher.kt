@@ -14,8 +14,12 @@ sealed class MediaMatchDecision {
     abstract val ranked: List<ScoredCandidate>
     /** One eligible record clearly fits. May be applied automatically (still correctable). */
     data class Confident(val best: ScoredCandidate, override val ranked: List<ScoredCandidate>) : MediaMatchDecision()
-    /** Several records fit similarly well; user must choose. Category art stays until then. */
-    data class Ambiguous(override val ranked: List<ScoredCandidate>, val reason: String) : MediaMatchDecision()
+    /**
+     * Several records fit similarly well, so none is an identification. [probable] is the one the evidence
+     * favours, if any: it may lend its artwork provisionally, and nothing else.
+     */
+    data class Ambiguous(override val ranked: List<ScoredCandidate>, val reason: String,
+                         val probable: ScoredCandidate? = null) : MediaMatchDecision()
     data class NoMatch(override val ranked: List<ScoredCandidate>) : MediaMatchDecision()
 }
 
@@ -28,6 +32,10 @@ object MediaCandidateMatcher {
     const val CONFIDENT_TITLE_SIMILARITY = 0.92
     const val CLOSE_MARGIN = 0.06
     const val PREFIX_ONLY_SIMILARITY = 0.9
+    /** How much more prominent than its closest rival a record must be before its artwork is used provisionally. */
+    const val PROMINENCE_RATIO = 3.0
+    /** Below this a provider's own relevance is noise (TMDB popularity 3). */
+    const val MIN_PROMINENCE = 0.03
 
     fun score(query: MediaLookupQuery, c: MediaCandidate, episodeTitle: String? = null): ScoredCandidate {
         val reasons = mutableListOf<String>()
@@ -90,18 +98,80 @@ object MediaCandidateMatcher {
     }
 
     fun match(query: MediaLookupQuery, candidates: List<MediaCandidate>, episodeTitle: String? = null): MediaMatchDecision {
-        val ranked = candidates.distinctBy { it.ref }.map { score(query, it, episodeTitle) }
+        val ranked = mergeDuplicates(candidates.distinctBy { it.ref }.map { score(query, it, episodeTitle) }
             .sortedWith(compareByDescending<ScoredCandidate> { it.eligible }.thenByDescending { it.score }
-                .thenBy { it.candidate.ref.provider }.thenBy { it.candidate.ref.externalId })
+                .thenBy { it.candidate.ref.provider }.thenBy { it.candidate.ref.externalId }))
         val eligible = ranked.filter { it.eligible }
         val best = eligible.firstOrNull() ?: return MediaMatchDecision.NoMatch(ranked)
-        if (best.titleSimilarity < CONFIDENT_TITLE_SIMILARITY) return MediaMatchDecision.Ambiguous(ranked, "Closest title is not an exact match")
-        val rival = eligible.drop(1).firstOrNull { it.score > best.score - CLOSE_MARGIN }
+        if (best.titleSimilarity < CONFIDENT_TITLE_SIMILARITY) return MediaMatchDecision.Ambiguous(ranked, "Closest title is not an exact match",
+            probable = best.takeIf { it.titleSimilarity >= PREFIX_ONLY_SIMILARITY && leads(it, closeRivals(it, eligible)) })
+        val rivals = closeRivals(best, eligible)
+        val rival = rivals.firstOrNull()
         if (rival != null) {
             val sameTitle = MediaText.withoutArticle(MediaText.normalize(rival.candidate.title)) ==
                 MediaText.withoutArticle(MediaText.normalize(best.candidate.title))
-            return MediaMatchDecision.Ambiguous(ranked, if (sameTitle) "Several works share this title" else "Several close matches")
+            return MediaMatchDecision.Ambiguous(ranked, if (sameTitle) "Several works share this title" else "Several close matches",
+                probable = best.takeIf { leads(it, rivals) })
         }
         return MediaMatchDecision.Confident(best, ranked)
+    }
+
+    private fun closeRivals(best: ScoredCandidate, eligible: List<ScoredCandidate>) =
+        eligible.filter { it !== best && it.score > best.score - CLOSE_MARGIN }
+
+    /**
+     * Whether [best] is much the likelier meaning of a shared title. Each rival must be far less prominent at
+     * the same provider, or an empty listing beside a described one. Two well-known works never lead each other.
+     */
+    private fun leads(best: ScoredCandidate, rivals: List<ScoredCandidate>): Boolean {
+        val c = best.candidate
+        if (c.artwork.isEmpty()) return false
+        return rivals.all { r ->
+            val other = r.candidate
+            if (other.ref.provider != c.ref.provider) return@all false
+            val mine = c.providerScore ?: 0.0
+            val theirs = other.providerScore ?: 0.0
+            (mine >= MIN_PROMINENCE && mine >= theirs * PROMINENCE_RATIO) ||
+                (other.artwork.isEmpty() && other.overview.isNullOrBlank() && mine >= theirs)
+        }
+    }
+
+    /**
+     * One work can be listed twice by the same provider. Records with the same title, year and kind are one
+     * work only when something specific agrees too: a shared external id, image or description. A shared title
+     * and year alone never merges, because different productions do share both.
+     */
+    fun sameRecord(a: MediaCandidate, b: MediaCandidate): Boolean {
+        if (a.ref == b.ref) return true
+        if (a.kind != b.kind || a.year != b.year || a.season != b.season || a.episode != b.episode) return false
+        fun title(c: MediaCandidate) = MediaText.withoutArticle(MediaText.normalize(c.title))
+        if (title(a) != title(b)) return false
+        // One provider's record can name the other provider's record outright.
+        if (a.ref in b.crossReferences || b.ref in a.crossReferences) return true
+        // Two records that name different ids at the same registry are different works, whatever else they share.
+        val conflicting = a.crossReferences.any { x -> x.provider in IDENTITY_REGISTRIES && b.crossReferences.any {
+            it.provider == x.provider && it.entityType == x.entityType && it.externalId != x.externalId } }
+        if (conflicting) return false
+        if (a.crossReferences.any { x -> x.provider in IDENTITY_REGISTRIES && x in b.crossReferences }) return true
+        val images = a.artwork.mapTo(HashSet()) { it.url }
+        if (b.artwork.any { it.url in images }) return true
+        val described = a.overview?.let(MediaText::normalize)?.takeIf { it.length >= 40 } ?: return false
+        return described == b.overview?.let(MediaText::normalize)
+    }
+
+    private val IDENTITY_REGISTRIES = setOf("imdb", "thetvdb", "tmdb")
+
+    /** Keeps the best-ranked record of each work, with the images its duplicates add. */
+    private fun mergeDuplicates(ranked: List<ScoredCandidate>): List<ScoredCandidate> {
+        val kept = ArrayList<ScoredCandidate>()
+        for (next in ranked) {
+            val at = kept.indexOfFirst { it.eligible == next.eligible && sameRecord(it.candidate, next.candidate) }
+            if (at < 0) { kept.add(next); continue }
+            val first = kept[at]
+            val art = (first.candidate.artwork + next.candidate.artwork).distinctBy { it.url }
+            kept[at] = first.copy(candidate = first.candidate.copy(artwork = art,
+                overview = first.candidate.overview ?: next.candidate.overview))
+        }
+        return kept
     }
 }

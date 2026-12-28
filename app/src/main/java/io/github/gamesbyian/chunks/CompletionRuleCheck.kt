@@ -38,7 +38,7 @@ internal fun CompletionRuleCheck(active: List<LocalCompletionWatches.Entry>) {
     val watches = LocalCompletionNotices.watches
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
-    key(active, policy, foreground) {
+    key(active, policy, TransferPrivacyRuntime.visibilityRevision) {
         val scope = rememberCoroutineScope()
         var report by remember { mutableStateOf<String?>(null) }
         var reading by remember { mutableStateOf(false) }
@@ -76,7 +76,7 @@ internal fun CompareCompletionDraft(active: LocalCompletionWatches.Rule, draft: 
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val scope = rememberCoroutineScope()
     var reading by remember { mutableStateOf(false) }
-    var report by remember(active, draft, selectedBytes, policy, foreground) { mutableStateOf<String?>(null) }
+    var report by remember(active, draft, selectedBytes, policy, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<String?>(null) }
     fun current() = lifecycle.currentState == Lifecycle.State.RESUMED &&
         policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalCompletionNotices.activityVisible(context)

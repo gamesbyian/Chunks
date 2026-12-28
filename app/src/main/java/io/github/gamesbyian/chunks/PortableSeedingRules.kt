@@ -75,7 +75,7 @@ internal fun ExportSeedingRules(rules: List<SeedingRule>) {
     val privacy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val credential = RemoteCredentialLock.capture()
-    var open by remember(export, privacy, lifecycle, credential) { mutableStateOf(false) }
+    var open by remember(export, privacy, TransferPrivacyRuntime.visibilityRevision, credential) { mutableStateOf(false) }
     val touch = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = { open = !open }, modifier = touch) {
         GlyphLabel(R.drawable.chunks_glyph_save, if (open) "Hide all rules export" else "Review all rules export")
