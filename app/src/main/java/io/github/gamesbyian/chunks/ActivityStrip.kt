@@ -314,6 +314,7 @@ internal fun LocalTransferOperationActivity(
     val item = remember(message, needsAttention) {
         message?.let {
             StripItem("local-screen", it, running = false, problem = needsAttention, justNow = !needsAttention,
+                details = if (needsAttention) listOf(it) else emptyList(),
                 dismiss = if (needsAttention) ({ dismiss() }) else null)
         }
     }
