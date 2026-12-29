@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -57,7 +58,8 @@ class ConnectionsScreenPresentationTest {
         savedProtocols: List<RememberedRemoteProtocolProfiles.Profile> = emptyList(),
         onView: (RememberedRemoteProtocolProfiles.Profile, BiglyAccount.Panel) -> Unit = { _, _ -> },
         connectedTransient: CombinedReadOnlyProtocolProfile? = null,
-        onClientSettingsOpened: () -> Unit = {}
+        onClientSettingsOpened: () -> Unit = {},
+        newlyConnected: () -> RememberedRemoteProfileRoster.Profile? = { null }
     ) {
         rule.setContent {
             ChunksTheme {
@@ -66,7 +68,8 @@ class ConnectionsScreenPresentationTest {
                     error = null, loading = loading,
                     rememberLogin = true, savedLoginPresent = profiles.isNotEmpty(),
                     savedProfiles = profiles, credentialNotice = null,
-                    connectedSessionName = connected,
+                    connectedSessionName = newlyConnected()?.label ?: connected,
+                    connectedProfileId = newlyConnected()?.id,
                     remoteForDefaultFolder = remote,
                     onViewConnectedTransfers = onViewCurrent,
                     onDisconnectCurrent = onDisconnect,
@@ -169,6 +172,19 @@ class ConnectionsScreenPresentationTest {
         rule.onNodeWithTag(ChunksSemantics.CONNECTION_ADD).assertIsEnabled().performClick()
         assertEquals(1, adds)
         assertEquals(0, disconnects)
+    }
+
+    @Test fun aNewSavedSeedhostConnectionOffersOptionalFileAccessAlongsideTransfers() {
+        val profile = RememberedRemoteProfileRoster.Profile(
+            RememberedRemoteProfileRoster.identityOf("https://ds12345.seedhost.eu/alice/RPC1", "alice"),
+            "Seedhost fixture", RemoteCredentials("https://ds12345.seedhost.eu/alice/RPC1", "alice", "fixture"))
+        val connected = mutableStateOf<RememberedRemoteProfileRoster.Profile?>(null)
+        render(profiles = listOf(profile), newlyConnected = { connected.value })
+        rule.onNodeWithText("File access").assertDoesNotExist()
+        rule.onNodeWithTag(ChunksSemantics.CONNECTION_ADD).performClick()
+        rule.runOnIdle { connected.value = profile }
+        rule.onNodeWithText("File access").assertIsDisplayed()
+        rule.onNodeWithText("Transfers").assertIsEnabled()
     }
 
     @Test fun blankOptionalNameKeepsTheNextKeyboardActionAndNewProfileEntry() {

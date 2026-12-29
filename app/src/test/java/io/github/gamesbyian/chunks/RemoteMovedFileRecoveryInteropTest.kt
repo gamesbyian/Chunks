@@ -1,0 +1,126 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
+import io.github.gamesbyian.chunks.rpc.ClientAddSource
+import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.storage.SftpDelivery
+import io.github.gamesbyian.chunks.storage.SftpReadPlace
+import io.github.gamesbyian.chunks.storage.SftpReadTree
+import java.io.File
+import java.nio.file.Files
+import kotlin.random.Random
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/** The disposable daemon exposes an authenticated exact ruTorrent Source route and a pinned SFTP account. */
+class RemoteMovedFileRecoveryInteropTest {
+    private fun env(key: String) = System.getenv("CHUNKS_RECOVERY_FIXTURE_$key").orEmpty()
+
+    @Test fun findsMovedFolderRefusesSameSizedDecoyAndVerifiesBeforeResuming() = recoverAndObserve(start = true)
+
+    @Test fun restoresAndVerifiesWithoutStartingWhenRequested() = recoverAndObserve(start = false)
+
+    @Test fun refusesACompetingNoncanonicalEnclosingDirectory() = recoverAndObserve(start = false, competing = true)
+
+    @Test fun revocationAfterRebindPreventsRecheckAndStart() = recoverAndObserve(start = true, revokeAtRecheck = true)
+
+    private fun recoverAndObserve(start: Boolean, competing: Boolean = false, revokeAtRecheck: Boolean = false) = runBlocking {
+        assumeTrue(env("URL").startsWith("http://127.0.0.1:") && env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())
+        val root = Files.createTempDirectory(File(env("ROOT")).toPath(), "recovery-").toFile()
+        val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${env("SSH_PORT")}", env("SSH_USER"), env("SSH_PIN"), root.path))
+        val tree = SftpReadTree(place, SftpDelivery.Route { _, _, _ -> null }, { true },
+            SftpDelivery.Login { ssh, user -> ssh.authPublickey(user, env("SSH_KEY")) }, strict = true)
+        val old = File(root, "old").apply { mkdir() }
+        val new = File(root, "new").apply { mkdir() }
+        val wrong = File(root, "wrong").apply { mkdir() }
+        val remote = RTorrentRemote(RemoteCredentials(env("URL"), env("USER"), env("PASS")))
+        val client = RTorrentClientAdapter(remote)
+        val name = "recovery-${System.nanoTime()}"
+        val files = linkedMapOf("a.bin" to Random(1).nextBytes(37_001), "dir/b.bin" to Random(2).nextBytes(194_002))
+        val metainfo = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+            files.map { (path, bytes) -> TorrentMetainfoBuilder.Entry(path.split('/'), bytes.size.toLong()) { bytes.inputStream() } },
+            trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
+        val hash = metainfo.infoHashV1
+        for ((path, bytes) in files) {
+            File(old, "$name/$path").apply { parentFile!!.mkdirs(); writeBytes(bytes) }
+            File(wrong, "$name/$path").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(bytes.size)) }
+        }
+        var current = true
+        val allowed = { current }
+        var competingHash: String? = null
+        suspend fun job() = remote.listTransfers().single { it.hash.equals(hash, true) }
+        try {
+            withContext(RemoteWriteOwnerFence(allowed)) {
+                client.add(ClientAddRequest(ClientAddSource.TorrentFile(metainfo.torrent), old.path, startNow = false))
+                remote.requestHashRecheck(hash, name, job().directory)
+            }
+            repeat(60) { if (job().completedBytes != job().sizeBytes) delay(250) }
+            val existing = job()
+            assertEquals(existing.sizeBytes, existing.completedBytes)
+            assertEquals(1L, remote.call("d.is_open", listOf(hash)))
+            assertArrayEquals(metainfo.torrent, remote.readOriginalMetainfo(hash))
+            assertTrue(RemoteMovedFileRecovery(remote, existing, root.path, tree, allowed).search().plans.isEmpty())
+            Files.move(File(old, name).toPath(), File(new, name).toPath())
+            Files.createSymbolicLink(File(root, "linked").toPath(), wrong.toPath())
+            val recovery = RemoteMovedFileRecovery(remote, existing, root.path, tree, allowed)
+            val plan = recovery.search().plans.single()
+            assertEquals(File(new, name).path, plan.folder)
+            assertEquals(2, plan.files)
+            if (competing) {
+                val otherName = "independent-name-$name"
+                val other = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(otherName,
+                    files.map { (path, bytes) -> TorrentMetainfoBuilder.Entry(listOf(name) + path.split('/'),
+                        bytes.size.toLong()) { bytes.inputStream() } }, pieceLength = 16 * 1024))
+                competingHash = other.infoHashV1
+                client.add(ClientAddRequest(ClientAddSource.TorrentFile(other.torrent), old.path, startNow = false))
+                remote.call("d.directory_base.set", listOf(other.infoHashV1, new.path))
+                val otherRow = remote.listTransfers().single { it.hash.equals(other.infoHashV1, true) }
+                assertEquals(new.path, otherRow.directory)
+                assertTrue(requireNotNull(remote.transferFolder(otherRow)).multiFile)
+            }
+            val restored = runCatching {
+                recovery.restore(plan, start) { step ->
+                    if (revokeAtRecheck && step.startsWith("Waiting for rTorrent")) current = false
+                }
+            }
+            if (competing) {
+                assertEquals("Another transfer already uses ${plan.folder}.", restored.getOrThrow().message)
+                assertEquals(existing.directory, job().directory)
+                assertFalse(job().started)
+                return@runBlocking
+            }
+            if (revokeAtRecheck) {
+                assertFalse(current)
+                assertTrue(restored.isFailure || !restored.getOrThrow().complete)
+                assertEquals(plan.folder, job().directory)
+                assertFalse(job().started)
+                assertEquals(0L, remote.call("d.is_hash_checking", listOf(hash)))
+                assertEquals(0L, remote.call("d.is_hash_checked", listOf(hash)))
+                return@runBlocking
+            }
+            val message = if (start) "Files verified and transfer started." else "Files verified. Transfer kept stopped."
+            assertEquals(RemoteMovedFileRecovery.RestoreResult(message, true), restored.getOrThrow())
+            val active = job()
+            assertEquals(start, active.started)
+            assertEquals(active.sizeBytes, active.completedBytes)
+            assertEquals(plan.folder, active.directory)
+            for ((path, expected) in files) assertArrayEquals(expected, File(new, "$name/$path").readBytes())
+            assertFalse(File(old, name).exists())
+        } finally {
+            tree.close()
+            withContext(RemoteWriteOwnerFence { true }) {
+                competingHash?.let { runCatching { client.remove(it, deleteData = false) } }
+                runCatching { client.remove(hash, deleteData = false) }
+            }
+            root.deleteRecursively()
+        }
+    }
+}

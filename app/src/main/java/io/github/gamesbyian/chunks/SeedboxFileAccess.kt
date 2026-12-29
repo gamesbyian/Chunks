@@ -1,0 +1,70 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.RemoteProviderCatalog
+import java.net.URI
+import java.util.Locale
+
+/** A documented candidate for the saved profile, carrying no sign-in authority. */
+internal data class SeedboxFileAccess(
+    val root: String,
+    val folder: WebFolder,
+    val provider: RemoteProviderCatalog.Provider,
+    val sameLoginOrigin: Boolean
+) {
+    companion object {
+        private val accountName = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+        private val homeVolume = Regex("home[0-9]*")
+        private val seedhostRpc = Regex("(?:rutorrent[0-9]*|RPC[0-9]+)", RegexOption.IGNORE_CASE)
+
+        fun provider(endpoint: String): RemoteProviderCatalog.Provider? =
+            endpointUri(endpoint)?.let { RemoteProviderCatalog.match(it.host) }
+
+        fun derive(login: RemoteCredentials, reportedPath: String): SeedboxFileAccess? {
+            val endpoint = endpointUri(login.endpoint) ?: return null
+            val host = endpoint.host.lowercase(Locale.ROOT)
+            val provider = RemoteProviderCatalog.match(host) ?: return null
+            val account = login.username.takeIf(accountName::matches) ?: return null
+            val path = RemotePaths.segments(reportedPath.trimEnd('/')) ?: return null
+            if (path.size < 3 || !homeVolume.matches(path[0]) || path[1] != account) return null
+
+            val address = when (provider.id) {
+                "seedhost" -> {
+                    val labels = host.removeSuffix(".seedhost.eu").split('.')
+                    val server = when {
+                        host == "seedhost.eu" -> return null
+                        labels.size == 1 -> host
+                        labels.size == 2 && labels.first().equals(account, ignoreCase = true) ->
+                            "${labels.last()}.seedhost.eu"
+                        else -> return null
+                    }
+                    val route = endpoint.path.trim('/').split('/')
+                    val app = if (labels.size == 1) {
+                        if (route.size < 2 || route[0] != account) return null
+                        route[1]
+                    } else route.first()
+                    if (path[2] != "downloads" || !seedhostRpc.matches(app)) return null
+                    "https://$server/$account/downloads/"
+                }
+                "whatbox" -> {
+                    if (path[0] != "home" || path[2] != "files" ||
+                        host.removeSuffix(".whatbox.ca").contains('.')) return null
+                    "https://$host/private/files/"
+                }
+                else -> return null
+            }
+            val folder = (WebFolder.review(address, account) as? WebFolder.Review.Folder)?.folder ?: return null
+            return SeedboxFileAccess("/" + path.take(3).joinToString("/"), folder, provider, sameServer(login, folder))
+        }
+
+        private fun endpointUri(value: String): URI? = try {
+            URI(value.trim()).takeIf { it.scheme.equals("https", true) && it.port in setOf(-1, 443) &&
+                !it.host.isNullOrBlank() && it.rawUserInfo == null && it.rawQuery == null && it.rawFragment == null &&
+                '%' !in it.rawPath.orEmpty() }
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: java.net.URISyntaxException) {
+            null
+        }
+    }
+}

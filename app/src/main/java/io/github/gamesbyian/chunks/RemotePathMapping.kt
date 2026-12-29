@@ -240,7 +240,8 @@ internal object RemotePathMapper {
     suspend fun check(remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, metainfo: ByteArray?,
                       directoryBudgetMillis: Long = DIRECTORY_BUDGET_MILLIS, allPieces: Boolean = false,
                       selected: MappingCheck.Found? = null, registered: io.github.gamesbyian.chunks.model.TorrentIdentity? = null,
-                      files: List<ClientFile>? = null, only: Int? = null, current: () -> Boolean = { true }): MappingCheck {
+                      files: List<ClientFile>? = null, only: Int? = null, allPiecesLimit: Long = MAX_SAMPLE_BYTES,
+                      current: () -> Boolean = { true }): MappingCheck {
         val root = RemotePaths.normalRoot(remoteRoot) ?: return refuse(MappingCheck.Reason.BAD_ROOT)
         if (torrent.runState == ClientRunState.CHECKING || torrent.totalBytes == null ||
             files == null && torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)
@@ -268,7 +269,7 @@ internal object RemotePathMapper {
             if (ready.isEmpty()) return refuse(MappingCheck.Reason.NOT_COMPLETE)
             if (allPieces) return refuse(MappingCheck.Reason.SOME_FILES)
         }
-        if (allPieces && pieces.payload !in 1..MAX_SAMPLE_BYTES) return refuse(MappingCheck.Reason.READ_LIMIT)
+        if (allPieces && pieces.payload !in 1..allPiecesLimit) return refuse(MappingCheck.Reason.READ_LIMIT)
         val layout = pieces.layout
         val pieceLength = pieces.pieceLength
         val total = pieces.total
@@ -350,7 +351,8 @@ internal object RemotePathMapper {
             }
             val from = first * pieceLength
             val end = if (after == count) total else after * pieceLength
-            if (pieces.realBytes(from, end) !in 1..MAX_SAMPLE_BYTES) return refuse(MappingCheck.Reason.READ_LIMIT)
+            val readLimit = if (allPieces) allPiecesLimit else MAX_SAMPLE_BYTES
+            if (pieces.realBytes(from, end) !in 1..readLimit) return refuse(MappingCheck.Reason.READ_LIMIT)
             val matches = try {
                 verifySpan(tree, nodes, pieces, first, from, end, selected, current)
             } catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }

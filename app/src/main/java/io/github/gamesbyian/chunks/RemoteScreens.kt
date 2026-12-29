@@ -261,6 +261,9 @@ internal fun ConnectionScreen(
     val loginRequested = addLogin?.awaitingAuthentication == true
     var showNewConnectionForm by rememberSaveable { mutableStateOf(loginRequested) }
     LaunchedEffect(loginRequested) { if (loginRequested) showNewConnectionForm = true }
+    var addingNewConnection by rememberSaveable { mutableStateOf(false) }
+    var offerFileAccessFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var setupFileAccessOpen by rememberSaveable(offerFileAccessFor) { mutableStateOf(false) }
     var managedProfileId by rememberSaveable { mutableStateOf<String?>(null) }
     val activeCardId = connectedProfileId ?: "transient-verified-session"
     val managingConnected = managedProfileId == activeCardId && connectedSessionName != null
@@ -270,6 +273,8 @@ internal fun ConnectionScreen(
     val toggleSection: (String) -> Unit = { openSection = if (openSection == it) null else it }
     val openNewConnection = {
         onAddConnection()
+        addingNewConnection = true
+        offerFileAccessFor = null
         managedProfileId = null
         tool = null
         showNewConnectionForm = true
@@ -279,6 +284,7 @@ internal fun ConnectionScreen(
         addLogin?.abandon()
         managedProfileId = null
         showNewConnectionForm = false
+        addingNewConnection = false
         pendingForget = null
     }
     var openedDirectly by rememberSaveable { mutableStateOf<String?>(null) }
@@ -298,6 +304,9 @@ internal fun ConnectionScreen(
     }
     LaunchedEffect(connectedSessionName, readOnlyConnectedProfileId) {
         if (!loginRequested && (connectedSessionName != null || readOnlyConnectedProfileId != null)) {
+            if (addingNewConnection && connectedSessionName != null && connectedSessionVerified)
+                offerFileAccessFor = connectedProfileId
+            addingNewConnection = false
             showNewConnectionForm = false
         }
     }
@@ -404,6 +413,13 @@ internal fun ConnectionScreen(
                     Text("+ Add connection")
                 }
                 }
+            }
+            val setupProfile = savedProfiles.singleOrNull { profile ->
+                profile.id == offerFileAccessFor && profile.id == connectedProfileId && connectedSessionVerified &&
+                    SeedboxFileAccess.provider(profile.credentials.endpoint)?.id in setOf("seedhost", "whatbox")
+            }
+            if (setupProfile != null) item(key = "new-connection-file-access") {
+                FileAccessSection(setupProfile.id, setupFileAccessOpen, { setupFileAccessOpen = !setupFileAccessOpen })
             }
             val roster = unifiedConnectionRoster(savedProfiles, connectedProfileId, connectedSessionName, connectedSessionVerified,
                 attentionProfileId = savedProfiles.firstOrNull { error != null &&

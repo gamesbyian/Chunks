@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.material3.Text
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +77,46 @@ class TransferToolbarRowTest {
         assertTrue(tags.map { bounds(it).top }.distinct().size > 1)
         tags.forEach { assertTrue(bounds(it).right <= 304.5.dp) }
         rule.onNodeWithText("Discover", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun fileResultsKeepExactOwnershipAndReuseMetadataAcrossQueries() {
+        val owner = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
+            io.github.gamesbyian.chunks.model.EnvironmentId("fixture"), "a".repeat(40))
+        val authorization = mutableStateOf(true)
+        var query by mutableStateOf("holiday")
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val opened = mutableListOf<io.github.gamesbyian.chunks.model.UnifiedTransferKey>()
+        val inventory = TransferFileInventory()
+        val target = SelectedFileSearch.Target(owner, "Fixture client", "Fixture transfer", metadataPending = false,
+            read = {
+                reads.incrementAndGet()
+                listOf(
+                    io.github.gamesbyian.chunks.rpc.ClientFile(2, "Videos/Holiday.mkv", 4096, 4096,
+                        io.github.gamesbyian.chunks.rpc.ClientFilePriority.NORMAL),
+                    io.github.gamesbyian.chunks.rpc.ClientFile(7, "Notes/Itinerary.txt", 2048, 2048,
+                        io.github.gamesbyian.chunks.rpc.ClientFilePriority.NORMAL)
+                )
+            }, authorized = { authorization.value })
+        rule.setContent {
+            ChunksTheme {
+                UnifiedFileResults(query, listOf(target), "fixture generation", inventory, true,
+                    viewCurrent = { authorization.value }, onOpen = { opened += it }) { match, _ ->
+                    Text("Index ${match.index}")
+                }
+            }
+        }
+        fun has(label: String) = rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        rule.waitUntil(10_000) { has("Holiday.mkv") }
+        rule.onNodeWithText("Fixture transfer").performClick()
+        assertEquals(listOf(owner), opened)
+        rule.onNodeWithText("Index 2").assertExists()
+        rule.onRoot().captureRoboImage("build/chunks-visual/files-search-result.png")
+        rule.runOnIdle { query = "itinerary" }
+        rule.waitUntil(10_000) { has("Itinerary.txt") }
+        rule.onNodeWithText("Index 7").assertExists()
+        assertEquals(1, reads.get())
+        rule.runOnIdle { authorization.value = false }
+        rule.onNodeWithText("Itinerary.txt").assertDoesNotExist()
     }
 
     private fun badges(theme: AppTheme) {

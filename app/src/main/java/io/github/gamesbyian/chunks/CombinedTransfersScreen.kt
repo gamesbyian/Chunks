@@ -1224,8 +1224,11 @@ internal fun CombinedTransfersScreen(
         }
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
+    var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
     val activityItems = combinedTransferActivity(appActivity, addActivityByEnvironment, addReveal, onReviewAdd,
-        aliasScopes.keys, labels, rowLabels, listRefresh, sources, sourcesByEnvironment, batchControls, localPrivacy.mayShow)
+        aliasScopes.keys, labels, rowLabels, listRefresh, sources, sourcesByEnvironment, batchControls,
+        localPrivacy.mayShow, recoveryActivity)
+
 
     // Quick Start/Stop for one expanded row uses the SAME canonical command path as batch
     // tools (exact key, per-environment gate, readback, no blind retry) and reports truthfully.
@@ -1822,6 +1825,12 @@ internal fun CombinedTransfersScreen(
                             snapshotRevision = owner.snapshotRevision,
                             onMutationStarted = mutation.begin,
                             onSettled = mutation.settled,
+                            recoveryActivity = { recoveryActivity = it },
+                            recoveryOwnerCurrent = {
+                                val live = latestDetailScope.value
+                                live.focus == focusedKey && live.serverMayShow && live.serverId == focusedKey.environment &&
+                                    verifiedCombinedLifecycleOwner(live.server, live.serverId) === boundRemote
+                            },
                             retainDuringRefresh = details.readState == TransferDetailReadState.CURRENT ||
                                 details.readState == TransferDetailReadState.STALE,
                             files = serverId?.let { RemoteFilesOwner(it.value,
@@ -2730,7 +2739,8 @@ private fun combinedTransferActivity(
     sources: Collection<EnvironmentTransferSnapshot>,
     byEnvironment: Map<EnvironmentId, EnvironmentTransferSnapshot>,
     controls: CombinedBatchViewControls,
-    localMayShow: Boolean
+    localMayShow: Boolean,
+    recovery: StripItem?
 ): List<StripItem> {
     val added = addedStripItem(reveal, { id ->
         if (id in visible) environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()) else null
@@ -2740,7 +2750,7 @@ private fun combinedTransferActivity(
     }
     return appActivity + addReceipts.mapNotNull { (environment, item) ->
         item.takeIf { environment in visible }
-    } + listOfNotNull(added) + transferActivity(refresh, TransferRemovals.runs.toList(), sources,
+    } + listOfNotNull(recovery, added) + transferActivity(refresh, TransferRemovals.runs.toList(), sources,
         visible = visible::contains, batchRunning = controls.batchRunning, quickName = quick,
         priority = controls.filePriority, localChange = localMayShow && LocalDetailsRuns.running.isNotEmpty())
 }

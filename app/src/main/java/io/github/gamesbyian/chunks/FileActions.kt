@@ -432,8 +432,9 @@ internal fun remoteFileSource(
             val directory = torrent.downloadDirectory
             val rule = directory?.let { d -> rules().firstOrNull { RemotePaths.below(it.remoteRoot, d) != null } }
                 ?: return@withContext FileReading.Setup("This transfer is in a folder on $clientLabel that is not set up yet. Add that folder.")
-            val tree = treeFactory(app, rule.treeUri)
+            if (isServerRoute(rule.treeUri) && !serverSignedIn(rule.treeUri)) KeptServerSignIns.resume(app, rule.treeUri)
             if (isServerRoute(rule.treeUri) && !serverSignedIn(rule.treeUri)) return@withContext FileReading.Setup("Sign in to ${serverRouteLabel(rule.treeUri)} to read this file.")
+            val tree = treeFactory(app, rule.treeUri)
             val files = try { client.finishedFiles(hash) } catch (cancel: CancellationException) { throw cancel }
             when (val check = RemotePathMapper.check(rule.remoteRoot, tree, torrent, metainfo(hash), registered = registered, files = files, only = listed.index)) {
                 is MappingCheck.Refused -> if (check.reason == MappingCheck.Reason.SIGN_IN) {
@@ -480,6 +481,7 @@ internal fun RemoteFileActions(clientId: String, clientLabel: String, hash: Stri
     var scope by remember(clientId, hash) { mutableStateOf(owner?.privacyScope) }
     if (owner?.privacyScope != null) androidx.compose.runtime.SideEffect { scope = owner.privacyScope }
     val place = shortClientName(clientLabel)
+    val latestOwner by androidx.compose.runtime.rememberUpdatedState(owner)
     val source = if (scope == null) null
         else remember(clientId, place, hash, client, scope) {
             remoteFileSource(context, clientId, place, hash, client, scope, metainfo, registered, transfer, treeFactory) { ready ->
@@ -491,7 +493,7 @@ internal fun RemoteFileActions(clientId: String, clientLabel: String, hash: Stri
                         if (row == null) FileProofs.None("$place no longer lists this transfer.")
                         else FileProofs.Some(listOf(FileProof(row, metainfo(hash),
                             try { client.finishedFiles(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }, registered)))
-                    } }, login = { savedLogin(context, clientId) }, begin = true, ready = ready) { _, _, _ -> }
+                    } }, login = { savedLogin(context, clientId) }, begin = true, ready = ready, lease = { latestOwner?.current() == true }) { _, _, _ -> }
                 FileAccessStatus(access)
             }
         }

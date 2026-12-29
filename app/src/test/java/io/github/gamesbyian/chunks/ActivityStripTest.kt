@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -153,6 +155,27 @@ class ActivityStripTest {
         assertTrue(!done.running && done.problem)
         log.begin(media(open, 1), MediaActivityStep.RETRIEVING)
         assertEquals("a new wave counts only its own transfers", setOf(media(open, 1)), log.steps.value.keys)
+    }
+
+    @Test fun verifiedRestoreExpiresAndUncertainRestoreStaysDismissible() {
+        lateinit var recovery: MutableState<StripItem?>
+        rule.setContent {
+            recovery = rememberRecoveryStripItem(row(open, 1).key, 0)
+            ChunksTheme { ActivityStrip(listOfNotNull(recovery.value)) }
+        }
+        rule.runOnIdle { recovery.value = StripItem("restore", "Files verified and transfer started.", false, justNow = true) }
+        rule.onNodeWithText("Files verified and transfer started.").assertExists()
+        rule.mainClock.advanceTimeBy(6_000)
+        rule.onNodeWithText("Files verified and transfer started.").assertDoesNotExist()
+        rule.runOnIdle {
+            recovery.value = StripItem("restore", "Restore needs attention", false, problem = true,
+                details = listOf("Start is unconfirmed"), dismiss = { recovery.value = null })
+        }
+        rule.mainClock.advanceTimeBy(6_000)
+        rule.onNodeWithText("Restore needs attention").performClick()
+        rule.onNodeWithText("Start is unconfirmed").assertExists()
+        rule.onNodeWithContentDescription("Dismiss Restore needs attention").performClick()
+        rule.onNodeWithText("Restore needs attention").assertDoesNotExist()
     }
 
     @Test fun nestedWorkOnOneTransferEndsOnce() {

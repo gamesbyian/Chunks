@@ -26,6 +26,12 @@ object RemoteProviderCatalog {
         val requires: Requirement = Requirement.NONE
     )
 
+    data class FileAccess(
+        val reference: String,
+        val guidance: String,
+        val reviewed: String = "2026-12-29"
+    )
+
     data class Provider(
         val id: String,
         val name: String,
@@ -39,7 +45,8 @@ object RemoteProviderCatalog {
         /** Shown before connecting; never contains credentials. */
         val tip: String? = null,
         /** False until a real Android-to-provider journey is recorded. */
-        val liveAccepted: Boolean = false
+        val liveAccepted: Boolean = false,
+        val files: FileAccess? = null
     ) {
         fun matches(host: String): Boolean {
             val h = host.lowercase(Locale.ROOT).trimEnd('.')
@@ -72,21 +79,27 @@ object RemoteProviderCatalog {
                 PathTemplate(HTTPRPC, "SeedHost ruTorrent"),
                 PathTemplate("/RPC1", "SeedHost direct RPC")
             ),
-            tip = "Numbered instances (/rutorrent2/, /rutorrent3/) are separate: paste that instance's full address."
+            tip = "Numbered instances (/rutorrent2/, /rutorrent3/) are separate: paste that instance's full address.",
+            files = FileAccess("https://www.seedhost.eu/client-area/knowledgebase/487/Download-Your-Finished-Files-in-the-Browser.html",
+                "Use the rTorrent / ruTorrent app password from Seedhost’s Apps tab.")
         ),
         Provider(
             id = "ultra", name = "Ultra.cc",
             reference = "https://docs.ultra.cc/misc-guides/mobile-apps",
             reviewed = "2026-10-28", domains = listOf("usbx.me"),
             templates = listOf(PathTemplate("/RPC2", "Ultra.cc direct RPC"),
-                PathTemplate(HTTPRPC, "ruTorrent HTTP-RPC"))
+                PathTemplate(HTTPRPC, "ruTorrent HTTP-RPC")),
+            files = FileAccess("https://docs.ultra.cc/connection-details/access-your-ultra-service-with-webdav",
+                "Use the WebDAV address and HTTP password from your Ultra control panel.")
         ),
         Provider(
             id = "whatbox", name = "Whatbox",
             reference = "https://whatbox.ca/wiki/editing_rtorrentrc",
             reviewed = "2026-10-28", domains = listOf("whatbox.ca"),
             templates = listOf(PathTemplate("/xmlrpc", "Whatbox XML-RPC"),
-                PathTemplate(HTTPRPC, "ruTorrent HTTP-RPC"))
+                PathTemplate(HTTPRPC, "ruTorrent HTTP-RPC")),
+            files = FileAccess("https://whatbox.ca/wiki/Streaming_Audio_and_Video",
+                "Use your Whatbox slot password for file access.")
         ),
         Provider(
             id = "appbox", name = "Appbox",
@@ -101,7 +114,9 @@ object RemoteProviderCatalog {
             reference = "https://help.rapidseedbox.com/en/articles/8504545-connecting-your-home-sonarr-radarr-to-rsb-s-deluge-and-rutorrent",
             reviewed = "2026-10-28", domains = listOf("seedbox.vip"), hostLabelPrefix = "rt-",
             templates = listOf(PathTemplate("/plugins/rpc/rpc.php", "RapidSeedbox ruTorrent RPC"),
-                PathTemplate("/rutorrent/plugins/rpc/rpc.php", "RapidSeedbox prefixed RPC"))
+                PathTemplate("/rutorrent/plugins/rpc/rpc.php", "RapidSeedbox prefixed RPC")),
+            files = FileAccess("https://help.rapidseedbox.com/en/articles/1088608-how-to-access-your-files-using-https-web-access",
+                "Use the HTTPS Web Access address and password listed in the RapidSeedbox Client Area.")
         ),
         Provider(
             // The slot name must come from a pasted URL; the HTTP login is
@@ -110,7 +125,28 @@ object RemoteProviderCatalog {
             reference = "https://www.feralhosting.com/wiki/software/transdrone",
             reviewed = "2026-10-28", domains = listOf("feralhosting.com"),
             tip = "Paste your full ruTorrent address (https://server.feralhosting.com/slot/rutorrent/) " +
-                "so Chunks can use your slot's own RPC gateway."
+                "so Chunks can use your slot's own RPC gateway.",
+            files = FileAccess("https://www.feralhosting.com/wiki/slots/www/dl-via-http",
+                "Use SFTP for your slot. Browser downloads require a separately configured protected folder.")
+        ),
+        Provider(
+            id = "hostingbydesign", name = "Hosting by Design", domains = listOf("hostingby.design", "seedbox.io"),
+            reference = "https://docs.hostingby.design/application-hosting/applications/filebrowser", reviewed = "2026-12-29",
+            files = FileAccess("https://docs.hostingby.design/application-hosting/applications/filebrowser",
+                "Use your slot’s SFTP details. Filebrowser is separately installed and has its own web interface.")
+        ),
+        Provider(
+            id = "gigarapid", name = "GigaRapid", domains = listOf("giga-rapid.com"),
+            reference = "https://docs.giga-rapid.com/en/guides/beginners/how-to-connect-to-your-gigadrive-via-ftp",
+            reviewed = "2026-12-29",
+            files = FileAccess("https://giga-rapid.com/products/gigadrive",
+                "Use the SFTP details for the installed server app. WebDAV requires a separately configured Nextcloud.")
+        ),
+        Provider(
+            id = "seedboxescc", name = "Seedboxes.cc", domains = listOf("seedboxes.cc"),
+            reference = "https://docs.seedboxes.cc/howtos/how-to-connect-remotely-to-your-seedbox-via-the-web-browser", reviewed = "2026-12-29",
+            files = FileAccess("https://docs.seedboxes.cc/howtos/how-to-connect-remotely-to-your-seedbox-via-the-web-browser",
+                "Use the SFTP details from your seedbox dashboard.")
         ),
         Provider(
             id = "bytesized", name = "Bytesized Hosting",
