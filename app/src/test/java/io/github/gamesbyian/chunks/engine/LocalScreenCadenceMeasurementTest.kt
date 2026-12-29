@@ -64,6 +64,47 @@ class LocalScreenCadenceMeasurementTest {
         }
     }
 
+    @Test fun serviceActivityEvidenceMatchesInventoryWithoutBuildingTransferRows() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = Files.createTempDirectory("chunks-service-activity-").toFile()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0")
+        try {
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val hashes = List(96) { index ->
+                    val file = File(root, "fixture-$index.bin").apply { writeText(index.toString()) }
+                    val torrent = TorrentBuilder().path(file).pieceSize(16 * 1024)
+                        .flags(TorrentBuilder.V1_ONLY).addTracker("http://127.0.0.1:1/announce").generate().entry().bencode()
+                    (engine.addStopped(torrent, root) as LocalAddResult.AddedStopped).status.infoHash
+                }
+                assertEquals(hashes.size, engine.list().size)
+                fun sameAnswer(expected: Boolean) {
+                    assertEquals(expected, engine.list().any { !it.stopped })
+                    assertEquals(expected, engine.hasRunningOrQueuedTransfers())
+                }
+                sameAnswer(false)
+                repeat(4) { sameAnswer(false) }
+                val paired = List(25) {
+                    val start = System.nanoTime()
+                    assertTrue(engine.list().none { !it.stopped })
+                    val listed = System.nanoTime()
+                    assertTrue(!engine.hasRunningOrQueuedTransfers())
+                    val checked = System.nanoTime()
+                    (listed - start) to (checked - listed)
+                }
+                val inventoryUs = paired.map { it.first }.sorted()[paired.size / 2] / 1_000
+                val activityUs = paired.map { it.second }.sorted()[paired.size / 2] / 1_000
+                println("CHUNKS_LOCAL_SERVICE_ACTIVITY jobs=${hashes.size} list_us=$inventoryUs status_us=$activityUs")
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hashes.last()).outcome)
+                sameAnswer(true)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(hashes.last()).outcome)
+                sameAnswer(false)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun await(condition: () -> Boolean) {
         val end = System.nanoTime() + 15_000_000_000L
         while (!condition()) { check(System.nanoTime() < end) { "The fixture did not get ready" }; Thread.sleep(20) }
