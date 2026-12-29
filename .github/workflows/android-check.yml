@@ -82,9 +82,10 @@ jobs:
       FOUNDATION_CACHE_REFRESH: ${{ (github.event_name == 'push' || inputs.refresh_dependencies) && '1' || '0' }}
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        id: checkout
       - name: Check network traffic census before Android setup
         run: |
           python3 -m unittest tests.test_network_traffic_census
@@ -93,8 +94,6 @@ jobs:
         run: bash tools/test_physical_android_preflight.sh
       - name: Verify Android CI trigger coverage (offline)
         run: python3 -m unittest discover -s tests -p test_ci_trigger_contract.py
-      - name: Check Local Device terminology contract
-        run: python3 tools/check_local_terminology.py
       - name: Require a reviewed disposition for every broad catch in suspend code (A2611-07)
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_coroutine_cancellation_inventory.py
@@ -233,3 +232,8 @@ jobs:
         run: |
           cat app/build/outputs/apk/debug/CHUNKS-BUILD-SHA256.txt
           echo "Android debug APK compiled and verified from $CHUNKS_SOURCE_SHA; binary intentionally not uploaded." >> "$GITHUB_STEP_SUMMARY"
+      - name: Check Local Device terminology contract independently of test results
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          python3 -m unittest discover -s tests -p test_local_terminology.py
+          python3 tools/check_local_terminology.py

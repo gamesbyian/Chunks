@@ -198,6 +198,7 @@ on:
       - ".github/workflows/native-delete-boundary-research.yml"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/NativeDeleteFilesBoundaryInstrumentedTest.kt"
       - "tools/native_delete_android_probe.sh"
+      - ".github/workflows/native-add-instrumentation.yml"
       - "tools/ci_shared_debug_routes.json"
       - "tools/ci_shared_debug_routes.py"
       - "app/native/libtorrent4j-native.properties"
@@ -259,7 +260,7 @@ jobs:
     needs: select
     if: needs.select.outputs.native == 'true' || needs.select.outputs.protocol == 'true' || needs.select.outputs.cross_seed == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     outputs:
       artifact-name: ${{ steps.freeze.outputs.artifact-name }}
     steps:
@@ -301,7 +302,9 @@ jobs:
         id: freeze
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          free -h
+          # Native builds compile both large Kotlin source sets on a clean runner.
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2
           mkdir -p "$RUNNER_TEMP/shared-debug-apks"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/shared-debug-apks/app.apk"
           cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/shared-debug-apks/test.apk"

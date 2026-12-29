@@ -1,6 +1,7 @@
 {
   "schema": "chunks-shared-debug-route-v1",
   "common": [
+    ".github/workflows/native-add-instrumentation.yml",
     "tools/ci_shared_debug_routes.json",
     "tools/ci_shared_debug_routes.py",
     "app/native/libtorrent4j-native.properties"

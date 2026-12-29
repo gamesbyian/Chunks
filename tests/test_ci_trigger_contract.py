@@ -161,8 +161,12 @@ class AndroidCiTriggerContract(unittest.TestCase):
                 self.assertTrue(dispatches_for_changed_paths(
                     native, (changed_test, "app/src/androidTest/java/AnotherInstrumentedTest.kt")))
         docs = (ROOT / ".github/workflows/documentation-validation.yml").read_text()
-        self.assertFalse(dispatches_for_changed_paths(
-            native, (".github/workflows/native-add-instrumentation.yml",)))
+        # A change to the shared caller can affect every installed lane. It
+        # admits explicit full qualification; the ordinary PR marker still
+        # prevents expensive jobs from allocating runners.
+        for lane in LANES:
+            self.assertTrue(dispatches_for_changed_paths(
+                shared_route_source(lane), (".github/workflows/native-add-instrumentation.yml",)))
         self.assertTrue(dispatches_for_changed_paths(
             docs, (".github/workflows/native-add-instrumentation.yml",)))
 
