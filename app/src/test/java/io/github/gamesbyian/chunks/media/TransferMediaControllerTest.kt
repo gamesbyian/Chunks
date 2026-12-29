@@ -247,6 +247,48 @@ class TransferMediaControllerTest {
         assertTrue(http.requests.isEmpty())
     }
 
+    @Test fun revisedMovieTitleRecoversFromOriginalMissAndLowConfidenceOriginalCandidate() =
+        kotlinx.coroutines.runBlocking {
+            settings = MediaPrivacySettings()
+            val tmdb = io.github.gamesbyian.chunks.media.providers.TmdbProvider {
+                "0123456789abcdef0123456789abcdef"
+            }
+            val result = """{"results":[{"id":199,"title":"Star Trek: First Contact",
+                "release_date":"1996-11-22","poster_path":"/contact.jpg"}]}"""
+            val empty = """{"results":[]}"""
+            val release = "Star Trek VIII First Contact 1996 m1080p BluRay x264"
+            for (originalFound in listOf(false, true)) {
+                val wire = FakeMediaHttp().on("query=Star%20Trek%20VIII%20First%20Contact", body = if (originalFound) result else empty)
+                    .on("query=Star%20Trek%20First%20Contact", body = if (originalFound) empty else result)
+                    .onBytes("image.tmdb.org", jpeg(), headers = mapOf("Content-Type" to "image/jpeg"))
+                val cache = InMemoryMediaQueryCache()
+                val service = MediaEnrichmentService(listOf(tmdb), wire, cache, { clock.now }, clock::sleep)
+                val recognition = MediaRecognizer.recognize(release)
+                val query = (MediaQuerySanitizer.fromRecognition(recognition) as MediaQueryDecision.Allowed).query
+                // Simulates the cached response and unresolved assignment written by the previous strategies.
+                service.lookup(query, settings, MediaNetworkState(true, false))
+                val assignments = InMemoryTransferMediaAssignmentStore()
+                assignments.put(TransferMediaAssignment(server,
+                    if (originalFound) MediaAssignmentState.SUGGESTED else MediaAssignmentState.COULDNT_IDENTIFY,
+                    lastStatus = if (originalFound) MediaLookupStatus.NEEDS_REVIEW else MediaLookupStatus.NOT_FOUND,
+                    recognizerVersion = 1, updatedAtMs = clock.now))
+                val repository = ArtworkRepository(wire, ArtworkDiskCache(File(dir, "franchise-$originalFound")),
+                    hostPolicyFor = { tmdb.info.artworkHostPolicy })
+                val c = TransferMediaController(service, repository, { assignments }, { settings },
+                    { MediaNetworkState(true, false) }, CoroutineScope(Dispatchers.Unconfined),
+                    Dispatchers.Unconfined, Dispatchers.Unconfined, { clock.now })
+                c.enrichInventory(listOf(server to release))
+
+                val found = requireNotNull(assignments.get(server))
+                assertEquals(MediaAssignmentState.AUTOMATIC, found.state)
+                assertEquals("199", found.match?.ref?.externalId)
+                assertEquals(1996, found.match?.year)
+                assertTrue(found.match?.artwork?.any { it.provider == "tmdb" } == true)
+                assertTrue(wire.requests.any { "First%20Contact" in it && "year=1996" in it })
+                assertTrue(wire.requests.none { "BluRay" in it || "m1080p" in it || server.value in it })
+            }
+        }
+
     @Test fun inventoryEnrichesUnrenderedLocalAndServerAndRestoresFromDisk() =
         kotlinx.coroutines.runBlocking {
             settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)

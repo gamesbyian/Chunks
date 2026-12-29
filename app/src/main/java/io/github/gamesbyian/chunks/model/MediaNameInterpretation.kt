@@ -56,7 +56,7 @@ object MediaNameInterpreter {
     private val yearRange = Regex("(?<![\\p{L}\\p{N}])((?:19|20)\\d{2})[–—-]((?:19|20)\\d{2})(?![\\p{L}\\p{N}])")
     private val year = Regex("(?<![\\p{L}\\p{N}])((?:19|20)\\d{2})(?![\\p{L}\\p{N}])")
     private val issue = Regex("(?i)(?<![\\p{L}\\p{N}])(?:issue[ ._#-]*|#)(\\d{1,4})(?![\\p{L}\\p{N}])")
-    private val technical = Regex("(?i)(?<![\\p{L}\\p{N}])(?:2160p|1080p|720p|480p|x264|x265|h264|h265|hevc|" +
+    private val technical = Regex("(?i)(?<![\\p{L}\\p{N}])(?:m?(?:2160p|1440p|1080[pi]|720p|576p|480p)|x264|x265|h264|h265|hevc|" +
         "bluray|brrip|dvdrip|webrip|web[.-]?dl|hdr10?|aac|dts|24bit|16bit)(?![\\p{L}\\p{N}])")
 
     fun interpret(raw: String): MediaNameInterpretation {
