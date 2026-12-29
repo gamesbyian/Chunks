@@ -59,7 +59,7 @@ jobs:
           fi
       - name: Compile app and instrumented tests
         if: inputs.artifact_name == ''
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash tools/build_installed_debug_apks.sh
       - name: Enable Android emulator KVM
         run: |
           test -c /dev/kvm
