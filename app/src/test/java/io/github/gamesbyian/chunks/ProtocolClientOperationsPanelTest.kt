@@ -540,6 +540,7 @@ class ProtocolClientOperationsPanelTest {
         aliases.save(targetScope, hash, null)
         val fake = Fake()
         val target = Target()
+        val activity = mutableStateOf<StripItem?>(null)
         rule.setContent {
             ChunksTheme {
                 ProtocolClientOperationsPanel(
@@ -547,7 +548,8 @@ class ProtocolClientOperationsPanelTest {
                     current = true, sourceGeneration = "fixture-generation", receiptOwner = testReceipts,
                     createOperations = { ClientOperations(fake, 3, 1) }, onChanged = {},
                     moveTargets = listOf(ProtocolMoveTarget("t", "Box Deluge", targetScope) { ClientOperations(target, 3, 1) }),
-                    sourceAliasScope = sourceScope
+                    sourceAliasScope = sourceScope,
+                    operationActivity = { activity.value = it }
                 )
             }
         }
@@ -555,6 +557,9 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
         rule.waitUntil(5_000) { aliases.get(targetScope, hash) != null }
+        rule.waitUntil(5_000) { activity.value?.justNow == true }
+        rule.runOnIdle { assertEquals(true, activity.value?.text.orEmpty().contains("Job copied to Box Deluge")) }
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_OPERATION_STATUS).assertDoesNotExist()
         assertEquals("Named On Source", aliases.get(targetScope, hash))
         assertEquals("the source keeps its name", "Named On Source", aliases.get(sourceScope, hash))
         // A name already on the target is the person's own: a later carry never replaces it.

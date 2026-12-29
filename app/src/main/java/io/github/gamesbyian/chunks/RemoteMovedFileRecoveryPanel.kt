@@ -116,9 +116,14 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             try {
                 val found = withTimeoutOrNull(budget.timeMillis) {
                     withContext(Dispatchers.IO) {
-                        val login = savedLogin(app, files.clientId) ?: return@withContext null
-                        if (!accountMatches(login)) return@withContext null
-                        val host = java.net.URI(login.endpoint).host ?: return@withContext null
+                        fun unavailable(message: String): Pair<ReviewedRecoveryRoute?, RemoteMovedFileRecovery.Search> =
+                            null to RemoteMovedFileRecovery.Search(emptyList(), message)
+                        val login = savedLogin(app, files.clientId)
+                            ?: return@withContext unavailable("The saved client is unavailable. Reconnect and search again.")
+                        if (!accountMatches(login))
+                            return@withContext unavailable("The saved account changed. Reconnect and search again.")
+                        val host = java.net.URI(login.endpoint).host
+                            ?: return@withContext unavailable("The saved client address could not be checked.")
                         val saved = (store.read(files.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                         val rule = saved.firstOrNull { entry ->
                             val place = SftpReadRoutes.place(entry.treeUri)
@@ -127,9 +132,11 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                                 provider.server.substringBefore(':').equals(place?.host, true) && provider.user == place?.user
                             place != null && (place.host.equals(host, true) && place.user == login.username || sameProviderAccount) &&
                                 place.root == entry.remoteRoot && RemotePaths.below(place.root, transfer.directory) != null
-                        } ?: return@withContext null
+                        } ?: return@withContext unavailable("Set up a verified SFTP download folder in File access to search for moved files.")
+                        if (!authorized()) return@withContext unavailable("The recovery authorization ended.")
                         KeptServerSignIns.resume(app, rule.treeUri)
-                        val access = SftpReadRoutes.recoveryAccess(rule.treeUri) ?: return@withContext null
+                        val access = SftpReadRoutes.recoveryAccess(rule.treeUri)
+                            ?: return@withContext unavailable("Sign in to the verified SFTP folder in File access, then search again.")
                         val review = ReviewedRecoveryRoute(rule, access.current)
                         access.tree.use { tree ->
                             val result = RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget) {
@@ -143,7 +150,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                     route = found?.first
                     plans = found?.second?.plans.orEmpty()
                     message = found?.second?.message ?: if (found == null)
-                        "The search could not finish. Check the authorized SFTP route in File access or allow a longer search."
+                        "The search timed out. Some possible matches remain unchecked."
                     else null
                 }
             } catch (cancel: CancellationException) {
