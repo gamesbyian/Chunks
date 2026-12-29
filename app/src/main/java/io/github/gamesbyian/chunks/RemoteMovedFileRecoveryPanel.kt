@@ -174,20 +174,18 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
         val budget = if (extended) RemoteMovedFileRecovery.Budget.EXTENDED else RemoteMovedFileRecovery.Budget.STANDARD
         active = scope.launch {
             try {
-                val result = withTimeoutOrNull(budget.timeMillis) {
-                    withContext(Dispatchers.IO) {
-                        fun admitted() = authorized() && reviewedRoute.current(store, files.clientId)
-                        if (!admitted()) return@withContext RestoreResult("The reviewed SFTP access ended. Sign in and search again.")
-                        val rule = reviewedRoute.rule
-                        val access = SftpReadRoutes.recoveryAccess(rule.treeUri)
-                            ?: return@withContext RestoreResult("Sign in to the SFTP folder and search again.")
-                        access.tree.use { tree ->
-                            RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget) {
-                                admitted() && access.current()
-                            }.restore(plan, start, writing) { step -> message = step }
-                        }
+                val result = withContext(Dispatchers.IO) {
+                    fun admitted() = authorized() && reviewedRoute.current(store, files.clientId)
+                    if (!admitted()) return@withContext RestoreResult("The reviewed SFTP access ended. Sign in and search again.")
+                    val rule = reviewedRoute.rule
+                    val access = SftpReadRoutes.recoveryAccess(rule.treeUri)
+                        ?: return@withContext RestoreResult("Sign in to the SFTP folder and search again.")
+                    access.tree.use { tree ->
+                        RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget) {
+                            admitted() && access.current()
+                        }.restore(plan, start, writing) { step -> message = step }
                     }
-                } ?: RestoreResult("Restore did not finish. Refresh and check the transfer before retrying." + retryDetail)
+                }
                 finish(result)
             } catch (cancel: CancellationException) {
                 finish(RestoreResult("Restore interrupted. Refresh and check the transfer before retrying." + retryDetail))
@@ -217,6 +215,11 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
         }
         if (active != null && !applying) TextButton(onClick = { active?.cancel() }) { Text("Cancel search") }
+        if (active != null && applying && message?.startsWith(RecoveryVerificationWatch.PREFIX) == true) {
+            TextButton(onClick = { active?.cancel() }) { Text("Stop waiting for verification") }
+            Text("The client can continue checking. Stop waiting also ends this review’s permission to start the transfer.",
+                style = MaterialTheme.typography.bodySmall)
+        }
         if (plans.isNotEmpty()) Text("Restore points ${binding.engineName} at the verified layout and checks its files again.")
         for (plan in plans) {
             Text(plan.folder, style = MaterialTheme.typography.titleSmall)
@@ -247,8 +250,23 @@ internal fun SelectedRemoteRecovery(
     clientId: String, lease: CombinedServerLifecycle, fresh: Boolean, activity: StripItem?, publish: (StripItem?) -> Unit,
     ownerCurrent: () -> Boolean
 ) {
-    var reviewed by remember(remote, selection) { mutableStateOf(emptyList<RemoteTransfer>()) }
-    var index by remember(remote, selection) { mutableIntStateOf(0) }
+    val latestOwner by rememberUpdatedState(ownerCurrent)
+    SelectedRecoveryReview(remote, rows, selection, fresh, activity) { row, eligible ->
+        val owner = remember(remote, row.hash) { DetailCopyOwner(remote) { latestOwner() } }
+        val files = remember(owner, clientId) { RemoteFilesOwner(clientId, "rTorrent", owner) }
+        RemoteMovedFileRecoveryPanel(remote, row, files, eligible && ownerCurrent(), lease.begin, lease.settled,
+            ownerCurrent, publish)
+    }
+}
+
+/** The existing one-at-a-time review, independent of the native client and its mutation lease. */
+@Composable
+internal fun SelectedRecoveryReview(
+    binding: Any, rows: List<RemoteTransfer>, selection: Set<io.github.gamesbyian.chunks.model.UnifiedTransferKey>,
+    fresh: Boolean, activity: StripItem?, content: @Composable (RemoteTransfer, Boolean) -> Unit
+) {
+    var reviewed by remember(binding, selection) { mutableStateOf(emptyList<RemoteTransfer>()) }
+    var index by remember(binding, selection) { mutableIntStateOf(0) }
     if (reviewed.isEmpty()) {
         if (rows.size > 1) OutlinedButton(onClick = { reviewed = rows; index = 0 }, enabled = fresh,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -258,7 +276,6 @@ internal fun SelectedRemoteRecovery(
     }
     val row = reviewed[index]
     val stillListed = rows.any { it.hash == row.hash && it.directory == row.directory && it.name == row.name }
-    val latestOwner by rememberUpdatedState(ownerCurrent)
     val busy = activity?.running == true
     AlertDialog(
         onDismissRequest = { if (!busy) reviewed = emptyList() },
@@ -268,10 +285,7 @@ internal fun SelectedRemoteRecovery(
                 Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(row.name, style = MaterialTheme.typography.titleSmall)
-                    val owner = remember(remote, row.hash) { DetailCopyOwner(remote) { latestOwner() } }
-                    val files = remember(owner, clientId) { RemoteFilesOwner(clientId, "rTorrent", owner) }
-                    RemoteMovedFileRecoveryPanel(remote, row, files, fresh && stillListed && ownerCurrent(), lease.begin, lease.settled,
-                        ownerCurrent, publish)
+                    content(row, fresh && stillListed)
                 }
             }
         },

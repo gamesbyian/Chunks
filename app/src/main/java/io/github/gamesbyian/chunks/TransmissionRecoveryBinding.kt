@@ -49,26 +49,8 @@ internal class TransmissionRecoveryBinding(
         if (!authorized() || client.recoveryState(hash) != expected || !authorized())
             return result("Folder changed. Verification did not start.")
         client.recheckRecovery(hash, expected)
-        var checking = false
-        val verified = withTimeoutOrNull(120_000) {
-            while (authorized()) {
-                val state = client.recoveryState(hash) ?: break
-                if (state.copy(status = expected.status) != expected) break
-                if (state.status == 1L || state.status == 2L) checking = true
-                if (state.status == 0L && checking) {
-                    val map = client.readPieceMap(hash, io.github.gamesbyian.chunks.rpc.TransmissionPieceStates.VERSION) ?: break
-                    if (!authorized() || client.recoveryState(hash) != expected) break
-                    val verifiedPieces = map.ranges.sumOf { it.downloaded }
-                    return@withTimeoutOrNull verifiedPieces.takeIf {
-                        it == pieces && (missing.isNotEmpty() || map.pieceCount == pieces)
-                    }
-                }
-                // On the pinned daemon the verifier sleeps briefly after the first piece. Observe
-                // a short check as well as large ones. A missed check must never enable Start.
-                delay(if (checking) 500 else 30)
-            }
-            null
-        } ?: return result("Folder changed. Verification is unconfirmed. Check the transfer before starting.")
+        val verified = awaitVerifiedMap(expected, pieces, missing.isEmpty(), authorized, progress)
+            ?: return result("Folder changed. Verification is unconfirmed. Check the transfer before starting.")
         if (!authorized()) return result("File-access permission ended. Refresh before starting.")
         if (missing.isNotEmpty()) return result("Partial restore kept stopped. Transmission verified $verified pieces. " +
             "Still missing or unverified: ${missing.take(8).joinToString()}" + if (missing.size > 8) " and others." else ".", partial = true)
@@ -88,6 +70,33 @@ internal class TransmissionRecoveryBinding(
         }
         return if (started == true && authorized()) result("Files verified and transfer started.", complete = true)
         else result("Files verified. Start is unconfirmed. Refresh before taking further action.")
+    }
+
+    private suspend fun awaitVerifiedMap(expected: TransmissionClient.RecoveryState, pieces: Int, complete: Boolean,
+                                         authorized: () -> Boolean, progress: (String) -> Unit): Int? {
+        val watch = RecoveryVerificationWatch(progress)
+        var checking = false
+        while (authorized()) {
+            val status = client.recoveryStatus(hash, expected) ?: return null
+            when (status) {
+                1L -> watch.queued()
+                2L -> {
+                    checking = true
+                    watch.checking()
+                }
+                0L -> if (checking) {
+                    if (client.recoveryState(hash) != expected) return null
+                    val map = client.readPieceMap(hash, io.github.gamesbyian.chunks.rpc.TransmissionPieceStates.VERSION) ?: return null
+                    if (!authorized() || client.recoveryState(hash) != expected) return null
+                    val verifiedPieces = map.ranges.sumOf { it.downloaded }
+                    return verifiedPieces.takeIf { it == pieces && (!complete || map.pieceCount == pieces) }
+                } else if (!watch.awaitingEvidence()) return null
+                else -> return null
+            }
+            // Observe the transition for small transfers too. An idle bitfield alone cannot prove a fresh check.
+            delay(if (checking) 750 else 30)
+        }
+        return null
     }
 
     private fun result(message: String, complete: Boolean = false, partial: Boolean = false) =

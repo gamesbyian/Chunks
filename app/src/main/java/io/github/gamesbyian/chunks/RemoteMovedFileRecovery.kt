@@ -16,6 +16,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Bounded, read-only search in a freshly authorized filesystem root. No guessed provider paths. */
 internal class RemoteMovedFileRecovery(
@@ -231,25 +232,33 @@ internal class RemoteMovedFileRecovery(
 
     private suspend fun restoreReviewed(plan: Plan, start: Boolean, beginWrite: () -> Boolean,
                                        progress: (String) -> Unit): RestoreResult {
-        val layout = definitionLayout(plan.definition) ?: return RestoreResult("The reviewed definition changed.")
-        if (start && plan.missingFiles.isNotEmpty()) return RestoreResult("A partial restore must stay stopped.")
+        val blocked = withTimeoutOrNull(budget.timeMillis) { prepareRestore(plan, start, beginWrite, progress) }
+            ?: return RestoreResult("Recovery preparation timed out. Check the transfer and any staging files before retrying.")
+        if (blocked.isNotEmpty()) return RestoreResult(blocked)
+        return binding.restore(plan.old, plan.folder, plan.pieces, plan.missingFiles, start, authorized, progress)
+    }
+
+    private suspend fun prepareRestore(plan: Plan, start: Boolean, beginWrite: () -> Boolean,
+                                       progress: (String) -> Unit): String {
+        val layout = definitionLayout(plan.definition) ?: return "The reviewed definition changed."
+        if (start && plan.missingFiles.isNotEmpty()) return "A partial restore must stay stopped."
         val copy = plan.copy
         val missing = if (authorized()) RecoveryDirectoryScan(tree, root, authorized).missingOriginalCount(plan.old.directory, layout) else 0
         if (!authorized() || binding.stopped(plan.old.multiFile, name) != plan.old || missing == 0 ||
             copy == null && (missing != layout.size || verify(plan.definition, plan.folder, full = false) !is MappingCheck.Verified))
-            return RestoreResult("The original location or candidate changed. Search again.")
-        if (!authorized() || !beginWrite()) return RestoreResult("Permission to restore ended. Search again.")
+            return "The original location or candidate changed. Search again."
+        if (!authorized() || !beginWrite()) return "Permission to restore ended. Search again."
         if (copy != null) {
             try {
                 if (!copyMembers(plan, copy, progress))
-                    return RestoreResult("Could not verify a complete copied layout. The transfer stayed in its original location. Check ${copy.stagingRoot} for any copies.")
+                    return "Could not verify a complete copied layout. The transfer stayed in its original location. Check ${copy.stagingRoot} for any copies."
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: IOException) {
-                return RestoreResult("The copy did not finish. Original files were kept. Check ${copy.stagingRoot} for any copies before trying again.")
+                return "The copy did not finish. Original files were kept. Check ${copy.stagingRoot} for any copies before trying again."
             }
         }
-        return binding.restore(plan.old, plan.folder, plan.pieces, plan.missingFiles, start, authorized, progress)
+        return ""
     }
 
 }

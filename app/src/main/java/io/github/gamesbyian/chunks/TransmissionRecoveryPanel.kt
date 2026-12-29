@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,12 +18,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import io.github.gamesbyian.chunks.rpc.actionEnvironment
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -133,4 +138,64 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
             }, login = { savedLogin(context, clientId)?.takeIf(::matches) },
             lease = ::admitted, discoveryAllowed = ::matches, verified = { _, _, _ -> })
     }
+}
+
+
+@Composable
+internal fun SelectedTransmissionRecovery(
+    profile: CombinedReadOnlyProtocolProfile, rows: List<RemoteTransfer>, selection: Set<UnifiedTransferKey>,
+    enabled: Boolean, activity: StripItem?, publish: (StripItem?) -> Unit, onChanged: () -> Unit,
+    ownerCurrent: () -> Boolean
+) {
+    val generation = profile.identityWitness
+    val client = remember(generation) { profile.operations?.invoke()?.client as? TransmissionClient } ?: return
+    val current by rememberUpdatedState(ownerCurrent)
+    val allowed by produceState(false, client, enabled) {
+        value = if (!enabled || !current()) false else try {
+            client.admitsRecovery() && current()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            false
+        }
+    }
+    SelectedRecoveryReview(client, rows, selection, enabled && allowed, activity) { row, eligible ->
+        val hash = row.hash
+        val owner = remember(client, hash) { DetailCopyOwner(client) { current() } }
+        val receipts = ProtocolOperationReceipts.owner
+        val key = remember(profile.id, hash) { ProtocolOperationReceiptOwner.Key(profile.id, hash) }
+        val ticket = remember(key, generation) { AtomicReference<ProtocolOperationReceiptOwner.Ticket?>() }
+        fun settle() { ticket.getAndSet(null)?.let(receipts::cancel) }
+        DisposableEffect(ticket) { onDispose { settle() } }
+        TransmissionRecoveryPanel(client, hash, profile.id, profile.label, row.directory,
+            current = eligible && current() && receipts.receipt(key)?.blocksWrites != true,
+            copyOwner = owner,
+            acquire = {
+                if (!current() || ticket.get() != null) false
+                else receipts.begin(key, generation, ProtocolOperationKind.SET_LOCATION)?.let {
+                    ticket.set(it)
+                    true
+                } ?: false
+            }, settle = ::settle, ownerCurrent = { current() }, folderPicker = null, activity = publish,
+            beginWrite = { ticket.get()?.let(receipts::possibleWrite) == true },
+            settleReceipt = { result ->
+                ticket.get()?.let { if (settleRecoveryReceipt(receipts, key, it, result) && current()) onChanged() }
+            })
+        if (receipts.receipt(key)?.canReconcile == true)
+            Text("Open this transfer’s Details to check the unresolved recovery receipt before sending another command.")
+    }
+}
+
+internal fun settleRecoveryReceipt(
+    owner: ProtocolOperationReceiptOwner, key: ProtocolOperationReceiptOwner.Key,
+    ticket: ProtocolOperationReceiptOwner.Ticket, result: RemoteMovedFileRecovery.RestoreResult
+): Boolean {
+    val phase = owner.receipt(key)?.phase
+    val outcome = when {
+        result.complete || result.partial -> ClientOperationOutcome.Verified(key.hash, null)
+        phase == ProtocolOperationReceiptOwner.Phase.PREFLIGHT -> ClientOperationOutcome.Refused(key.hash, result.message)
+        else -> ClientOperationOutcome.Uncertain(key.hash, result.message)
+    }
+    owner.complete(ticket, outcome)
+    return phase != ProtocolOperationReceiptOwner.Phase.PREFLIGHT
 }

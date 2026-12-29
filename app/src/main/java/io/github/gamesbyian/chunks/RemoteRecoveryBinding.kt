@@ -11,7 +11,7 @@ import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
 
 internal data class RecoveryRegistration(val directory: String, val multiFile: Boolean, val witness: Any)
 
@@ -66,30 +66,34 @@ internal class RTorrentRecoveryBinding(private val remote: RTorrentRemote, priva
         val submitted = remote.requestHashRecheck(row.hash, row.name, moved.directory)
         if (submitted is RemoteHashRecheckOutcome.Uncertain)
             return RemoteMovedFileRecovery.RestoreResult("Folder changed. Recheck outcome is uncertain. Inspect Recheck status before starting.")
-        val verified = withTimeoutOrNull(120_000) {
-            awaitVerifiedMap(moved, pieces, missing.isEmpty(), authorized,
-                unchecked || submitted is RemoteHashRecheckOutcome.HashingObserved)
-        }
+        val verified = awaitVerifiedMap(moved, pieces, missing.isEmpty(), authorized,
+            unchecked || submitted is RemoteHashRecheckOutcome.HashingObserved, progress)
         if (verified == null) return RemoteMovedFileRecovery.RestoreResult("Folder changed. Verification is unconfirmed. Check the transfer before starting.")
         if (!authorized()) return RemoteMovedFileRecovery.RestoreResult("File-access permission ended. Refresh before starting.")
         if (missing.isNotEmpty()) return RemoteMovedFileRecovery.RestoreResult(
             "Partial restore kept stopped. rTorrent verified $verified pieces. Still missing or unverified: " +
-                missing.take(8).joinToString() + if (missing.size > 8) " and others." else ".")
+                missing.take(8).joinToString() + if (missing.size > 8) " and others." else ".", partial = true)
         if (!start) return RemoteMovedFileRecovery.RestoreResult("Files verified. Transfer kept stopped.", complete = true)
-        if (!authorized() || remote.transferFolder(row) != moved) return RemoteMovedFileRecovery.RestoreResult("Files verified. Start permission or registration changed.")
+        if (!authorized() || remote.transferFolder(row) != moved || !authorized())
+            return RemoteMovedFileRecovery.RestoreResult("Files verified. Start permission or registration changed.")
         return when (remote.setStarted(row.hash, true)) {
             LifecycleOutcome.Verified(true) -> RemoteMovedFileRecovery.RestoreResult("Files verified and transfer started.", complete = true)
             else -> RemoteMovedFileRecovery.RestoreResult("Files verified. Start is unconfirmed. Refresh before taking further action.")
         }
     }
 
-    private suspend fun awaitVerifiedMap(moved: RTorrentFolder, pieces: Int, complete: Boolean, authorized: () -> Boolean, freshBitfield: Boolean): Int? {
+    private suspend fun awaitVerifiedMap(moved: RTorrentFolder, pieces: Int, complete: Boolean, authorized: () -> Boolean,
+                                         freshBitfield: Boolean, progress: (String) -> Unit): Int? {
         var witnessed = freshBitfield
+        val watch = RecoveryVerificationWatch(progress)
         while (authorized()) {
             currentCoroutineContext().ensureActive()
             when (remote.observeHashRecheck(row.hash, row.name, moved.directory)) {
-                io.github.gamesbyian.chunks.rpc.RemoteHashRecheckObservation.Checking -> witnessed = true
-                io.github.gamesbyian.chunks.rpc.RemoteHashRecheckObservation.Queued -> Unit
+                io.github.gamesbyian.chunks.rpc.RemoteHashRecheckObservation.Checking -> {
+                    witnessed = true
+                    watch.checking()
+                }
+                io.github.gamesbyian.chunks.rpc.RemoteHashRecheckObservation.Queued -> watch.queued()
                 io.github.gamesbyian.chunks.rpc.RemoteHashRecheckObservation.NotChecking -> {
                     if (witnessed && remote.transferFolder(row) == moved) {
                         val map = remote.readPieceMap(row.hash)
@@ -98,6 +102,7 @@ internal class RTorrentRecoveryBinding(private val remote: RTorrentRemote, priva
                             return downloaded.takeIf { it == pieces && (!complete || map.pieceCount == pieces) }
                         }
                     }
+                    if (!watch.awaitingEvidence()) return null
                 }
                 else -> return null
             }
@@ -106,4 +111,34 @@ internal class RTorrentRecoveryBinding(private val remote: RTorrentRemote, priva
         return null
     }
 
+}
+
+/** Bound time without check evidence, rather than the duration of an actual native check. */
+internal class RecoveryVerificationWatch(private val progress: (String) -> Unit,
+                                         private val clock: TimeSource = TimeSource.Monotonic) {
+    private var lastActive = clock.markNow()
+    private var lastMessage: String? = null
+
+    fun queued() {
+        lastActive = clock.markNow()
+        report("Queued on the client")
+    }
+
+    fun checking() {
+        lastActive = clock.markNow()
+        report("Files are being checked on the client")
+    }
+
+    fun awaitingEvidence(): Boolean {
+        report("Waiting for the client to report a fresh check")
+        return lastActive.elapsedNow().inWholeSeconds < 10
+    }
+
+    private fun report(message: String) {
+        if (lastMessage == message) return
+        lastMessage = message
+        progress(PREFIX + message)
+    }
+
+    companion object { const val PREFIX = "Verification: " }
 }
