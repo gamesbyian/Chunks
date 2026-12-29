@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -43,16 +42,14 @@ internal fun rememberCollectionMemberships(
 
 @Composable
 internal fun rememberDeviceCollectionNames(
-    transfers: List<LocalTransferStatus>,
+    identities: List<String>,
     store: TransferCollectionStore,
     registeredNames: List<String>,
     editRevision: Int
 ): List<String> {
-    val identities = remember(transfers) {
-        transfers.mapNotNullTo(linkedSetOf()) { localTransferKey(it)?.storedIdentity() }
-    }
+    val distinctIdentities = remember(identities) { identities.toSet() }
     val memberships = rememberCollectionMemberships(
-        store, TransferCollectionStore.LOCAL_ENGINE_SCOPE, identities, editRevision
+        store, TransferCollectionStore.LOCAL_ENGINE_SCOPE, distinctIdentities, editRevision
     )
     return remember(registeredNames, memberships, identities) {
         CollectionNameRegistryRules.ordered(registeredNames + identities.flatMap { memberships?.get(it).orEmpty() })

@@ -351,8 +351,9 @@ internal fun LocalEngineScreen(
     val observedAdd = remember(lastAdded, transfers, inventoryStale) {
         if (inventoryStale) null else lastAdded?.observed(transfers)
     }
+    val localHashes = remember(transfers) { transfers.mapNotNull { localTransferKey(it)?.storedIdentity() } }
     val knownLocalCollections = rememberDeviceCollectionNames(
-        transfers, collectionStore, registeredNames, collectionRevision
+        localHashes, collectionStore, registeredNames, collectionRevision
     )
     val localReviewHolder = pendingAddState ?: remember { mutableStateOf<PendingLocalAdd?>(null) }
     var pending by localReviewHolder
