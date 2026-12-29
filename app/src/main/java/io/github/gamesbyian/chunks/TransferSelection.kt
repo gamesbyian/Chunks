@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +24,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.layoutId
@@ -31,7 +35,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
@@ -64,20 +68,28 @@ internal fun TransferToolButtons(
     onDiscover: (() -> Unit)?, onShortcuts: () -> Unit,
     /** Null when there is nothing whose text could be selected. */
     onSelectText: (() -> Unit)?, onNames: () -> Unit, onDevice: () -> Unit
-) = FilledRows(gap = 8.dp) {
+) = FilledRows(gap = 4.dp) {
     val place = Modifier.heightIn(min = 48.dp)
     // Just enough room at the sides to keep the row whole at slightly larger text on a narrow phone.
     val padding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
     for (fileMode in listOf(false, true)) {
         val label = if (fileMode) "Files" else "Transfers"
-        OutlinedButton(onClick = { onFilesMode(fileMode) }, contentPadding = padding,
-            modifier = place.layoutId(Stretch).testTag("transfer-search-mode-$label").semantics {
-                selected = files == fileMode
-            }) { Text(label) }
+        val selected = files == fileMode
+        val shape = MouldedButtonShape("search mode $label", 12.dp)
+        val fill = if (selected) ColourRole.ACCENT.color.copy(alpha = .23f) else ChunksColors.Text.copy(alpha = .1f)
+        Box(place.widthIn(min = 48.dp).layoutId(Stretch).testTag("transfer-search-mode-$label").clip(shape)
+            .background(fill).selectable(selected, role = Role.Tab, onClick = { onFilesMode(fileMode) })
+            .padding(horizontal = 5.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+            Text(label, style = MaterialTheme.typography.labelMedium,
+                color = if (selected) ColourRole.ACCENT.color else ChunksColors.Text)
+        }
     }
     if (onDiscover != null) OutlinedButton(onClick = onDiscover, contentPadding = padding,
         modifier = place.layoutId(Stretch).testTag("transfers-discover")) {
-        GlyphLabel(R.drawable.chunks_glyph_feed, "Discover")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ChunksGlyph(R.drawable.chunks_glyph_feed, 18.dp.withText())
+            Text("Discover", style = MaterialTheme.typography.labelMedium)
+        }
     }
     var open by remember { mutableStateOf(false) }
     Box {
