@@ -3116,8 +3116,9 @@ internal fun LocalEngineScreen(
         val privacyControlsHosted = io.github.gamesbyian.chunks.privacy.LocalPrivacyControls.current != null
         if (localOptionsSearch.isNotBlank()) {
             // Only entries whose screen or panel exists here; a result never changes a value.
-            val results = LocalOptionsShortcut.search(localOptionsSearch).filter {
-                when (it) {
+            val matches = remember(localOptionsSearch) { LocalOptionsShortcut.search(localOptionsSearch) }
+            val results = matches.filter {
+                when (it.shortcut) {
                     LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules != null
                     LocalOptionsShortcut.MEDIA -> onMediaSettings != null
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent != null
@@ -3133,14 +3134,15 @@ internal fun LocalEngineScreen(
                     else -> true
                 }
             }
+            val clientMatch = results.any { it.shortcut == LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS }
             val savedSettingsResults = if (onSavedClientSettings == null) emptyList() else savedClientSettings
-                .filter { it.matches(localOptionsSearch, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in results) }
+                .filter { it.matches(localOptionsSearch, clientMatch) }
             if (results.isEmpty() && savedSettingsResults.isEmpty() &&
                 OptionsCategory.entries.none { it.matches(localOptionsSearch) })
                 Text("No matching option. Clear search to see all settings and tools.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-            LocalOptionsShortcutResults(results, localOptionsSearch) { shortcut ->
+            LocalOptionsShortcutResults(results) { shortcut ->
                 val external = shortcut in setOf(LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS,
                     LocalOptionsShortcut.SEEDING_RULES, LocalOptionsShortcut.MEDIA,
                     LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW,
