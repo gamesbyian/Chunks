@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
@@ -56,6 +57,35 @@ class DetailsCollectionsTest {
 
     private fun waitText(text: String) {
         rule.waitUntil(10_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun inventoryCollectionNamesFollowTheExactScopeAndEditRevision() {
+        val store = TransferCollectionStore(context)
+        val otherScope = "https://seed.example/RPC2\u0000another-user"
+        val scope = mutableStateOf(serverScope)
+        val revision = mutableStateOf(0)
+        try {
+            assertTrue(store.add(serverScope, hash, "First account"))
+            assertTrue(store.add(otherScope, hash, "Other account"))
+            rule.setContent {
+                val inventory = rememberCollectionMemberships(store, scope.value, setOf(hash), revision.value)
+                Text(inventory?.get(hash)?.joinToString().orEmpty())
+            }
+            waitText("First account")
+            rule.runOnIdle { scope.value = otherScope }
+            waitText("Other account")
+            rule.onNodeWithText("First account").assertDoesNotExist()
+
+            assertTrue(store.remove(otherScope, hash, "Other account"))
+            assertTrue(store.add(otherScope, hash, "Changed membership"))
+            rule.runOnIdle { revision.value++ }
+            waitText("Changed membership")
+            rule.onNodeWithText("Other account").assertDoesNotExist()
+        } finally {
+            store.remove(serverScope, hash, "First account")
+            store.remove(otherScope, hash, "Other account")
+            store.remove(otherScope, hash, "Changed membership")
+        }
     }
 
     @Test fun membershipIsSavedUnderTheExactScopeOnly() {

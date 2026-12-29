@@ -1874,28 +1874,22 @@ internal fun OrganizeScreen(
     var membershipRevision by remember(scope) { mutableStateOf(0) }
     var selectedCollection by remember(scope) { mutableStateOf<String?>(null) }
     var collectionPage by remember(scope) { mutableStateOf(0) }
-    // One device-local lookup per transfer and membership revision, reused for
-    // counts and filtering; no remote calls or backing-file mutations.
-    val membershipsByHash = remember(list, scope, membershipRevision) {
-        if (scope.isBlank()) emptyMap()
-        else list.associate { it.hash to membershipStore.forTransfer(scope, it.hash) }
+    val identities = remember(list) { list.mapTo(linkedSetOf()) { it.hash } }
+    val membershipsByHash = rememberCollectionMemberships(membershipStore, scope, identities, membershipRevision)
+    // Counts apply only to this rTorrent view, including the parents of nested memberships.
+    val manualCounts = remember(identities, membershipsByHash) {
+        CollectionMembershipFilter.choices(identities.map { membershipsByHash?.get(it).orEmpty() })
     }
-    // Counts apply only to the currently loaded rTorrent view. A transfer
-    // in another view is not silently interpreted as removed or unassigned.
-    val manualCounts = remember(membershipsByHash) {
-        // A nested member ("Movies / Sci-fi") also counts toward its parent, matching the filter.
-        CollectionMembershipFilter.choices(membershipsByHash.values)
-    }
-    // Search still covers the original title, Chunks alias and path. Apply
-    // collection membership before paging; never hide later eligible matches.
-    val manualMatches = rememberTransferInventorySearch(manualQuery, list.size,
-        list, scope, aliasRevision, selectedCollection, membershipsByHash) { checkActive ->
-        TransferCatalog.visible(list, manualQuery, TransferFilter.ALL, TransferOrder.NAME, checkActive = checkActive) {
-            if (scope.isBlank()) it.name else aliasStore.get(scope, it.hash) ?: it.name
-        }.asSequence().filter { transfer ->
-            CollectionMembershipFilter.matches(selectedCollection,
-                membershipsByHash[transfer.hash].orEmpty())
-        }.toList()
+    // Apply collection membership before paging; never hide later eligible matches.
+    val manualMatches = if (membershipsByHash == null) null else {
+        rememberTransferInventorySearch(manualQuery, list.size,
+            list, scope, aliasRevision, selectedCollection, membershipsByHash) { checkActive ->
+            TransferCatalog.visible(list, manualQuery, TransferFilter.ALL, TransferOrder.NAME, checkActive = checkActive) {
+                if (scope.isBlank()) it.name else aliasStore.get(scope, it.hash) ?: it.name
+            }.filter { transfer ->
+                CollectionMembershipFilter.matches(selectedCollection, membershipsByHash[transfer.hash].orEmpty())
+            }
+        }
     }
     val pagedMatches = remember(manualMatches, collectionPage) {
         ManualCollectionPager.slice(manualMatches.orEmpty(), collectionPage)
@@ -1933,7 +1927,7 @@ internal fun OrganizeScreen(
                 registeredNames = it
             }
         }
-        if (visibleCollectionCounts.isEmpty()) item {
+        if (membershipsByHash != null && visibleCollectionCounts.isEmpty()) item {
             Text("No collections yet. Save an empty name, or assign a transfer to a Collection.")
         }
         items(visibleCollectionCounts, key = { "manual-count-" + it.first }) { (name, count) ->
