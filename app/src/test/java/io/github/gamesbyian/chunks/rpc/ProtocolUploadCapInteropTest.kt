@@ -108,7 +108,7 @@ class ProtocolUploadCapInteropTest {
             try {
                 val oddStore = InteropAssignmentStore()
                 val oddPolicy = SeedingPolicy(uploadLimit = RateLimit(step + 1, RateLimit.Unit.BYTES))
-                fun oddTick(): Boolean {
+                suspend fun oddTick(): Boolean {
                     val port = ProtocolSeedingPort(ops, oddStore.epoch() == null)
                     SeedingController(port, oddStore).tick(environment + "-odd", emptyList(), oddPolicy, System.currentTimeMillis())
                     return port.stopAttempted

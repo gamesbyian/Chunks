@@ -488,6 +488,10 @@ class RemoteSeedingTickTest {
         val inventoryStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
         val inventoryReleased = kotlinx.coroutines.CompletableDeferred<Unit>()
         val client = object : TorrentClient by fake {
+            var capWrites = 0
+            override suspend fun setUploadCapBytesPerSecond(hash: String, bytesPerSecond: Long) {
+                capWrites++
+            }
             override suspend fun torrents(): List<ClientTorrent> {
                 inventoryStarted.complete(Unit)
                 try {
@@ -507,7 +511,7 @@ class RemoteSeedingTickTest {
         }
         assertFalse(PreferencesAssignmentStore(context, environment).remoteBaselineComplete())
         assertEquals(0, fake.stops)
-        assertEquals(0, fake.capWrites)
+        assertEquals(0, client.capWrites)
     }
 
     @Test fun cancelledCapStepOrReadOrPostWriteReadbackAbortsThePolicyTick(): Unit = runBlocking {
