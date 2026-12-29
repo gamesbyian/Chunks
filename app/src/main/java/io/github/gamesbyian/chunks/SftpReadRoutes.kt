@@ -141,22 +141,26 @@ internal object SftpReadRoutes {
 }
 
 @Composable
-internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpReadPlace?, test: (String, String) -> Unit) {
+internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpReadPlace?,
+                           suggested: SeedboxFileAccess.Companion.Sftp? = null, test: (String, String) -> Unit) {
     var open by remember { mutableStateOf(saved != null) }
     if (!open) {
         OutlinedButton(onClick = { open = true }, enabled = enabled,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp")) { Text("Use SFTP…") }
         return
     }
-    var server by remember { mutableStateOf(saved?.let { "${it.host}:${it.port}" }.orEmpty()) }
-    var user by remember { mutableStateOf(saved?.user.orEmpty()) }
+    var server by remember { mutableStateOf(saved?.let { "${it.host}:${it.port}" } ?: suggested?.server.orEmpty()) }
+    var user by remember { mutableStateOf(saved?.user ?: suggested?.user.orEmpty()) }
     var pin by remember { mutableStateOf(saved?.pin.orEmpty()) }
     val secret = remember { SecretDraft() }
     var folder by remember(remoteRoot) { mutableStateOf(saved?.root ?: remoteRoot) }
     val place = SftpReadPlace.of(server, user.trim(), pin.trim(), folder.trim())
+        ?.takeUnless { saved == null && suggested?.needsPort == true && ':' !in server.removePrefix("sftp://") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("SFTP", style = MaterialTheme.typography.titleSmall)
-        Text("Chunks only reads. Get the host fingerprint from your provider.", style = MaterialTheme.typography.bodySmall)
+        Text(if (saved == null && suggested?.needsPort == true)
+            "Enter the server port and host fingerprint shown by your provider."
+        else "Get the host fingerprint from your provider.", style = MaterialTheme.typography.bodySmall)
         RestoredServerChoice(webDav = false, enabled) { restored ->
             SftpReadRoutes.place(restored.route)?.let {
                 server = "${it.host}:${it.port}"; user = it.user; pin = it.pin; folder = it.root; secret.useSaved(restored.password) }

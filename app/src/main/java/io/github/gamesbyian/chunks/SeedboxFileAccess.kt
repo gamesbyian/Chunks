@@ -20,6 +20,8 @@ internal data class SeedboxFileAccess(
         fun provider(endpoint: String): RemoteProviderCatalog.Provider? =
             endpointUri(endpoint)?.let { RemoteProviderCatalog.match(it.host) }
 
+        val autoHttpsProviders = setOf("seedhost", "whatbox", "ultra")
+
         fun derive(login: RemoteCredentials, reportedPath: String): SeedboxFileAccess? {
             val endpoint = endpointUri(login.endpoint) ?: return null
             val host = endpoint.host.lowercase(Locale.ROOT)
@@ -51,11 +53,51 @@ internal data class SeedboxFileAccess(
                         host.removeSuffix(".whatbox.ca").contains('.')) return null
                     "https://$host/private/files/"
                 }
+                "ultra" -> {
+                    if (!ultraHost(host, account) || path[0] != "home" || path[2] != "downloads") return null
+                    // Ultra's documented downloads link from ~/www. Only a matching torrent proves it exists.
+                    "https://$host/downloads/"
+                }
                 else -> return null
             }
             val folder = (WebFolder.review(address, account) as? WebFolder.Review.Folder)?.folder ?: return null
             return SeedboxFileAccess("/" + path.take(3).joinToString("/"), folder, provider, sameServer(login, folder))
         }
+
+        data class Sftp(val server: String, val user: String, val needsPort: Boolean = false)
+
+        fun sftp(login: RemoteCredentials, root: String): Sftp? {
+            val endpoint = endpointUri(login.endpoint) ?: return null
+            val host = endpoint.host.lowercase(Locale.ROOT)
+            val account = login.username.takeIf(accountName::matches) ?: return null
+            val path = RemotePaths.segments(root) ?: return null
+            return when {
+                ultraHost(host, account) && path.take(2) == listOf("home", account) && path.size > 2 ->
+                    Sftp("$host:22", account)
+                host == "$account.cloud.seedboxes.cc" && path.take(3) == listOf("home", account, "files") ->
+                    Sftp(host, account, needsPort = true)
+                host.matches(Regex("[a-z0-9-]+\\.feralhosting\\.com")) -> {
+                    // The HTTP RPC login may be literally "rutorrent". The exact slot is in the authenticated URL.
+                    val route = endpoint.path.trim('/').split('/')
+                    val slot = route.first().takeIf(accountName::matches) ?: return null
+                    if (route.getOrNull(1) != "rutorrent" ||
+                        path.size < 6 || path[0] != "media" || path[2] != slot ||
+                        path.subList(3, 6) != listOf("private", "rtorrent", "data")) return null
+                    Sftp("$host:22", slot)
+                }
+                else -> null
+            }
+        }
+
+        fun webDav(login: RemoteCredentials): Pair<String, String>? {
+            val host = endpointUri(login.endpoint)?.host?.lowercase(Locale.ROOT) ?: return null
+            if (!ultraHost(host, login.username)) return null
+            return "https://$host/webdav/" to login.username
+        }
+
+        private fun ultraHost(host: String, account: String) = accountName.matches(account) &&
+            host.endsWith(".usbx.me") &&
+            host.removeSuffix(".usbx.me").split('.').let { it.size == 2 && it.first() == account && it.last().isNotEmpty() }
 
         private fun endpointUri(value: String): URI? = try {
             URI(value.trim()).takeIf { it.scheme.equals("https", true) && it.port in setOf(-1, 443) &&

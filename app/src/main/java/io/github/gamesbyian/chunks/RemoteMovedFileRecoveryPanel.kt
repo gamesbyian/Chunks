@@ -1,9 +1,12 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -11,6 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
@@ -172,16 +178,72 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(::find, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             enabled = current && active == null) { Text("Find moved or renamed files…") }
+        if (active == null && plans.isEmpty())
+            Text("Recovery verifies candidate bytes over SFTP. Large transfers can use substantial data.",
+                style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall) }
         if (active != null && !applying) TextButton(onClick = { active?.cancel() }) { Text("Cancel search") }
-        if (plans.isNotEmpty()) Text("Verified folders for this transfer. Restore points rTorrent at the selected folder and checks its files again.")
+        if (plans.isNotEmpty()) Text("Restore points rTorrent at the verified layout and checks its files again.")
         for (plan in plans) {
             Text(plan.folder, style = MaterialTheme.typography.titleSmall)
             Text("${plan.files} files · ${plan.pieces} pieces matched", style = MaterialTheme.typography.bodySmall)
+            if (plan.copyPaths.isNotEmpty()) {
+                Text("This creates ${Units.bytes(plan.copyBytes)} of server-side copies under the folder shown above. " +
+                    "Your original files keep their names. Any copies that remain after an interruption stay in this new folder.")
+                for ((source, target) in plan.copyPaths) Text("$source → $target", style = MaterialTheme.typography.bodySmall)
+            }
+            if (plan.missingFiles.isNotEmpty())
+                Text("The transfer will stay stopped. Still missing or unverified: ${plan.missingFiles.joinToString()}.")
             ResponsiveActionGroup(maxColumns = 2) { cell ->
-                OutlinedButton({ restore(plan, false) }, modifier = cell, enabled = current) { Text("Restore and keep stopped") }
-                OutlinedButton({ restore(plan, true) }, modifier = cell, enabled = current) { Text("Restore and start") }
+                OutlinedButton({ restore(plan, false) }, modifier = cell, enabled = current) {
+                    Text(if (plan.copyPaths.isEmpty()) "Restore and keep stopped" else "Copy and restore stopped")
+                }
+                if (plan.missingFiles.isEmpty()) OutlinedButton({ restore(plan, true) }, modifier = cell, enabled = current) {
+                    Text(if (plan.copyPaths.isEmpty()) "Restore and start" else "Copy, restore and start")
+                }
             }
         }
     }
+}
+
+/** Review each selected registration separately, through the same live rTorrent mutation lease. */
+@Composable
+internal fun SelectedRemoteRecovery(
+    remote: RTorrentRemote, rows: List<RemoteTransfer>, selection: Set<io.github.gamesbyian.chunks.model.UnifiedTransferKey>,
+    clientId: String, lease: CombinedServerLifecycle, fresh: Boolean, activity: StripItem?, publish: (StripItem?) -> Unit,
+    ownerCurrent: () -> Boolean
+) {
+    var reviewed by remember(remote, selection) { mutableStateOf(emptyList<RemoteTransfer>()) }
+    var index by remember(remote, selection) { mutableIntStateOf(0) }
+    if (reviewed.isEmpty()) {
+        if (rows.size > 1) OutlinedButton(onClick = { reviewed = rows; index = 0 }, enabled = fresh,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Find moved files for selected transfers…")
+        }
+        return
+    }
+    val row = reviewed[index]
+    val stillListed = rows.any { it.hash == row.hash && it.directory == row.directory && it.name == row.name }
+    val latestOwner by rememberUpdatedState(ownerCurrent)
+    val busy = activity?.running == true
+    AlertDialog(
+        onDismissRequest = { if (!busy) reviewed = emptyList() },
+        title = { Text("Review recovery · ${index + 1} of ${reviewed.size}") },
+        text = {
+            key(row.hash) {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(row.name, style = MaterialTheme.typography.titleSmall)
+                    val owner = remember(remote, row.hash) { DetailCopyOwner(remote) { latestOwner() } }
+                    val files = remember(owner, clientId) { RemoteFilesOwner(clientId, "rTorrent", owner) }
+                    RemoteMovedFileRecoveryPanel(remote, row, files, fresh && stillListed && ownerCurrent(), lease.begin, lease.settled,
+                        ownerCurrent, publish)
+                }
+            }
+        },
+        confirmButton = {
+            if (index < reviewed.lastIndex) TextButton(onClick = { index++ }, enabled = !busy) { Text("Next transfer") }
+        },
+        dismissButton = { TextButton(onClick = { reviewed = emptyList() }, enabled = !busy) { Text("Close") } }
+    )
 }

@@ -1225,9 +1225,10 @@ internal fun CombinedTransfersScreen(
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
     var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
+    var batchRecoveryActivity by rememberRecoveryStripItem(server?.authenticatedSession, privacyVisibilityRevision)
     val activityItems = combinedTransferActivity(appActivity, addActivityByEnvironment, addReveal, onReviewAdd,
         aliasScopes.keys, labels, rowLabels, listRefresh, sources, sourcesByEnvironment, batchControls,
-        localPrivacy.mayShow, recoveryActivity)
+        localPrivacy.mayShow, recoveryActivity, batchRecoveryActivity)
 
 
     // Quick Start/Stop for one expanded row uses the SAME canonical command path as batch
@@ -2670,6 +2671,14 @@ internal fun CombinedTransfersScreen(
                 }
             }
         )
+        if (more && serverPrivacy?.mayShow == true) CombinedSelectionRecoveryAction(
+            server, serverId, batchControls.selected, result.transfers, !batchControls.batchRunning,
+            batchRecoveryActivity, { batchRecoveryActivity = it }
+        ) { expectedServer ->
+            val live = latestDetailScope.value
+            latestBatchIdentity.value == batchIdentity && live.serverMayShow &&
+                verifiedCombinedLifecycleOwner(live.server, live.serverId) === expectedServer
+        }
         if ((more && batchControls.selected.isNotEmpty()) || clientMove.working)
             CombinedClientBatchTools(protocolSources, clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
                 protocolOwnerCurrent, server.takeIf { serverPrivacy?.mayShow == true && !it.staleOrMissing() }, serverId,
@@ -2721,11 +2730,27 @@ internal fun CombinedTransfersScreen(
     }
 }
 
-/**
- * Own the presentation-only alias read and authorized media inventory feed.
- * The caller supplies only the already observed inventory and exact visible owner scopes.
- * Keep the fallback media session and its current authorization witness in one composition group.
- */
+@Composable
+private fun CombinedSelectionRecoveryAction(
+    source: CombinedServerSource?,
+    environment: EnvironmentId?,
+    selection: Set<UnifiedTransferKey>,
+    visible: List<UnifiedTransferObservation>,
+    enabled: Boolean,
+    activity: StripItem?,
+    publish: (StripItem?) -> Unit,
+    current: (RTorrentRemote) -> Boolean
+) {
+    if (selection.size !in 2..8 || source == null || environment == null || !source.fullView) return
+    val owner = verifiedCombinedLifecycleOwner(source, environment) ?: return
+    val lease = source.lifecycle ?: return
+    val eligible = visible.asSequence().filter { it.key.environment == environment && it.key in selection }
+        .mapNotNull { authenticatedExactRemovalRow(it.key, source, environment) }
+        .filter { !it.started && it.metadataPending != true }.sortedBy { it.hash }.toList()
+    SelectedRemoteRecovery(owner, eligible, selection, environment.value, lease, enabled && !source.stale,
+        activity, publish) { current(owner) }
+}
+
 @Composable
 private fun combinedTransferActivity(
     appActivity: List<StripItem>,
@@ -2740,7 +2765,8 @@ private fun combinedTransferActivity(
     byEnvironment: Map<EnvironmentId, EnvironmentTransferSnapshot>,
     controls: CombinedBatchViewControls,
     localMayShow: Boolean,
-    recovery: StripItem?
+    recovery: StripItem?,
+    batchRecovery: StripItem?
 ): List<StripItem> {
     val added = addedStripItem(reveal, { id ->
         if (id in visible) environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()) else null
@@ -2750,10 +2776,16 @@ private fun combinedTransferActivity(
     }
     return appActivity + addReceipts.mapNotNull { (environment, item) ->
         item.takeIf { environment in visible }
-    } + listOfNotNull(recovery, added) + transferActivity(refresh, TransferRemovals.runs.toList(), sources,
+    } + listOfNotNull(recovery, batchRecovery, added) + transferActivity(refresh, TransferRemovals.runs.toList(), sources,
         visible = visible::contains, batchRunning = controls.batchRunning, quickName = quick,
         priority = controls.filePriority, localChange = localMayShow && LocalDetailsRuns.running.isNotEmpty())
 }
+
+/**
+ * Own the presentation-only alias read and authorized media inventory feed.
+ * The caller supplies only the already observed inventory and exact visible owner scopes.
+ * Keep the fallback media session and its current authorization witness in one composition group.
+ */
 
 @Composable
 private fun rememberCombinedObservedInventory(

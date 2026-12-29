@@ -173,7 +173,11 @@ internal fun FileAccessEditor(
                 }, enabled = enabled, modifier = cell.testTag("$REMOTE_PATHS_TAG.edit")) { Text("Edit") }
                 OutlinedButton(onClick = {
                     scope.launch {
-                        withContext(Dispatchers.IO) { store.remove(clientId, rule.remoteRoot) }
+                        if (!withContext(Dispatchers.IO) { store.remove(clientId, rule) }) {
+                            access.status = "This route changed. Check its current settings."
+                            access.generation++
+                            return@launch
+                        }
                         release(rule.treeUri)
                         if (draft.editing == rule) draft.clear()
                         changed(); access.status = "${rule.remoteRoot} is no longer mapped."; access.generation++
@@ -192,8 +196,8 @@ internal fun FileAccessEditor(
         fun abandon() { if (isServerRoute(tree) && saved.none { it.treeUri == tree }) signOutServerRoute(tree) }
         if (access.busy) return abandon()
         if (root == null) { access.status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return abandon() }
-        if (saved.any { it != editing && RemotePaths.overlaps(it.remoteRoot, root) }) {
-            access.status = "$root overlaps a folder already set up. Remove that one first."; return abandon()
+        if (saved.any { it != editing && !compatibleFileAccessRoutes(it, root, tree) }) {
+            access.status = "Use the exact saved root with a different connection method, or choose a separate folder."; return abandon()
         }
         val keep = keepPassword && !password.isNullOrEmpty()
         work("Not saved. ") {
@@ -201,16 +205,23 @@ internal fun FileAccessEditor(
                 var stored: RemotePathRule? = null
                 val (why, ok) = test(root, tree) { candidate, check ->
                     val rule = RemotePathRule(root, tree, RemotePathRule.Proof(candidate.torrent.hash.lowercase(), check.pieces, check.files.size, clock()))
-                    (if (editing == null) store.add(clientId, rule) else store.replace(clientId, editing, rule)).also { if (it) stored = rule }
+                    val written = if (editing == null) store.add(clientId, rule) else store.replace(clientId, editing, rule)
+                    if (written) stored = (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules?.singleOrNull {
+                        it.remoteRoot == root && it.treeUri == tree && it.proof == rule.proof
+                    }
+                    stored != null
                 }
                 val rule = stored
                 access.status = if (ok == null || rule == null) why else {
-                    if (keep) withContext(Dispatchers.IO) { KeptServerSignIns.keep(context, tree, requireNotNull(password)) }
+                    val remembered = !keep || withContext(Dispatchers.IO) {
+                        KeptServerSignIns.keep(context, tree, requireNotNull(password)) && KeptServerSignIns.kept(context, tree)
+                    }
                     if (editing != null && editing.treeUri != tree) release(editing.treeUri)
                     draft.expanded = false; draft.editing = null
                     verified(rule, ok.first, ok.second); access.generation++
                     ready()
-                    "Saved. $root on $clientLabel is this folder; ${ok.second.pieces} pieces match."
+                    "Saved. $root on $clientLabel is this folder; ${ok.second.pieces} pieces match." +
+                        if (remembered) "" else " The sign-in could only be kept for this session."
                 }
             } finally {
                 if (isServerRoute(tree)) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
@@ -234,13 +245,15 @@ internal fun FileAccessEditor(
     var savingDiscovery by remember(clientId) { mutableStateOf(false) }
     var separate by remember(clientId) { mutableStateOf(false) }
     var inputPassword by remember(clientId) { mutableStateOf("") }
-    val noSaved = (access.rules as? RemotePathRuleStore.Read.Rules)?.rules?.isEmpty() == true
-    LaunchedEffect(clientId, noSaved, current) {
-        if (!noSaved || !current) return@LaunchedEffect
+    val loaded = access.rules is RemotePathRuleStore.Read.Rules
+    val noSaved = loaded && saved.isEmpty()
+    LaunchedEffect(clientId, loaded, saved, current) {
+        if (!loaded || !current) return@LaunchedEffect
         try {
             credentials = withContext(Dispatchers.IO) { login() }
             val own = credentials
-            if (own != null && mayDiscover(own) && SeedboxFileAccess.provider(own.endpoint)?.id in setOf("seedhost", "whatbox")) {
+            if (own != null && mayDiscover(own) &&
+                SeedboxFileAccess.provider(own.endpoint)?.id in SeedboxFileAccess.autoHttpsProviders) {
                 suggestion = kotlinx.coroutines.withTimeoutOrNull(12_000) {
                     suggestRoot()?.let { SeedboxFileAccess.derive(own, it) }
                 }
@@ -252,7 +265,7 @@ internal fun FileAccessEditor(
         } finally {
             inspected = true
         }
-        if (begin && suggestion == null && !draft.expanded) start()
+        if (begin && noSaved && suggestion == null && !draft.expanded) start()
     }
 
     LaunchedEffect(clientId, draft.expanded) {
@@ -310,7 +323,9 @@ internal fun FileAccessEditor(
                     if (!authorized() || login() != owner) return@withContext false
                     synchronized(RemoteCredentialLock.monitor) {
                         if (!authorized() || !store.add(clientId, rule)) return@synchronized false
-                        stagedRule = rule
+                        stagedRule = (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules?.singleOrNull {
+                            it.treeUri == rule.treeUri && it.remoteRoot == rule.remoteRoot && it.proof == rule.proof
+                        } ?: return@synchronized false
                         if (!authorized()) return@synchronized false
                         if (!WebFolderReadRoutes.signedIn(route)) {
                             installedSignIn = WebFolderReadRoutes.signIn(route, password)
@@ -335,7 +350,7 @@ internal fun FileAccessEditor(
                 inputPassword = ""
                 draft.expanded = false
                 if (!authorized()) return@launch
-                verified(rule, candidateFile, check)
+                verified(stagedRule ?: return@launch, candidateFile, check)
                 if (!authorized()) return@launch
                 finished = true
                 access.generation++
@@ -369,7 +384,8 @@ internal fun FileAccessEditor(
         discoveredFor?.let(discoveryAllowed) == true
     }
     val proposed = suggestion.takeIf { canShowDiscovery }
-    val shownDiscovery = noSaved && !draft.expanded && proposed != null
+    val shownDiscovery = loaded && !draft.expanded && proposed != null &&
+        saved.all { compatibleFileAccessRoutes(it, proposed.root, proposed.folder.encode()) }
     if (shownDiscovery && proposed != null) {
         Text("${proposed.provider.name} file access", style = MaterialTheme.typography.titleSmall)
         val canReuse = proposed.sameLoginOrigin && !credentials?.password.isNullOrEmpty()
@@ -396,7 +412,7 @@ internal fun FileAccessEditor(
     }
 
     if (!draft.expanded && !shownDiscovery && (!noSaved || inspected)) OutlinedButton(onClick = ::start, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
-        Text(if (saved.isEmpty()) "Set up file access…" else "Add another folder…")
+        Text(if (saved.isEmpty()) "Set up file access…" else "Add a file access route…")
     } else if (draft.expanded) key(draft.editing) {
         val editing = draft.editing
         if (editing != null) Text("Changing how ${editing.remoteRoot} is reached.", style = MaterialTheme.typography.bodySmall)
@@ -411,9 +427,12 @@ internal fun FileAccessEditor(
         KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
         DisclosureHeading("Other connection methods", others, Modifier.testTag("$REMOTE_PATHS_TAG.others")) { others = !others }
         if (others) {
-            SftpReadSetup(draft.remoteRoot, enabled, SftpReadRoutes.place(route), ::testAndSave)
+            val sftp = credentials?.let { SeedboxFileAccess.sftp(it, draft.remoteRoot) }
+            SftpReadSetup(draft.remoteRoot, enabled, SftpReadRoutes.place(route), suggested = sftp, test = ::testAndSave)
             val dav = if (WebDavReadRoutes.isWebDav(route)) LocalFolderDeliveries.DavRoute.of(route) else null
-            WebDavReadSetup(named, dav?.folder.orEmpty(), dav?.user.orEmpty(), ::testAndSave)
+            val suggestedDav = credentials?.let(SeedboxFileAccess::webDav)
+            WebDavReadSetup(named, dav?.folder ?: suggestedDav?.first.orEmpty(),
+                dav?.user ?: suggestedDav?.second.orEmpty(), ::testAndSave)
             Text("Folder on this device", style = MaterialTheme.typography.titleSmall)
             ResponsiveActionGroup(maxColumns = 2) { cell ->
                 OutlinedButton(onClick = folderPicker.choose, enabled = !access.busy, modifier = cell.testTag("$REMOTE_PATHS_TAG.choose")) {

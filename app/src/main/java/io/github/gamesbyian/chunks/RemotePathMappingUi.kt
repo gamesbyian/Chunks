@@ -140,20 +140,31 @@ internal class RemotePathRuleStore(context: Context) {
 
     fun read(clientId: String): Read = synchronized(lock) { decode(prefs.getString(key(clientId), null)) }
 
-    /** Adds [rule] after its proof. Refused when it overlaps a saved root, so two rules never disagree. */
+    /** Adds a proven route. Different transports may share the exact same root. */
     fun add(clientId: String, rule: RemotePathRule): Boolean = synchronized(lock) {
         if (RemotePaths.normalRoot(rule.remoteRoot) != rule.remoteRoot) return false
         val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
-        if (current.size >= MAX_RULES || current.any { RemotePaths.overlaps(it.remoteRoot, rule.remoteRoot) }) return false
-        prefs.edit().putString(key(clientId), encode(current + rule)).commit()
+        if (current.size >= MAX_RULES || current.any { !compatibleFileAccessRoutes(it, rule.remoteRoot, rule.treeUri) }) return false
+        val entry = rule.copy(complementary = current.any { it.remoteRoot == rule.remoteRoot })
+        prefs.edit().putString(key(clientId), encode(current + entry)).commit()
     }
 
     /** Puts [rule] in the place of [old], after its proof. Nothing changes when it overlaps another saved root. */
     fun replace(clientId: String, old: RemotePathRule, rule: RemotePathRule): Boolean = synchronized(lock) {
         if (RemotePaths.normalRoot(rule.remoteRoot) != rule.remoteRoot) return false
         val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
-        if (old !in current || (current - old).any { RemotePaths.overlaps(it.remoteRoot, rule.remoteRoot) }) return false
-        prefs.edit().putString(key(clientId), encode(current - old + rule)).commit()
+        val others = current - old
+        if (old !in current || others.any { !compatibleFileAccessRoutes(it, rule.remoteRoot, rule.treeUri) }) return false
+        val entry = rule.copy(complementary = if (old.remoteRoot == rule.remoteRoot) old.complementary
+            else others.any { it.remoteRoot == rule.remoteRoot })
+        prefs.edit().putString(key(clientId), encode(current.map { if (it == old) entry else it })).commit()
+    }
+
+    /** Removes exactly the route shown to the user. Older grants must not apply to its replacement. */
+    fun remove(clientId: String, rule: RemotePathRule): Boolean = synchronized(lock) {
+        val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
+        if (rule !in current) return false
+        prefs.edit().putString(key(clientId), encode(current - rule)).commit()
     }
 
     fun remove(clientId: String, remoteRoot: String): Boolean = synchronized(lock) {
@@ -161,13 +172,6 @@ internal class RemotePathRuleStore(context: Context) {
         val edit = prefs.edit()
         if (current == null) edit.remove(key(clientId)) else edit.putString(key(clientId), encode(current.filter { it.remoteRoot != remoteRoot }))
         edit.commit()
-    }
-
-    /** Rolls back only the exact rule installed by this attempt. */
-    fun remove(clientId: String, rule: RemotePathRule): Boolean = synchronized(lock) {
-        val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
-        if (rule !in current) return false
-        prefs.edit().putString(key(clientId), encode(current - rule)).commit()
     }
 
     /** True when any client's rule still uses [treeUri], so its read grant must be kept. */
@@ -181,7 +185,8 @@ internal class RemotePathRuleStore(context: Context) {
     private fun encode(rules: List<RemotePathRule>) = JSONArray().apply {
         rules.forEach { r ->
             put(JSONObject().put("root", r.remoteRoot).put("tree", r.treeUri).put("hash", r.proof.infoHash)
-                .put("pieces", r.proof.pieces).put("files", r.proof.files).put("at", r.proof.atMillis))
+                .put("pieces", r.proof.pieces).put("files", r.proof.files).put("at", r.proof.atMillis)
+                .put("complementary", r.complementary))
         }
     }.toString()
 
@@ -194,7 +199,8 @@ internal class RemotePathRuleStore(context: Context) {
                 val root = RemotePaths.normalRoot(o.getString("root")).takeIf { it == o.getString("root") }
                     ?: return Read.Unreadable
                 RemotePathRule(root, o.getString("tree"),
-                    RemotePathRule.Proof(o.getString("hash"), o.getInt("pieces"), o.getInt("files"), o.getLong("at")))
+                    RemotePathRule.Proof(o.getString("hash"), o.getInt("pieces"), o.getInt("files"), o.getLong("at")),
+                    complementary = o.optBoolean("complementary"))
             })
         } catch (_: JSONException) { Read.Unreadable }
     }
@@ -317,7 +323,8 @@ internal fun RemoteFilesOnThisDevice(
                     val (torrent, metainfo) = readTransfer()
                     val listed = torrent?.let { readFiles() }
                     val dir = torrent?.downloadDirectory
-                    val rule = dir?.let { d -> saved.firstOrNull { RemotePaths.below(it.remoteRoot, d) != null } }
+                    val rule = if (member != null) binding?.first
+                        else dir?.let { d -> saved.readRoutes(d).firstOrNull() }
                     when {
                         torrent == null -> status = "$clientLabel no longer lists this transfer."
                         rule == null -> status = "No folder on this device is set up for ${dir ?: "this transfer's folder"} on $clientLabel."
