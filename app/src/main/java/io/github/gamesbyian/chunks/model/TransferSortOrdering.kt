@@ -24,6 +24,26 @@ internal object TransferSortOrdering {
         return if (direction == UnifiedSortDirection.ASCENDING) result else -result
     }
 
+    /** Single-client ordering uses its displayed names for ties, then its stable client identifier. */
+    class QueueRow<T>(val item: T, val displayName: String, val value: Long?, val clientId: String)
+
+    fun <T> singleQueue(
+        rows: Sequence<QueueRow<T>>,
+        kind: Kind,
+        direction: UnifiedSortDirection,
+        checkActive: () -> Unit
+    ): List<T> {
+        val comparator = Comparator<QueueRow<T>> { left, right ->
+            checkActive()
+            val primary = if (kind == Kind.NAME) compareNames(left.displayName, right.displayName, direction)
+            else compareKnown(left.value, right.value, direction)
+            if (primary != 0) primary
+            else compareNames(left.displayName, right.displayName, UnifiedSortDirection.ASCENDING).takeIf { it != 0 }
+                ?: left.clientId.compareTo(right.clientId)
+        }
+        return rows.sortedWith(comparator).map { it.item }.toList()
+    }
+
     /**
      * Plain-language direction for a sort key, so the toggle never reads as a
      * bare arrow. Text keys read A–Z/Z–A; measured keys say which end is first.
