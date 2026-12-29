@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.CombinedSortChoices
 import io.github.gamesbyian.chunks.label
-import io.github.gamesbyian.chunks.orderingKind
 import io.github.gamesbyian.chunks.reported
 import org.junit.Assert.*
 import org.junit.Test
@@ -49,7 +48,7 @@ class TransferListFactsTest {
     @Test fun everyFieldAndSortHasItsOwnName() {
         assertEquals(TransferRowField.entries.size, TransferRowField.entries.map { it.label() }.toSet().size)
         assertEquals(UnifiedSortKey.entries.toSet(), CombinedSortChoices.map { it.first }.toSet())
-        assertEquals(UnifiedSortDirection.ASCENDING, TransferSortOrdering.naturalDirection(UnifiedSortKey.TIME_LEFT.orderingKind()))
+        assertEquals(UnifiedSortDirection.ASCENDING, TransferSortOrdering.naturalDirection(UnifiedSortKey.TIME_LEFT.kind))
         assertEquals("50 bytes", TransferRowField.UPLOADED_BYTES.reported(row('1', sent = 50)))
         assertNull(TransferRowField.LAST_ACTIVE.reported(row('1')))
     }
