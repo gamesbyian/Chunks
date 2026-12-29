@@ -305,7 +305,7 @@ internal fun LocalEngineScreen(
         mutableStateOf(nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE))
     }
     val inventory = remember { LocalDeviceInventory() }
-    LaunchedEffect(inventory, context) { inventory.observe(context) }
+    ObserveDeviceInventory(inventory)
     val transfers = inventory.frame.entries
     val inventoryStale = inventory.frame.stale || LocalMutationFence.revision.blocksMutations()
     LocalArchiveAutomaticObservation(transfers, inventory.acceptedAt, inventoryStale)

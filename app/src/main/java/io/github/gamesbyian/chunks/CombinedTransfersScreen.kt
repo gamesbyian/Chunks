@@ -420,16 +420,6 @@ internal fun savedListingIsStale(listing: SavedServerListing, now: Long): Boolea
     listing.loading || listing.error != null ||
         EnvironmentSnapshots.serverInventoryIsOutOfDate(listing.observedAtEpochMillis, now)
 
-/** A separate single-flight reader so this view never blocks or shares the local device screen's slot. */
-private object CombinedLocalReader {
-    /** The list (null if no engine) and the fence revision sampled before the read. */
-    val pump = LocalScreenObservationPump<Pair<List<LocalTransferStatus>?, Long>>(
-        java.util.concurrent.Executors.newSingleThreadExecutor { task ->
-            Thread(task, "chunks-combined-local-status").apply { isDaemon = true }
-        }
-    )
-}
-
 private fun Context.findActivity(): Activity? {
     var here: Context? = this
     repeat(8) {
@@ -3222,6 +3212,36 @@ private class CombinedLocalInventory {
     var localRunning by mutableStateOf(LocalEngineHolder.current() != null)
     var localObservedAt by mutableStateOf<Long?>(null)
     val untouched get() = !localRunning && !localConfirmed
+
+    fun accept(
+        update: LocalInventoryUpdate,
+        mayRestoreLocal: () -> Boolean,
+        target: androidx.compose.runtime.MutableState<ArrayList<String>?>
+    ) {
+        val observation = update as? LocalInventoryUpdate.Observed
+        val list = observation?.inventory?.transfers
+        if (observation == null || list == null) {
+            localFrame = localFrame.copy(stale = true)
+            return
+        }
+        val fence = LocalMutationFence.revision
+        if (!fence.isCurrent(observation.revision)) return
+        localRunning = observation.inventory.enginePresent
+        if (!localRunning) {
+            // The engine went away: nothing here is live any more.
+            localConfirmed = false
+            localFrame = LocalInventoryFrame(emptyList(), stale = false)
+            localObservedAt = null
+            return
+        }
+        if (!fence.acceptObservation(observation.revision, list)) return
+        if (target.value != null && localConfirmed && !localFrame.stale && mayRestoreLocal()) {
+            boundLocalDetailTarget(target.value, localFrame.entries, list)?.let { target.value = it }
+        }
+        localFrame = LocalInventoryFrame(list, stale = false)
+        localConfirmed = true
+        localObservedAt = observation.observedAt
+    }
 }
 
 @Composable
@@ -3231,45 +3251,15 @@ private fun ObserveLocalInventory(
     mayRestoreLocal: androidx.compose.runtime.State<() -> Boolean>,
     target: androidx.compose.runtime.MutableState<ArrayList<String>?>
 ) {
-    LaunchedEffect(inventory) {
-        with(inventory) {
-            CombinedLocalReader.pump.observe(
-                consume = { outcome ->
-                    when (outcome) {
-                        is LocalScreenPollOutcome.Fresh -> {
-                            val (list, sample) = outcome.value
-                            localRunning = list != null
-                            if (list == null) {
-                                // The engine went away: nothing here is live any more.
-                                localConfirmed = false
-                                localFrame = LocalInventoryFrame(emptyList(), stale = false)
-                                localObservedAt = null
-                            }
-                            // A read sampled before or during a local command cannot clear its readback latch.
-                            if (list != null && LocalMutationFence.revision.acceptObservation(sample, list)) {
-                                if (target.value != null && localConfirmed && !localFrame.stale && mayRestoreLocal.value()) {
-                                    boundLocalDetailTarget(target.value, localFrame.entries, list)?.let { target.value = it }
-                                }
-                                localFrame = LocalInventoryFrame(list, stale = false)
-                                localConfirmed = true
-                                localObservedAt = System.currentTimeMillis()
-                            }
-                        }
-                        LocalScreenPollOutcome.Unavailable -> localFrame = localFrame.copy(stale = true)
-                    }
-                },
-                overdue = { localFrame = localFrame.copy(stale = true) },
-                prepareRead = {
-                    val sample = LocalMutationFence.revision.snapshot()
-                    val read = {
-                        // Unknown/locked privacy cannot initiate the existing stopped-only restore.
-                        val engine = LocalEngineHolder.current() ?: if (mayRestoreLocal.value())
-                            LocalEngineHolder.restoreIfSaved(context) else null
-                        engine?.list() to sample
-                    }
-                    read
-                }
-            )
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(inventory, context, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            inventory.localFrame = inventory.localFrame.copy(stale = true)
+            LocalScreenInventoryReader.producer.observe(context, {
+                lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && mayRestoreLocal.value()
+            }) { update ->
+                inventory.accept(update, mayRestoreLocal.value, target)
+            }
         }
     }
 }

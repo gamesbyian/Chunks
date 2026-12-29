@@ -110,16 +110,4 @@ class LiveProgressTest {
         assertEquals(4_000L, LiveProgressCadence.rest(2_000, true))
         assertEquals(5_000L, LiveProgressCadence.rest(0, false))
     }
-
-    @Test fun aLocalReadIsShownWhenItIsReadyAndStartsOnceASecond() = kotlinx.coroutines.test.runTest {
-        val pace = LocalScreenReadPace()
-        assertTrue(pace.begin())
-        val before = testScheduler.currentTime
-        pace.rest { testScheduler.currentTime - before >= 100 }
-        assertEquals(100L, testScheduler.currentTime - before)
-        assertEquals(false, pace.begin())
-        pace.rest { false }
-        assertEquals(1_000L, testScheduler.currentTime - before)
-        assertTrue(pace.begin())
-    }
 }

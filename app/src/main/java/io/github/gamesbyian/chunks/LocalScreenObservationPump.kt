@@ -3,6 +3,10 @@ package io.github.gamesbyian.chunks
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Screen-side single-flight adapter for potentially blocking JNI observations.
@@ -21,6 +25,7 @@ internal class LocalScreenObservationPump<T>(
 ) {
     private val admission = LocalServicePollGate()
     private val latest = AtomicReference<LocalScreenPollOutcome<T>?>(null)
+    private val completion = Channel<Unit>(Channel.CONFLATED)
 
     /** At most one queued or running native observation, including when JNI hangs. */
     fun tryObserve(read: () -> T): Boolean {
@@ -33,6 +38,7 @@ internal class LocalScreenObservationPump<T>(
                     latest.set(LocalScreenPollOutcome.Unavailable)
                 } finally {
                     admission.finish()
+                    completion.trySend(Unit)
                 }
             }
             true
@@ -45,20 +51,24 @@ internal class LocalScreenObservationPump<T>(
     /** A completed read is consumed once; a missing result is not an empty inventory. */
     fun takeCompleted(): LocalScreenPollOutcome<T>? = latest.getAndSet(null)
 
-    fun hasCompleted(): Boolean = latest.get() != null
-
-    /** Drive a mounted screen's observations without awaiting its native worker. */
+    /** Schedule at most one attempt per second, and deliver without polling between attempts. */
     suspend fun observe(
         consume: suspend (LocalScreenPollOutcome<T>) -> Unit,
-        overdue: () -> Unit,
-        prepareRead: () -> () -> T
+        overdue: suspend () -> Unit,
+        prepareRead: () -> (() -> T)?
     ) {
-        val pace = LocalScreenReadPace()
-        while (true) {
+        var nextRead = System.nanoTime() / 1_000_000
+        while (currentCoroutineContext().isActive) {
             takeCompleted()?.let { consume(it) }
             if ((inFlightMillis() ?: 0L) >= 15_000L) overdue()
-            if (pace.begin()) tryObserve(prepareRead())
-            pace.rest(::hasCompleted)
+            val now = System.nanoTime() / 1_000_000
+            if (nextRead <= now) {
+                prepareRead()?.let(::tryObserve)
+                nextRead = now + 1_000
+            }
+            withTimeoutOrNull((nextRead - System.nanoTime() / 1_000_000).coerceAtLeast(1)) {
+                completion.receive()
+            }
         }
     }
 
@@ -69,26 +79,6 @@ internal class LocalScreenObservationPump<T>(
     fun shutdown() {
         executor.shutdown()
     }
-}
-
-/**
- * One native read a second, whose result is shown as soon as it is ready rather than at the next read.
- * Counts its own waits, so it never depends on which clock drives the screen.
- */
-internal class LocalScreenReadPace(private val periodMillis: Long = 1_000L) {
-    private var waited = periodMillis
-
-    /** True when the next read may start; starts its period. */
-    fun begin(): Boolean = (waited >= periodMillis).also { if (it) waited = 0L }
-
-    suspend fun rest(ready: () -> Boolean) {
-        do {
-            kotlinx.coroutines.delay(STEP_MILLIS)
-            waited += STEP_MILLIS
-        } while (waited < periodMillis && !ready())
-    }
-
-    private companion object { const val STEP_MILLIS = 50L }
 }
 
 /**
