@@ -1520,6 +1520,14 @@ class ProtocolClientInstalledJourneyTest {
             stage("add-another-duplicate-refused")
             addJourney.activate(ChunksSemantics.FOOTER_TRANSFERS)
 
+            // The enabled Finish move action is the verified Copy handoff.
+            // Its availability is independent of whether the Activity strip is expanded.
+            val finishMove = hasTestTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE) and isEnabled()
+            fun awaitCopy(what: String) = waitFor(what, 90_000) {
+                runCatching { scrollToNode(finishMove) }.isSuccess &&
+                    rule.onAllNodes(finishMove).fetchSemanticsNodes().size == 1
+            }
+
             // Cached remote and live Local rows may temporarily have the same
             // original name and hash. Open the exact owner before each move.
             val rowTag = ChunksSemantics.TRANSFERS_ROW_DETAILS
@@ -1529,7 +1537,7 @@ class ProtocolClientInstalledJourneyTest {
             clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Copy or move", 60_000)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE + "." + localId, "Copy job to This device")
             stage("move-to-device-dispatched-once")
-            waitFor("job copied to This device", 90_000) { visible("Job copied to This device") }
+            awaitCopy("verified copy to This device can finish")
             val local = requireNotNull(LocalEngineHolder.current()) { "Local engine not started by the Move" }
             assertTrue("Independent Local readback: job registered", local.status(second.infoHashV1) != null)
             stage("move-copy-verified-on-device")
@@ -1549,7 +1557,7 @@ class ProtocolClientInstalledJourneyTest {
             clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Copy or move (from this device)", 60_000)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE + "." + profileId, "Copy job back to the remote client")
             stage("move-from-device-dispatched-once")
-            waitFor("job copied back to the remote client", 90_000) { visible("Job copied to") && !visible("Job copied to This device") }
+            awaitCopy("verified copy to the remote client can finish")
             assertTrue("Independent remote readback: job registered again",
                 runBlocking { client.torrent(second.infoHashV1) } != null)
             stage("move-back-copy-verified-on-remote")
