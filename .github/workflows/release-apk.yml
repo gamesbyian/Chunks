@@ -1,9 +1,15 @@
 name: Build signed Chunks release APK (manual)
 
-# Manual main-only persistent-key owner-update release. A stable signing key and
-# certificate pin are mandatory; no unpublished / unsigned fallback.
+# Manual main-only persistent-key owner updates. A stable signing key and
+# certificate pin are mandatory in both modes; no unsigned fallback.
 on:
   workflow_dispatch:
+    inputs:
+      publish_prerelease:
+        description: 'Publish a GitHub prerelease (otherwise artifact only)'
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: write
@@ -28,6 +34,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Verify exact trusted source checkout
+        run: test "$(git rev-parse HEAD)" = "$CHUNKS_SOURCE_SHA"
       - name: Validate signing secrets and certificate pin
         env:
           KEYSTORE_B64: ${{ secrets.CHUNKS_RELEASE_KEYSTORE_BASE64 }}
@@ -83,7 +91,10 @@ jobs:
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
-      - name: JVM tests, then signed release build
+      - name: JVM tests for publication
+        if: inputs.publish_prerelease
+        run: gradle --no-daemon -Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker" :app:testDebugUnitTest
+      - name: Build permanently signed APK
         env:
           KEYSTORE_B64: ${{ secrets.CHUNKS_RELEASE_KEYSTORE_BASE64 }}
           CHUNKS_RELEASE_STORE_PASSWORD: ${{ secrets.CHUNKS_RELEASE_STORE_PASSWORD }}
@@ -95,16 +106,19 @@ jobs:
           export CHUNKS_RELEASE_KEYSTORE="$RUNNER_TEMP/chunks-release.jks"
           trap 'rm -f "$CHUNKS_RELEASE_KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$CHUNKS_RELEASE_KEYSTORE"
-          gradle --no-daemon -Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker" :app:testDebugUnitTest :app:assembleRelease
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon -Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker" :app:assembleRelease
       - name: Verify signature, rename and write receipt
         env:
           EXPECTED_CERT: ${{ vars.CHUNKS_SIGNING_CERT_SHA256 }}
+          PUBLISH_PRERELEASE: ${{ inputs.publish_prerelease }}
         run: |
           set -euo pipefail
           out=app/build/outputs/apk/release
           test ! -e "$out/app-release-unsigned.apk"
           test -s "$out/app-release.apk"
           python3 tools/verify_native_dependency_notices.py --require-rar-worker "$out/app-release.apk"
+          python3 tools/dex_null_check_witness.py "$out/app-release.apk"
+          python3 tools/dex_register_budget.py "$out/app-release.apk"
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$out/app-release.apk"
           apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           "$apksigner" verify --verbose --print-certs "$out/app-release.apk" > "$RUNNER_TEMP/signature.txt"
@@ -127,12 +141,19 @@ jobs:
           {
             echo "Chunks signed release $CHUNKS_VERSION_NAME (versionCode $CHUNKS_VERSION_CODE)"
             echo "Source commit: $CHUNKS_SOURCE_SHA"
+            echo "Source tree: $(git rev-parse HEAD^{tree})"
+            echo "Workflow run: $GITHUB_RUN_ID"
+            echo "Prerelease requested: $PUBLISH_PRERELEASE"
+            if [ "$PUBLISH_PRERELEASE" != "true" ]; then
+              echo "Owner test artifact only; full JVM suite not rerun by this workflow."
+            fi
             sha256sum "$apk" | sed "s#$out/##"
             grep "certificate SHA-256 digest" "$RUNNER_TEMP/signature.txt"
             echo "Publisher authenticity only; not physical-device or release acceptance."
           } > "$out/CHUNKS-RELEASE-SHA256.txt"
           cat "$out/CHUNKS-RELEASE-SHA256.txt"
       - name: Publish immutable signed owner-update prerelease
+        if: inputs.publish_prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
