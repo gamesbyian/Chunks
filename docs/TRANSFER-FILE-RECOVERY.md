@@ -21,7 +21,7 @@ For rTorrent, deliver whole-folder discovery and existing engine-only rebind fir
 
 The Storage disclosure can search an existing, verified and signed-in SFTP root on the saved client’s own host and account. It checks for missing paths first, scans within the pinned root, refuses symlink traversal and checks each compatible whole-folder candidate against the original v1 definition. The reviewed plan keeps the same rTorrent registration and points its engine at the new folder. Start depends on a fresh complete native piece map after recheck. If a write or check cannot be confirmed, the operation stops and asks for readback.
 
-The automatic search is bounded to complete, unchanged-name layouts. A browser streaming mapping alone does not grant directory enumeration or repair. Renamed and scattered files, other remote engines, broader root selection and multi-selection remain open.
+The automatic search is bounded to complete, unchanged-name layouts. A browser streaming mapping alone does not grant directory enumeration or repair. Renamed and scattered files, other remote engines, broader root selection and multi-selection remain open. rTorrent has no adopted arbitrary member mapping. The existing SFTP upload path creates payload copies and can resume its own files. It does not establish a safe alias or interrupted repair transaction for an existing transfer.
 
 ## User goal
 
