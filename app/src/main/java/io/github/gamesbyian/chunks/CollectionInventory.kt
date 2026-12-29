@@ -51,7 +51,13 @@ internal fun rememberDeviceCollectionNames(
     val memberships = rememberCollectionMemberships(
         store, TransferCollectionStore.LOCAL_ENGINE_SCOPE, distinctIdentities, editRevision
     )
-    return remember(registeredNames, memberships, identities) {
-        CollectionNameRegistryRules.ordered(registeredNames + identities.flatMap { memberships?.get(it).orEmpty() })
+    val names = remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(registeredNames, memberships, identities) {
+        if (memberships != null) {
+            names.value = withContext(Dispatchers.Default) {
+                CollectionNameRegistryRules.ordered(registeredNames + identities.flatMap { memberships[it].orEmpty() })
+            }
+        }
     }
+    return names.value
 }
