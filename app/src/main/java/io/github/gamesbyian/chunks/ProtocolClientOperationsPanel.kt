@@ -296,6 +296,15 @@ internal fun ProtocolClientOperationsPanel(
     val admission = remember(capacityClient, receiptKey, sourceGeneration, receiptOwner) {
         capacityClient?.let { RemoteCapacityDialog(it, sourceClientId, sourceGeneration, receiptOwner) }
     }
+    fun publishCommand(id: String, text: String, running: Boolean, verified: Boolean): Boolean {
+        val publish = operationActivity ?: return false
+        val dismiss: (() -> Unit)? = if (running || verified) null else ({ publish(null) })
+        publish(StripItem(id, text, running, problem = !running && !verified, justNow = verified,
+            details = listOfNotNull(transferName, text.takeIf { it.length > 70 }),
+            dismiss = dismiss, tag = ChunksSemantics.PROTOCOL_OPERATION_STATUS))
+        return true
+    }
+
     fun run(action: String, kind: ProtocolOperationKind, block: suspend () -> ClientOperationOutcome) {
         if (busy || latched || !current || !isOwnerCurrent()) return
         val key = receiptKey ?: return
@@ -306,13 +315,9 @@ internal fun ProtocolClientOperationsPanel(
         }
         val localQueueCommand = kind == ProtocolOperationKind.QUEUE_ORDER && localQueueGeneration != null
         fun showResult(text: String, running: Boolean = false, verified: Boolean = false) {
-            if (operationActivity != null) {
+            if (publishCommand("command:$sourceClientId:$hash", text, running, verified)) {
                 notice = null
                 localQueueNotice = null
-                val dismiss: (() -> Unit)? = if (running || verified) null else ({ operationActivity(null) })
-                operationActivity(StripItem("command:$sourceClientId:$hash", text, running,
-                    problem = !running && !verified, justNow = verified, details = listOfNotNull(transferName),
-                    dismiss = dismiss, tag = ChunksSemantics.PROTOCOL_OPERATION_STATUS))
             } else if (localQueueCommand) {
                 notice = null
                 localQueueNotice = text
@@ -658,8 +663,15 @@ internal fun ProtocolClientOperationsPanel(
                     inFlightReceipt.set(ticket)
                     busy = true
                     copied = null
-                    notice = "Copying job to ${target.label}…"
+                    val copyId = "copy:$sourceClientId:${target.id}:$hash"
+                    val starting = "Copying job to ${target.label}…"
+                    notice = if (publishCommand(copyId, starting, running = true, verified = false)) null else starting
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        var terminal = false
+                        fun finish(message: String, verified: Boolean) {
+                            terminal = true
+                            notice = if (publishCommand(copyId, message, running = false, verified = verified)) null else message
+                        }
                         try {
                             val routeRecord = if (history == null) null else withContext(Dispatchers.IO) {
                                 if (!ownerCurrent()) null else history.begin(if (late != null) RoutingHistory.Match.AUTOMATIC else when (routing.suggestion?.first) {
@@ -669,7 +681,7 @@ internal fun ProtocolClientOperationsPanel(
                                 })
                             }
                             if (late != null && routeRecord == null) {
-                                notice = "Automatic copy blocked. Check prior routing history and storage. Nothing sent."
+                                if (ownerCurrent()) finish("Automatic copy blocked. Check prior routing history and storage. Nothing sent.", false)
                                 return@launch
                             }
                             if (!ownerCurrent()) return@launch
@@ -683,10 +695,12 @@ internal fun ProtocolClientOperationsPanel(
                             val outcome = attempt.outcome
                             var aliasResult: TransferAliasStore.MoveAliasCarry? = null
                             var artResult: CarriedArt? = null
+                            var message: String
+                            var needsAttention = false
                             when (result) {
                                 is ClientJobTransfer.CopyResult.Copied -> {
                                     copied = VerifiedMoveCopy(target, requireNotNull(transfer), result, attempt.record)
-                                    notice = "Job copied to ${target.label} (confirmed). Its files download there separately." +
+                                    message = "Job copied to ${target.label} (confirmed). Its files download there separately." +
                                         (if (result.queued) " It is waiting in that client's queue." else "") +
                                         result.note?.let { " $it." }.orEmpty()
                                     // Carry the device-local name only for the still-current pair.
@@ -697,23 +711,40 @@ internal fun ProtocolClientOperationsPanel(
                                         aliasResult = carried
                                         artResult = art
                                         if (ownerCurrent() && art != null && art != CarriedArt.NONE)
-                                            notice = notice.orEmpty() + " " + art.routingResult()
-                                        if (carried == TransferAliasStore.MoveAliasCarry.FAILED)
-                                            notice = notice + " Its Chunks display name was not copied."
+                                            message += " " + art.routingResult()
+                                        if (art == CarriedArt.UNCONFIRMED) needsAttention = true
+                                        if (carried == TransferAliasStore.MoveAliasCarry.FAILED) {
+                                            message += " Its Chunks display name was not copied."
+                                            needsAttention = true
+                                        }
                                     }
                                     if (late == null && CarryJobRules.chosen(context)) CarryJobRules.carry(context, operations.client,
                                         sourceClientId, clientLabel, target, TorrentIdentity(result.hash, null), ownerCurrent)
-                                        .forEach { notice = notice.orEmpty() + " ${it.text}." }
+                                        .forEach {
+                                            message += " ${it.text}."
+                                            if (!it.carried) needsAttention = true
+                                        }
                                 }
-                                else -> notice = ProtocolOperationText.describe("Copy to ${target.label}", outcome, target.label)
+                                else -> message = ProtocolOperationText.describe("Copy to ${target.label}", outcome, target.label)
                             }
                             if (history != null) {
                                 val recorded = settleJobCopyHistory(history, routeRecord, attempt, aliasResult, artResult, rememberNames,
                                     { it == routingRegistration }, ownerCurrent)
-                                if (!recorded && ownerCurrent()) notice = notice.orEmpty() + " Routing history unavailable."
+                                if (!recorded && ownerCurrent()) {
+                                    message += " Routing history unavailable."
+                                    needsAttention = true
+                                }
                             }
-                            if (ownerCurrent()) onChanged()
+                            if (ownerCurrent()) {
+                                finish(message, result is ClientJobTransfer.CopyResult.Copied && !needsAttention &&
+                                    receiptOwner.receipt(key)?.blocksWrites != true)
+                                onChanged()
+                            }
+                        } catch (cancel: CancellationException) {
+                            if (ownerCurrent()) finish("Copy interrupted. Check the destination receipt before retrying.", false)
+                            throw cancel
                         } finally {
+                            if (!terminal) operationActivity?.invoke(null)
                             receiptOwner.cancel(ticket)
                             inFlightReceipt.compareAndSet(ticket, null)
                             busy = false

@@ -1778,6 +1778,7 @@ internal fun CombinedTransfersScreen(
                             moveTargets = outbound + addOnlyTargets,
                             moveConnections = moveConnections,
                             moveOnly = true,
+                            operationActivity = { protocolActionActivity = it },
                             localQueueGeneration = legacyQueueRegistration,
                             routingRegistration = details.observation?.let { row ->
                                 val token = row.localRegistration
@@ -1945,6 +1946,7 @@ internal fun CombinedTransfersScreen(
                             moveTargets = connectedTargets + addOnlyTargets,
                             moveConnections = moveConnections,
                             moveOnly = true,
+                            operationActivity = { protocolActionActivity = it },
                             suggestedTarget = moveSuggestionFor(connectedTargets),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(connectedTargets, names) },
