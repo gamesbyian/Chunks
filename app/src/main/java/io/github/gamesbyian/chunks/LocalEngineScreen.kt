@@ -813,8 +813,8 @@ internal fun LocalEngineScreen(
     ) {
         // A destination must only display its own content. No Back breadcrumb,
         // Add disclosure, or settings stack precedes the first transfer row.
-        val firstRunVisible = onConnections != null && showLocalFirstRunWelcome(
-            inventory.confirmed, inventoryStale, transfers.isEmpty(),
+        val firstRunVisible = showLocalFirstRunWelcome(
+            onConnections != null, inventory.confirmed, inventoryStale, transfers.isEmpty(),
             !showFirstRunWelcome, listSettings.query, addExpanded,
             listSettings.filter == LocalQueueFilter.ALL,
             inventory.restoreNotice == null,
