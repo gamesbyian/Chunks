@@ -27,20 +27,50 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal data class BatchCopyFeedback(val text: String, val verified: Boolean)
+
 /** Batch Copy Transfer to the local device for the selected server transfers (job-only). */
 @Composable
 internal fun RemoteBatchLocalCopyPanel(
     selected: List<RemoteTransfer>,
     enabled: Boolean,
-    run: suspend (List<BatchLocalCopy.Item>) -> String,
+    run: suspend (List<BatchLocalCopy.Item>) -> BatchCopyFeedback,
     /** Batch Move step 1 (local Adds + journal); null hides it. */
-    move: (suspend (List<BatchLocalCopy.Item>) -> String)? = null
+    move: (suspend (List<BatchLocalCopy.Item>) -> BatchCopyFeedback)? = null,
+    activity: ((StripItem?) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     var confirming by remember { mutableStateOf(false) }
     var confirmingMove by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    fun publish(result: BatchCopyFeedback, ongoing: Boolean = false) {
+        if (activity == null) {
+            if (!ongoing) message = result.text
+            return
+        }
+        val lines = result.text.lines()
+        activity(StripItem("legacy-remote-batch-copy", lines.first(), ongoing, problem = !ongoing && !result.verified,
+            justNow = result.verified, details = if (lines.first().length > 70) lines else lines.drop(1),
+            dismiss = if (ongoing || result.verified) null else ({ activity(null) })))
+    }
+    fun submit(runBatch: suspend (List<BatchLocalCopy.Item>) -> BatchCopyFeedback, unexpected: String) {
+        running = true
+        publish(BatchCopyFeedback("Adding to the local device one at a time…", false), ongoing = true)
+        val items = selected.map { BatchLocalCopy.Item(it.hash, it.name) }
+        scope.launch {
+            try {
+                publish(runBatch(items))
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                publish(BatchCopyFeedback("Batch interrupted. Check the local device list before trying again.", false))
+                throw cancel
+            } catch (_: Exception) {
+                publish(BatchCopyFeedback(unexpected, false))
+            } finally {
+                running = false
+            }
+        }
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Batch Copy Transfer to the local device", fontWeight = FontWeight.Bold)
         OutlinedButton(onClick = { confirming = !confirming; message = null },
@@ -57,15 +87,7 @@ internal fun RemoteBatchLocalCopyPanel(
                 style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
                 confirming = false
-                running = true
-                val items = selected.map { BatchLocalCopy.Item(it.hash, it.name) }
-                scope.launch {
-                    message = try { run(items) } catch (cancel: kotlinx.coroutines.CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        "The batch copy stopped unexpectedly. Check the local device list; nothing is retried."
-                    } finally { running = false }
-                }
+                submit(run, "The batch copy stopped unexpectedly. Check the local device list; nothing is retried.")
             }, enabled = enabled && !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Confirm copy to the local device")
             }
@@ -84,21 +106,13 @@ internal fun RemoteBatchLocalCopyPanel(
                     style = MaterialTheme.typography.bodySmall)
                 Button(onClick = {
                     confirmingMove = false
-                    running = true
-                    val items = selected.map { BatchLocalCopy.Item(it.hash, it.name) }
-                    scope.launch {
-                        message = try { move(items) } catch (cancel: kotlinx.coroutines.CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            "The batch move stopped before removal. Check the local device list; nothing was removed."
-                        } finally { running = false }
-                    }
+                    submit(move, "The batch move stopped before removal. Check the local device list; nothing was removed.")
                 }, enabled = enabled && !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("Add to the local device, then review removal")
                 }
             }
         }
-        if (running) Text("Adding to the local device one at a time…")
+        if (running && activity == null) Text("Adding to the local device one at a time…")
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
@@ -108,7 +122,7 @@ internal suspend fun runBatchLocalMove(
     context: Context, remote: RTorrentRemote, aliasScope: String, items: List<BatchLocalCopy.Item>,
     /** Source jobs observed when the owner reviewed the batch. No guessing a new save path. */
     originalTransfers: List<RemoteTransfer> = emptyList()
-): String {
+): BatchCopyFeedback {
     var waiting = 0
     var journaled = 0
     var aliasCopied = 0
@@ -148,22 +162,23 @@ internal suspend fun runBatchLocalMove(
             }
         }
     }
-    return "$text $journaled ready for removal review." +
+    return BatchCopyFeedback(text.text + "\n$journaled ready for removal review." +
         (if (waiting > 0) " $waiting waiting for Local metadata. Check destinations later without adding again." else "") +
         (if (aliasCopied > 0) " $aliasCopied display aliases carried to this device." else "") +
-        (if (aliasFailed > 0) " $aliasFailed display aliases could not be carried; edit them on the local device." else "")
+        (if (aliasFailed > 0) " $aliasFailed display aliases could not be carried; edit them on the local device." else ""),
+        items.isNotEmpty() && journaled == items.size && aliasFailed == 0)
 }
 
 /** The production runner: public-tracker magnets into the local device's verified default Place. */
 internal suspend fun runBatchLocalCopy(
     context: Context, remote: RTorrentRemote, items: List<BatchLocalCopy.Item>,
     afterReport: suspend (BatchLocalCopy.Report) -> Unit = {}
-): String {
-    BatchLocalCopy.validate(items)?.let { return it }
+): BatchCopyFeedback {
+    BatchLocalCopy.validate(items)?.let { return BatchCopyFeedback(it, false) }
     val folder = withContext(Dispatchers.IO) {
         LocalDownloadPlaces.resolve(context).selected?.let(LocalDownloadPlaces::materialize)
             ?.let { LocalOwnedAddFolder.prepare(it, "") }
-    } ?: return "The local has no verified download location yet. Open local transfers to set one up; nothing was added."
+    } ?: return BatchCopyFeedback("The local has no verified download location yet. Open local transfers to set one up; nothing was added.", false)
     val report = BatchLocalCopy.run(items,
         magnetFor = { item ->
             TorrentIdentityHandoff.prepare(item.infoHash, item.name)?.let { identity ->
@@ -180,8 +195,9 @@ internal suspend fun runBatchLocalCopy(
             }
         })
     withContext(Dispatchers.IO) { afterReport(report) }
-    return report.summary() + report.results.filter { it.second != BatchLocalCopy.Result.ADDED }
-        .take(10).joinToString("") { "\n• " + it.first.name.take(80) + ": " + it.second.label }
+    return BatchCopyFeedback(report.summary() + report.results.filter { it.second != BatchLocalCopy.Result.ADDED }
+        .take(10).joinToString("") { "\n• " + it.first.name.take(80) + ": " + it.second.label },
+        report.results.all { it.second == BatchLocalCopy.Result.ADDED })
 }
 
 

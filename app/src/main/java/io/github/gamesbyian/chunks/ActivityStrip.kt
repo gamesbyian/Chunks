@@ -260,7 +260,8 @@ private val NO_STEPS = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTr
 
 private data class FooterTransferAdmission(
     val labels: Map<EnvironmentId, String> = emptyMap(),
-    val showLocalAction: Boolean = false
+    val showLocalAction: Boolean = false,
+    val showRemoteAction: Boolean = false
 )
 
 /** The app footer may show an exact receipt outside a client gate only for an unlocked-by-policy scope. */
@@ -273,7 +274,8 @@ internal fun RootTransferActivity(
     aliasScope: String,
     profiles: List<CombinedReadOnlyProtocolProfile>,
     refresh: () -> Unit,
-    localActivity: StripItem?
+    localActivity: StripItem?,
+    remoteActivity: List<StripItem> = emptyList()
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
@@ -295,8 +297,12 @@ internal fun RootTransferActivity(
                         if (canShow(CombinedReadOnlyProtocolAdmission.privacyScope(profile)))
                             put(profile.environment, profile.label)
                 }
+                val remoteScope = remote?.let {
+                    io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope)
+                }
                 FooterTransferAdmission(labels,
-                    localUnlockedByPolicy || TransferPrivacyVisibility.current(context, activity, localScope).mayShow)
+                    localUnlockedByPolicy || TransferPrivacyVisibility.current(context, activity, localScope).mayShow,
+                    remoteScope != null && TransferPrivacyVisibility.current(context, activity, remoteScope).mayShow)
             }
         }
         admitted
@@ -306,6 +312,7 @@ internal fun RootTransferActivity(
     ActivityStrip(buildList {
         added?.let(::add)
         if (admission.showLocalAction) localActivity?.let(::add)
+        if (admission.showRemoteAction) addAll(remoteActivity)
         adds.forEach { (environment, item) -> if (environment in labels) add(item) }
         TransferRemovals.runs.forEach { run ->
             if (run.key.environment in labels) add(removalStripItem(run, refresh))

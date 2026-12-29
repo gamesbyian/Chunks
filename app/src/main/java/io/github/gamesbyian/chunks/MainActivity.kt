@@ -1677,6 +1677,9 @@ internal fun ChunksApp(
         content
     }
     val localOperationActivity = remember { mutableStateOf<StripItem?>(null) }
+    val remoteBatchScope = server to aliasScope
+    var remoteBatchLifecycle by rememberRecoveryStripItem(remoteBatchScope, TransferPrivacyRuntime.visibilityRevision)
+    var remoteBatchCopy by rememberRecoveryStripItem(remoteBatchScope, TransferPrivacyRuntime.visibilityRevision)
     val localContent: @Composable (LocalPane) -> Unit = { pane ->
         val connectedRemote = server
         val localRemoteScope = connectedRemote?.let {
@@ -2955,6 +2958,8 @@ internal fun ChunksApp(
                 Section.TRANSFERS -> RemoteEnvironmentCompositionBoundary(aliasScope, connectedRemote) {
                     TransfersScreen(
                     listState = remoteListState,
+                    lifecycleActivity = { remoteBatchLifecycle = it },
+                    copyActivity = { remoteBatchCopy = it },
                     remote = connectedRemote, onLifecycleSettled = settledRemoteMutation,
                     onMutationStarted = beginRemoteMutation,
                     aliasStore = aliasStore, aliasScope = aliasScope,
@@ -3395,7 +3400,8 @@ internal fun ChunksApp(
         if (section != Section.COMBINED) {
             RootTransferActivity(addActivityByEnvironment, retainedAddOwner.reveal, reviewActivityAdd,
                 remoteId, aliasScope, combinedProtocolProfiles.filter { it.id == verifiedReadOnlyProfileId }, refresh,
-                localOperationActivity.value.takeIf { section == Section.LOCAL })
+                localOperationActivity.value.takeIf { section == Section.LOCAL },
+                if (section == Section.TRANSFERS) listOfNotNull(remoteBatchLifecycle, remoteBatchCopy) else emptyList())
         }
         AuthenticatedTransfersFooter(
             optionsOpen = null,

@@ -6,12 +6,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -91,6 +93,41 @@ class RemoteBatchLifecycleLargeTextTest {
         assertEquals(1, attempts)
         assertEquals(0, settled)
         assertTrue("Gate refusal must never send a lifecycle RPC", commands.isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+    fun legacyBatchesShareTheStripAndKeepIndependentResults() {
+        val lifecycle = mutableStateOf<StripItem?>(null)
+        val copy = mutableStateOf<StripItem?>(null)
+        rule.setContent {
+            ChunksTheme {
+                Surface {
+                    Column(Modifier.fillMaxSize()) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            RemoteBatchLifecyclePanel(selected, enabled = true, onMutationStarted = { true },
+                                onSettled = {}, performLifecycle = { _, start -> LifecycleOutcome.Uncertain(start) },
+                                activity = { lifecycle.value = it })
+                            RemoteBatchLocalCopyPanel(selected, enabled = true,
+                                run = { BatchCopyFeedback("Two Local destinations confirmed.", true) },
+                                activity = { copy.value = it })
+                        }
+                        ActivityStrip(listOfNotNull(lifecycle.value, copy.value))
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText("Start 1").performScrollTo().performClick()
+        rule.onNodeWithText("Confirm Start").performScrollTo().performClick()
+        rule.waitUntil(5_000) { lifecycle.value?.problem == true }
+        rule.onNodeWithText("Copy Transfer to the local device (2)…").performScrollTo().performClick()
+        rule.onNodeWithText("Confirm copy to the local device").performScrollTo().performClick()
+        rule.waitUntil(5_000) { copy.value?.justNow == true }
+        rule.onNodeWithText("+1").performClick()
+        val failure = requireNotNull(lifecycle.value)
+        rule.onNodeWithContentDescription("Dismiss ${failure.text}").performClick()
+        rule.onNodeWithText("Two Local destinations confirmed.").assertExists()
+        assertNull(lifecycle.value)
     }
 
     @Test
