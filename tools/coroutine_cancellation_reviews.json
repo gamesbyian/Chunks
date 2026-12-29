@@ -258,26 +258,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "2a50a2ddacea5dd42a5b89f6",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "Body calls vault.rememberingEnabled/setRememberingEnabled, profileRoster.clearAll and RemoteProfileForget.all, all plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "broad-catch",
   "fingerprint": "2aff5142021780197ecdf0ad",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "RemoteProfileForget.forget and keepNothing, aliasScopeOf and serverIdOfAliasScope are plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "broad-catch",
-  "fingerprint": "ed8200a255ca3c694dcfebbf",
-  "count": 2,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RemoteProfileForget.all is a plain fun."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
