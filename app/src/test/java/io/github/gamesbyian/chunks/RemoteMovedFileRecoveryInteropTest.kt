@@ -36,13 +36,35 @@ class RemoteMovedFileRecoveryInteropTest {
 
     @Test fun partialRecoveryVerifiesSurvivingPiecesWithoutStarting() = recoverAndObserve(start = false, renamed = true, partial = true)
 
+    @Test fun modifiedPartialCopyDoesNotChangeRegistration() =
+        recoverAndObserve(start = false, renamed = true, partial = true, corruptCopy = true)
+
     @Test fun refusesACompetingNoncanonicalEnclosingDirectory() = recoverAndObserve(start = false, competing = true)
 
     @Test fun revocationAfterRebindPreventsRecheckAndStart() = recoverAndObserve(start = true, revokeAtRecheck = true)
 
+    @Test fun revocationDuringDirectoryPreflightPreventsCreation() {
+        assumeTrue(env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())
+        val root = Files.createTempDirectory(File(env("ROOT")).toPath(), "revoked-directory-").toFile()
+        val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${env("SSH_PORT")}", env("SSH_USER"), env("SSH_PIN"), root.path))
+        val target = File(root, "would-have-been-created")
+        var checks = 0
+        try {
+            SftpReadTree(place, SftpDelivery.Route { _, _, _ -> null }, { true },
+                SftpDelivery.Login { ssh, user -> ssh.authPublickey(user, env("SSH_KEY")) }, strict = true).use { tree ->
+                val failure = runCatching { tree.createRecoveryDirectory(target.path) { ++checks == 1 } }.exceptionOrNull()
+                assertEquals("Recovery authorization ended", failure?.message)
+                assertEquals(2, checks)
+                assertFalse(target.exists())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun recoverAndObserve(start: Boolean, renamed: Boolean = false, scattered: Boolean = false,
                                   ambiguous: Boolean = false, partial: Boolean = false, competing: Boolean = false,
-                                  revokeAtRecheck: Boolean = false) = runBlocking {
+                                  revokeAtRecheck: Boolean = false, corruptCopy: Boolean = false) = runBlocking {
         assumeTrue(env("URL").startsWith("http://127.0.0.1:") && env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())
         val root = Files.createTempDirectory(File(env("ROOT")).toPath(), "recovery-").toFile()
         val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${env("SSH_PORT")}", env("SSH_USER"), env("SSH_PIN"), root.path))
@@ -124,6 +146,13 @@ class RemoteMovedFileRecoveryInteropTest {
             if (renamed) assertEquals(2, plan.copyPaths.size)
             else assertEquals(File(new, name).path, plan.folder)
             assertEquals(2, plan.files)
+            if (corruptCopy) {
+                assertTrue(restored.getOrThrow().message.contains("Could not verify"))
+                assertEquals(existing.directory, job().directory)
+                assertFalse(job().started)
+                assertArrayEquals(files.getValue("a.bin"), requireNotNull(originalLocations["a.bin"]).readBytes())
+                return@runBlocking
+            }
             if (competing) {
                 val otherName = "independent-name-$name"
                 val other = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(otherName,
@@ -138,6 +167,8 @@ class RemoteMovedFileRecoveryInteropTest {
             }
             val restored = runCatching {
                 recovery.restore(plan, start) { step ->
+                    if (corruptCopy && step.startsWith("Verifying copied files"))
+                        File(plan.folder, "a.bin").writeBytes(ByteArray(files.getValue("a.bin").size))
                     if (revokeAtRecheck && step.startsWith("Waiting for rTorrent")) current = false
                 }
             }

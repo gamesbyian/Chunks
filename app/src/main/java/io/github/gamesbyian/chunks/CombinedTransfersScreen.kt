@@ -1225,10 +1225,11 @@ internal fun CombinedTransfersScreen(
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
     var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
+    var protocolActionActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
     var batchRecoveryActivity by rememberRecoveryStripItem(server?.authenticatedSession, privacyVisibilityRevision)
     val activityItems = combinedTransferActivity(appActivity, addActivityByEnvironment, addReveal, onReviewAdd,
         aliasScopes.keys, labels, rowLabels, listRefresh, sources, sourcesByEnvironment, batchControls,
-        localPrivacy.mayShow, recoveryActivity, batchRecoveryActivity)
+        localPrivacy.mayShow, recoveryActivity, batchRecoveryActivity, protocolActionActivity)
 
 
     // Quick Start/Stop for one expanded row uses the SAME canonical command path as batch
@@ -1604,7 +1605,9 @@ internal fun CombinedTransfersScreen(
                     observedDownloadDirectory = details.observation?.reportedSaveFolder,
                     isOwnerCurrent = { protocolOwnerCurrent(profile) },
                     remoteFolderPicker = mappingFolderPicker,
-                    copyOwner = copyOwner
+                    copyOwner = copyOwner,
+                    recoveryActivity = { recoveryActivity = it },
+                    operationActivity = { protocolActionActivity = it }
                 )
                 if (focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                     val createOperations = requireNotNull(profile.operations)
@@ -2766,7 +2769,8 @@ private fun combinedTransferActivity(
     controls: CombinedBatchViewControls,
     localMayShow: Boolean,
     recovery: StripItem?,
-    batchRecovery: StripItem?
+    batchRecovery: StripItem?,
+    protocolAction: StripItem?
 ): List<StripItem> {
     val added = addedStripItem(reveal, { id ->
         if (id in visible) environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()) else null
@@ -2776,7 +2780,7 @@ private fun combinedTransferActivity(
     }
     return appActivity + addReceipts.mapNotNull { (environment, item) ->
         item.takeIf { environment in visible }
-    } + listOfNotNull(recovery, batchRecovery, added) + transferActivity(refresh, TransferRemovals.runs.toList(), sources,
+    } + listOfNotNull(recovery, batchRecovery, protocolAction, added) + transferActivity(refresh, TransferRemovals.runs.toList(), sources,
         visible = visible::contains, batchRunning = controls.batchRunning, quickName = quick,
         priority = controls.filePriority, localChange = localMayShow && LocalDetailsRuns.running.isNotEmpty())
 }

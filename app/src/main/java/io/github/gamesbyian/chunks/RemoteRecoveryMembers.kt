@@ -40,8 +40,12 @@ internal class RecoveryMemberTree(
 
 /** Only full assemblies can be certified for v1, which may share pieces across adjacent files. */
 internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nodes: List<MappedTree.Node>) {
-    private val bySize = nodes.groupBy { it.size }
-    private val choices = layout.map { (path, size) -> path to bySize[size].orEmpty().sortedBy { it.id } }
+    private val bySize = nodes.distinctBy { it.id }.groupBy { it.size }
+    private val choices = layout.map { (path, size) ->
+        path to bySize[size].orEmpty().sortedWith(compareByDescending<MappedTree.Node> {
+            it.id.endsWith("/" + path.joinToString("/"))
+        }.thenByDescending { it.name == path.last() }.thenBy { it.id })
+    }
     val missing = choices.filter { it.second.isEmpty() }.map { it.first.joinToString("/") }
 
     fun unambiguousMembers(): List<RecoveryMember> {
@@ -50,35 +54,41 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
         return single.filter { counts[it.source.id] == 1 }
     }
 
-    fun within(limit: Int): Boolean {
-        var count = 1
-        for ((_, options) in choices) {
-            if (options.isEmpty() || options.size > limit / count) return false
-            count *= options.size
-        }
-        return true
-    }
+    data class Search(val matches: List<List<RecoveryMember>>, val exhausted: Boolean)
 
-    suspend fun verified(verify: suspend (List<RecoveryMember>) -> Boolean): List<List<RecoveryMember>> {
+    /** Search distinct assignments in the most constrained order while bounding work even if none exist. */
+    suspend fun search(verify: suspend (List<RecoveryMember>) -> Boolean?): Search {
+        val ordered = choices.sortedBy { it.second.size }
         val matches = mutableListOf<List<RecoveryMember>>()
         val picked = mutableListOf<RecoveryMember>()
         val used = hashSetOf<String>()
+        var completed = 0
+        var steps = 0
+        var exhausted = false
         suspend fun visit(index: Int) {
             currentCoroutineContext().ensureActive()
-            if (index == choices.size) {
-                if (verify(picked)) matches += picked.toList()
+            if (matches.size >= 2 || exhausted) return
+            if (index == ordered.size) {
+                val result = if (++completed <= 64) verify(picked) else null
+                if (result == null) exhausted = true
+                if (result == true) matches += picked.toList()
                 return
             }
-            val (path, candidates) = choices[index]
+            val (path, candidates) = ordered[index]
             for (candidate in candidates) {
+                if (++steps > 20_000) {
+                    exhausted = true
+                    break
+                }
                 if (!used.add(candidate.id)) continue
                 picked += RecoveryMember(path, candidate)
                 visit(index + 1)
                 picked.removeAt(picked.lastIndex)
                 used.remove(candidate.id)
+                if (matches.size >= 2 || exhausted) break
             }
         }
         visit(0)
-        return matches
+        return Search(matches, exhausted)
     }
 }

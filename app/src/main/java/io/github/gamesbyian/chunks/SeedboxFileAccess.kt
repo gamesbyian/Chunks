@@ -15,6 +15,7 @@ internal data class SeedboxFileAccess(
     companion object {
         private val accountName = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
         private val homeVolume = Regex("home[0-9]*")
+        private val rapidPremium = Regex("(?:rt|dg|tr)-([0-9]{1,3}(?:-[0-9]{1,3}){3})\\.a\\.seedbox\\.vip")
         private val seedhostRpc = Regex("(?:rutorrent[0-9]*|RPC[0-9]+)", RegexOption.IGNORE_CASE)
 
         fun provider(endpoint: String): RemoteProviderCatalog.Provider? =
@@ -71,7 +72,12 @@ internal data class SeedboxFileAccess(
             val host = endpoint.host.lowercase(Locale.ROOT)
             val account = login.username.takeIf(accountName::matches) ?: return null
             val path = RemotePaths.segments(root) ?: return null
+            val documented = derive(login, root)
             return when {
+                documented?.provider?.id in setOf("seedhost", "whatbox") -> {
+                    val provenHost = URI(requireNotNull(documented).folder.base).host
+                    Sftp("$provenHost:22", account)
+                }
                 ultraHost(host, account) && path.take(2) == listOf("home", account) && path.size > 2 ->
                     Sftp("$host:22", account)
                 host == "$account.cloud.seedboxes.cc" && path.take(3) == listOf("home", account, "files") ->
@@ -90,17 +96,22 @@ internal data class SeedboxFileAccess(
         }
 
         fun webDav(login: RemoteCredentials): Pair<String, String>? {
-            val host = endpointUri(login.endpoint)?.host?.lowercase(Locale.ROOT) ?: return null
-            if (!ultraHost(host, login.username)) return null
-            return "https://$host/webdav/" to login.username
+            val host = endpointUri(login.endpoint, alternatePort = 1443)?.host?.lowercase(Locale.ROOT) ?: return null
+            if (ultraHost(host, login.username) && endpointUri(login.endpoint) != null)
+                return "https://$host/webdav/" to login.username
+            val encodedIp = rapidPremium.matchEntire(host)?.groupValues?.get(1) ?: return null
+            if (encodedIp.split('-').any { part -> part.toInt().let { it > 255 || it.toString() != part } }) return null
+            // RapidSeedbox documents the same dedicated IP in these Premium app and WebDAV hosts.
+            // Its WebDAV login may be different. Leave it blank and never forward the application's password.
+            return "https://dav-$encodedIp.a.seedbox.vip/" to ""
         }
 
         private fun ultraHost(host: String, account: String) = accountName.matches(account) &&
             host.endsWith(".usbx.me") &&
             host.removeSuffix(".usbx.me").split('.').let { it.size == 2 && it.first() == account && it.last().isNotEmpty() }
 
-        private fun endpointUri(value: String): URI? = try {
-            URI(value.trim()).takeIf { it.scheme.equals("https", true) && it.port in setOf(-1, 443) &&
+        private fun endpointUri(value: String, alternatePort: Int = 443): URI? = try {
+            URI(value.trim()).takeIf { it.scheme.equals("https", true) && it.port in setOf(-1, 443, alternatePort) &&
                 !it.host.isNullOrBlank() && it.rawUserInfo == null && it.rawQuery == null && it.rawFragment == null &&
                 '%' !in it.rawPath.orEmpty() }
         } catch (_: IllegalArgumentException) {

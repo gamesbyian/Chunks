@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -124,6 +125,21 @@ class WebFolderReadRoutesTest {
         server.status = 302
         assertEquals(MappingCheck.Reason.PLACE, (prove("fixture-file-password") as MappingCheck.Refused).reason)
         assertTrue(server.asked.all { it.host == "ds12345.seedhost.eu" })
+    }
+
+    @Test fun providerRoutesUseExactDocumentedTenantAndPremiumHost() {
+        val seedhost = RemoteCredentials("https://alice.ds4321.seedhost.eu/RPC2", "alice", "fixture")
+        assertEquals(SeedboxFileAccess.Companion.Sftp("ds4321.seedhost.eu:22", "alice"),
+            SeedboxFileAccess.sftp(seedhost, "/home2/alice/downloads"))
+        assertNull(SeedboxFileAccess.sftp(seedhost, "/home2/bob/downloads"))
+        val whatbox = seedhost.copy(endpoint = "https://fixture.whatbox.ca/webui/")
+        assertEquals(SeedboxFileAccess.Companion.Sftp("fixture.whatbox.ca:22", "alice"),
+            SeedboxFileAccess.sftp(whatbox, "/home/alice/files"))
+        val rapid = seedhost.copy(endpoint = "https://tr-192-0-2-42.a.seedbox.vip:1443/transmission/rpc")
+        assertEquals("https://dav-192-0-2-42.a.seedbox.vip/" to "", SeedboxFileAccess.webDav(rapid))
+        assertNull(SeedboxFileAccess.webDav(rapid.copy(endpoint = "https://tr-999-0-2-42.a.seedbox.vip/")))
+        assertNull(SeedboxFileAccess.webDav(rapid.copy(endpoint = "https://rapidseedbox12345-rt.swift-032.seedbox.vip/")))
+        assertNull(SeedboxFileAccess.webDav(rapid.copy(endpoint = "https://rt-192-0-2-42.a.seedbox.vip.other.example/")))
     }
 
     @Test fun onlyOneExactHttpsFolderIsAccepted() {

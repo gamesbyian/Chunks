@@ -107,6 +107,23 @@ class RemoteStandingCopiesTest {
     private fun map(tree: String): RemotePathRule = RemotePathRule("/data", tree, RemotePathRule.Proof("a".repeat(40), 1, 1, 1))
         .also { assertTrue(RemotePathRuleStore(app).add("studio", it)) }
 
+    @Test fun legacyStandingPermissionKeepsItsOriginalRouteAcrossReplacementAndRestart() {
+        val mapping = map("content://server/tree")
+        val store = RemotePathRuleStore(app)
+        val legacy = RemoteStandingCopies.Rule("studio", binding, mapping.remoteRoot, "content://card/tree",
+            unmetered = false, charging = false)
+        File(app.noBackupFilesDir, "remote-standing-copies.json")
+            .writeText(RemoteStandingCopies.encode(listOf(legacy)).toString())
+        RemoteStandingCopies.restart()
+
+        val replacement = mapping.copy(treeUri = "content://different-server/tree")
+        assertTrue(store.replace("studio", mapping, replacement))
+        RemoteStandingCopies.restart()
+        RemoteStandingCopies.load(app)
+        assertEquals(mapping.treeUri, RemoteStandingCopies.rules!!.single().sourceRoute)
+        assertEquals(replacement, (store.read("studio") as RemotePathRuleStore.Read.Rules).rules.single())
+    }
+
     @Test fun finishedTransfersGoToAnotherServerWithItsOwnSavedPassword() {
         val disk = temp.newFolder("other server")
         val ssh = io.github.gamesbyian.chunks.storage.LocalOpenSsh(temp.newFolder("ssh"))

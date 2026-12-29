@@ -84,6 +84,18 @@ internal object RemoteStandingCopies {
             else runCatching { decode(JSONObject(String(stored.readFully(), Charsets.UTF_8))) }.getOrNull()
     }
 
+    /** Bind older permissions to their existing route before its mapping can change. */
+    @Synchronized fun pinLegacySources(context: Context, profileId: String): Boolean {
+        load(context)
+        val now = rules ?: return true // An unreadable rule store cannot dispatch any automation.
+        val next = now.map { rule ->
+            if (rule.profileId == profileId && rule.sourceRoute == null)
+                rule.copy(sourceRoute = mapping(context, rule)?.treeUri.orEmpty())
+            else rule
+        }
+        return next == now || save(context, next)
+    }
+
     @androidx.annotation.VisibleForTesting
     @Synchronized internal fun restart() { loaded = false; rules = emptyList(); tries.clear() }
 

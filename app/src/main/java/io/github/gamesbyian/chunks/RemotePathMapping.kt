@@ -368,8 +368,7 @@ internal object RemotePathMapper {
             }
             val from = first * pieceLength
             val end = if (after == count) total else after * pieceLength
-            val readLimit = if (allPieces) allPiecesLimit else MAX_SAMPLE_BYTES
-            if (pieces.realBytes(from, end) !in 1..readLimit) return refuse(MappingCheck.Reason.READ_LIMIT)
+            if (pieces.realBytes(from, end) !in 1..allPiecesLimit) return refuse(MappingCheck.Reason.READ_LIMIT)
             val matches = try {
                 verifySpan(tree, nodes, pieces, first, from, end, selected, current)
             } catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }
@@ -392,7 +391,8 @@ internal object RemotePathMapper {
             start0 += file.sizeBytes
         }
         found.removeAll { it.path in unproved || target != null && it.path != layout[target].path }
-        val chosen = ((if (whole) listOf(0, count - 1) else emptyList()) + middles).distinct().take(MAX_PIECES).sorted()
+        val sampleLimit = minOf(MAX_PIECES, (MAX_SAMPLE_BYTES / pieceLength).coerceAtLeast(1).toInt())
+        val chosen = ((if (whole) listOf(0, count - 1) else emptyList()) + middles).distinct().take(sampleLimit).sorted()
         if (chosen.isEmpty()) return refuse(MappingCheck.Reason.SOME_FILES)
         if (chosen.sumOf { piece -> pieces.realBytes(piece * pieceLength, (piece + 1) * pieceLength) } >
             MAX_SAMPLE_BYTES) return refuse(MappingCheck.Reason.READ_LIMIT)
