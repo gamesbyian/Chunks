@@ -1,6 +1,6 @@
 # Chunks agent operating instructions
 
-**Goal:** Complete the approved Android app as quickly as practical, with final commercial-grade quality intact. [Accelerated development](docs/ACCELERATED-DEVELOPMENT.md) governs this phase. Implement production functionality, verify in proportion to risk and integrate your own work. Final review and comprehensive qualification follow functional completion.
+**Goal:** Complete the approved Android app as quickly as practical, with final commercial-grade quality intact. [Accelerated development](docs/ACCELERATED-DEVELOPMENT.md) governs this phase. Implement production functionality, verify in proportion to risk and integrate your own work. Final review and comprehensive qualification follow functional completion. **Scheduled owner-directed exception:** [V1 engineering consolidation](docs/V1-ENGINEERING-CONSOLIDATION.md) follows hands-on refinements and precedes final qualification. When separately dispatched, its comprehensive source review and justified corrective refactoring are assigned work, not prohibited blanket audits or speculative refactors. Preserve the ordinary lean policy outside that campaign.
 
 ## Start and authority
 
