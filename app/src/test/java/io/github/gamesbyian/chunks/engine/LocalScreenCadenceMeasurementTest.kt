@@ -2,12 +2,12 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.LocalScreenObservationPump
 import io.github.gamesbyian.chunks.LocalScreenPollOutcome
-import io.github.gamesbyian.chunks.LocalScreenReadPace
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,15 +39,18 @@ class LocalScreenCadenceMeasurementTest {
             await { (local.status(hash)?.doneBytes ?: 0L) > 0L }
 
             val pump = LocalScreenObservationPump<Pair<Long, Int>>(worker)
-            val pace = LocalScreenReadPace()
             val shown = mutableListOf<Triple<Long, Long, Int>>()
             fun now() = System.nanoTime() / 1_000_000
             runBlocking {
-                val end = now() + 8_000
-                while (now() < end) {
-                    (pump.takeCompleted() as? LocalScreenPollOutcome.Fresh)?.value?.let { (readAt, ppm) -> shown += Triple(now(), readAt, ppm) }
-                    if (pace.begin()) pump.tryObserve { val status = local.list().single(); now() to status.progressPpm }
-                    pace.rest(pump::hasCompleted)
+                withTimeoutOrNull(8_000) {
+                    pump.observe(
+                        consume = { outcome ->
+                            val (readAt, ppm) = (outcome as LocalScreenPollOutcome.Fresh).value
+                            shown += Triple(now(), readAt, ppm)
+                        },
+                        overdue = { error("The native read stalled") },
+                        prepareRead = { { val status = local.list().single(); now() to status.progressPpm } }
+                    )
                 }
             }
             val gaps = shown.zipWithNext { a, b -> b.first - a.first }.sorted()

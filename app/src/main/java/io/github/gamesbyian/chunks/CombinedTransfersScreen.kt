@@ -3233,44 +3233,43 @@ private fun ObserveLocalInventory(
 ) {
     LaunchedEffect(inventory) {
         with(inventory) {
-            val pace = LocalScreenReadPace()
-            while (true) {
-                when (val outcome = CombinedLocalReader.pump.takeCompleted()) {
-                    is LocalScreenPollOutcome.Fresh -> {
-                        val (list, sample) = outcome.value
-                        localRunning = list != null
-                        if (list == null) {
-                            // The engine went away: nothing here is live any more.
-                            localConfirmed = false
-                            localFrame = LocalInventoryFrame(emptyList(), stale = false)
-                            localObservedAt = null
-                        }
-                        // A read sampled before or during a local command cannot clear its readback latch.
-                        if (list != null && LocalMutationFence.revision.acceptObservation(sample, list)) {
-                            if (target.value != null && localConfirmed && !localFrame.stale && mayRestoreLocal.value()) {
-                                boundLocalDetailTarget(target.value, localFrame.entries, list)?.let { target.value = it }
+            CombinedLocalReader.pump.observe(
+                consume = { outcome ->
+                    when (outcome) {
+                        is LocalScreenPollOutcome.Fresh -> {
+                            val (list, sample) = outcome.value
+                            localRunning = list != null
+                            if (list == null) {
+                                // The engine went away: nothing here is live any more.
+                                localConfirmed = false
+                                localFrame = LocalInventoryFrame(emptyList(), stale = false)
+                                localObservedAt = null
                             }
-                            localFrame = LocalInventoryFrame(list, stale = false)
-                            localConfirmed = true
-                            localObservedAt = System.currentTimeMillis()
+                            // A read sampled before or during a local command cannot clear its readback latch.
+                            if (list != null && LocalMutationFence.revision.acceptObservation(sample, list)) {
+                                if (target.value != null && localConfirmed && !localFrame.stale && mayRestoreLocal.value()) {
+                                    boundLocalDetailTarget(target.value, localFrame.entries, list)?.let { target.value = it }
+                                }
+                                localFrame = LocalInventoryFrame(list, stale = false)
+                                localConfirmed = true
+                                localObservedAt = System.currentTimeMillis()
+                            }
                         }
+                        LocalScreenPollOutcome.Unavailable -> localFrame = localFrame.copy(stale = true)
                     }
-                    LocalScreenPollOutcome.Unavailable -> localFrame = localFrame.copy(stale = true)
-                    null -> Unit
+                },
+                overdue = { localFrame = localFrame.copy(stale = true) },
+                prepareRead = {
+                    val sample = LocalMutationFence.revision.snapshot()
+                    val read = {
+                        // Unknown/locked privacy cannot initiate the existing stopped-only restore.
+                        val engine = LocalEngineHolder.current() ?: if (mayRestoreLocal.value())
+                            LocalEngineHolder.restoreIfSaved(context) else null
+                        engine?.list() to sample
+                    }
+                    read
                 }
-                if ((CombinedLocalReader.pump.inFlightMillis() ?: 0L) >= 15_000L)
-                    localFrame = localFrame.copy(stale = true)
-                val sample = LocalMutationFence.revision.snapshot()
-                if (pace.begin()) CombinedLocalReader.pump.tryObserve {
-                    // Reuse the existing stopped-only restore path. Fresh/remote-only
-                    // installs with no saved local session never open a native engine.
-                    // Unknown/locked privacy cannot initiate restoration.
-                    val engine = LocalEngineHolder.current() ?: if (mayRestoreLocal.value())
-                        LocalEngineHolder.restoreIfSaved(context) else null
-                    engine?.list() to sample
-                }
-                pace.rest(CombinedLocalReader.pump::hasCompleted)
-            }
+            )
         }
     }
 }

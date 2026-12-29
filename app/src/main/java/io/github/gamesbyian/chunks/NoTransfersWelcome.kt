@@ -99,6 +99,7 @@ internal fun configuredRemoteForWelcome(
 
 /** An initial/stale/filtered empty list is not evidence of an unused setup. */
 internal fun showLocalFirstRunWelcome(
+    hasConnectionsAction: Boolean,
     inventoryConfirmed: Boolean,
     inventoryStale: Boolean,
     inventoryEmpty: Boolean,
@@ -108,7 +109,7 @@ internal fun showLocalFirstRunWelcome(
     filterIsDefault: Boolean = true,
     restoreHealthy: Boolean = true,
     noIncomingSource: Boolean = true
-): Boolean = inventoryConfirmed && !inventoryStale && inventoryEmpty &&
+): Boolean = hasConnectionsAction && inventoryConfirmed && !inventoryStale && inventoryEmpty &&
     !hasRemoteEnvironment && search.isBlank() && !addOpen && filterIsDefault &&
     restoreHealthy && noIncomingSource
 

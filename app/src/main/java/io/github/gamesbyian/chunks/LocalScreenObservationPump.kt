@@ -47,6 +47,21 @@ internal class LocalScreenObservationPump<T>(
 
     fun hasCompleted(): Boolean = latest.get() != null
 
+    /** Drive a mounted screen's observations without awaiting its native worker. */
+    suspend fun observe(
+        consume: suspend (LocalScreenPollOutcome<T>) -> Unit,
+        overdue: () -> Unit,
+        prepareRead: () -> () -> T
+    ) {
+        val pace = LocalScreenReadPace()
+        while (true) {
+            takeCompleted()?.let { consume(it) }
+            if ((inFlightMillis() ?: 0L) >= 15_000L) overdue()
+            if (pace.begin()) tryObserve(prepareRead())
+            pace.rest(::hasCompleted)
+        }
+    }
+
     /** Monotonic age; null when no JNI observation is outstanding. */
     fun inFlightMillis(nowNanos: Long = System.nanoTime()): Long? =
         admission.inFlightMillis(nowNanos)
