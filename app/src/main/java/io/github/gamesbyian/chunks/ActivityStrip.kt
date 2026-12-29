@@ -47,6 +47,9 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UniversalAddDisplayStage
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
+import io.github.gamesbyian.chunks.privacy.activityOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -269,14 +272,18 @@ internal fun RootTransferActivity(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
-    val labels = androidx.compose.runtime.key(context, revision, remote, aliasScope, profiles) {
+    val visibility = TransferPrivacyRuntime.visibilityRevision
+    val localGate = localActivity != null
+    val activity = context.activityOrNull()
+    val labels = androidx.compose.runtime.key(context, revision, visibility, localGate, remote, aliasScope, profiles) {
         val admitted by produceState<Map<EnvironmentId, String>>(emptyMap()) {
             value = withContext(Dispatchers.IO) {
                 val store = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore(context)
                 fun canShow(scope: String?) = scope != null &&
                     store.mode(scope) == io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER
                 buildMap {
-                    if (canShow(TransferCollectionStore.LOCAL_ENGINE_SCOPE))
+                    val localScope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+                    if (canShow(localScope) || localGate && TransferPrivacyVisibility.current(context, activity, localScope).mayShow)
                         put(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "this device")
                     if (remote != null && canShow(io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
                             .fromAuthenticatedAliasScope(aliasScope))) put(remote, "rTorrent")
