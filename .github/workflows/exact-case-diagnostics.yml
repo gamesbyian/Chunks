@@ -39,6 +39,7 @@ on:
           - artwork-details
           - artwork-disabled
           - artwork-cohort
+          - artwork-assignment-storage
           - discovery-open
           - discovery-comparison-viewport
           - discovery-viewport-predecessors
