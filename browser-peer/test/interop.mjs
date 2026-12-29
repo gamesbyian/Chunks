@@ -359,11 +359,12 @@ async function exercise() {
     }
     paint()
     window.cameras = []
+    window.releaseCamera = []
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async options => {
       if (options.audio !== false) throw new Error()
       const stream = canvas.captureStream(10)
-      window.cameras.push(stream.getTracks()[0])
-      if (defer && window.cameras.length === 1) await new Promise(resolve => { window.release = resolve })
+      const index = window.cameras.push(stream.getTracks()[0]) - 1
+      if (defer && index < 2) await new Promise(resolve => { window.releaseCamera[index] = resolve })
       const timer = setInterval(() => {
         if (stream.active) paint()
         else clearInterval(timer)
@@ -375,10 +376,14 @@ async function exercise() {
   await scan.click('#scan')
   await scan.waitForFunction(() => window.cameras.length === 1)
   await scan.click('#cancelScan')
-  await scan.evaluate(() => window.release())
+  await scan.click('#scan')
+  await scan.waitForFunction(() => window.cameras.length === 2)
+  await scan.evaluate(() => window.releaseCamera[0]())
   await scan.waitForFunction(() => window.cameras[0].readyState === 'ended')
   assert.equal(await scan.inputValue('#code'), '')
-  await scan.click('#scan')
+  assert.equal(await scan.isVisible('#cancelScan'), true)
+  assert.equal(await scan.evaluate(() => window.cameras[1].readyState), 'live')
+  await scan.evaluate(() => window.releaseCamera[1]())
   await scan.waitForFunction(() => document.querySelector('#code').value, null, { timeout: 10000 })
   assert.equal(await scan.inputValue('#code'), code)
   assert.equal(await scan.evaluate(() => window.cameras[1].readyState), 'ended')
