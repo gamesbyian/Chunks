@@ -576,7 +576,7 @@ internal fun CombinedTransfersScreen(
     searchState: androidx.compose.runtime.MutableState<String>? = null,
     initialAddSearch: String? = null,
     onManualSearchEdited: () -> Unit = {},
-    addReceipts: List<UniversalAddTransferReceipt> = emptyList(),
+    addActivityByEnvironment: List<Pair<EnvironmentId, StripItem>> = emptyList(),
     onReviewAdd: (EnvironmentId) -> Unit = {},
     /** What the app itself is doing or has just done, for the strip above the footer. */
     appActivity: List<StripItem> = emptyList(),
@@ -1224,8 +1224,8 @@ internal fun CombinedTransfersScreen(
         }
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
-    val addActivity = addReceipts.filter { it.key.environment in aliasScopes }.mapNotNull { receipt ->
-        androidx.compose.runtime.key(receipt.key) { addStripItem(receipt, onReviewAdd) }
+    val addActivity = addActivityByEnvironment.mapNotNull { (environment, item) ->
+        item.takeIf { environment in aliasScopes }
     }
     val activityItems = appActivity + addActivity +
         listOfNotNull(addedStripItem(addReveal, { id -> environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()).takeIf { id in aliasScopes } }, onReviewAdd)) + transferActivity(listRefresh, TransferRemovals.runs.toList(), sources,

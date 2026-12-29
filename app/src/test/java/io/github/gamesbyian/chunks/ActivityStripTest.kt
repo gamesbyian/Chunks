@@ -89,6 +89,39 @@ class ActivityStripTest {
         rule.onRoot().captureRoboImage("build/chunks-visual/activity-strip-320-200pct.png")
     }
 
+    @Test fun rootShowsConcurrentExactReceiptsAndHidesAnUnadmittedClient() {
+        val local = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
+        var showAddRoot by mutableStateOf(true)
+        var failure by mutableStateOf(true)
+        val job = StripItem("checking", "Checking the Add on this device", true)
+        val unknown = StripItem("unadmitted", "Other account receipt", false, problem = true)
+        rule.setContent { ChunksTheme { Surface {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth().testTag("root")) {
+                    Text(if (showAddRoot) "Add" else "Options")
+                }
+                RootTransferActivity(listOf(local to job, locked to unknown), null, {}, null, "", emptyList(), {},
+                    if (failure) StripItem("local-screen", "Removal unconfirmed", false,
+                        problem = true, dismiss = { failure = false }) else null)
+                Box(Modifier.testTag("footer")) {
+                    AuthenticatedTransfersFooter(optionsOpen = null, onTransfers = {}, onAdd = {}, onOptions = {}, onConnections = {})
+                }
+            }
+        } } }
+        rule.onNodeWithText("Checking the Add on this device").assertExists()
+        rule.onNodeWithText("+1").performClick()
+        rule.onNodeWithText("Removal unconfirmed").assertExists()
+        rule.onNodeWithText("Other account receipt").assertDoesNotExist()
+        rule.runOnIdle { showAddRoot = false }
+        rule.onNodeWithText("Options").assertExists()
+        rule.onNodeWithText("Removal unconfirmed").assertExists()
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Dismiss Removal unconfirmed")).performClick()
+        rule.onNodeWithText("Removal unconfirmed").assertDoesNotExist()
+        rule.onNodeWithText("Checking the Add on this device").assertExists()
+        assertEquals(rule.onNodeWithTag("footer").getUnclippedBoundsInRoot().top,
+            rule.onNodeWithTag(ChunksSemantics.ACTIVITY_STRIP).getUnclippedBoundsInRoot().bottom)
+    }
+
     @Test fun artworkWorkOfALockedClientIsNeverNamedOrCounted() {
         var steps by mutableStateOf(mapOf(media(open, 1) to MediaActivityStep.IDENTIFYING, media(locked, 2) to MediaActivityStep.IDENTIFYING))
         var shown: StripItem? = null

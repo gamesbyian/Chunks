@@ -1676,6 +1676,7 @@ internal fun ChunksApp(
         }
         content
     }
+    val localOperationActivity = remember { mutableStateOf<StripItem?>(null) }
     val localContent: @Composable (LocalPane) -> Unit = { pane ->
         val connectedRemote = server
         val localRemoteScope = connectedRemote?.let {
@@ -1690,6 +1691,7 @@ internal fun ChunksApp(
             LocalEngineScreen(
                 pane = pane,
                 showNavigationFooter = false,
+                operationActivity = localOperationActivity,
                 listScroll = when (pane) {
                     LocalPane.ADD -> localNavigation.localAddScroll
                     LocalPane.OPTIONS -> localNavigation.localOptionsScroll
@@ -1981,6 +1983,48 @@ internal fun ChunksApp(
             }
             SelectTextAction(Modifier.padding(end = 8.dp))
         }
+        val addController = retainedAddOwner.attempts
+        val localId = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
+        val remoteId = connectedRTorrentId?.let { io.github.gamesbyian.chunks.model.EnvironmentId(it) }
+        val addReceipts = buildList {
+            val localSubmitting = addController.isSubmitting(localId)
+            addController.observationRevision(localId)
+            activeLocalAddAttempt.coordinator.transferReceipt(localId, "Local", localSubmitting,
+                activeLocalAddAttempt.registrationFromThisSubmission)?.let(::add)
+            if (remoteId != null) remoteAddSessions.existingForAccount(aliasScope)?.let { attempt ->
+                addController.observationRevision(remoteId)
+                val submitting = attempt.submitting || addController.isSubmitting(remoteId)
+                attempt.coordinator.transferReceipt(remoteId,
+                    attempt.submittedDisplayName ?: activeAddDisplayName ?: "rTorrent", submitting)?.let(::add)
+            }
+            // Observe the attempt's Compose state even when an exact profile is not selected.
+            val protocolBusy = protocolAddAttempt.busy
+            val profileId = protocolAddAttempt.profileId
+            if (profileId != null) {
+                val profile = combinedProtocolProfiles.singleOrNull { it.id == profileId }
+                if (profile != null) {
+                    addController.observationRevision(profile.environment)
+                    val submitting = protocolBusy || addController.isSubmitting(profile.environment)
+                    protocolAddAttempt.coordinator(profileId)
+                        .transferReceipt(profile.environment, profile.label, submitting)?.let(::add)
+                }
+            }
+        }
+        val reviewActivityAdd: (io.github.gamesbyian.chunks.model.EnvironmentId) -> Unit = { environment ->
+            when {
+                environment == localId -> selectLocalAddTarget()
+                environment == remoteId -> selectAuthenticatedAddTarget()
+                combinedProtocolProfiles.any { it.environment == environment && it.addOperations != null } -> {
+                    addDestination = UniversalAddRouteTarget.Protocol(environment.value)
+                    section = Section.ADD_CHOOSE
+                }
+            }
+        }
+        val addActivityByEnvironment = addReceipts.mapNotNull { receipt ->
+            androidx.compose.runtime.key(receipt.key) {
+                addStripItem(receipt, reviewActivityAdd)?.let { receipt.key.environment to it }
+            }
+        }
         // One measured viewport and one shared footer for every destination.
         // Child routes must not each own competing bottom navigation bars.
         Box(Modifier.weight(1f).semantics { selectTextRegion = true }) {
@@ -2055,33 +2099,6 @@ internal fun ChunksApp(
                 SnapshotDocumentInspectScreen(::reviewSnapshotSource, onBack = { leaveClientScreen() })
             }
         } else if (section == Section.COMBINED) {
-            val addController = retainedAddOwner.attempts
-            val localId = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
-            val remoteId = connectedRTorrentId?.let { io.github.gamesbyian.chunks.model.EnvironmentId(it) }
-            val addReceipts = buildList {
-                val localSubmitting = addController.isSubmitting(localId)
-                addController.observationRevision(localId)
-                activeLocalAddAttempt.coordinator.transferReceipt(localId, "Local", localSubmitting,
-                    activeLocalAddAttempt.registrationFromThisSubmission)?.let(::add)
-                if (remoteId != null) remoteAddSessions.existingForAccount(aliasScope)?.let { attempt ->
-                    addController.observationRevision(remoteId)
-                    val submitting = attempt.submitting || addController.isSubmitting(remoteId)
-                    attempt.coordinator.transferReceipt(remoteId,
-                        attempt.submittedDisplayName ?: activeAddDisplayName ?: "rTorrent", submitting)?.let(::add)
-                }
-                // Observe the attempt's Compose state even when an exact profile is not selected.
-                val protocolBusy = protocolAddAttempt.busy
-                val profileId = protocolAddAttempt.profileId
-                if (profileId != null) {
-                    val profile = combinedProtocolProfiles.singleOrNull { it.id == profileId }
-                    if (profile != null) {
-                        addController.observationRevision(profile.environment)
-                        val submitting = protocolBusy || addController.isSubmitting(profile.environment)
-                        protocolAddAttempt.coordinator(profileId)
-                            .transferReceipt(profile.environment, profile.label, submitting)?.let(::add)
-                    }
-                }
-            }
             CombinedTransfersScreen(
                 showNavigationFooter = false,
                 onDiscover = { openTool(Section.DISCOVER, Section.COMBINED) },
@@ -2106,17 +2123,8 @@ internal fun ChunksApp(
                 onWelcomeAdd = { section = Section.ADD_CHOOSE },
                 listState = combinedListState,
                 appActivity = listOfNotNull(reconnectStripItem(wantedName, reconnect, wantedScope)),
-                addReceipts = addReceipts,
-                onReviewAdd = { environment ->
-                    when {
-                        environment == localId -> selectLocalAddTarget()
-                        environment == remoteId -> selectAuthenticatedAddTarget()
-                        combinedProtocolProfiles.any { it.environment == environment && it.addOperations != null } -> {
-                            addDestination = UniversalAddRouteTarget.Protocol(environment.value)
-                            section = Section.ADD_CHOOSE
-                        }
-                    }
-                },
+                addActivityByEnvironment = addActivityByEnvironment,
+                onReviewAdd = reviewActivityAdd,
                 searchState = combinedSearch,
                 initialAddSearch = addTransferSearch.displayQuery(combinedSearch.value),
                 onManualSearchEdited = addTransferSearch::clear,
@@ -3384,6 +3392,11 @@ internal fun ChunksApp(
             } // Connected local/remote route split.
         }
         } // scrollable/independent destination viewport
+        if (section != Section.COMBINED) {
+            RootTransferActivity(addActivityByEnvironment, retainedAddOwner.reveal, reviewActivityAdd,
+                remoteId, aliasScope, combinedProtocolProfiles.filter { it.id == verifiedReadOnlyProfileId }, refresh,
+                localOperationActivity.value.takeIf { section == Section.LOCAL })
+        }
         AuthenticatedTransfersFooter(
             optionsOpen = null,
             onTransfers = {

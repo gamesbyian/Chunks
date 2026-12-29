@@ -19,6 +19,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -234,3 +236,65 @@ internal fun addStripItem(receipt: UniversalAddTransferReceipt, review: (Environ
 }
 
 private val NO_STEPS = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, MediaActivityStep>())
+
+/** The app footer may show an exact receipt outside a client gate only for an unlocked-by-policy scope. */
+@Composable
+internal fun RootTransferActivity(
+    adds: List<Pair<EnvironmentId, StripItem>>,
+    reveal: AddReveal?,
+    review: (EnvironmentId) -> Unit,
+    remote: EnvironmentId?,
+    aliasScope: String,
+    profiles: List<CombinedReadOnlyProtocolProfile>,
+    refresh: () -> Unit,
+    localActivity: StripItem?
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val store = remember(context) { io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore(context) }
+    val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
+    val labels = remember(store, revision, remote, aliasScope, profiles) {
+        fun canShow(scope: String?) = scope != null &&
+            store.mode(scope) == io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER
+        buildMap {
+            if (canShow(TransferCollectionStore.LOCAL_ENGINE_SCOPE))
+                put(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "this device")
+            if (remote != null && canShow(io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
+                    .fromAuthenticatedAliasScope(aliasScope))) put(remote, "rTorrent")
+            for (profile in profiles)
+                if (canShow(CombinedReadOnlyProtocolAdmission.privacyScope(profile))) put(profile.environment, profile.label)
+        }
+    }
+    val added = addedStripItem(reveal, labels::get, review, waitForList = false)
+    ActivityStrip(buildList {
+        added?.let(::add)
+        if (io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL in labels) localActivity?.let(::add)
+        adds.forEach { (environment, item) -> if (environment in labels) add(item) }
+        TransferRemovals.runs.forEach { run ->
+            if (run.key.environment in labels) add(removalStripItem(run, refresh))
+        }
+    })
+}
+
+@Composable
+internal fun LocalTransferOperationActivity(
+    message: String?, needsAttention: Boolean, shared: MutableState<StripItem?>?, dismissed: () -> Unit
+) {
+    val dismiss by androidx.compose.runtime.rememberUpdatedState(dismissed)
+    val item = remember(message, needsAttention) {
+        message?.let {
+            StripItem("local-screen", it, running = false, problem = needsAttention, justNow = !needsAttention,
+                dismiss = if (needsAttention) ({ dismiss() }) else null)
+        }
+    }
+    LaunchedEffect(item) {
+        if (item?.justNow == true) {
+            delay(TERMINAL_MS)
+            dismiss()
+        }
+    }
+    if (shared == null) ActivityStrip(listOfNotNull(item))
+    else {
+        SideEffect { shared.value = item }
+        DisposableEffect(shared) { onDispose { shared.value = null } }
+    }
+}
