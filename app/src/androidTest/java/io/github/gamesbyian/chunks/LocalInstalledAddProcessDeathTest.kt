@@ -141,8 +141,7 @@ class LocalInstalledAddProcessDeathTest {
         Log.i("ChunksLocalAddDeath", "exact-pending-job-restored-stopped-before-review")
         val incoming = Intent(Intent.ACTION_VIEW, Uri.parse(magnet), context, MainActivity::class.java)
         ActivityScenario.launch<MainActivity>(incoming).use { scenario ->
-            val field = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
-            rule.waitUntil(30_000) { rule.onAllNodes(field).fetchSemanticsNodes().size == 1 }
+            AddFormActions.awaitReviewedSource(rule, timeoutMs = 30_000)
             val submit = hasTestTag(ChunksSemantics.ADD_SUBMIT)
             rule.waitUntil(30_000) {
                 runCatching {

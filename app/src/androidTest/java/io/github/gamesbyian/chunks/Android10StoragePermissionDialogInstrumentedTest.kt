@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -44,11 +43,7 @@ class Android10StoragePermissionDialogInstrumentedTest {
         val source = "magnet:?xt=urn:btih:" + "a".repeat(40)
         rule.setContent { MaterialTheme { LocalEngineScreen(pane = LocalPane.ADD, initialMagnet = source) } }
         // The source-first form offers a destination only for a reviewed source.
-        val saveTo = ChunksSemantics.ADD_REMOTE_SAVE_TO
-        rule.waitUntil(30_000) {
-            runCatching { rule.onNodeWithTag(saveTo).assertTextEquals("Chunks app folder"); true }
-                .getOrDefault(false)
-        }
+        AddFormActions.awaitDestination(rule, "Chunks app folder", timeoutMs = 30_000)
         rule.onNodeWithTag(ADD_CHANGE_PLACE).performScrollTo().performClick()
         val button = "Allow storage access for Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME
         rule.waitUntil(30_000) { rule.onAllNodesWithText(button).fetchSemanticsNodes().isNotEmpty() }
@@ -61,12 +56,7 @@ class Android10StoragePermissionDialogInstrumentedTest {
         assertNotNull("Android's storage permission dialog did not appear", allow)
         allow.click()
 
-        rule.waitUntil(30_000) {
-            runCatching {
-                rule.onNodeWithTag(saveTo).assertTextEquals("Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
-                true
-            }.getOrDefault(false)
-        }
+        AddFormActions.awaitDestination(rule, "Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME, timeoutMs = 30_000)
         assertTrue("Both storage permissions are granted after Allow", granted())
         rule.onNodeWithText(button).assertDoesNotExist()
     }

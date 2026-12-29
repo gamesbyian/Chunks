@@ -4,12 +4,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.performScrollToNode
 
 /**
- * Opens the parts of the shared Add form that start closed. Each call is safe to repeat: it changes
- * nothing when that part is open already, or isn't offered for the current source.
+ * Interacts with the shared Add form through its stable semantics. Opening a disclosure is
+ * safe to repeat and leaves unavailable parts alone.
  */
 internal object AddFormActions {
     private fun find(rule: ComposeTestRule, tag: String) = rule.onAllNodes(hasTestTag(tag)).let { nodes ->
@@ -32,6 +33,19 @@ internal object AddFormActions {
 
     /** Name, artwork, order, seeding, labels and technical details. */
     fun options(rule: ComposeTestRule) = open(rule, ADD_MORE_OPTIONS)
+
+    fun awaitReviewedSource(rule: ComposeTestRule, timeoutMs: Long = 20_000) {
+        rule.waitUntil(timeoutMs) {
+            rule.onAllNodes(hasTestTag(ADD_CHOSEN_SOURCE)).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+        }
+    }
+
+    fun awaitDestination(rule: ComposeTestRule, destination: String, timeoutMs: Long = 20_000) {
+        val exact = hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO) and hasText(destination)
+        rule.waitUntil(timeoutMs) {
+            rule.onAllNodes(exact).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+        }
+    }
 
     fun source(rule: ComposeTestRule) {
         rule.waitForIdle()
