@@ -122,6 +122,7 @@ class ProtocolClientInstalledJourneyTest {
                 "add-dispatched-once",
                 "transfer-receipt-kept-across-recreation",
                 "add-receipt-kept-across-recreation",
+                "move-source-deluge-public-definition-verified",
                 "move-to-device-dispatched-once",
                 "move-copy-verified-on-device",
                 "move-timeout-device-read-present",
@@ -1526,6 +1527,21 @@ class ProtocolClientInstalledJourneyTest {
             assertEquals("Duplicate refusal must keep the existing job stopped", ClientRunState.STOPPED,
                 runBlocking { independentRead(second.infoHashV1) }?.runState)
             stage("add-another-duplicate-refused")
+            if (kind == io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE) runBlocking {
+                // The trackerless stopped magnet has no source for metadata.
+                // Deluge needs metadata before it can prove a single public v1 topic for Copy.
+                if (client.transferSource(second.infoHashV1) == null) {
+                    val replacement = witness.remove(second.infoHashV1, deleteData = false)
+                    assertTrue("Disposable magnet removed with its files kept", replacement is ClientOperationOutcome.Verified)
+                    assertNull(independentRead(second.infoHashV1))
+                    assertTrue("Supply the exact original definition without requesting Start",
+                        witness.add(ClientAddRequest(ClientAddSource.TorrentFile(second.torrent), null, startNow = false))
+                            is ClientOperationOutcome.Verified)
+                }
+                assertEquals(second.infoHashV1, client.transferSource(second.infoHashV1)?.infoHash)
+                assertEquals(ClientRunState.STOPPED, independentRead(second.infoHashV1)?.runState)
+                stage("move-source-deluge-public-definition-verified")
+            }
             addJourney.activate(ChunksSemantics.FOOTER_TRANSFERS)
 
             // The enabled Finish move action is the verified Copy handoff.

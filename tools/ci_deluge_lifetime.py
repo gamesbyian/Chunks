@@ -61,6 +61,7 @@ INSTALLED_STAGES = (
     "add-dispatched-once",
     "transfer-receipt-kept-across-recreation",
     "add-receipt-kept-across-recreation",
+    "move-source-deluge-public-definition-verified",
     "move-to-device-dispatched-once",
     "move-copy-verified-on-device",
     "move-timeout-device-read-present",
