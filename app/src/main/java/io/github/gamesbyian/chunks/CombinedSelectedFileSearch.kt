@@ -40,18 +40,22 @@ internal fun CombinedSelectedFileSearch(
     /** Owned by the list screen: results close whenever a list refreshes. */
     priorityScope: kotlinx.coroutines.CoroutineScope,
     priorityOwnerCurrent: () -> Boolean,
-    onOpen: (UnifiedTransferKey) -> Unit
+    onOpen: (UnifiedTransferKey) -> Unit,
+    query: String? = null,
+    inventory: TransferFileInventory? = null,
+    includedClientsUnavailable: Boolean = false,
+    privacyScopes: Map<EnvironmentId, String?> = emptyMap()
 ) {
-    SelectedFilePriorityReceipt(priorityRun)
-    if (selected.isEmpty()) return
-    if (selected.size > SelectedFileSearch.MAX_TRANSFERS) {
+    if (query == null) SelectedFilePriorityReceipt(priorityRun)
+    if (selected.isEmpty() && query == null) return
+    if (query == null && selected.size > SelectedFileSearch.MAX_TRANSFERS) {
         androidx.compose.material3.Text("Find files: select at most " +
             SelectedFileSearch.MAX_TRANSFERS + " transfers for one search.")
         return
     }
-    val visibleByKey = visible.filter { it.key in selected }.associateBy { it.key }
+    val visibleByKey = (if (query != null) visible else visible.filter { it.key in selected }).associateBy { it.key }
     // Do not silently narrow a previously selected batch after filters change.
-    if (visibleByKey.keys != selected) {
+    if (query == null && visibleByKey.keys != selected) {
         androidx.compose.material3.Text("Some selected transfers are hidden. Clear the selection before finding files.")
         return
     }
@@ -167,6 +171,46 @@ internal fun CombinedSelectedFileSearch(
     val readWitness = listOf(viewWitness, ordered.map { it.localRegistration }, localEngine, remote, ordered.map { it.qbittorrentRegistration }, targets.map {
         Triple(it.key, it.read != null, it.metadataPending)
     })
+    if (query != null && inventory != null) {
+        UnifiedFileResults(query, targets, readWitness, inventory, includedClientsUnavailable,
+            viewCurrent = { viewNow.value() }, onOpen = onOpen) { match, target ->
+            val row = visibleByKey[match.key]
+            val listed = ListedFile(match.index, match.path, match.sizeBytes, match.completedBytes)
+            if (row != null && target.authorized()) when {
+                match.key.environment == EnvironmentSnapshots.LOCAL && localEngine != null -> {
+                    val source = androidx.compose.runtime.remember(row, localEngine) {
+                        localFileSource(app, match.key.infoHash, { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }, row)
+                    }
+                    FileActionsHost(source, match.key, enabled = target.authorized()) { FileActionsButton(listed) }
+                }
+                privacyScopes[match.key.environment] != null -> {
+                    val profile = profilesNow.value[match.key.environment]
+                    val registration = row.qbittorrentRegistration
+                    val api = androidx.compose.runtime.remember(remote, profile?.identityWitness, match.key.environment, registration) {
+                        val client = if (match.key.environment == serverId && remote != null) RTorrentClientAdapter(remote)
+                            else profile?.operations?.invoke()?.client
+                        when {
+                            registration != null && client is io.github.gamesbyian.chunks.rpc.QBittorrentClient &&
+                                registration.identity == match.key.identity ->
+                                io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredView(client, registration)
+                            match.key.identity.v2 == null -> client
+                            else -> null
+                        }
+                    }
+                    if (api != null && (api.reportsMetainfo || api.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.RTORRENT)) {
+                        val owner = DetailCopyOwner(readWitness, privacyScopes[match.key.environment]) { target.authorized() }
+                        val hash = registration?.locator ?: match.key.infoHash
+                        RemoteFileActions(match.key.environment.value, match.clientLabel, hash, api,
+                            current = target.authorized(), owner = owner, registered = registration?.identity,
+                            metainfo = { if (match.key.environment == serverId && remote != null) remote.readOriginalMetainfo(it)
+                                else api.metainfo(it) }) { FileActionsButton(listed) }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        return
+    }
     SelectedFileSearchSection(
         targets = targets,
         viewWitness = readWitness,

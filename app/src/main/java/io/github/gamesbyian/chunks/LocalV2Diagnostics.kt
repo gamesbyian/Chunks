@@ -16,6 +16,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.localReachabilityLines
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class LocalV2Diagnostics(val row: LocalTransferStatus, val sections: List<Pair<String, List<String>>>,
@@ -56,16 +57,22 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
 internal fun LocalV2Pieces(expected: UnifiedTransferObservation, engine: () -> LocalDetailsPort?) {
     var row by remember { mutableStateOf<LocalTransferStatus?>(null) }
     var read by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        row = withContext(Dispatchers.IO) {
-            try { engine()?.readV2Diagnostics(expected)?.row }
-            catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { null }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    if (row == null) InSection(DetailsSection.PIECES) {
+        ReadWhenShown {
+            scope.launch {
+                row = withContext(Dispatchers.IO) {
+                    try { engine()?.readV2Diagnostics(expected)?.row }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { null }
+                }
+                read = true
+            }
         }
-        read = true
+        Text(if (read) "Could not verify this transfer. Refresh Transfers and try again."
+            else "Reading the Local transfer…")
     }
     row?.let { LocalPieceMapPanel(it, engine) }
-    if (read && row == null) Text("Could not verify this transfer. Refresh Transfers and try again.")
 }
 
 @Composable

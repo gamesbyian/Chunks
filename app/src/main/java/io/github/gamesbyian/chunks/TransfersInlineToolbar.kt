@@ -41,13 +41,14 @@ internal fun TransfersInlineToolbar(
     selectingEnabled: Boolean,
     onSelecting: () -> Unit,
     /** Points at the filter button while it is what hides a new transfer. */
-    highlight: RevealHighlight? = null
+    highlight: RevealHighlight? = null,
+    fileMode: Boolean = false
 ) {
     val field: @Composable (Modifier) -> Unit = { place ->
         ClearableTransferSearchField(
             value = search,
             onValueChange = onSearchChange,
-            label = "Search names or hashes",
+            label = if (fileMode) "Search file names or paths" else "Search names or hashes",
             modifier = place,
             semanticTag = ChunksSemantics.TRANSFERS_SEARCH
         )

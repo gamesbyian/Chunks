@@ -140,22 +140,6 @@ private fun CancelRemoval(name: String, close: () -> Unit) = IconButton(onClick 
     Text("×", style = MaterialTheme.typography.headlineSmall)
 }
 
-/** Results that no longer have a row to stand on: unproven file deletion, or a removal that was not confirmed. Only the person dismisses one. */
-@Composable
-internal fun TransferRemovalNotices(runs: List<RemovalRun>) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        runs.forEach { run ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("${run.name}: ${run.text}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                IconButton(onClick = { TransferRemovals.dismiss(run.key) },
-                    modifier = Modifier.size(48.dp).semantics { contentDescription = "Dismiss result for ${run.name}" }) {
-                    Text("×", style = MaterialTheme.typography.headlineSmall)
-                }
-            }
-        }
-    }
-}
-
 /** What the Transfers screen gives every Remove it shows, in its list and in Details. */
 internal class RemovalHost(
     private val opened: androidx.compose.runtime.MutableState<String?>,

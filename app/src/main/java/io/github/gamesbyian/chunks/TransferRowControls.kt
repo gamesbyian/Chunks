@@ -123,7 +123,6 @@ internal fun TransferRowControls(
     }
     if (TransferRemovals.run(row.key)?.phase == RemovalPhase.RUNNING) Text("Removing…",
         style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    TransferRemovalResult(row.key)
 }
 
 /** Three across, or two with large text. Plain rows, because the card measures its own intrinsic height. */

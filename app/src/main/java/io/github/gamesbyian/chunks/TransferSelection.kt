@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
@@ -56,10 +57,10 @@ internal fun SelectionDock(actions: @Composable () -> Unit) {
 
 internal enum class TransferTool { NONE, SHORTCUTS, NAMES }
 
-/** Find files and Discover side by side under the search, and the lists and tools used now and then behind "⋮". */
+/** Discovery and the occasional transfer tools, under the shared search field. */
 @Composable
 internal fun TransferToolButtons(
-    findingFiles: Boolean, enabled: Boolean, onFindFiles: () -> Unit,
+    files: Boolean, onFilesMode: (Boolean) -> Unit, onTasks: () -> Unit,
     onDiscover: (() -> Unit)?, onShortcuts: () -> Unit,
     /** Null when there is nothing whose text could be selected. */
     onSelectText: (() -> Unit)?, onNames: () -> Unit, onDevice: () -> Unit
@@ -67,9 +68,12 @@ internal fun TransferToolButtons(
     val place = Modifier.heightIn(min = 48.dp)
     // Just enough room at the sides to keep the row whole at slightly larger text on a narrow phone.
     val padding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-    OutlinedButton(onClick = onFindFiles, enabled = enabled, contentPadding = padding,
-        modifier = place.layoutId(Stretch).testTag("transfers-find-files")) {
-        GlyphLabel(R.drawable.chunks_glyph_scan, if (findingFiles) "Done finding files" else "Find files…")
+    for (fileMode in listOf(false, true)) {
+        val label = if (fileMode) "Files" else "Transfers"
+        OutlinedButton(onClick = { onFilesMode(fileMode) }, contentPadding = padding,
+            modifier = place.layoutId(Stretch).testTag("transfer-search-mode-$label").semantics {
+                selected = files == fileMode
+            }) { Text(label) }
     }
     if (onDiscover != null) OutlinedButton(onClick = onDiscover, contentPadding = padding,
         modifier = place.layoutId(Stretch).testTag("transfers-discover")) {
@@ -86,6 +90,7 @@ internal fun TransferToolButtons(
                 if (act != null) DropdownMenuItem({ Text(label) }, onClick = { open = false; act() },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(tag))
             }
+            tool("Saved tasks and Smart Routing", "transfers-saved-tasks", onTasks)
             tool("Pinned and recent transfers", "transfers-shortcuts", onShortcuts)
             tool("Select transfer text", "transfers-select-text", onSelectText)
             tool("Review names", "transfers-review-names", onNames)

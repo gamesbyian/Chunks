@@ -132,7 +132,6 @@ internal fun UnifiedTransferDetailPanel(
                 if (startStop != null) DashboardAction(DetailsAction.START_STOP, Modifier) { startStop(transfer, it) }
                 DetailsActionRow(nav, removing, removal?.let { control -> { cell -> control(transfer, cell) } })
                 DetailsMoreActions(nav)
-                TransferRemovalResult(detail.key)
                 startStopResult.forEach { Text(it, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                 if (transfer.hasError) Text("An error was reported. Inspect the owning engine for its cause.",

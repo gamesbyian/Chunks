@@ -282,8 +282,9 @@ class LocalIntakeJourneyInstrumentedTest {
                 click("Transfers")
                 // Read-only catalog search against the actual running singleton,
                 // whose exact public payload was independently verified above.
-                val find = androidx.compose.ui.test.hasTestTag("transfers-find-files")
-                LazyComposeActions.activateOnce(rule, find)
+                val find = androidx.compose.ui.test.hasTestTag("transfers-saved-tasks")
+                LazyComposeActions.activateOnce(rule, androidx.compose.ui.test.hasTestTag("transfers-list-menu"))
+                    LazyComposeActions.activateOnce(rule, find)
                 LazyComposeActions.activateOnce(rule,
                     androidx.compose.ui.test.hasContentDescription("Select $name on", substring = true))
                 LazyComposeActions.activateOnce(rule, hasText("Find files across selected transfers"))
@@ -296,7 +297,8 @@ class LocalIntakeJourneyInstrumentedTest {
                 }
                 assertFalse("Search must not stop the running fixture", requireNotNull(local.status(hash)).stopped)
                 assertPublicBytes(target, payload, "after read-only file search")
-                LazyComposeActions.activateOnce(rule, find)
+                LazyComposeActions.activateOnce(rule, androidx.compose.ui.test.hasTestTag("transfers-list-menu"))
+                    LazyComposeActions.activateOnce(rule, find)
                 assertTrue("Leaving search disposes file results",
                     rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().isEmpty())
                 android.util.Log.i("ChunksIntake", "CHUNKS_INTAKE_FILE_SEARCH kind=$kind exact-read-only")

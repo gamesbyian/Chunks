@@ -3,10 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -18,10 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -54,131 +47,112 @@ private enum class LocalPieceLayer(val label: String, val detail: String, val ro
     }
 }
 
-/** On-demand, exact-identity Local diagnostic. The textual ranges are an
- * accessible equivalent of the bounded visual map; no per-piece UI nodes. */
+/** Bounded Local observation shared by the map and its detailed report. */
 @Composable
 internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> LocalDetailsPort?) {
-    // A same-hash replacement or relocation must not inherit an old observation
-    // or outstanding coroutine. Scope is disposed when the reviewed key changes.
     androidx.compose.runtime.key(status.infoHash, status.verifiedV2Identity, status.nativeReviewToken, status.savePath) {
-        val scope = rememberCoroutineScope()
-        val inDetails = startsOpen()
-        var expanded by remember { mutableStateOf(false) }
-        var busy by remember { mutableStateOf(false) }
-        var observed by remember { mutableStateOf<LocalVerifiedPieceMap?>(null) }
-        var failed by remember { mutableStateOf(false) }
-        var page by remember { mutableStateOf(0) }
-        var layer by remember { mutableStateOf(LocalPieceLayer.VERIFIED) }
-        fun read() {
-            if (busy) return
-            expanded = true
-            busy = true
-            failed = false
-            observed = null
-            page = 0
-            scope.launch {
-                try {
-                    observed = runInterruptible(Dispatchers.IO) {
-                        engine()?.verifiedPieceMap(status)
-                    }
-                    failed = observed == null
-                } finally { busy = false }
+        LocalPieceMapObservation(status, engine)
+    }
+}
+
+@Composable
+private fun LocalPieceMapObservation(status: LocalTransferStatus, engine: () -> LocalDetailsPort?) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var observed by remember { mutableStateOf<LocalVerifiedPieceMap?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var layer by remember { mutableStateOf(LocalPieceLayer.VERIFIED) }
+    val details = LocalDetailsNav.current != null
+    fun read() {
+        if (busy) return
+        busy = true
+        failed = false
+        scope.launch {
+            try {
+                val map = runInterruptible(Dispatchers.IO) { engine()?.verifiedPieceMap(status) }
+                if (map != null) observed = map
+                failed = map == null
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                busy = false
             }
         }
+    }
+    InSection(DetailsSection.PIECES) {
         ReadWhenShown { read() }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PartRead("Verified pieces", if (inDetails) "Refresh verified pieces" else
-                if (expanded) "Hide verified piece map" else "Review verified piece map…", enabled = !busy, tag = null) {
-                if (expanded && !inDetails) { expanded = false; observed = null; failed = false }
-                else read()
-            }
-            if (!expanded) return@Column
-            Text("Piece order in the torrent at the last review.", style = MaterialTheme.typography.bodySmall)
-            if (busy) Text("Reading native piece information…")
-            if (failed) Text("Current verified-piece information is unavailable or exceeds the 65,536-piece review limit.",
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            observed?.let { map ->
-                val recovery = map.recovery
-                if (recovery == null) Text("Verified file bytes and selected bytes still missing are unavailable.")
-                else Text("At last review · ${recovery.verified} verified payload bytes across all files. " +
-                    "Selected files · ${recovery.selectedVerified} verified bytes · ${recovery.selectedMissing} bytes still missing. " +
-                    "Includes only whole verified pieces for reuse. Padding is excluded. Bytes inspected and original source are unknown.",
-                    style = MaterialTheme.typography.bodySmall)
-                val selectedLayer = layer
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LocalPieceLayer.entries.forEach { choice ->
-                        FilterChip(selected = selectedLayer == choice, onClick = { layer = choice },
-                            label = { Text(choice.label) }, modifier = Modifier.heightIn(min = 48.dp))
-                    }
-                }
-                val counts = map.ranges.mapNotNull(selectedLayer::count)
-                Text(selectedLayer.detail, style = MaterialTheme.typography.bodySmall)
-                if (counts.size == map.ranges.size) {
-                    val counted = counts.sum()
-                    val summary = if (selectedLayer == LocalPieceLayer.VERIFIED)
-                        "$counted of ${map.totalPieces} pieces verified."
-                    else "${selectedLayer.label} in $counted of ${map.totalPieces} pieces."
-                    Text("At last review: $summary", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    when (selectedLayer) {
-                        LocalPieceLayer.RECEIVED, LocalPieceLayer.REQUESTED -> {
-                            val requested = map.ranges.sumOf { requireNotNull(it.blocksRequested) }
-                            val writing = map.ranges.sumOf { requireNotNull(it.blocksWriting) }
-                            val finished = map.ranges.sumOf { requireNotNull(it.blocksFinished) }
-                            Text("Blocks in unverified pieces · $requested requested · $writing being written · $finished finished. A finished block still needs its piece hash check.")
-                        }
-                        LocalPieceLayer.AVAILABLE -> {
-                            val absent = map.ranges.sumOf { requireNotNull(it.missingWithoutPeer) }
-                            val rare = map.ranges.sumOf { requireNotNull(it.missingWithOnePeer) }
-                            Text("Among all unverified pieces, including skipped files, $absent have no observed peer and $rare have just one. Peer availability can change.")
-                        }
-                        else -> Unit
-                    }
-                    Text("Each cell represents up to " + map.ranges.maxOf { it.count } +
-                        " consecutive pieces. The highlighted share shows the exact count.",
-                        style = MaterialTheme.typography.bodySmall)
-                    val base = ColourRole.PIECE_MISSING.color
-                    val highlight = selectedLayer.role.color
-                    Spacer(with(MouldedShapes) { Modifier.fillMaxWidth().gridRoom(map.ranges.size) }.drawWithCache {
-                        val grid = MouldedShapes.Grid(map.ranges.size, size.width, density)
-                        val tiles = grid.tiles(status.infoHash)
-                        onDrawBehind {
-                        map.ranges.forEachIndexed { index, range ->
-                            with(tiles) { drawTile(range.first, grid.at(index), base,
-                                highlight to counts[index].toFloat() / range.count) }
-                        }
-                        }
-                    })
-                } else {
-                    Text("${selectedLayer.label}: unknown for this observation.",
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                }
-                val lastPage = (map.ranges.size - 1) / 8
-                map.ranges.drop(page * 8).take(8).forEach { range ->
-                    val label = if (range.count == 1) "Piece " + (range.first + 1)
-                        else "Pieces " + (range.first + 1) + "–" + (range.first + range.count)
-                    val measured = selectedLayer.count(range)
-                    val fact = when {
-                        measured == null -> "unknown"
-                        selectedLayer == LocalPieceLayer.VERIFIED -> "$measured of ${range.count} verified"
-                        else -> "$measured of ${range.count} with ${selectedLayer.label.lowercase(java.util.Locale.ROOT)}"
-                    }
-                    val detail = if (measured == null) "" else when (selectedLayer) {
-                        LocalPieceLayer.RECEIVED -> " · ${range.blocksWriting} blocks writing · ${range.blocksFinished} finished"
-                        LocalPieceLayer.REQUESTED -> " · ${range.blocksRequested} blocks requested"
-                        LocalPieceLayer.AVAILABLE -> " · Unverified with no peer ${range.missingWithoutPeer} · with one peer ${range.missingWithOnePeer}"
-                        else -> ""
-                    }
-                    Text("$label: $fact$detail", style = MaterialTheme.typography.bodySmall)
-                }
-                if (lastPage > 0) ResponsiveActionGroup(maxColumns = 2) { place ->
-                    OutlinedButton(onClick = { page-- }, enabled = page > 0,
-                        modifier = place) { Text("Previous ranges") }
-                    OutlinedButton(onClick = { page++ }, enabled = page < lastPage,
-                        modifier = place) { Text("Next ranges") }
-                }
-            }
-            OutlinedButton(onClick = ::read, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh piece map") }
+        PartRead("Verified pieces", if (observed == null) "Review verified pieces" else "Refresh verified pieces",
+            enabled = !busy, tag = null, onClick = ::read)
+        if (busy) Text("Reading native piece information…")
+        if (failed) Text(if (observed == null) "Current verified-piece information is unavailable."
+            else "Refresh unavailable · showing the last read", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        observed?.let { map ->
+            val identity = status.verifiedV2Identity?.toString() ?: status.infoHash
+            LocalPieceGrid(map, identity, layer) { layer = it }
+            if (!details) LocalPieceDiagnostics(map, layer)
         }
+    }
+    if (details) InSection(DetailsSection.DIAGNOSTICS) {
+        observed?.let { LocalPieceDiagnostics(it, layer) }
+    }
+}
+
+@Composable
+private fun LocalPieceGrid(map: LocalVerifiedPieceMap, identity: String, layer: LocalPieceLayer,
+                           select: (LocalPieceLayer) -> Unit) {
+    val counts = remember(map, layer) { map.ranges.mapNotNull(layer::count) }
+    Text("${map.verifiedPieces} of ${map.totalPieces} pieces verified · last read",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (counts.size == map.ranges.size) {
+        val highlight = layer.role.color
+        val cells = remember(map, counts, highlight) {
+            map.ranges.mapIndexed { index, range ->
+                PieceCell(range.first, range.count, listOf(highlight to counts[index]))
+            }
+        }
+        PieceGrid(identity, cells, ColourRole.PIECE_MISSING.color)
+        if (layer != LocalPieceLayer.VERIFIED)
+            Text("${layer.label} · ${counts.sum()} pieces", style = MaterialTheme.typography.bodySmall)
+    } else Text("${layer.label}: unknown for this observation.",
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    var layers by remember { mutableStateOf(false) }
+    PartDisclosure("Piece map layers", layers, "Piece map layers…", "Hide piece map layers") { layers = !layers }
+    if (layers) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LocalPieceLayer.entries.forEach { choice ->
+            FilterChip(selected = layer == choice, onClick = { select(choice) },
+                label = { Text(choice.label) }, modifier = Modifier.heightIn(min = 48.dp))
+        }
+    }
+}
+
+@Composable
+private fun LocalPieceDiagnostics(map: LocalVerifiedPieceMap, layer: LocalPieceLayer) {
+    var page by remember(map, layer) { mutableStateOf(0) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(layer.detail, style = MaterialTheme.typography.bodySmall)
+        map.recovery?.let {
+            Text("${it.verified} verified payload bytes. Selected files · ${it.selectedVerified} verified bytes · " +
+                "${it.selectedMissing} bytes still missing. Includes whole verified pieces only. Padding is excluded.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        Text("Cells follow torrent order. Colours in a mixed cell show counts within its range.",
+            style = MaterialTheme.typography.bodySmall)
+        map.ranges.drop(page * 16).take(16).forEach { range ->
+            val label = if (range.count == 1) "Piece ${range.first + 1}"
+                else "Pieces ${range.first + 1}–${range.first + range.count}"
+            val measured = layer.count(range)
+            val fact = if (measured == null) "unknown" else "$measured of ${range.count} · ${layer.label}"
+            val detail = if (measured == null) "" else when (layer) {
+                LocalPieceLayer.RECEIVED, LocalPieceLayer.REQUESTED ->
+                    " · ${range.blocksRequested} blocks requested · ${range.blocksWriting} writing · ${range.blocksFinished} finished"
+                LocalPieceLayer.AVAILABLE ->
+                    " · Unverified with no peer ${range.missingWithoutPeer} · with one peer ${range.missingWithOnePeer}"
+                else -> ""
+            }
+            Text("$label · $fact$detail", style = MaterialTheme.typography.bodySmall)
+        }
+        PieceDiagnosticPages(page, map.ranges.size) { page = it }
     }
 }

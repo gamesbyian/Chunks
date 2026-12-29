@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,6 +41,7 @@ import io.github.gamesbyian.chunks.media.MediaActivityStep
 import io.github.gamesbyian.chunks.media.MediaTransferKey
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.UniversalAddDisplayStage
 import kotlinx.coroutines.delay
 
 /** One thing under way, or its brief result. [done] of [total] only when both are really known. */
@@ -47,10 +49,10 @@ internal data class StripItem(
     val id: String, val text: String, val running: Boolean, val done: Int? = null, val total: Int? = null,
     val problem: Boolean = false, val details: List<String> = emptyList(),
     /** What the person just did, said for a few seconds ahead of anything that runs by itself. */
-    val justNow: Boolean = false, val action: StripAction? = null
+    val justNow: Boolean = false, val action: StripAction? = null, val dismiss: (() -> Unit)? = null, val tag: String? = null
 )
 
-internal class StripAction(val label: String, val spoken: String, val run: () -> Unit)
+internal class StripAction(val label: String, val spoken: String, val tag: String? = null, val run: () -> Unit)
 
 /**
  * What Chunks is doing now, in its own space directly above the footer. It takes no room when nothing is going
@@ -59,11 +61,9 @@ internal class StripAction(val label: String, val spoken: String, val run: () ->
  */
 @Composable
 internal fun ActivityStrip(items: List<StripItem>, modifier: Modifier = Modifier) {
-    // Keeps the last words while the strip closes, so it doesn't collapse as an empty bar.
-    var last by remember { mutableStateOf(items) }
-    if (items.isNotEmpty() && last != items) last = items
     AnimatedVisibility(items.isNotEmpty(), modifier, enter = expandVertically(), exit = shrinkVertically()) {
-        StripContent(items.ifEmpty { last })
+        // The caller omits unauthorized operations. Their names must disappear even during the exit animation.
+        StripContent(items)
     }
 }
 
@@ -81,24 +81,40 @@ private fun StripContent(items: List<StripItem>) {
                 items.forEach { item ->
                     if (items.size > 1) Text(item.summary(), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                     item.details.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (item.id != lead.id) Row {
+                        item.action?.let { action ->
+                            TextButton(action.run, stripActionModifier(action)) { Text(action.label) }
+                        }
+                        StripDismiss(item)
+                    }
                 }
             }
             val toggle = if (!more) Modifier else Modifier.clickable(role = Role.Button) { open = !open }
                 .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
             Row(Modifier.fillMaxWidth().then(toggle).heightIn(min = if (more) 48.dp else 36.dp).padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(lead.summary(), Modifier.weight(1f)
+                Text(lead.summary(), Modifier.weight(1f).then(lead.tag?.let { Modifier.testTag(it) } ?: Modifier)
                     // Spoken when something ends. Progress is there to read, not announced step by step.
                     .semantics { if (running.isEmpty() || lead.justNow) liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodySmall, maxLines = if (lead.justNow) 5 else 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     color = if (lead.problem) MaterialTheme.colorScheme.error else ChunksColors.Text)
                 lead.action?.let { action ->
-                    TextButton(action.run, Modifier.heightIn(min = 48.dp).semantics { contentDescription = action.spoken }) { Text(action.label) } }
+                    TextButton(action.run, stripActionModifier(action).heightIn(min = 48.dp)) { Text(action.label) } }
+                StripDismiss(lead)
                 if (items.size > 1) Text("+${items.size - 1}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 if (more) Text(if (open) "▾" else "▴", style = MaterialTheme.typography.labelLarge)
             }
         }
     }
+}
+
+private fun stripActionModifier(action: StripAction) =
+    (action.tag?.let { Modifier.testTag(it) } ?: Modifier).semantics { contentDescription = action.spoken }
+
+@Composable
+private fun StripDismiss(item: StripItem) {
+    val dismiss = item.dismiss ?: return
+    IconButton(dismiss, Modifier.semantics { contentDescription = "Dismiss ${item.text}" }) { Text("×") }
 }
 
 private fun StripItem.summary() = text + when {
@@ -172,19 +188,49 @@ internal fun transferActivity(
     val artwork = artworkActivity(steps, sources)
     val removing = removals.filter { visible(it.key.environment) }
     return buildList {
-        removing.filter { it.phase == RemovalPhase.RUNNING }.forEach { add(StripItem("remove " + rowKeyText(it.key), "Removing ${it.name}", true)) }
+        removing.forEach { add(removalStripItem(it, refresh::start)) }
         if (priority.running) add(StripItem("priority", "Setting file priority", true, priority.results.size, priority.files.size))
         else if (batchRunning) add(StripItem("batch", "Changing the selected transfers", true))
         if (quickName != null) add(StripItem("quick", "Changing $quickName", true))
         if (localChange && none { it.id.startsWith("remove") }) add(StripItem("local", "Changing a transfer on this device", true))
         if (refresh.active) add(StripItem("refresh", "Refreshing the list", true))
         artwork?.let(::add)
-        // A result that needs attention stays with its row. Here only a finished removal is confirmed briefly.
-        removing.filter { it.phase == RemovalPhase.REMOVED || it.phase == RemovalPhase.REMOVED_WITH_FILES }.forEach {
-            add(StripItem("removed " + rowKeyText(it.key), "${it.name}: ${it.text}", false)) }
         refresh.failed?.let { add(if (it == 0) StripItem("refresh", "List refreshed", false)
             else StripItem("refresh", if (it == 1) "1 list could not be refreshed" else "$it lists could not be refreshed", false, problem = true)) }
     }
+}
+
+private fun removalStripItem(run: RemovalRun, refresh: () -> Unit): StripItem {
+    val name = run.name.take(48)
+    val id = "remove " + rowKeyText(run.key)
+    val text = when (run.phase) {
+        RemovalPhase.RUNNING -> "Removing $name"
+        RemovalPhase.REMOVED -> "Removed $name"
+        RemovalPhase.REMOVED_WITH_FILES -> "Removed $name and deleted its files"
+        RemovalPhase.REMOVED_FILES_UNCONFIRMED -> "Removed $name · file deletion unconfirmed"
+        RemovalPhase.NOT_REMOVED -> "Couldn’t remove $name"
+        RemovalPhase.UNCONFIRMED -> "Removal unconfirmed · $name"
+    }
+    val problem = run.phase == RemovalPhase.REMOVED_FILES_UNCONFIRMED ||
+        run.phase == RemovalPhase.NOT_REMOVED || run.phase == RemovalPhase.UNCONFIRMED
+    if (run.phase == RemovalPhase.RUNNING) return StripItem(id, text, true)
+    return StripItem(id, text, false, problem = problem, details = listOf(run.name, run.text, run.key.storedIdentity()),
+        justNow = !problem,
+        action = if (!problem) null else StripAction("Refresh", "Refresh transfers after removal") { refresh() },
+        dismiss = if (!problem) null else ({ TransferRemovals.dismiss(run.key) }))
+}
+
+@Composable
+internal fun addStripItem(receipt: UniversalAddTransferReceipt, review: (EnvironmentId) -> Unit): StripItem? {
+    val stage = receipt.display.stage
+    val running = stage == UniversalAddDisplayStage.SUBMITTING || stage == UniversalAddDisplayStage.REGISTERED_CHECKING
+    var dismissed by remember(receipt.key, receipt.display) { mutableStateOf(false) }
+    if (dismissed || stage == UniversalAddDisplayStage.VERIFIED) return null
+    return StripItem("add " + rowKeyText(receipt.key), receipt.display.title, running, problem = !running,
+        details = listOf(receipt.display.explanation, receipt.key.storedIdentity()),
+        action = StripAction("Review", "Review Add on ${receipt.clientLabel}",
+            ChunksSemantics.TRANSFERS_ADD_REVIEW + "." + receipt.key.environment.value) { review(receipt.key.environment) },
+        dismiss = if (running) null else ({ dismissed = true }), tag = ChunksSemantics.TRANSFERS_ADD_RECEIPT)
 }
 
 private val NO_STEPS = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, MediaActivityStep>())

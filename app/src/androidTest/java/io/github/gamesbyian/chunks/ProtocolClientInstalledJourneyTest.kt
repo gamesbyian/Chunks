@@ -1280,7 +1280,8 @@ class ProtocolClientInstalledJourneyTest {
             val reportedPaths = runBlocking { client.files(hash) }.map { it.path }
             assertTrue("Exact fixture has reported files", reportedPaths.isNotEmpty())
             val expectedPath = reportedPaths.first()
-            clickOnce("transfers-find-files", "Find files")
+            clickOnce("transfers-list-menu", "List tools")
+            clickOnce("transfers-saved-tasks", "Saved tasks and Smart Routing")
             val select = hasContentDescription("Select $name on", substring = true)
             waitFor("exact fixture is selectable for file search") {
                 runCatching { scrollToNode(select); true }.getOrDefault(false)

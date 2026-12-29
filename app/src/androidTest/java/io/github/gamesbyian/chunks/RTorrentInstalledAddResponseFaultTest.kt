@@ -351,7 +351,8 @@ class RTorrentInstalledAddResponseFaultTest {
                     assertTrue("Direct search must confirm the exact single file",
                         direct.singleOrNull()?.path == reported)
                     stage("selected-file-search-direct-verified")
-                    val find = hasTestTag("transfers-find-files")
+                    val find = hasTestTag("transfers-saved-tasks")
+                    LazyComposeActions.activateOnce(rule, androidx.compose.ui.test.hasTestTag("transfers-list-menu"))
                     LazyComposeActions.activateOnce(rule, find)
                     LazyComposeActions.activateOnce(rule,
                         androidx.compose.ui.test.hasContentDescription("Select $name on", substring = true))
@@ -387,6 +388,7 @@ class RTorrentInstalledAddResponseFaultTest {
                         runBlocking { witness.listTransfers("main").single { it.hash.equals(hash, true) }.started })
                     faultRelay.requireOneWriteAndNoStart()
                     faultRelay.requireNoViewMutations()
+                    LazyComposeActions.activateOnce(rule, androidx.compose.ui.test.hasTestTag("transfers-list-menu"))
                     LazyComposeActions.activateOnce(rule, find)
                     assertTrue("Leaving search disposes file results",
                         rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().isEmpty())
