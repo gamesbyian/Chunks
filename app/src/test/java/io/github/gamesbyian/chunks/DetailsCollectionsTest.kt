@@ -181,8 +181,10 @@ class DetailsCollectionsTest {
     fun oneSaveRemovesAndAddsTogetherAndCancelChangesNothing() {
         val store = TransferCollectionStore(context)
         assertTrue(store.add(serverScope, hash, "Old") && store.add(serverScope, hash, "Kept"))
+        val confirmed = mutableListOf<List<String>>()
         rule.setContent { ChunksTheme { Surface {
-            TransferCollectionEditor(hash, "Show S01", serverScope, store, availableCollections = listOf("Old", "Kept", "New"), title = null) {}
+            TransferCollectionEditor(hash, "Show S01", serverScope, store,
+                availableCollections = listOf("Old", "Kept", "New"), title = null) { confirmed.add(it) }
         } } }
         fun change() {
             rule.onNodeWithTag(ChunksSemantics.DETAILS_COLLECTIONS).performClick()
@@ -194,10 +196,12 @@ class DetailsCollectionsTest {
         rule.onNodeWithText("Cancel").performClick()
         rule.waitForIdle()
         assertEquals(listOf("Kept", "Old"), store.readForEdit(serverScope, hash))
+        assertTrue(confirmed.isEmpty())
         change()
         rule.onNodeWithText("Save").performClick()
         waitText("Collections: Kept, New")
         assertEquals(listOf("Kept", "New"), store.readForEdit(serverScope, hash))
+        assertEquals(listOf(listOf("Kept", "New")), confirmed)
     }
 
     @Test

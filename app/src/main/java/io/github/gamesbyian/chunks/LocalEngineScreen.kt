@@ -2941,10 +2941,8 @@ internal fun LocalEngineScreen(
                 scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                 store = collectionStore,
                 availableCollections = knownLocalCollections,
-                onMembershipChanged = {
-                    collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, record)
-                        .forEach { nameRegistry.create(TransferCollectionStore.LOCAL_ENGINE_SCOPE, it) }
-                    registeredNames = nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+                onMembershipChanged = { confirmed ->
+                    registeredNames = nameRegistry.registerConfirmedNames(TransferCollectionStore.LOCAL_ENGINE_SCOPE, confirmed)
                     collectionRevision++
                 }
             )

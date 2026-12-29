@@ -4,6 +4,8 @@ import android.content.Context
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -88,6 +90,13 @@ internal class CollectionNameRegistry(context: Context) {
             verified
         } catch (_: Exception) { false }
     }
+
+    /** Reuse only names from the editor's confirmed membership readback. */
+    suspend fun registerConfirmedNames(scope: String, confirmedNames: List<String>): List<String> =
+        withContext(Dispatchers.IO) {
+            confirmedNames.forEach { create(scope, it) }
+            names(scope)
+        }
 
     fun names(scope: String): List<String> = synchronized(editLock) {
         val stored = try { prefs.getStringSet(key(scope), null)?.toSet().orEmpty() }
