@@ -427,7 +427,8 @@ private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
         assertEquals(6, pending.size)
         assertEquals(jobs.toSet() - jobs[2] + stored, pending.map { it.hash }.toSet())
         assertEquals("START", pending.last().kind)
-        assertEquals("REMOVE_DATA", pending.single { it.hash == stored }.kind)
+        assertEquals(if (topics == Topics.V2) "FULL_REMOVE_DATA" else "REMOVE_DATA",
+            pending.single { it.hash == stored }.kind)
         assertEquals("REMOVE", pending.single { it.hash == jobs[1] }.kind)
         assertEquals("RETURN_TO_QUEUE", pending.single { it.hash == jobs[4] }.kind)
         assertEquals(2, pending.count { it.kind == "STOP" })
@@ -438,7 +439,10 @@ private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
         history += listOf(pending.single { it.hash == stored })
         val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
         val receipt = restored.checkable(EnvironmentSnapshots.LOCAL.value).single()
-        assertNull(restored.begin(receipt.ticket.key, "replacement", receipt.ticket.kind))
+        assertTrue(restored.blocksWrite(receipt.ticket.key))
+        if (topics == Topics.V2) {
+            assertNull(restored.beginReviewedLocalQueueDelete(receipt.ticket.key, current.nativeReviewToken, stale))
+        } else assertNull(restored.begin(receipt.ticket.key, "replacement", receipt.ticket.kind))
         assertTrue(restored.reconcile(receipt.ticket, present = false))
         val result = requireNotNull(restored.receipt(receipt.ticket.key)).description()
         assertTrue(result.contains("still not independently verified"))
