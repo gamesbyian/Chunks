@@ -158,6 +158,25 @@ class TransferAliasStoreExactPrincipalTest {
             store.getBatch(setOf(a, b)))
     }
 
+    @Test fun inventoryBatchPreservesExactScopeAndHashSpellings() {
+        val store = TransferAliasStore(context)
+        val otherHash = "cd".repeat(20)
+        val originalSpelling = hash.uppercase()
+        assertTrue(store.save(alice, hash, "Exact account"))
+        assertTrue(store.save(aliceSpace, hash, "Whitespace account"))
+        assertTrue(store.save(alice, otherHash, "Another transfer"))
+        var visited = 0
+        assertEquals(mapOf(originalSpelling to "Exact account", otherHash to "Another transfer"),
+            store.getBatch(alice, setOf(originalSpelling, otherHash, "ef".repeat(20))) { visited++ })
+        assertEquals(3, visited)
+        assertEquals(mapOf(originalSpelling to "Whitespace account"),
+            store.getBatch(aliceSpace, setOf(originalSpelling, otherHash)) {})
+        assertEquals(emptyMap<String, String>(), store.getBatch("", setOf(hash)) {})
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            store.getBatch(alice, setOf(hash)) { throw kotlinx.coroutines.CancellationException() }
+        }
+    }
+
     @Test fun verifiedMoveCarriesDisplayAliasToExactAccountWithoutMutatingSource() {
         val store = TransferAliasStore(context)
         val local = TransferCollectionStore.LOCAL_ENGINE_SCOPE
