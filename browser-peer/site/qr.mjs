@@ -1,5 +1,20 @@
 import encode from './qrcode.mjs'
-import { fromCode } from './definition.mjs'
+import { fromCode, parse } from './definition.mjs'
+
+// PNGs and live frames recognize the same bounded public browser code.
+function decodeFrame(ctx, source, width, height, maxSide) {
+  const scale = Math.min(1, maxSide / Math.max(width, height))
+  const w = Math.max(1, Math.round(width * scale))
+  const h = Math.max(1, Math.round(height * scale))
+  if (ctx.canvas.width !== w) ctx.canvas.width = w
+  if (ctx.canvas.height !== h) ctx.canvas.height = h
+  ctx.drawImage(source, 0, 0, w, h)
+  const pixels = ctx.getImageData(0, 0, w, h)
+  const result = window.jsQR(pixels.data, pixels.width, pixels.height)
+  if (!result) return null
+  if (result.data.length > 1024) throw new Error()
+  return { code: result.data, bytes: fromCode(result.data) }
+}
 
 // Decode only local PNG screenshots. Never navigate a QR payload or use it for signaling.
 export async function readQr(file) {
@@ -14,19 +29,75 @@ export async function readQr(file) {
   const bitmap = await createImageBitmap(file)
   try {
     if (bitmap.width !== width || bitmap.height !== height) throw new Error()
-    const canvas = document.createElement('canvas')
-    const scale = Math.min(1, 1600 / Math.max(width, height))
-    canvas.width = Math.max(1, Math.round(width * scale))
-    canvas.height = Math.max(1, Math.round(height * scale))
-    const ctx = canvas.getContext('2d')
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
-    const result = window.jsQR(pixels.data, pixels.width, pixels.height)
-    if (!result || result.data.length > 1024) throw new Error()
-    return fromCode(result.data)
+    const ctx = document.createElement('canvas').getContext('2d')
+    const decoded = decodeFrame(ctx, bitmap, width, height, 1600)
+    if (!decoded) throw new Error()
+    return decoded.bytes
   } finally {
     bitmap.close()
   }
+}
+
+/** Own the camera, preview and timers from permission request through one terminal result. */
+export function scanQr(video, onReady) {
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+  let active = true
+  let stream, next, resolve
+  const result = new Promise(done => { resolve = done })
+  const deadline = setTimeout(() => finish({ reason: 'expired' }), 30000)
+
+  function finish(outcome) {
+    if (!active) return
+    active = false
+    clearTimeout(deadline)
+    clearTimeout(next)
+    stream?.getTracks().forEach(track => track.stop())
+    if (stream && video.srcObject === stream) {
+      video.pause()
+      video.srcObject = null
+    }
+    if (ctx) ctx.canvas.width = 0
+    resolve(outcome)
+  }
+
+  async function frame() {
+    if (!active) return
+    try {
+      if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+        const decoded = decodeFrame(ctx, video, video.videoWidth, video.videoHeight, 1280)
+        if (decoded) {
+          await parse(decoded.bytes)
+          return finish({ code: decoded.code })
+        }
+      }
+      next = setTimeout(frame, 250)
+    } catch {
+      finish({ reason: 'unsupported' })
+    }
+  }
+
+  async function start() {
+    try {
+      const granted = await navigator.mediaDevices.getUserMedia({
+        audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
+      })
+      // A late grant belongs to this canceled scan and cannot touch a newer preview.
+      if (!active) {
+        granted.getTracks().forEach(track => track.stop())
+        return
+      }
+      stream = granted
+      video.srcObject = stream
+      await video.play()
+      if (!active) return
+      onReady()
+      frame()
+    } catch {
+      finish({ reason: 'unavailable' })
+    }
+  }
+  start()
+  return { result, cancel: () => finish({ reason: 'cancelled' }) }
 }
 
 // Encode only the public definition and check the actual PNG with the recipient decoder.
