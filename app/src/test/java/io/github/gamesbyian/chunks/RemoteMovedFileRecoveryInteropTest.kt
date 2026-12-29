@@ -24,7 +24,11 @@ import org.junit.Test
 class RemoteMovedFileRecoveryInteropTest {
     private fun env(key: String) = System.getenv("CHUNKS_RECOVERY_FIXTURE_$key").orEmpty()
 
-    @Test fun findsMovedFolderRefusesSameSizedDecoyAndVerifiesBeforeResuming() = runBlocking {
+    @Test fun findsMovedFolderRefusesSameSizedDecoyAndVerifiesBeforeResuming() = recoverAndObserve(start = true)
+
+    @Test fun restoresAndVerifiesWithoutStartingWhenRequested() = recoverAndObserve(start = false)
+
+    private fun recoverAndObserve(start: Boolean) = runBlocking {
         assumeTrue(env("URL").startsWith("http://127.0.0.1:") && env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())
         val root = Files.createTempDirectory(File(env("ROOT")).toPath(), "recovery-").toFile()
         val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${env("SSH_PORT")}", env("SSH_USER"), env("SSH_PIN"), root.path))
@@ -64,10 +68,11 @@ class RemoteMovedFileRecoveryInteropTest {
             val plan = recovery.search().plans.single()
             assertEquals(File(new, name).path, plan.folder)
             assertEquals(2, plan.files)
-            val restored = withContext(RemoteWriteOwnerFence(allowed)) { recovery.restore(plan, start = true) }
-            assertEquals(RemoteMovedFileRecovery.RestoreResult("Files verified and transfer started.", true), restored)
+            val restored = withContext(RemoteWriteOwnerFence(allowed)) { recovery.restore(plan, start) }
+            val message = if (start) "Files verified and transfer started." else "Files verified. Transfer kept stopped."
+            assertEquals(RemoteMovedFileRecovery.RestoreResult(message, true), restored)
             val active = job()
-            assertTrue(active.started)
+            assertEquals(start, active.started)
             assertEquals(active.sizeBytes, active.completedBytes)
             assertEquals(plan.folder, active.directory)
             for ((path, expected) in files) assertArrayEquals(expected, File(new, "$name/$path").readBytes())
