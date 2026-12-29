@@ -354,7 +354,7 @@ private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
         val stored = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, current).storedIdentity()
         if (hybrid) {
             val identity = requireNotNull(current.verifiedV2Identity)
-            assertEquals(identity.encode(), stored)
+            assertEquals(if (topics == Topics.V2) requireNotNull(identity.v2) else identity.encode(), stored)
             assertEquals(identity, stale.owner)
             val wrong = identity.copy(v2 = "d".repeat(64))
             assertTrue(engine.queueDeletionScope(current.copy(verifiedV2Identity = null)) is LocalQueueDeletion.Blocked)
@@ -383,7 +383,7 @@ private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
         assertEquals(LocalCommandOutcome.REFUSED, review.start {
             LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
         })
-        assertTrue(receipts.any { "Could not save the pending action" in it })
+        assertTrue(receipts.toString(), receipts.any { "Could not save the pending action" in it })
         writable = true
         assertTrue(jobs.take(5).all { engine.status(it)?.stopped == false })
         assertTrue(requireNotNull(engine.status(jobs.last())).stopped)
