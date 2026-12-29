@@ -62,6 +62,12 @@ Confirm actual current source before every correction; if another PR already fix
 
 A scheduled full checkpoint is useful for recovering test trust and at assembled milestones; it is **not** a requirement on every incremental refactor. Reject the stricter per-slice full-run suggestion in Claude's section 9 roadmap in favor of the owner's established risk-proportionate integration policy. Keep the original reports unchanged; this document decides sequencing and dispositions. Counterexamples to recommendations (e.g., retention of an intentional synchronous durable commit or distinct transport) should be supported by real source constraints and recorded with the affected owner, not treated as debt for its own sake.
 
+### First integrated changes after the priority clarification
+
+- Runtime ownership and efficiency advanced through bounded progress-chunk state and batched persistence in [#4018](https://github.com/gamesbyian/Chunks/pull/4018), and a fresh, status-only keep-alive decision for the Local foreground service in [#4023](https://github.com/gamesbyian/Chunks/pull/4023). Both PRs contain comparable measurements. A common lifecycle-aware inventory producer still needs implementation.
+- Source and resource ownership advanced through the single production Local Add destination picker in [#4022](https://github.com/gamesbyian/Chunks/pull/4022) and centralized Browser Peer session resource cleanup in [#4024](https://github.com/gamesbyian/Chunks/pull/4024).
+- Foundation execution was restored in [#4015](https://github.com/gamesbyian/Chunks/pull/4015). Its diagnostic executed 6,517 cases, of which 13 failed, and recorded another 334 skips. Artwork durability, subsequent owner changes, and exact native and Foundation failure dispositions are tracked in [the implementation checkpoint on #687](https://github.com/gamesbyian/Chunks/issues/687#issuecomment-8200500934). Semantic coverage and final qualification remain open.
+
 ## Review and correction workstreams
 
 These are areas of responsibility, not fixed agent lanes or a sequence of mandatory architecture migrations. Identify actual owners/callers first; extend existing shared contracts and preserve meaningful differences. Cross-cutting findings belong to the affected canonical owner, not a generic new utility layer.
