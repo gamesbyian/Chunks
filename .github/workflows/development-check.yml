@@ -40,6 +40,7 @@ jobs:
       CHUNKS_SOURCE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
       - name: Select explicitly requested focused tests (never infer a full suite)
         id: focus
         env:
@@ -134,3 +135,8 @@ jobs:
         run: |
           echo "Development build passed on ${GITHUB_SHA}; focused JVM tests selected: ${FOCUSED}." >> "$GITHUB_STEP_SUMMARY"
           echo "No full Foundation, native, R8 or interoperability acceptance is implied. No APK published." >> "$GITHUB_STEP_SUMMARY"
+      - name: Check Local Device terminology contract independently of test results
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          python3 -m unittest discover -s tests -p test_local_terminology.py
+          python3 tools/check_local_terminology.py

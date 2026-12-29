@@ -125,7 +125,8 @@ class CiDispatchRelevance(unittest.TestCase):
             ("tools/check_compose_capture_contract.py", (False, False, True, False, True)),
             ("tests/test_compose_capture_contract.py", (False, False, True, False, True)),
             (".github/workflows/android-check.yml", (True, False, True, False, False)),
-            (".github/workflows/native-add-instrumentation.yml", (False, False, True, False, False)),
+            # Path eligibility only: the explicit full-qualification marker still gates runners.
+            (".github/workflows/native-add-instrumentation.yml", (False, True, True, False, False)),
             ("skills/references/change-aware-test-contracts.md", (False, False, False, True, False)),
             (APP_TEST_ROOT + "SystemFontScaleComposeInstrumentedTest.kt", (False, False, False, False, True)),
             ("app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt", (True, True, False, False, False)),
