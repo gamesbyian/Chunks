@@ -98,7 +98,7 @@ class ActivityStripTest {
         rule.setContent { ChunksTheme { Surface {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth().testTag("root")) {
-                    Text(if (showAddRoot) "Add" else "Options")
+                    Text(if (showAddRoot) "Add workspace" else "Options workspace")
                 }
                 RootTransferActivity(listOf(local to job, locked to unknown), null, {}, null, "", emptyList(), {},
                     if (failure) StripItem("local-screen", "Removal unconfirmed", false,
@@ -113,7 +113,7 @@ class ActivityStripTest {
         rule.onNodeWithText("Removal unconfirmed").assertExists()
         rule.onNodeWithText("Other account receipt").assertDoesNotExist()
         rule.runOnIdle { showAddRoot = false }
-        rule.onNodeWithText("Options").assertExists()
+        rule.onNodeWithText("Options workspace").assertExists()
         rule.onNodeWithText("Removal unconfirmed").assertExists()
         rule.onNode(androidx.compose.ui.test.hasContentDescription("Dismiss Removal unconfirmed")).performClick()
         rule.onNodeWithText("Removal unconfirmed").assertDoesNotExist()
