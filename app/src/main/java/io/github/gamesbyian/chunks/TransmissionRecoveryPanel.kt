@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import io.github.gamesbyian.chunks.rpc.actionEnvironment
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,7 +64,13 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
             reading = true
             try {
                 val loaded = withContext(Dispatchers.IO) {
-                    runCatching { SharedTorrentDocument.readLocal(context.contentResolver, uri) }.getOrNull()
+                    try {
+                        SharedTorrentDocument.readLocal(context.contentResolver, uri)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
                 if (!admitted()) return@launch
                 if (loaded == null || loaded.preview.infoHashV1 == null ||

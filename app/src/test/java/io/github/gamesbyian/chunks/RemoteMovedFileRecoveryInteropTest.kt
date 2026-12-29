@@ -135,7 +135,19 @@ class RemoteMovedFileRecoveryInteropTest {
                 assertEquals(1, plan.copyPaths.size)
                 val denied = withContext(RemoteWriteOwnerFence(allowed)) { recovery.restore(plan, start = true) }
                 assertTrue(denied.message.contains("must stay stopped"))
-                val restored = withContext(RemoteWriteOwnerFence(allowed)) { recovery.restore(plan, start = false) }
+                val restored = withContext(RemoteWriteOwnerFence(allowed)) {
+                    recovery.restore(plan, start = false) { step ->
+                        if (corruptCopy && step.startsWith("Verifying copied files"))
+                            File(plan.folder, "a.bin").writeBytes(ByteArray(files.getValue("a.bin").size))
+                    }
+                }
+                if (corruptCopy) {
+                    assertTrue(restored.message, restored.message.contains("Could not verify"))
+                    assertEquals(existing.directory, job().directory)
+                    assertFalse(job().started)
+                    assertArrayEquals(files.getValue("a.bin"), requireNotNull(originalLocations["a.bin"]).readBytes())
+                    return@runBlocking
+                }
                 assertTrue(restored.message, restored.message.contains("rTorrent verified 2 pieces"))
                 assertFalse(job().started)
                 assertEquals(plan.folder, job().directory)
@@ -146,13 +158,6 @@ class RemoteMovedFileRecoveryInteropTest {
             if (renamed) assertEquals(2, plan.copyPaths.size)
             else assertEquals(File(new, name).path, plan.folder)
             assertEquals(2, plan.files)
-            if (corruptCopy) {
-                assertTrue(restored.getOrThrow().message.contains("Could not verify"))
-                assertEquals(existing.directory, job().directory)
-                assertFalse(job().started)
-                assertArrayEquals(files.getValue("a.bin"), requireNotNull(originalLocations["a.bin"]).readBytes())
-                return@runBlocking
-            }
             if (competing) {
                 val otherName = "independent-name-$name"
                 val other = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(otherName,
@@ -167,8 +172,6 @@ class RemoteMovedFileRecoveryInteropTest {
             }
             val restored = runCatching {
                 recovery.restore(plan, start) { step ->
-                    if (corruptCopy && step.startsWith("Verifying copied files"))
-                        File(plan.folder, "a.bin").writeBytes(ByteArray(files.getValue("a.bin").size))
                     if (revokeAtRecheck && step.startsWith("Waiting for rTorrent")) current = false
                 }
             }
