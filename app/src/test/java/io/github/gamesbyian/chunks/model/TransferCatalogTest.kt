@@ -80,6 +80,11 @@ class TransferCatalogTest {
             TransferCatalog.visible(rows, "", TransferFilter.ALL, TransferOrder.SIZE).map { it.hash })
         assertEquals("Largest first", TransferOrder.SIZE.directionLabel(UnifiedSortDirection.DESCENDING))
         assertEquals("Slowest first", TransferOrder.SPEED.directionLabel(UnifiedSortDirection.ASCENDING))
+        val invalidSize = magnet.copy(hash = "6", name = "Unreported", sizeBytes = -1)
+        for (direction in UnifiedSortDirection.entries) {
+            assertEquals(listOf(small, invalidSize), TransferCatalog.visible(listOf(invalidSize, small), "",
+                TransferFilter.ALL, TransferOrder.PROGRESS, direction))
+        }
     }
 
     @Test fun searchFindsAnExactInfohashCaseInsensitively() {
