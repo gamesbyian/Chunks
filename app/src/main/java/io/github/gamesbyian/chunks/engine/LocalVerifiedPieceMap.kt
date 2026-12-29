@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.PieceGridRanges
+
 /** Independent native observations for a bounded, exact transfer review. None
  * of these counts supplies disk, payload or mutation authority. */
 internal data class LocalVerifiedPieceMap(
@@ -33,7 +35,7 @@ internal data class LocalVerifiedPieceMap(
     companion object {
         /** As many v1 hashes as the largest accepted .torrent holds. */
         const val MAX_PIECES = 524_288
-        const val MAX_RANGES = 64
+        const val MAX_RANGES = PieceGridRanges.MAX_CELLS
 
         /** Exact contiguous counts. An unavailable native observation must stay unknown. */
         fun observe(
@@ -50,12 +52,12 @@ internal data class LocalVerifiedPieceMap(
             var selectedMissing = 0L
             val blockState = indexBlocks(count, blocks)
             val availability = peerCopies?.takeIf { it.size == count && it.all { copies -> copies >= 0 } }
-            val width = (count + MAX_RANGES - 1) / MAX_RANGES
-            val ranges = ArrayList<Range>(MAX_RANGES)
-            var start = 0
-            while (start < count) {
+            val cellCount = PieceGridRanges.count(count)
+            val ranges = ArrayList<Range>(cellCount)
+            for (cell in 0 until cellCount) {
                 if (Thread.currentThread().isInterrupted) return null
-                val end = minOf(count, start + width)
+                val start = PieceGridRanges.boundary(count, cell)
+                val end = PieceGridRanges.boundary(count, cell + 1)
                 var verified = 0
                 var received = 0
                 var requested = 0
@@ -108,7 +110,6 @@ internal data class LocalVerifiedPieceMap(
                     rare.takeIf { availability != null },
                     selectedAbsent.takeIf { availability != null && layout != null },
                     selectedRare.takeIf { availability != null && layout != null })
-                start = end
             }
             return LocalVerifiedPieceMap(count, ranges, layout?.let {
                 RecoveryBytes(reusable, selectedVerified, selectedMissing)

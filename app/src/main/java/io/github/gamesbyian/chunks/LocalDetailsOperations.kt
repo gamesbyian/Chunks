@@ -635,7 +635,7 @@ private fun LocalV2DetailsOperations(
         LocalDetailsUploadOnly(infoHash, locked, engine, change, registration)
         LocalDetailsShareMode(infoHash, locked, engine, change, registration)
     }
-    if (!locked && !stale && LocalDetailsNav.current != null) InSection(DetailsSection.PIECES) { LocalV2Pieces(registration, engine) }
+    if (!locked && !stale && LocalDetailsNav.current != null) LocalV2Pieces(registration, engine)
     if (!locked) InSection(DetailsSection.DIAGNOSTICS) {
         if (!stale) LocalV2DiagnosticsPanel(registration, engine, copyOwner)
         ReviewedLocalWatchdog(registration, copyOwner)
@@ -832,7 +832,7 @@ private fun LocalDetailsStatusExtras(infoHash: String, stale: Boolean, engine: (
             io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING,
             io.github.gamesbyian.chunks.engine.LocalTransferState.FINISHED,
             io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING))
-        InSection(DetailsSection.PIECES) { LocalPieceMapPanel(shown, engine) }
+        LocalPieceMapPanel(shown, engine)
     InSection(DetailsSection.NOTES) {
         LocalCompletionNoticePanel(shown, current = !stale && allowPieceMap) {
             engine()?.observeCompletion(infoHash, shown.nativeReviewToken)

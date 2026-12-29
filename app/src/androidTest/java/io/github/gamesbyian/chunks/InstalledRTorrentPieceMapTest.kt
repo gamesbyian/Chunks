@@ -39,7 +39,7 @@ class InstalledRTorrentPieceMapTest {
         val scope = RTorrentRemote(RemoteCredentials(endpoint, "fixture", password)).addAccountScope()
         val client = requireNotNull(EnvironmentSnapshots.serverIdOfAliasScope(scope))
         val context = instrumentation.targetContext
-        val expected = listOf("rTorrent reported 2 of 3 verified pieces.",
+        val expected = listOf("2 of 3 pieces verified · rTorrent report",
             "Piece 1 · 1 reported verified · 0 absent", "Piece 2 · 0 reported verified · 1 absent",
             "Piece 3 · 1 reported verified · 0 absent").joinToString("\n")
         fun activate(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
@@ -74,6 +74,9 @@ class InstalledRTorrentPieceMapTest {
                 if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
                 focused
             }
+            rule.onNode(hasTestTag("whole-transfer-piece-grid")).assertExists()
+            DetailsActions.dashboard(rule)
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             activate("Copy reviewed piece states")
             rule.waitUntil(10_000) {
                 var matched = false

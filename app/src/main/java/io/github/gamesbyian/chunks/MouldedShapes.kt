@@ -103,13 +103,13 @@ internal object MouldedShapes {
      */
     class Grid(val count: Int, width: Float, density: Float) {
         val columns = (width / (CELL * density)).toInt().coerceIn(1, maxOf(count, 1))
-        val cell = minOf(width / columns, CELL * density * 1.5f)
+        val cell = minOf(width / columns, CELL * density * 1.25f)
         val height = (count + columns - 1) / columns * cell
         fun at(index: Int) = Offset(index % columns * cell, index / columns * cell)
         fun tiles(transfer: String) = Tiles(Size(cell * 0.9f, cell * 0.9f), transfer)
     }
 
-    private const val CELL = 24f
+    private const val CELL = 11f
 
     /** Room for a [Grid] of [count] cells across the available width. */
     fun Modifier.gridRoom(count: Int) = layout { measurable, constraints ->
@@ -135,8 +135,9 @@ internal object MouldedShapes {
 
         fun DrawScope.drawTile(piece: Int, at: Offset, ground: Color, vararg shares: Pair<Color, Float>) = translate(at.x, at.y) {
             val shape = shape(piece)
-            drawPath(shape, ground)
-            if (shares.any { it.second > 0f }) clipPath(shape) {
+            val solid = shares.firstOrNull { it.second >= 1f }
+            drawPath(shape, solid?.first ?: ground)
+            if (solid == null && shares.any { it.second > 0f }) clipPath(shape) {
                 var from = 0f
                 for ((colour, share) in shares) {
                     if (share > 0f) drawRect(colour, Offset(from, 0f), Size(this@Tiles.size.width * share, this@Tiles.size.height))

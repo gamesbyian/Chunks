@@ -45,13 +45,13 @@ class TransferToolbarRowTest {
         ChunksTheme(AppTheme.DARK) {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, text)) {
                 Box(Modifier.width(width.dp).padding(horizontal = 16.dp)) {
-                    TransferToolButtons(finding, true, {}, {}, {}, {}, {}, {})
+                    TransferToolButtons(finding, {}, {}, {}, {}, {}, {}, {})
                 }
             }
         }
     }
     private fun bounds(tag: String) = rule.onNodeWithTag(tag).getBoundsInRoot()
-    private val tags = listOf("transfers-find-files", "transfers-discover", "transfers-list-menu")
+    private val tags = listOf("transfer-search-mode-Transfers", "transfer-search-mode-Files", "transfers-discover", "transfers-list-menu")
 
     @Test fun oneRowHoldsEveryButtonAtOrdinaryWidths() {
         show()

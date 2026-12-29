@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.PieceGridRanges
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.IOException
 
@@ -16,13 +17,12 @@ internal data class ReportedPieceMap(
 
     companion object {
         const val MAX_PIECES = 524_288
-        private const val MAX_RANGES = 64
 
         fun group(pieceCount: Int, reportsAvailability: Boolean = false, read: (Int) -> Int): ReportedPieceMap {
             if (pieceCount !in 1..MAX_PIECES) throw IOException("Native piece count exceeds the review bounds")
-            val width = (pieceCount + MAX_RANGES - 1) / MAX_RANGES
-            val ranges = (0 until pieceCount step width).map { start ->
-                val end = minOf(start + width, pieceCount)
+            val ranges = List(PieceGridRanges.count(pieceCount)) { cell ->
+                val start = PieceGridRanges.boundary(pieceCount, cell)
+                val end = PieceGridRanges.boundary(pieceCount, cell + 1)
                 val counts = IntArray(4)
                 for (index in start until end) {
                     val state = read(index)

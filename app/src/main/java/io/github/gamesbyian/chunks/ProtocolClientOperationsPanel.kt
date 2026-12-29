@@ -521,7 +521,7 @@ internal fun ProtocolClientOperationsPanel(
         } }
         reviewedStart?.Host(clientLabel, current)
         val pieceMapVersion = session?.version
-        if (!moveOnly && current && pieceMapVersion != null) InSection(DetailsSection.PIECES) {
+        if (!moveOnly && current && pieceMapVersion != null) {
             ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
         }
         val linked = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection
