@@ -35,6 +35,9 @@ class MediaLookupQuery private constructor(
 
     fun withKind(kind: MediaKind) = MediaLookupQuery(kind, title, year, season, episode, creator, issue, manual, animeHint, isbn)
 
+    internal fun withTitle(title: String) =
+        MediaLookupQuery(kind, title, year, season, episode, creator, issue, manual, animeHint, isbn)
+
     internal companion object {
         fun create(kind: MediaKind, title: String, year: Int?, season: Int?, episode: Int?, creator: String?,
                    issue: Int?, manual: Boolean, animeHint: Boolean = false, isbn: String? = null) =
@@ -91,6 +94,23 @@ object MediaQuerySanitizer {
             isbn = r.isbn.takeIf { kind == MediaKind.BOOK || kind == MediaKind.AUDIOBOOK })
     }
 
+    private val subtitleSeparator = Regex("""\s*[:–—]\s*|\s+-\s+""")
+    private val internalInstallment = Regex(
+        """^([\p{L}][\p{L}\p{M}'’.-]*(?:\s+[\p{L}][\p{L}\p{M}'’.-]*){1,4})\s+""" +
+            """(II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|[2-9]|1[0-2])\s+""" +
+            """([\p{L}][\p{L}\p{M}'’.-]*(?:\s+[\p{L}][\p{L}\p{M}'’.-]*)+)$""")
+
+    /** A title may spell a franchise ordinal before its subtitle. Keep both surrounding parts,
+     * and require an explicit release year plus an exact alternative match at the provider. */
+    internal fun movieAlternative(query: MediaLookupQuery): MediaLookupQuery? {
+        if (query.manual || query.kind != MediaKind.MOVIE || query.year == null) return null
+        val words = query.title.replace(subtitleSeparator, " ").replace(Regex("""\s+"""), " ")
+        val installment = internalInstallment.matchEntire(words)
+        val alternative = if (installment == null) words
+            else "${installment.groupValues[1]} ${installment.groupValues[3]}"
+        return query.withTitle(alternative).takeIf { it.title != query.title }
+    }
+
     fun manual(kind: MediaKind, text: String, year: Int? = null, season: Int? = null, episode: Int? = null,
                creator: String? = null): MediaQueryDecision {
         if (kind == MediaKind.ADULT) return MediaQueryDecision.Refused("Adult content is never looked up online by default")
@@ -118,6 +138,7 @@ object MediaQuerySanitizer {
 
 /** Comparison-only text normalization. Display values always keep the original script and accents. */
 object MediaText {
+    private val romanInstallments = setOf("ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii")
     private val articles = setOf("the", "a", "an", "le", "la", "les", "der", "die", "das", "el", "il", "los")
 
     fun normalize(s: String): String {
@@ -142,8 +163,10 @@ object MediaText {
         // Numbers are disambiguating (sequels, years in titles): mismatched numerals cap similarity.
         val nx = Regex("\\d+").findAll(x).map { it.value.trimStart('0') }.toSet()
         val ny = Regex("\\d+").findAll(y).map { it.value.trimStart('0') }.toSet()
+        val rx = tx.intersect(romanInstallments)
+        val ry = ty.intersect(romanInstallments)
         val score = maxOf(lev, jac)
-        return if (nx != ny) minOf(score, 0.6) else score
+        return if (nx != ny || rx.isNotEmpty() && ry.isNotEmpty() && rx != ry) minOf(score, 0.6) else score
     }
 
     private fun levenshtein(a: String, b: String): Int {

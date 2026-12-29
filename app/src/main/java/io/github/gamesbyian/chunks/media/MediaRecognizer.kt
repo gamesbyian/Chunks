@@ -72,7 +72,7 @@ object Isbn {
 }
 
 object MediaRecognizer {
-    const val VERSION = 1
+    const val VERSION = 2
 
     private enum class Bucket { VIDEO, AUDIO, AUDIOBOOK, EBOOK, DOCUMENT, COMIC, SOFTWARE, DISC, ARCHIVE, IMAGE, SIDECAR }
 
@@ -105,7 +105,8 @@ object MediaRecognizer {
     private val issueRx = Regex("(?i)${B}(?:#|issue[ ._-]*|no\\.?\\s?)(\\d{1,4})$E")
     private val bareIssueRx = Regex("${B}(\\d{3})$E")
     private val volumeRx = Regex("(?i)${B}(?:vol(?:ume)?\\.?[ ._-]?|v)(\\d{1,3})$E")
-    private val technicalRx = Regex("(?i)${B}(?:2160p|1440p|1080[pi]|720p|576p|480p|4k|uhd|x26[45]|h[ .]?26[45]|hevc|avc|xvid|divx|av1|vp9|" +
+    private const val RESOLUTION = "m?(?:2160p|1440p|1080[pi]|720p|576p|480p)"
+    private val technicalRx = Regex("(?i)${B}(?:$RESOLUTION|4k|uhd|x26[45]|h[ .]?26[45]|hevc|avc|xvid|divx|av1|vp9|" +
         "blu-?ray|bdrip|brrip|bdremux|remux|dvdrip|dvd(?:5|9|r)?|hdtv|pdtv|web[ .-]?dl|web[ .-]?rip|webrip|hdrip|camrip|hdcam|telesync|" +
         "hdr10\\+?|hdr|dolby[ .-]?vision|dovi|sdr|10[ .-]?bit|8[ .-]?bit|aac(?:2\\.0|5\\.1)?|ac3|eac3|dd[p+]?(?:5\\.1|7\\.1|2\\.0)?|dts(?:-?hd)?|" +
         "truehd|atmos|flac|mp3|320kbps|24bit|16bit|lossless|amzn|dsnp|hmax|atvp|pcok|repack|proper|rerip|internal|" +
@@ -265,7 +266,7 @@ object MediaRecognizer {
         audiobookRx.findAll(stem).forEach { markers.add(Marker(it.range.first, it.range.last + 1, "audiobook")) }
 
         // --- kind ---
-        val hasVideoTokens = markers.any { it.what == "technical" } && Regex("(?i)${B}(?:2160p|1080[pi]|720p|480p|x26[45]|hevc|blu-?ray|web[ .-]?dl|webrip|hdtv|remux|bdrip|dvdrip)$E").containsMatchIn(stem)
+        val hasVideoTokens = markers.any { it.what == "technical" } && Regex("(?i)${B}(?:$RESOLUTION|x26[45]|hevc|blu-?ray|web[ .-]?dl|webrip|hdtv|remux|bdrip|dvdrip)$E").containsMatchIn(stem)
         val effectiveBucket = dominant ?: nameExt?.let { bucketByExt[it] }?.takeIf { it != Bucket.SIDECAR }
         var kind = when {
             adult -> MediaKind.ADULT

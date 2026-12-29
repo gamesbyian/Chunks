@@ -107,18 +107,62 @@ class MediaEnrichmentService(
     /** Serializes a privacy purge with in-flight lookups and their response-cache commits. */
     @Synchronized fun clearLookupHistory() { synchronized(commitLock) { cache.clear() } }
 
+    @Synchronized
     fun lookup(recognition: MediaRecognition, settings: MediaPrivacySettings, network: MediaNetworkState,
                origin: MediaLookupOrigin = MediaLookupOrigin.USER_REQUEST,
-               requestAllowed: () -> Boolean = { true }): MediaLookupResult =
-        when (val d = MediaQuerySanitizer.fromRecognition(recognition)) {
-            is MediaQueryDecision.Refused -> MediaLookupResult(MediaLookupStatus.REFUSED, message = d.reason)
-            is MediaQueryDecision.Allowed -> lookup(d.query, settings, network, origin, recognition.episodeTitle, requestAllowed)
+               requestAllowed: () -> Boolean = { true }): MediaLookupResult {
+        val query = when (val d = MediaQuerySanitizer.fromRecognition(recognition)) {
+            is MediaQueryDecision.Refused -> return MediaLookupResult(MediaLookupStatus.REFUSED, message = d.reason)
+            is MediaQueryDecision.Allowed -> d.query
         }
+        val alternative = MediaQuerySanitizer.movieAlternative(query)
+            ?: return lookup(query, settings, network, origin, recognition.episodeTitle, requestAllowed)
+        val candidates = mutableListOf<MediaCandidate>()
+        val original = lookupSingle(query, settings, network, origin, recognition.episodeTitle, requestAllowed,
+            observe = { candidates.addAll(it) })
+        if (original.status !in setOf(MediaLookupStatus.NOT_FOUND, MediaLookupStatus.NEEDS_REVIEW)) return original
+
+        val alternate = lookupSingle(alternative, settings, network, origin, null, requestAllowed,
+            exactAlternative = true, observe = { candidates.addAll(it) })
+        if (alternate.status == MediaLookupStatus.BLOCKED_CONSENT || !requestAllowed())
+            return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
+
+        // Keep contenders from both searches, including results the original wording did not score highly.
+        val combined = candidates.mapNotNull { candidate ->
+            val first = MediaCandidateMatcher.score(query, candidate)
+            val second = MediaCandidateMatcher.score(alternative, candidate)
+            candidate.takeIf { (first.eligible && first.titleSimilarity >= MediaCandidateMatcher.CONFIDENT_TITLE_SIMILARITY) ||
+                (second.eligible && second.titleSimilarity == 1.0) }
+        }
+        val exactAlternative = combined.any { candidate ->
+            val scored = MediaCandidateMatcher.score(alternative, candidate)
+            scored.eligible && scored.titleSimilarity == 1.0
+        }
+        if (!exactAlternative) return (if (original.status == MediaLookupStatus.NOT_FOUND) alternate else original)
+            .copy(attempts = original.attempts + alternate.attempts)
+        val plausible = combined.fold(emptyList<MediaCandidate>()) { kept, candidate ->
+            if (kept.any { MediaCandidateMatcher.sameRecord(it, candidate) }) kept else kept + candidate
+        }
+        val attempts = original.attempts + alternate.attempts
+        if (plausible.size > 1) return MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW,
+            alternates = plausible.take(12), attempts = attempts, message = "Several works fit this release name")
+        val match = plausible.singleOrNull()?.let { candidate ->
+            alternate.match?.takeIf { MediaCandidateMatcher.sameRecord(it, candidate) } ?: candidate
+        }
+        if (match != null) return MediaLookupResult(MediaLookupStatus.MATCHED, match,
+            attempts = attempts, message = "Matched with ${providerName(match.ref.provider)}")
+        return (if (original.status == MediaLookupStatus.NOT_FOUND) alternate else original).copy(attempts = attempts)
+    }
 
     @Synchronized
     fun lookup(query: MediaLookupQuery, settings: MediaPrivacySettings, network: MediaNetworkState,
                origin: MediaLookupOrigin = MediaLookupOrigin.USER_REQUEST, episodeTitle: String? = null,
-               requestAllowed: () -> Boolean = { true }): MediaLookupResult {
+               requestAllowed: () -> Boolean = { true }): MediaLookupResult =
+        lookupSingle(query, settings, network, origin, episodeTitle, requestAllowed)
+
+    private fun lookupSingle(query: MediaLookupQuery, settings: MediaPrivacySettings, network: MediaNetworkState,
+                             origin: MediaLookupOrigin, episodeTitle: String?, requestAllowed: () -> Boolean,
+                             exactAlternative: Boolean = false, observe: (List<MediaCandidate>) -> Unit = {}): MediaLookupResult {
         val requestHttp = guarded(requestAllowed)
         if (!settings.onlineLookupConsent) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT,
             message = "Online lookup is off. Turn it on in media settings to search providers.")
@@ -148,7 +192,7 @@ class MediaEnrichmentService(
         for (provider in eligible) {
             if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
             val id = provider.info.id
-            val key = MediaQueryKeys.of(id, query)
+            val key = MediaQueryKeys.of(id, query, alternate = exactAlternative)
             val cached = cache.get(key)
             val now = clock()
             val decision = MediaEnrichmentCachePolicy.build(listOfNotNull(cached?.receipt)).decide(key,
@@ -180,17 +224,21 @@ class MediaEnrichmentService(
                 else -> { attempts.add(ProviderAttempt(id, "Skipped")); continue }
             }
             if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
-            when (val m = MediaCandidateMatcher.match(query, candidates, episodeTitle)) {
+            observe(candidates)
+            val applicable = if (exactAlternative) candidates.filter {
+                MediaCandidateMatcher.score(query, it).titleSimilarity == 1.0
+            } else candidates
+            when (val m = MediaCandidateMatcher.match(query, applicable, episodeTitle)) {
                 is MediaMatchDecision.Confident -> {
                     val refined = refine(provider, m.best.candidate, query, requestHttp)
                     if (confident == null) {
                         confident = refined
-                        if (refined.artwork.isNotEmpty() || !settings.downloadArtwork) break
+                        if (!exactAlternative && (refined.artwork.isNotEmpty() || !settings.downloadArtwork)) break
                     } else if (confident.artwork.isEmpty() && refined.artwork.isNotEmpty() &&
                         safeArtworkCompletion(confident, refined)) {
                         // Metadata and artwork are independent: keep the first record, add later art.
                         confident = confident.copy(artwork = refined.artwork)
-                        break
+                        if (!exactAlternative) break
                     }
                 }
                 is MediaMatchDecision.Ambiguous -> {

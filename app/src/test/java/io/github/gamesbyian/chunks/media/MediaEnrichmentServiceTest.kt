@@ -23,6 +23,17 @@ class MediaEnrichmentServiceTest {
 
     private fun rec(name: String) = MediaRecognizer.recognize(name)
 
+    @Test fun movieAlternativesKeepSubtitlesYearsAndDistinguishingNumerals() {
+        fun query(name: String) = (MediaQuerySanitizer.fromRecognition(rec(name)) as MediaQueryDecision.Allowed).query
+        val original = query("Star Trek 8 - First Contact 1996 m1080p")
+        val alternate = requireNotNull(MediaQuerySanitizer.movieAlternative(original))
+        assertEquals("Star Trek First Contact", alternate.title)
+        assertEquals(1996, alternate.year)
+        assertNull(MediaQuerySanitizer.movieAlternative(query("Rocky III 1982 m1080p")))
+        assertNull(MediaQuerySanitizer.movieAlternative(query("1984 1984 m1080p")))
+        assertNull(MediaQuerySanitizer.movieAlternative(query("Ocean's 8 2018 m1080p")))
+    }
+
     @Test fun explicitlyDisabledOnlineLookupNeverSendsRequests() {
         val http = FakeMediaHttp()
         val r = service(http, TvMazeProvider()).lookup(rec("Babylon.5.S02E07.mkv"),

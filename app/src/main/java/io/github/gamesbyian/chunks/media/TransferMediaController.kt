@@ -449,7 +449,7 @@ class TransferMediaController(
     /** Stable fingerprint of what an automatic lookup would send; null when nothing may be sent. */
     private fun queryFingerprint(r: MediaRecognition): String? =
         (MediaQuerySanitizer.fromRecognition(r) as? MediaQueryDecision.Allowed)?.query?.let { q ->
-            listOf(q.kind.name, q.title, q.year, q.season, q.episode, q.creator, q.issue, q.animeHint).joinToString("\u0000")
+            listOf(q.kind.name, q.title, q.year, q.season, q.episode, q.creator, q.issue, q.animeHint, MediaQuerySanitizer.movieAlternative(q)?.title).joinToString("\u0000")
         }
 
     /**

@@ -179,3 +179,8 @@ Test fixtures: manually assign distinct square/poster/banner images to one trans
 ## Delivery sequence and priorities
 
 Follow [WORK-QUEUE](WORK-QUEUE.md) for current priority and [the implementation plan](MEDIA-ARTWORK-IMPLEMENTATION.md) for remaining boundaries. Extend the existing parser, provider adapters, cache, correction UI and native acceptance according to the default-ON lookup policy above. Preserve separate restricted-provider/adult-content opt-ins and core transfer integrity; do not fold enrichment into unreviewed rename/move/auto-organize behavior. Historical feature scope remains in #403.
+
+
+### Movie release-name alternatives
+
+Automatic recognition accepts prefixed video resolutions such as `m1080p`. Lookups try the original sanitized title first. For dated movies with subtitle punctuation or a plausible internal installment label, Chunks can try a second wording that keeps the franchise, subtitle and year. The fallback requires an exact normalized provider title or alias, an exact year and a compatible movie result. Competing records remain suggestions. Each alternate has its own cached provider receipt, and the inventory pass after restart can use it even when the original query has a recent negative receipt.

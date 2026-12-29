@@ -17,8 +17,10 @@ interface MediaQueryCache {
 
 object MediaQueryKeys {
     /** The query text itself is never a cache filename or key: only a digest of its canonical form. */
-    fun of(provider: String, query: MediaLookupQuery): MediaMetadataCacheKey {
-        val digest = MessageDigest.getInstance("SHA-256").digest(query.canonical.toByteArray(Charsets.UTF_8))
+    fun of(provider: String, query: MediaLookupQuery, alternate: Boolean = false): MediaMetadataCacheKey {
+        // Punctuation can affect the provider's answer even for equivalent comparison forms.
+        val canonical = if (alternate) "${query.canonical}|variant|${query.title}" else query.canonical
+        val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
         return MediaMetadataCacheKey(provider, "query", digest.take(16).joinToString("") { "%02x".format(it) })
     }
 }
