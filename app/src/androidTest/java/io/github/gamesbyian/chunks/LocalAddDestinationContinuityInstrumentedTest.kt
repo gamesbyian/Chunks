@@ -23,9 +23,17 @@ class LocalAddDestinationContinuityInstrumentedTest {
         rule.onNodeWithText(text).performClick()
     }
 
-    private fun awaitPlace() = rule.waitUntil(20_000) {
-        rule.onAllNodesWithText("For this Add only. Saving a local default is a separate action.")
-            .fetchSemanticsNodes().isNotEmpty()
+    private fun awaitOneTimeChoice(expectedDestination: String) {
+        rule.waitUntil(20_000) {
+            rule.onAllNodes(hasTestTag(ADD_CHANGE_PLACE)).fetchSemanticsNodes().isNotEmpty()
+        }
+        AddFormActions.place(rule)
+        rule.waitUntil(20_000) {
+            rule.onAllNodesWithText("For this Add only.", substring = true)
+                .fetchSemanticsNodes().size == 1
+        }
+        rule.onNodeWithTag(ChunksSemantics.ADD_REMOTE_SAVE_TO).performScrollTo()
+            .assertTextEquals(expectedDestination)
     }
 
     @Test fun oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation() {
@@ -53,7 +61,7 @@ class LocalAddDestinationContinuityInstrumentedTest {
                 // until its separate shortcut commit and readback have returned from IO.
                 rule.waitUntil(20_000) {
                     shortcuts.getString("recent", null) == expectedRecent &&
-                        rule.onAllNodes(hasText("Use local default for this Add") and isEnabled())
+                        rule.onAllNodes(hasText("Use default") and isEnabled())
                             .fetchSemanticsNodes().size == 1
                 }
             }
@@ -78,7 +86,7 @@ class LocalAddDestinationContinuityInstrumentedTest {
             onChoose()
             destination.performClick()
             awaitRecentCommit()
-            awaitPlace()
+            awaitOneTimeChoice("Chunks app folder")
             rule.onNodeWithText("New subfolder (optional)").performScrollTo().performTextInput("chosen-once")
             rule.onNodeWithText("Start when added").performScrollTo()
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
@@ -96,30 +104,36 @@ class LocalAddDestinationContinuityInstrumentedTest {
             awaitScreen(optionsSearch, addSource)
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_ADD), scrollToTarget = false)
             awaitScreen(addSource, optionsSearch)
-            awaitPlace()
-            AddFormActions.place(rule)
+            awaitOneTimeChoice("Chunks app folder / chosen-once")
             rule.onNodeWithText("New subfolder (optional)").assertTextContains("chosen-once")
             rule.onNodeWithText("Start when added").assertIsOff()
             org.junit.Assert.assertEquals("A one-time choice must not persist", oldKind, prefs.getString("default-kind", null))
             rule.activityRule.scenario.recreate()
-            awaitPlace()
-            AddFormActions.place(rule)
+            awaitOneTimeChoice("Chunks app folder / chosen-once")
             rule.onNodeWithText("New subfolder (optional)").assertTextContains("chosen-once")
             rule.onNodeWithText("Start when added").assertIsOff()
             org.junit.Assert.assertEquals(oldKind, prefs.getString("default-kind", null))
             clickReady("Save as default")
+            val appFolder = requireNotNull(rule.activity.getExternalFilesDir("Downloads"))
             rule.waitUntil(20_000) {
                 prefs.getString("default-kind", null) == LocalPlaceKind.APP_STORAGE.key &&
-                    runCatching { rule.onNodeWithText("Use local default for this Add").assertIsEnabled() }.isSuccess
+                    prefs.getString("resolved-root", null) == appFolder.absolutePath &&
+                    rule.onAllNodes(hasText("Use default") and isEnabled()).fetchSemanticsNodes().size == 1 &&
+                    rule.onAllNodesWithText("For this Add only. Default: Chunks app folder")
+                        .fetchSemanticsNodes().size == 1
             }
-            rule.onNodeWithText("Local default: Chunks app folder").assertExists()
             rule.activityRule.scenario.recreate()
-            awaitPlace()
-            rule.onNodeWithText("Local default: Chunks app folder").assertExists()
-            clickReady("Use local default for this Add")
-            rule.onNodeWithText("Your saved default for future local downloads.").assertExists()
-            clickReady("Use automatic location for new local downloads")
-            rule.waitUntil(20_000) { prefs.getString("default-kind", null) == null }
+            awaitOneTimeChoice("Chunks app folder / chosen-once")
+            rule.onNodeWithText("For this Add only. Default: Chunks app folder").assertExists()
+            clickReady("Use default")
+            rule.onNodeWithText("For this Add only.", substring = true).assertDoesNotExist()
+            rule.onNodeWithTag(ChunksSemantics.ADD_REMOTE_SAVE_TO).performScrollTo()
+                .assertTextEquals("Chunks app folder / chosen-once")
+            clickReady("Forget default")
+            rule.waitUntil(20_000) {
+                prefs.getString("default-kind", null) == null &&
+                    rule.onAllNodesWithText("Forget default").fetchSemanticsNodes().isEmpty()
+            }
         } finally {
             prefs.edit().apply {
                 if (oldKind == null) remove("default-kind") else putString("default-kind", oldKind)

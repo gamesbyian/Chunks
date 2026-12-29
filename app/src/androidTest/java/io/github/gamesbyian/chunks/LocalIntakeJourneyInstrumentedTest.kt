@@ -208,8 +208,8 @@ class LocalIntakeJourneyInstrumentedTest {
                 URLEncoder.encode(tracker.url, "UTF-8")))
 
             ActivityScenario.launch<MainActivity>(input).use {
-                waitForText("Torrent source")
-                waitForText("Saves to: Downloads/Chunks Downloads")
+                AddFormActions.awaitReviewedSource(rule)
+                AddFormActions.awaitDestination(rule, "Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
                 val target = File(publicRoot, name)
                 assertFalse("Review cannot create payload", target.exists())
                 val reviewedEngine = LocalEngineHolder.current()
@@ -358,7 +358,7 @@ class LocalIntakeJourneyInstrumentedTest {
         // to Add another job or resume the existing restored transfer.
         ActivityScenario.launch<MainActivity>(intent(Intent.ACTION_VIEW,
             Uri.parse("magnet:?xt=urn:btih:$hash"))).use {
-            waitForText("Torrent source")
+            AddFormActions.awaitReviewedSource(rule)
             await("exact stopped restore") { LocalEngineHolder.current()?.status(hash)?.stopped == true }
             val local = requireNotNull(LocalEngineHolder.current())
             assertTrue(local.restoreProblems.toString(), local.restoreProblems.isEmpty())
@@ -523,7 +523,7 @@ class LocalIntakeJourneyInstrumentedTest {
                 }
                 val target = File(publicRoot, name)
                 ActivityScenario.launch<MainActivity>(input).use {
-                    waitForText("Saves to: Downloads/Chunks Downloads")
+                    AddFormActions.awaitDestination(rule, "Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
                     deleteStage("share-review")
                     assertFalse("Review cannot create payload", target.exists())
                     click("Add transfer")
@@ -559,7 +559,7 @@ class LocalIntakeJourneyInstrumentedTest {
                 var readded = false
                 for (attempt in 1..6) {
                     ActivityScenario.launch<MainActivity>(input).use {
-                        waitForText("Saves to: Downloads/Chunks Downloads")
+                        AddFormActions.awaitDestination(rule, "Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
                         click("Add transfer")
                         // A same-session re-add may be refused while native
                         // I/O of the old handle drains; that is a refusal,
