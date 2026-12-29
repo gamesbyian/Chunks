@@ -60,7 +60,7 @@ jobs:
       - name: Compile app and instrumented tests
         if: inputs.artifact_name == ''
         # A standalone API 29 run builds the same APK pair as the shared native build.
-        run: bash tools/retry_gradle_maven_central_429.sh --no-daemon --max-workers=2 -Pkotlin.daemon.jvmargs=-Xmx6g :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash tools/build_installed_debug_apks.sh
       - name: Enable Android emulator KVM
         run: |
           test -c /dev/kvm
