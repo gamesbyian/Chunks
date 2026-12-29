@@ -1991,13 +1991,8 @@ internal fun OrganizeScreen(
                 TransferCollectionEditor(
                     transfer.copy(name = alias ?: transfer.name), scope, membershipStore,
                     availableCollections = knownRemoteCollections
-                ) {
-                    // Persist only names explicitly saved via manual membership;
-                    // classifier hints never become Collection assignments.
-                    membershipStore.forTransfer(scope, transfer.hash).forEach {
-                        nameRegistry.create(scope, it)
-                    }
-                    registeredNames = nameRegistry.names(scope)
+                ) { confirmed ->
+                    registeredNames = nameRegistry.registerConfirmedMemberships(scope, confirmed)
                     membershipRevision++
                 }
             }
