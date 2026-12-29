@@ -122,6 +122,28 @@ internal fun rememberLocalTransferAliases(
     return localAliases.value
 }
 
+/** Read each exact alias once for this account and set of inventory identities. */
+@Composable
+internal fun rememberRemoteTransferAliases(
+    aliasStore: TransferAliasStore,
+    scope: String,
+    identities: Set<String>,
+    editRevision: Int
+): Map<String, String>? {
+    if (scope.isBlank() || identities.isEmpty()) return emptyMap()
+    val revision = TransferAliasStore.revision
+    val aliases = remember(aliasStore, scope, identities, editRevision, revision) {
+        mutableStateOf<Map<String, String>?>(null)
+    }
+    LaunchedEffect(aliases) {
+        aliases.value = withContext(Dispatchers.IO) {
+            val worker = currentCoroutineContext()
+            aliasStore.getBatch(scope, identities) { worker.ensureActive() }
+        }
+    }
+    return aliases.value
+}
+
 @Composable
 internal fun rememberLocalTransferSearch(
     transfers: List<LocalTransferStatus>,

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
@@ -85,6 +87,38 @@ class DetailsCollectionsTest {
             store.remove(serverScope, hash, "First account")
             store.remove(otherScope, hash, "Other account")
             store.remove(otherScope, hash, "Changed membership")
+        }
+    }
+
+    @Test fun organizeSearchAndRowsShareTheCurrentAccountsDisplayName() {
+        val aliases = TransferAliasStore(context)
+        val secondScope = "$serverScope "
+        val scope = mutableStateOf(serverScope)
+        val transfer = io.github.gamesbyian.chunks.rpc.RemoteTransfer(hash, "Original fixture", 100L, 0L, false, "/fixture")
+        val oneResult = "Found 1 matching transfers in the loaded client view and selected collection. Page 1 of 1."
+        try {
+            assertTrue(aliases.save(serverScope, hash, "QuartzZephyr"))
+            assertTrue(aliases.save(secondScope, hash, "VelvetOak"))
+            rule.setContent { ChunksTheme { OrganizeScreen(listOf(transfer), scope.value, aliases, 0) } }
+            waitText(oneResult)
+            val search = hasText("Find a transfer to organize") and hasSetTextAction()
+            LazyComposeActions.replaceText(rule, search, "zzzkxqvww")
+            waitText("Found 0 matching transfers in the loaded client view and selected collection. Page 1 of 1.")
+            LazyComposeActions.replaceText(rule, search, "QuartzZephyr")
+            waitText(oneResult)
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("QuartzZephyr"))
+            rule.onNodeWithText("Original torrent title: Original fixture").assertExists()
+
+            rule.runOnIdle { scope.value = secondScope }
+            rule.waitUntil(10_000) {
+                runCatching {
+                    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("VelvetOak"))
+                }.isSuccess
+            }
+            rule.onNodeWithText("QuartzZephyr").assertDoesNotExist()
+        } finally {
+            aliases.save(serverScope, hash, null)
+            aliases.save(secondScope, hash, null)
         }
     }
 

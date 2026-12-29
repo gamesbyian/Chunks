@@ -57,15 +57,28 @@ internal class TransferAliasStore(context: Context) {
         val stored = preferences.all
         return buildMap {
             requests.forEach { request ->
-                val owner = request.key.storedIdentity()
-                val value = stored[key(request.aliasScope, owner)] as? String
-                    ?: pendingAlias(request.aliasScope, owner)?.let { stored[it] as? String }
-                    ?: return@forEach
-                val alias = runCatching { TransferDisplayNames.validateAlias(value) }.getOrNull()
-                    ?: return@forEach
-                put(request, alias)
+                storedAlias(stored, request.aliasScope, request.key.storedIdentity())?.let { put(request, it) }
             }
         }
+    }
+
+    /** One view of the stored aliases for an authenticated inventory, keyed by its original hash spellings. */
+    fun getBatch(scope: String, hashes: Set<String>, checkActive: () -> Unit): Map<String, String> {
+        if (scope.isBlank() || hashes.isEmpty()) return emptyMap()
+        val stored = preferences.all
+        return buildMap {
+            hashes.forEach { hash ->
+                checkActive()
+                storedAlias(stored, scope, hash)?.let { put(hash, it) }
+            }
+        }
+    }
+
+    private fun storedAlias(stored: Map<String, *>, scope: String, hash: String): String? {
+        val value = stored[key(scope, hash)] as? String
+            ?: pendingAlias(scope, hash)?.let { stored[it] as? String }
+            ?: return null
+        return runCatching { TransferDisplayNames.validateAlias(value) }.getOrNull()
     }
 
     /** A null alias clears the override. A write failure must not be called a saved change. */
