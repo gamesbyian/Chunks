@@ -213,23 +213,9 @@ internal fun UnifiedTransferFilter.includes(item: UnifiedTransferObservation): B
         item.checkingExistingData != true && item.progressPpm?.let { it < 1_000_000 } == true
     UnifiedTransferFilter.TRACKER_ERROR -> item.trackers?.let { it.failing > 0 } == true
 }
-enum class UnifiedSortKey(internal val kind: TransferSortOrdering.Kind) {
-    NAME(TransferSortOrdering.Kind.NAME),
-    ADDED_AT(TransferSortOrdering.Kind.ADDED),
-    SIZE(TransferSortOrdering.Kind.SIZE),
-    PROGRESS(TransferSortOrdering.Kind.PROGRESS),
-    DOWNLOAD_SPEED(TransferSortOrdering.Kind.SPEED),
-    UPLOAD_SPEED(TransferSortOrdering.Kind.SPEED),
-    PEERS(TransferSortOrdering.Kind.PEERS),
-    RATIO(TransferSortOrdering.Kind.RATIO),
-    REMAINING(TransferSortOrdering.Kind.REMAINING),
-    SEEDS(TransferSortOrdering.Kind.SEEDS),
-    AVAILABILITY(TransferSortOrdering.Kind.AVAILABILITY),
-    FINISHED_AT(TransferSortOrdering.Kind.ADDED),
-    TIME_LEFT(TransferSortOrdering.Kind.TIME_LEFT),
-    UPLOADED(TransferSortOrdering.Kind.UPLOADED),
-    LAST_ACTIVE(TransferSortOrdering.Kind.ACTIVE),
-    QUEUE_PLACE(TransferSortOrdering.Kind.QUEUE),
+enum class UnifiedSortKey {
+    NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS, RATIO, REMAINING, SEEDS, AVAILABILITY, FINISHED_AT,
+    TIME_LEFT, UPLOADED, LAST_ACTIVE, QUEUE_PLACE
 }
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 

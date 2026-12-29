@@ -191,9 +191,9 @@ private fun SortChoices(draft: TransferViewDraft) {
     val query = draft.query
     ChoiceChips("Sort by", CombinedSortChoices, CombinedSortChoices.firstOrNull { it.first == query.sortKey }, { it.second }) { (key, _) ->
         if (query.sortKey != key) draft.query = query.copy(sortKey = key,
-            direction = TransferSortOrdering.naturalDirection(key.kind))
+            direction = TransferSortOrdering.naturalDirection(key.orderingKind()))
     }
-    ChoiceChips("Order", UnifiedSortDirection.entries, query.direction, { TransferSortOrdering.label(query.sortKey.kind, it) }) {
+    ChoiceChips("Order", UnifiedSortDirection.entries, query.direction, { TransferSortOrdering.label(query.sortKey.orderingKind(), it) }) {
         draft.query = query.copy(direction = it)
     }
     // The type comes from this device's media identity, so grouping by it lasts for the session and is never saved

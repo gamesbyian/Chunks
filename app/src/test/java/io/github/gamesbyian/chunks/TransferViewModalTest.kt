@@ -152,7 +152,7 @@ class TransferViewModalTest {
         tab(TransferViewTab.SORT)
         CombinedSortChoices.forEach { (key, label) ->
             choose(label)
-            UnifiedSortDirection.entries.forEach { rule.onNodeWithText(TransferSortOrdering.label(key.kind, it)).assertExists() }
+            UnifiedSortDirection.entries.forEach { rule.onNodeWithText(TransferSortOrdering.label(key.orderingKind(), it)).assertExists() }
         }
         TransferGrouping.entries.forEach { choose(it.label) }
         tab(TransferViewTab.DISPLAY)

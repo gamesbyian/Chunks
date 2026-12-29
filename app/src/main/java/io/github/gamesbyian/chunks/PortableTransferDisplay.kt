@@ -206,7 +206,7 @@ internal fun PortableTransferDisplayControls(query: UnifiedTransferQuery,
 
 internal fun describeDisplay(query: UnifiedTransferQuery): String {
     val sort = CombinedSortChoices.first { it.first == query.sortKey }.second
-    val ordering = TransferSortOrdering.label(query.sortKey.kind, query.direction)
+    val ordering = TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction)
     val presentation = query.rowPresentation
     val kind = if (presentation.textOnly) "Text only" else "With artwork"
     val fields = presentation.fields.sortedBy { it.ordinal }.joinToString(", ") { it.label() }
