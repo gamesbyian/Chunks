@@ -77,7 +77,7 @@ internal fun FileAccessEditor(
     /** Starts at the first field when nothing is set up yet. */
     begin: Boolean = false,
     /** Files can be read now: a folder was saved or signed in to. */
-    ready: () -> Unit = {}, verified: (RemotePathRule, FileProof, MappingCheck.Verified) -> Unit
+    ready: () -> Unit = {}, lease: () -> Boolean = { current }, verified: (RemotePathRule, FileProof, MappingCheck.Verified) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -93,7 +93,8 @@ internal fun FileAccessEditor(
     }
 
     /** The first finished transfer whose bytes are there, or why the first one tried was not. */
-    suspend fun test(root: String, tree: String, keep: (FileProof, MappingCheck.Verified) -> Boolean): Pair<String?, Pair<FileProof, MappingCheck.Verified>?> {
+    suspend fun test(root: String, tree: String, providerTree: MappedTree? = null,
+                     keep: (FileProof, MappingCheck.Verified) -> Boolean): Pair<String?, Pair<FileProof, MappingCheck.Verified>?> {
         val candidates = when (val found = proofs(root)) {
             is FileProofs.None -> return found.why to null
             is FileProofs.Some -> found.list
@@ -102,12 +103,12 @@ internal fun FileAccessEditor(
             suspend fun run(): Pair<String?, Pair<FileProof, MappingCheck.Verified>?> {
                 var why: String? = null
                 for (candidate in candidates) {
-                    when (val check = RemotePathMapper.check(root, treeFactory(context, tree), candidate.torrent, candidate.metainfo,
-                        registered = candidate.registered, files = candidate.files)) {
+                    when (val check = RemotePathMapper.check(root, providerTree ?: treeFactory(context, tree), candidate.torrent, candidate.metainfo,
+                        registered = candidate.registered, files = candidate.files, current = lease)) {
                         is MappingCheck.Verified -> return if (keep(candidate, check)) null to (candidate to check)
                             else "The pieces matched, but the folder could not be saved." to null
                         is MappingCheck.Refused -> {
-                            if (check.reason == MappingCheck.Reason.SIGN_IN) KeptServerSignIns.refused(context, tree)
+                            if (providerTree == null && check.reason == MappingCheck.Reason.SIGN_IN) KeptServerSignIns.refused(context, tree)
                             why = why ?: RemotePathMapper.explain(check)
                             // Asking again with the same account would only be refused again.
                             if (check.reason == MappingCheck.Reason.SIGN_IN) break
@@ -212,11 +213,119 @@ internal fun FileAccessEditor(
             catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { }
         }
     }
-    LaunchedEffect(access.rules) { if (begin && !draft.expanded && (access.rules as? RemotePathRuleStore.Read.Rules)?.rules?.isEmpty() == true) start() }
+    var inspected by remember(clientId) { mutableStateOf(false) }
+    var credentials by remember(clientId) { mutableStateOf<RemoteCredentials?>(null) }
+    var suggestion by remember(clientId) { mutableStateOf<SeedboxFileAccess?>(null) }
+    var discoveryJob by remember(clientId) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var separate by remember(clientId) { mutableStateOf(false) }
+    var inputPassword by remember(clientId) { mutableStateOf("") }
+    val noSaved = (access.rules as? RemotePathRuleStore.Read.Rules)?.rules?.isEmpty() == true
+    LaunchedEffect(clientId, noSaved, current) {
+        if (!noSaved || !current) return@LaunchedEffect
+        try {
+            credentials = withContext(Dispatchers.IO) { login() }
+            val own = credentials
+            if (own != null && SeedboxFileAccess.provider(own.endpoint)?.id in setOf("seedhost", "whatbox")) {
+                suggestion = kotlinx.coroutines.withTimeoutOrNull(12_000) {
+                    suggestRoot()?.let { SeedboxFileAccess.derive(own, it) }
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            suggestion = null
+        } finally {
+            inspected = true
+        }
+        if (begin && suggestion == null && !draft.expanded) start()
+    }
 
-    if (!draft.expanded) OutlinedButton(onClick = ::start, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
+    LaunchedEffect(clientId, draft.expanded) {
+        if (draft.expanded && credentials == null) {
+            credentials = try { withContext(Dispatchers.IO) { login() } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+    }
+
+    fun discover(candidate: SeedboxFileAccess, password: String) {
+        if (!enabled || password.length !in 1..512 || !lease()) return
+        val owner = credentials ?: return
+        access.busy = true
+        access.status = null
+        discoveryJob = scope.launch {
+            try {
+                val route = candidate.folder.encode()
+                val job = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job])
+                // A proposed sign-in stays private to this check until proof and profile readback agree.
+                val tree = WebFolderTree(candidate.folder, password, WebFolderReadRoutes.server()) { job.isActive && lease() }
+                val result = kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                    test(candidate.root, route, tree) { _, _ -> true }
+                }
+                val proofResult = result?.second
+                if (proofResult == null) {
+                    access.status = result?.first ?: "The file access check timed out. Try again or use Manual setup."
+                    separate = true
+                    return@launch
+                }
+                val (candidateFile, check) = proofResult
+                val rule = RemotePathRule(candidate.root, route, RemotePathRule.Proof(candidateFile.torrent.hash.lowercase(),
+                    check.pieces, check.files.size, clock()))
+                val stored = withContext(Dispatchers.IO) {
+                    // The exact saved profile, including its account, must still be current.
+                    lease() && job.isActive && login() == owner && lease() && store.add(clientId, rule)
+                }
+                if (!stored || !lease()) {
+                    access.status = "The saved client or its file access changed. Open File access again."
+                    return@launch
+                }
+                WebFolderReadRoutes.signIn(route, password)
+                if (keepPassword) withContext(Dispatchers.IO) { KeptServerSignIns.keep(context, route, password) }
+                inputPassword = ""
+                draft.expanded = false
+                verified(rule, candidateFile, check)
+                access.generation++
+                access.status = "File access verified and saved."
+                ready()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                access.status = "The saved client or its file access could not be checked. Try Manual setup."
+            } finally {
+                access.busy = false
+            }
+        }
+    }
+
+    val proposed = suggestion
+    val shownDiscovery = noSaved && !draft.expanded && proposed != null
+    if (shownDiscovery && proposed != null) {
+        Text("${proposed.provider.name} file access", style = MaterialTheme.typography.titleSmall)
+        val canReuse = proposed.sameLoginOrigin && !credentials?.password.isNullOrEmpty()
+        if (canReuse && !separate) {
+            OutlinedButton(onClick = { credentials?.password?.let { discover(proposed, it) } }, enabled = enabled,
+                modifier = button) { Text("Verify using saved sign-in") }
+        }
+        if (!canReuse || separate) {
+            Text(proposed.provider.files?.guidance.orEmpty(), style = MaterialTheme.typography.bodySmall)
+            SecurePasswordInput(inputPassword, { inputPassword = it }, label = "File access password", enabled = enabled)
+            OutlinedButton(onClick = { discover(proposed, inputPassword) }, enabled = enabled && inputPassword.isNotEmpty(),
+                modifier = button) { Text("Verify file access") }
+        } else TextButton(onClick = { separate = true }, enabled = enabled) { Text("Use a different password") }
+        KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
+        if (access.busy) TextButton(onClick = { discoveryJob?.cancel() }) { Text("Cancel check") }
+        else TextButton(onClick = ::start, enabled = current) { Text("Manual setup") }
+    } else if (noSaved && !inspected && !draft.expanded) {
+        Text("Checking file access options…", style = MaterialTheme.typography.bodySmall)
+    } else if (!draft.expanded) {
+        credentials?.let { SeedboxFileAccess.provider(it.endpoint)?.files?.guidance }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+
+    if (!draft.expanded && !shownDiscovery && (!noSaved || inspected)) OutlinedButton(onClick = ::start, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
         Text(if (saved.isEmpty()) "Set up file access…" else "Add another folder…")
-    } else key(draft.editing) {
+    } else if (draft.expanded) key(draft.editing) {
         val editing = draft.editing
         if (editing != null) Text("Changing how ${editing.remoteRoot} is reached.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Downloads folder on the client") }, singleLine = true,
@@ -224,9 +333,6 @@ internal fun FileAccessEditor(
         val named = enabled && draft.remoteRoot.isNotBlank()
         val route = editing?.treeUri.orEmpty()
         val web = WebFolder.of(route)
-        val credentials by produceState<RemoteCredentials?>(null, clientId) {
-            value = try { withContext(Dispatchers.IO) { login() } } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-        }
         // A setup that already uses another way starts there. So does one that chose a folder and came back.
         var others by remember { mutableStateOf((editing != null && web == null) || draft.tree != null) }
         if (editing == null || web != null || !others) WebFolderReadSetup(named, web?.base.orEmpty(), web?.user.orEmpty(), clientLabel, credentials, ::testAndSave)

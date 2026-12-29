@@ -1224,10 +1224,11 @@ internal fun CombinedTransfersScreen(
         }
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
+    var recoveryActivity by remember(focusedKey, privacyVisibilityRevision) { mutableStateOf<StripItem?>(null) }
     val addActivity = addReceipts.filter { it.key.environment in aliasScopes }.mapNotNull { receipt ->
         androidx.compose.runtime.key(receipt.key) { addStripItem(receipt, onReviewAdd) }
     }
-    val activityItems = appActivity + addActivity +
+    val activityItems = appActivity + addActivity + listOfNotNull(recoveryActivity) +
         listOfNotNull(addedStripItem(addReveal, { id -> environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()).takeIf { id in aliasScopes } }, onReviewAdd)) + transferActivity(listRefresh, TransferRemovals.runs.toList(), sources,
         // The scopes authorized for this view. A locked client has none, so its work is never named here.
         visible = { it in aliasScopes }, batchRunning = batchControls.batchRunning,
@@ -1830,6 +1831,12 @@ internal fun CombinedTransfersScreen(
                             snapshotRevision = owner.snapshotRevision,
                             onMutationStarted = mutation.begin,
                             onSettled = mutation.settled,
+                            recoveryActivity = { recoveryActivity = it },
+                            recoveryOwnerCurrent = {
+                                val live = latestDetailScope.value
+                                live.focus == focusedKey && live.serverMayShow && live.serverId == focusedKey.environment &&
+                                    verifiedCombinedLifecycleOwner(live.server, live.serverId) === boundRemote
+                            },
                             retainDuringRefresh = details.readState == TransferDetailReadState.CURRENT ||
                                 details.readState == TransferDetailReadState.STALE,
                             files = serverId?.let { RemoteFilesOwner(it.value,

@@ -71,6 +71,8 @@ internal fun CanonicalRemoteFilesControls(
     snapshotRevision: Long,
     onMutationStarted: () -> Boolean,
     onSettled: () -> Unit,
+    recoveryActivity: (StripItem?) -> Unit = {},
+    recoveryOwnerCurrent: (() -> Boolean)? = null,
     /**
      * The owner reports only a transient out-of-date read (an ordinary refresh). An offline,
      * locked, missing or no-longer-listed job never keeps a previously read file list.
@@ -88,6 +90,9 @@ internal fun CanonicalRemoteFilesControls(
         RTorrentJobSettings(remote, transfer, permitted, onMutationStarted, onSettled)
     }
     if (identityMatches) InSection(DetailsSection.STORAGE) {
+        if (files != null && recoveryOwnerCurrent != null)
+            RemoteMovedFileRecoveryPanel(remote, transfer, files, permitted, onMutationStarted, onSettled,
+                recoveryOwnerCurrent, recoveryActivity)
         RTorrentFolderControl(remote, transfer, permitted, onMutationStarted, onSettled)
     }
     if (identityMatches) InSection(DetailsSection.PEERS) {

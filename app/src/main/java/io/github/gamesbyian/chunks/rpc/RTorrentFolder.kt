@@ -64,14 +64,22 @@ internal class RTorrentFolderEditor(private val remote: RTorrentRemote, private 
         catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
 
     /** One write. A path another transfer already owns is refused, because both would write to the same files. */
-    suspend fun set(reviewed: RTorrentFolder, chosen: String): SettingEditOutcome<RTorrentFolder> =
+    suspend fun set(reviewed: RTorrentFolder, chosen: String, recovery: Boolean = false,
+                    authorized: () -> Boolean = { true }): SettingEditOutcome<RTorrentFolder> =
         edit.apply(reviewed, Unit, chosen) {
             val path = reviewed.within(chosen)?.let(reviewed::owns)
-            val taken = remote.listTransfers("main").any { other ->
+            val roster = if (recovery) remote.listCompleteSessionTransfers() else remote.listTransfers("main")
+            val taken = roster.any { other ->
                 !other.hash.equals(job.hash, ignoreCase = true) &&
-                    (other.directory == path || other.directory.trimEnd('/') + "/" + other.name == path)
+                    (other.directory == path || other.directory.trimEnd('/') + "/" + other.name == path ||
+                        recovery && path != null && (path.startsWith(other.directory.trimEnd('/') + "/") &&
+                            other.directory.endsWith("/" + other.name) || other.directory.startsWith("$path/")))
             }
-            if (taken) "Another transfer already uses $path." else null
+            when {
+                !authorized() -> "The current recovery review ended."
+                taken -> "Another transfer already uses $path."
+                else -> null
+            }
         }
 
     /** After a confirmed [set]: rTorrent forgets its earlier check, so the pieces are read again before anything starts. */

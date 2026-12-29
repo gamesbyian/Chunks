@@ -118,3 +118,12 @@ Incomplete local torrent content requires verified-piece awareness and optionall
 - Test at least VLC for MKV (start/seek/audio/subtitle where available), one image viewer, PDF/document app, audio handler and archive handler. Include recipients that reject content URIs, require seek or eagerly consume full content; fall back explicitly. Never equate successful intent dispatch with successful open/playback.
 - Compare successful remote XML-RPC but absent filesystem access, blocked SFTP, HTTP without Range, bad cert/host key, two identically named files across distinct ruTorrent instances, changed file during stream, and unsupported/partial content. Confirm errors are scoped and truthful.
 - Use only approved lawful remote test artifacts and explicit development seedbox permissions. Capture network bytes transferred, peak cache/disk/RAM, open-to-first-read delay, seek correctness, cancellation and no credential leakage. Test API/emulator/JVM fixtures first, then real Android/VLC/Seedhost instance acceptance; log specific evidence in QUALITY-LEDGER. **These cases are requirements, not present-tense success claims.**
+
+
+### Provider-assisted file access
+
+For supported Seedhost App Hosting and Whatbox paths, File access can infer the account’s HTTPS downloads folder from the saved HTTPS profile and the transfer’s reported path. The editor asks for approval before using a saved same-origin password. Enter the file-access password when it is separate. Chunks saves the mapping after reading and checking torrent pieces from a completed transfer. A verified mapping can reopen the initiating file through the app’s ranged reader.
+
+The provider registry includes manual guidance where the advertised path, app, port or credential depends on the plan. HTTPS ranged access and authorized filesystem enumeration are separate capabilities. Seedhost’s manually configured VLC playback is recorded in the ninth-batch work queue. The inferred route, authentication and seeking have separate acceptance.
+
+Sources include [Seedhost HTTPS downloads](https://www.seedhost.eu/client-area/knowledgebase/487/Download-Your-Finished-Files-in-the-Browser.html), [Seedhost storage layout](https://www.seedhost.eu/client-area/index.php?rp=/knowledgebase/517/Where-Are-My-Files-The-Folders-of-Your-App-Hosting-Service.html), [Whatbox streaming](https://whatbox.ca/wiki/Streaming_Audio_and_Video) and [qui instance settings](https://github.com/autobrr/qui/blob/develop/documentation/docs/features/instance-settings.md).

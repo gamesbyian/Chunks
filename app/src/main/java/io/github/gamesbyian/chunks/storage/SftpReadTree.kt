@@ -35,9 +35,12 @@ internal data class SftpReadPlace(val host: String, val port: Int, val user: Str
  * Read-only SFTP view for [MappedTree]. It never writes, and callers match every byte to the torrent, so links on
  * the server may be followed. One connection is shared by its readers and closed when idle.
  */
+internal const val RECOVERY_SFTP_LINK = "application/x-chunks-sftp-link"
+
 internal class SftpReadTree(
     private val place: SftpReadPlace, private val route: SftpDelivery.Route, private val current: () -> Boolean,
-    private val login: SftpDelivery.Login
+    private val login: SftpDelivery.Login,
+    private val strict: Boolean = false
 ) : MappedTree, Closeable {
     private class Session(val ssh: SSHClient, val sftp: SFTPClient)
     private var session: Session? = null
@@ -89,18 +92,30 @@ internal class SftpReadTree(
     }
 
     override fun root(): MappedTree.Node? = call { sftp ->
-        sftp.stat(place.root).takeIf { it.type == FileMode.Type.DIRECTORY }?.let { node(place.root, place.root, it) }
+        if (strict && sftp.canonicalize(place.root) != place.root) throw IOException("SFTP root is a link")
+        (if (strict) sftp.lstat(place.root) else sftp.stat(place.root)).takeIf { it.type == FileMode.Type.DIRECTORY }?.let { node(place.root, place.root, it) }
     }
 
     override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing = call { sftp ->
         require(rowLimit > 0)
         checkActive()
-        val rows = sftp.ls(folder.id)
+        if (strict && (RemotePaths.below(place.root, folder.id) == null || sftp.canonicalize(folder.id) != folder.id))
+            throw IOException("SFTP directory is outside the reviewed root")
+        var seen = 0
+        val rows = if (strict) sftp.ls(folder.id, net.schmizz.sshj.sftp.RemoteResourceFilter {
+            checkActive()
+            if (++seen > rowLimit) throw IOException("SFTP directory exceeded the recovery limit")
+            true
+        }) else sftp.ls(folder.id)
         val nodes = ArrayList<MappedTree.Node>()
         for (row in rows.take(rowLimit)) {
             checkActive()
-            if (!RemotePaths.safeSegment(row.name)) continue
+            if (!RemotePaths.safeSegment(row.name) || '/' in row.name) continue
             val path = folder.id + "/" + row.name
+            if (strict && row.attributes.type == FileMode.Type.SYMLINK) {
+                nodes += MappedTree.Node(path, row.name, false, null, "sftp:$path", RECOVERY_SFTP_LINK)
+                continue
+            }
             // A broken link is not a file here.
             val attributes = if (row.attributes.type == FileMode.Type.SYMLINK) runCatching { sftp.stat(path) }.getOrNull()
                 else row.attributes
@@ -115,10 +130,15 @@ internal class SftpReadTree(
 
     override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
         val live = begin()
-        val handle = try { live.sftp.open(file.id, EnumSet.of(OpenMode.READ)) }
+        val handle = try {
+            if (strict && (RemotePaths.below(place.root, file.id).isNullOrEmpty() ||
+                    live.sftp.canonicalize(file.id) != file.id || live.sftp.lstat(file.id).type != FileMode.Type.REGULAR))
+                throw IOException("SFTP file is outside the reviewed root")
+            live.sftp.open(file.id, EnumSet.of(OpenMode.READ))
+        }
             catch (failure: Exception) {
                 end()
-                if (live.ssh.isConnected) throw failure
+                if (strict || live.ssh.isConnected) throw failure
                 return reopen(file, offset, length)
             }
         return stream(handle, offset, length)

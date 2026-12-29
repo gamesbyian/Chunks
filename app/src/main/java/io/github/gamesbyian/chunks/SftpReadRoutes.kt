@@ -115,6 +115,13 @@ internal object SftpReadRoutes {
 
     fun tree(value: String): MappedTree = synchronized(signIns) { signIns[value]?.tree } ?: SignedOut
 
+    /** Recovery reads from the existing pinned session and refuses symlinks. */
+    fun recoveryTree(value: String): SftpReadTree? {
+        val place = place(value) ?: return null
+        val session = synchronized(signIns) { signIns[value]?.session } ?: return null
+        return SftpReadTree(place, session.route, session::live, session.login, strict = true)
+    }
+
     /** Separately confirmed: one new folder under this route's root, on its own connection. The read tree never writes. */
     fun upload(value: String, name: String, current: () -> Boolean): SftpSeedUpload {
         val place = place(value) ?: throw IOException("Not an SFTP folder")

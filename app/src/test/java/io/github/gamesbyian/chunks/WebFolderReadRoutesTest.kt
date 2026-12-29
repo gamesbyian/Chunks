@@ -71,6 +71,55 @@ class WebFolderReadRoutesTest {
     private fun folder(address: String, user: String = "") = WebFolder.review(address, user) as WebFolder.Review.Folder
     private fun refused(address: String, user: String = "") = (WebFolder.review(address, user) as WebFolder.Review.Refused).why
 
+    @Test fun seedhostDiscoveryBindsTheSavedAccountRootAndVerifiedRangeReader() = runBlocking {
+        val login = io.github.gamesbyian.chunks.rpc.RemoteCredentials(
+            "https://ds12345.seedhost.eu/alice/RPC1", "alice", "fixture-app-password")
+        val root = "/home1/alice/downloads"
+        val candidate = requireNotNull(SeedboxFileAccess.derive(login, "$root/Films"))
+        assertEquals(root, candidate.root)
+        assertEquals("https://ds12345.seedhost.eu/alice/downloads/", candidate.folder.base)
+        assertTrue(candidate.sameLoginOrigin)
+        assertNull(SeedboxFileAccess.derive(login, "/home1/bob/downloads/Films"))
+        assertNull(SeedboxFileAccess.derive(login.copy(endpoint = "https://ds12345.seedhost.eu.evil/alice/RPC1"), root))
+        assertNull(SeedboxFileAccess.derive(login.copy(endpoint = "https://ds12345.seedhost.eu/bob/RPC1"), root))
+        val alternateOrigin = requireNotNull(SeedboxFileAccess.derive(
+            login.copy(endpoint = "https://alice.ds12345.seedhost.eu/rutorrent2/"), root))
+        assertFalse(alternateOrigin.sameLoginOrigin)
+
+        val payload = bytes(524_288)
+        val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Clip #1.mkv",
+            listOf(TorrentMetainfoBuilder.Entry(listOf("Clip #1.mkv"), payload.size.toLong()) { payload.inputStream() }),
+            pieceLength = 16 * 1024))
+        val row = ClientTorrent(torrent.infoHashV1, "Clip #1.mkv", ClientRunState.SEEDING,
+            torrent.totalBytes, torrent.totalBytes, null, null, "$root/Films")
+        val urlPath = "/alice/downloads/Films/Clip%20%231.mkv"
+        val server = FakeWebServer(linkedMapOf(urlPath to payload)).apply {
+            needs = "Basic " + java.util.Base64.getEncoder().encodeToString("alice:fixture-file-password".toByteArray())
+        }
+        suspend fun prove(password: String) = RemotePathMapper.check(root,
+            WebFolderTree(candidate.folder, password, server.reader()) { true }, row, torrent.torrent)
+
+        assertEquals(MappingCheck.Reason.SIGN_IN, (prove(login.password) as MappingCheck.Refused).reason)
+        val proof = prove("fixture-file-password") as MappingCheck.Verified
+        val found = proof.files.single()
+        val connected = WebFolderTree(candidate.folder, "fixture-file-password", server.reader()) { true }
+        assertFalse("range access is independent of listing access", connected.listed)
+        assertArrayEquals(payload.takeLast(1024).toByteArray(),
+            connected.open(found.node, payload.size - 1024L, 1024).use { it.readBytes() })
+        assertTrue(server.sent < payload.size)
+        assertTrue(server.asked.all { it.rawUserInfo == null && it.rawQuery == null && it.rawPath == urlPath })
+        assertEquals(MappingCheck.Reason.MISSING, (RemotePathMapper.check(root, connected, row.copy(downloadDirectory = "$root/Other"),
+            torrent.torrent) as MappingCheck.Refused).reason)
+        server.files[urlPath] = payload.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+        assertEquals(MappingCheck.Reason.HASH_DIFFERS, (prove("fixture-file-password") as MappingCheck.Refused).reason)
+        server.ranges = false
+        assertEquals(MappingCheck.Reason.PLACE, (prove("fixture-file-password") as MappingCheck.Refused).reason)
+        server.ranges = true
+        server.status = 302
+        assertEquals(MappingCheck.Reason.PLACE, (prove("fixture-file-password") as MappingCheck.Refused).reason)
+        assertTrue(server.asked.all { it.host == "ds12345.seedhost.eu" })
+    }
+
     @Test fun onlyOneExactHttpsFolderIsAccepted() {
         assertEquals("https://box.example/me/downloads/", folder("https://Box.example:443/me/downloads").folder.base)
         assertEquals("sorting is not part of a folder", null to "https://box.example/files/",

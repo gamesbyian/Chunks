@@ -1,0 +1,195 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.remember
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsServer
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.rpc.ClientFile
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import java.io.File
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URI
+import java.security.KeyStore
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import kotlin.random.Random
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h1080dp")
+class SeedboxFileAccessJourneyTest {
+    @get:Rule val rule = createComposeRule()
+    @get:Rule val temp = TemporaryFolder()
+    private val payload = Random(85).nextBytes(512 * 1024)
+    private val filename = "Clip #1.mkv"
+    private val wirePath = "/alice/downloads/Films/Clip%20%231.mkv"
+    private val secret = "fixture-password"
+    private val requests = AtomicInteger()
+    private val sent = AtomicLong()
+
+    @Test fun detectsAndSavesSeedhostThenOpensExactFileWithAuthenticatedNearEndRead() {
+        val login = RemoteCredentials("https://ds12345.seedhost.eu/alice/rutorrent/", "alice", secret)
+        val root = "/home1/alice/downloads"
+        val id = "seedhost-shaped-fixture"
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = RemotePathRuleStore(context)
+        val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(filename,
+            listOf(TorrentMetainfoBuilder.Entry(listOf(filename), payload.size.toLong()) { payload.inputStream() }),
+            pieceLength = 16 * 1024))
+        val row = ClientTorrent(torrent.infoHashV1, filename, ClientRunState.SEEDING, torrent.totalBytes,
+            torrent.totalBytes, null, null, "$root/Films")
+        val file = ClientFile(0, filename, torrent.totalBytes, torrent.totalBytes, ClientFilePriority.NORMAL)
+        val client = object : TorrentClient by RTorrentClientAdapter(RTorrentRemote(login)) {
+            override suspend fun torrent(hash: String) = row.takeIf { it.hash == hash }
+            override suspend fun finishedFiles(hash: String) = listOf(file)
+            override suspend fun metainfo(hash: String) = torrent.torrent
+        }
+
+        val resumed = AtomicInteger()
+        val server = startFixture()
+        val route = requireNotNull(SeedboxFileAccess.derive(login, "$root/Films")).folder.encode()
+        try {
+            WebFolderReadRoutes.server = { server.second }
+            rule.setContent {
+                ChunksTheme {
+                    Column {
+                        val access = remember { FileAccessState() }
+                        FileAccessRules(access, id, store)
+                        FileAccessEditor(id, "Fixture", true, access, store, ::mappedTree,
+                            System::currentTimeMillis, rememberRemotePathFolderPicker(), "this transfer",
+                            suggestRoot = { row.downloadDirectory }, proofs = { FileProofs.Some(listOf(FileProof(row, torrent.torrent, listOf(file)))) },
+                            login = { login }, begin = true, ready = { resumed.incrementAndGet() }) { _, _, _ -> }
+                    }
+                }
+            }
+            rule.waitUntil(10_000) {
+                runCatching { rule.onNodeWithText("Verify using saved sign-in").fetchSemanticsNode(); true }.getOrDefault(false)
+            }
+            assertEquals("verifying the route is an explicit action", 0, requests.get())
+            rule.onNodeWithText("Verify using saved sign-in").performClick()
+            rule.waitUntil(20_000) { resumed.get() == 1 }
+            val saved = (store.read(id) as RemotePathRuleStore.Read.Rules).rules.single()
+            assertEquals(root, saved.remoteRoot)
+            assertEquals(route, saved.treeUri)
+            assertFalse(secret in saved.treeUri)
+            assertEquals(1, resumed.get())
+
+            val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+            val source = remoteFileSource(context, id, "Fixture", row.hash, client, scope)
+            runBlocking {
+                val reading = source.read(ListedFile(0, filename, torrent.totalBytes, torrent.totalBytes)) as FileReading.Ready
+                val grant = requireNotNull(reading.file.grant()) as LocalPayloadAccess.Remote
+                assertNull(reading.file.direct)
+                assertNull(reading.file.link)
+                val from = payload.size - 1024
+                assertArrayEquals(payload.copyOfRange(from, payload.size), grant.bytes { true }.read(from.toLong(), 1024))
+            }
+            assertTrue(sent.get() < payload.size)
+        } finally {
+            WebFolderReadRoutes.signOut(route)
+            WebFolderReadRoutes.server = { WebFolderReader() }
+            store.remove(id, root)
+            server.first.stop(0)
+        }
+    }
+
+    private fun startFixture(): Pair<HttpsServer, WebFolderReader> {
+        val keys = File(temp.root, "fixture.p12")
+        val password = "changeit".toCharArray()
+        val generated = ProcessBuilder(File(System.getProperty("java.home"), "bin/keytool").path,
+            "-genkeypair", "-alias", "fixture", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=localhost", "-ext", "san=ip:127.0.0.1", "-validity", "2",
+            "-keystore", keys.path, "-storetype", "PKCS12", "-storepass", "changeit")
+            .redirectErrorStream(true).start()
+        val diagnostic = generated.inputStream.bufferedReader().use { it.readText() }
+        assertEquals(diagnostic, 0, generated.waitFor())
+        val keyStore = KeyStore.getInstance("PKCS12").apply { keys.inputStream().use { load(it, password) } }
+        val serverKeys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keyStore, password) }
+        val trust = KeyStore.getInstance("PKCS12").apply {
+            load(null)
+            setCertificateEntry("fixture", keyStore.getCertificate("fixture"))
+        }
+        val trustManagers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trust) }
+        val tls = SSLContext.getInstance("TLS").apply { init(null, trustManagers.trustManagers, null) }
+        val server = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            httpsConfigurator = HttpsConfigurator(SSLContext.getInstance("TLS").apply { init(serverKeys.keyManagers, null, null) })
+        }
+        val auth = "Basic " + Base64.getEncoder().encodeToString("alice:$secret".toByteArray())
+        server.createContext("/") { exchange ->
+            exchange.use {
+                requests.incrementAndGet()
+                val range = exchange.requestHeaders.getFirst("Range")
+                val match = range?.let { Regex("bytes=(\\d+)-(\\d+)").matchEntire(it) }
+                when {
+                    exchange.requestHeaders.getFirst("Authorization") != auth -> exchange.sendResponseHeaders(401, -1)
+                    exchange.requestURI.rawPath != wirePath || exchange.requestURI.rawQuery != null -> exchange.sendResponseHeaders(404, -1)
+                    match == null -> exchange.sendResponseHeaders(400, -1)
+                    else -> {
+                        val (a, b) = match.destructured
+                        val begin = a.toInt()
+                        val end = b.toInt()
+                        val length = end - begin + 1
+                        exchange.responseHeaders.add("Content-Range", "bytes $begin-$end/${payload.size}")
+                        exchange.sendResponseHeaders(206, length.toLong())
+                        exchange.responseBody.write(payload, begin, length)
+                        sent.addAndGet(length.toLong())
+                    }
+                }
+            }
+        }
+        server.start()
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop =
+                error("Expected an authorized ranged read")
+
+            override fun getSignedLarge(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                                        current: () -> Boolean): TorrentLinkHop {
+                check(current() && uri.host == "ds12345.seedhost.eu" && uri.scheme == "https" &&
+                    uri.rawQuery == null && uri.rawUserInfo == null)
+                // Only the disposable server replaces the provider transport. TLS still checks its pinned certificate.
+                val url = URI("https://127.0.0.1:${server.address.port}${uri.rawPath}").toURL()
+                val connection = url.openConnection() as HttpsURLConnection
+                connection.sslSocketFactory = tls.socketFactory
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = timeoutMs
+                connection.readTimeout = timeoutMs
+                headers.forEach(connection::setRequestProperty)
+                return object : TorrentLinkHop {
+                    override val status = connection.responseCode
+                    override val contentLength = connection.contentLengthLong
+                    override fun header(name: String): String? = connection.getHeaderField(name)
+                    override fun body(): InputStream = connection.inputStream
+                    override fun close() = connection.disconnect()
+                }
+            }
+        }
+        val resolver: (String) -> List<InetAddress> = { listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))) }
+        return server to WebFolderReader(resolver, transport)
+    }
+}
