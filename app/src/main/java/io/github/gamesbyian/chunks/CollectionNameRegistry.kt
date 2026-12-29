@@ -92,7 +92,7 @@ internal class CollectionNameRegistry(context: Context) {
     }
 
     /** Reuse only names from the editor's confirmed membership readback. */
-    suspend fun registerConfirmedMemberships(scope: String, confirmedNames: List<String>): List<String> =
+    suspend fun registerConfirmedNames(scope: String, confirmedNames: List<String>): List<String> =
         withContext(Dispatchers.IO) {
             confirmedNames.forEach { create(scope, it) }
             names(scope)

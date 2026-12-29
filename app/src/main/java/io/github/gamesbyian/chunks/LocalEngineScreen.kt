@@ -2942,7 +2942,7 @@ internal fun LocalEngineScreen(
                 store = collectionStore,
                 availableCollections = knownLocalCollections,
                 onMembershipChanged = { confirmed ->
-                    registeredNames = nameRegistry.registerConfirmedMemberships(TransferCollectionStore.LOCAL_ENGINE_SCOPE, confirmed)
+                    registeredNames = nameRegistry.registerConfirmedNames(TransferCollectionStore.LOCAL_ENGINE_SCOPE, confirmed)
                     collectionRevision++
                 }
             )

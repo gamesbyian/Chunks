@@ -68,7 +68,7 @@ internal fun DetailsCollections(
             else ({ EarlierLocalMemberships(infoHash, localRegistration, store, canEdit) })
         TransferCollectionEditor(infoHash, displayName, scope, store, known, title = null,
             suggestions = suggestions, more = earlier, canEdit = canEdit) {
-            registry.registerConfirmedMemberships(scope, it)
+            registry.registerConfirmedNames(scope, it)
             revision++
         }
     } }

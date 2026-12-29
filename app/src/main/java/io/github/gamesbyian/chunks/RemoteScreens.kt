@@ -1992,7 +1992,7 @@ internal fun OrganizeScreen(
                     transfer.copy(name = alias ?: transfer.name), scope, membershipStore,
                     availableCollections = knownRemoteCollections
                 ) { confirmed ->
-                    registeredNames = nameRegistry.registerConfirmedMemberships(scope, confirmed)
+                    registeredNames = nameRegistry.registerConfirmedNames(scope, confirmed)
                     membershipRevision++
                 }
             }
