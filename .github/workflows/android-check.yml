@@ -136,7 +136,13 @@ jobs:
       - name: Compile Android and run JVM tests
         if: env.FOUNDATION_CACHE_REFRESH == '0'
         run: |
-          if ! bash tools/retry_gradle_maven_central_429.sh --no-daemon --init-script tools/ci_jvm_two_forks.init.gradle :app:testDebugUnitTest :app:assembleDebug; then
+          # Match the native APK pair's clean-compilation budget. Two Gradle workers
+          # still allow both existing JVM test forks without competing with extra build work.
+          free -m
+          nproc
+          if ! bash tools/retry_gradle_maven_central_429.sh --no-daemon \
+            -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2 \
+            --init-script tools/ci_jvm_two_forks.init.gradle :app:testDebugUnitTest :app:assembleDebug; then
             # Native (JNI) crashes leave only a JVM fatal-error report; surface its summary.
             for report in $(find . -name 'hs_err_pid*.log' -not -path './.git/*' 2>/dev/null); do
               echo "JVM fatal error report: $report"

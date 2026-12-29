@@ -8265,6 +8265,25 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun list(): List<LocalTransferStatus> =
         synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) -> snapshot(hash, handle) }
 
+    /** A fresh post-policy proof for the foreground service. No row or tracker projections. */
+    @Synchronized
+    internal fun hasRunningOrQueuedTransfers(): Boolean {
+        val current = synchronized(handles) { handles.values.toList() }
+        val statusQueries = org.libtorrent4j.swig.status_flags_t()
+        try {
+            return current.any { handle ->
+                if (!handle.isValid) return@any false
+                // Use a fresh status call, like list(), but leave optional fields unrequested.
+                val flags = handle.status(statusQueries).flags()
+                val paused = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
+                val automaticallyManaged = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
+                !paused || automaticallyManaged
+            }
+        } finally {
+            statusQueries.delete()
+        }
+    }
+
     /**
      * Snapshot-restore *absence* gate. Unlike list(), a failed or unobservable
      * native handle or an unresolved verified registration cannot be silently
@@ -9416,7 +9435,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!handle.isValid) return null
         // F08.11: distributed copies are computed only when asked for (as qBittorrent's refresh does).
         val status = handle.status(TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES))
-        val paused = status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
+        val flags = status.flags()
+        val paused = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
+        val automaticallyManaged = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
         val error = status.errorCode()?.takeIf { it.isError }?.message
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
@@ -9431,9 +9452,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             selectionHeld = deferredStartNotices[hash]?.selection == true,
             name = status.name(),
             state = if (completionHold == null) transferState(status.state()) else LocalTransferState.UNKNOWN,
-            stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
-            automaticallyManaged = status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
-            waitingForSlot = paused && status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
+            stopped = paused && !automaticallyManaged,
+            automaticallyManaged = automaticallyManaged,
+            waitingForSlot = paused && automaticallyManaged,
             progressPpm = if (completionHold == null) truthfulProgressPpm(status, error) else 0,
             wantedBytes = status.totalWanted(),
             doneBytes = status.totalWantedDone(),

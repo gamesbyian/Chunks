@@ -292,11 +292,7 @@ private const val MAX_NAMED_SETTINGS = 3
 
 /** The registered settings behind this result that the search names. */
 @Composable
-private fun NamedSettings(shortcut: LocalOptionsShortcut, query: String) {
-    val named = remember(shortcut, query) {
-        if (shortcut == LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS) ClientSettings.find(query).map { it.section.title + ": " + it.descriptor.label }
-        else findNamed(SettingsRegistry.descriptors.filter { it.shortcut == shortcut && it.label != shortcut.title }, query) { it }.map { it.label }
-    }
+private fun NamedSettings(named: List<String>) {
     if (named.isNotEmpty()) Text("Includes " + named.take(MAX_NAMED_SETTINGS).joinToString("; ") +
         if (named.size > MAX_NAMED_SETTINGS) "; and ${named.size - MAX_NAMED_SETTINGS} more" else "",
         style = MaterialTheme.typography.bodySmall)
@@ -304,14 +300,14 @@ private fun NamedSettings(shortcut: LocalOptionsShortcut, query: String) {
 
 @Composable
 internal fun LocalOptionsShortcutResults(
-    results: List<LocalOptionsShortcut>, query: String = "", onChoose: (LocalOptionsShortcut) -> Unit
+    results: List<LocalOptionsSearchResult>, onChoose: (LocalOptionsShortcut) -> Unit
 ) {
-    results.forEach { shortcut ->
+    results.forEach { (shortcut, labels) ->
         OutlinedButton(onClick = { onChoose(shortcut) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Column(Modifier.fillMaxWidth()) {
                 Text(shortcut.title, fontWeight = FontWeight.Bold)
                 Text(shortcut.where, style = MaterialTheme.typography.bodySmall)
-                NamedSettings(shortcut, query)
+                NamedSettings(labels)
             }
         }
     }
