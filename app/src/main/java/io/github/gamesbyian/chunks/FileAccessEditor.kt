@@ -240,7 +240,7 @@ internal fun FileAccessEditor(
         try {
             credentials = withContext(Dispatchers.IO) { login() }
             val own = credentials
-            if (own != null && SeedboxFileAccess.provider(own.endpoint)?.id in setOf("seedhost", "whatbox")) {
+            if (own != null && mayDiscover(own) && SeedboxFileAccess.provider(own.endpoint)?.id in setOf("seedhost", "whatbox")) {
                 suggestion = kotlinx.coroutines.withTimeoutOrNull(12_000) {
                     suggestRoot()?.let { SeedboxFileAccess.derive(own, it) }
                 }
@@ -456,7 +456,10 @@ internal suspend fun downloadsRoot(client: TorrentClient, hash: String, transfer
 }
 
 /** A saved client as file access uses it. It only reads. */
-internal class FileAccessClient(val label: String, val client: TorrentClient, val metainfo: suspend (String) -> ByteArray?) {
+internal class FileAccessClient(
+    val label: String, val client: TorrentClient, val profile: RememberedRemoteProtocolProfiles.Profile? = null,
+    val metainfo: suspend (String) -> ByteArray?
+) {
     companion object {
         private const val TRIES = 3
 
@@ -465,11 +468,11 @@ internal class FileAccessClient(val label: String, val client: TorrentClient, va
             val profile = RemoteBackgroundMonitor.savedClients(context).singleOrNull { it.id == id } ?: return null
             if (profile.backend == RemoteBackendKind.RTORRENT) {
                 val remote = RTorrentRemote(profile.credentials)
-                return FileAccessClient(profile.label, RTorrentClientAdapter(remote)) { remote.readOriginalMetainfo(it) }
+                return FileAccessClient(profile.label, RTorrentClientAdapter(remote), profile) { remote.readOriginalMetainfo(it) }
             }
             if (!RemoteBackgroundMonitor.automatable(profile)) return null
             val client = io.github.gamesbyian.chunks.rpc.RemoteTorrentClients.create(profile.backend, profile.credentials, profile.delugeDaemonHostId)
-            return if (client.reportsMetainfo) FileAccessClient(profile.label, client) { client.metainfo(it) } else null
+            return if (client.reportsMetainfo) FileAccessClient(profile.label, client, profile) { client.metainfo(it) } else null
         }
     }
 
@@ -529,15 +532,10 @@ internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> U
                 Text("Separate from the client's login: a second way in, only to read files. Then open, stream or save them from a transfer's Files.",
                     style = MaterialTheme.typography.bodySmall)
                 val picker = key(profileId) { rememberRemotePathFolderPicker() }
-                val profile by produceState<RememberedRemoteProtocolProfiles.Profile?>(null, profileId) {
-                    value = withContext(Dispatchers.IO) {
-                        RemoteBackgroundMonitor.savedClients(context).singleOrNull { it.id == profileId }
-                    }
-                }
                 FileAccessEditor(profileId, client.label, open, access, store, treeFactory, System::currentTimeMillis, picker,
                     "a finished transfer", client::usualFolder, client::proofs, testable = true,
                     login = { savedLogin(context, profileId) }, discoveryAllowed = { credentials ->
-                        val exact = profile?.takeIf { it.credentials == credentials && it.lastVerifiedAtMillis > 0 }
+                        val exact = client.profile?.takeIf { it.credentials == credentials && it.lastVerifiedAtMillis > 0 }
                         val privacyScope = when (exact?.backend) {
                             null -> null
                             RemoteBackendKind.RTORRENT -> RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(
