@@ -45,11 +45,13 @@ Checked in source and recorded as met: split nested extraction (O053), byte chec
 
 ### What is left
 
+**Scheduled next engineering phase:** after integrated hands-on refinements, the owner will dispatch the [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md). Its whole-codebase coverage, correction and integrated closeout are required before the successor candidate is frozen for final qualification. Retain ordinary focused integration until dispatch; no new functional scoring gate.
+
 No adopted functional requirement has a known software gap. The owner has authorized the software-only visual refinements linked above. The following final acceptance items remain separately open:
 
 | Obligation | Gates | What it needs | Where the procedure is |
 | --- | --- | --- | --- |
-| Test candidate | O127 | Frozen functional baseline built; later successor must be frozen and qualified after visual work. Signing/publication remain separate. | [Steps](RELEASE-ACCEPTANCE.md#making-the-test-candidate) |
+| Test candidate | O127 | Frozen functional baseline built; later successor must be frozen and qualified after visual work and engineering consolidation. Signing/publication remain separate. | [Steps](RELEASE-ACCEPTANCE.md#making-the-test-candidate) |
 | Phone: storage, lock, background, real networks, pickers | O126 | The candidate, the owner's phone and USB permission. | [Phone runbook](PHYSICAL-HANDSET-ACCEPTANCE.md#remaining-cases-for-v1) |
 | Outside networks | O107, O108, O078 | A second network with a forwarded port, and a computer browser outside the home network. | Same runbook |
 | Long trials | O126 | Phone left unplugged for hours, and a night with background checks. | Same runbook |
