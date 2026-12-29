@@ -1224,7 +1224,7 @@ internal fun CombinedTransfersScreen(
         }
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
-    var recoveryActivity by remember(focusedKey, privacyVisibilityRevision) { mutableStateOf<StripItem?>(null) }
+    var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
     val addActivity = addReceipts.filter { it.key.environment in aliasScopes }.mapNotNull { receipt ->
         androidx.compose.runtime.key(receipt.key) { addStripItem(receipt, onReviewAdd) }
     }

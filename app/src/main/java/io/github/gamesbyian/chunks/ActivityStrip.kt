@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import io.github.gamesbyian.chunks.media.MediaActivityStep
 import io.github.gamesbyian.chunks.media.MediaTransferKey
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UniversalAddDisplayStage
 import kotlinx.coroutines.delay
 
@@ -144,6 +146,19 @@ private fun justEnded(active: Boolean): Boolean {
 }
 
 private const val TERMINAL_MS = 4_000L
+
+@Composable
+internal fun rememberRecoveryStripItem(owner: UnifiedTransferKey?, visibility: Int): MutableState<StripItem?> {
+    val state = remember(owner, visibility) { mutableStateOf<StripItem?>(null) }
+    val item = state.value
+    LaunchedEffect(item) {
+        if (item?.justNow == true) {
+            delay(TERMINAL_MS)
+            if (state.value === item) state.value = null
+        }
+    }
+    return state
+}
 
 /** Artwork work for the transfers that may be shown now. Anything else, such as a locked client's, is left out. */
 @Composable

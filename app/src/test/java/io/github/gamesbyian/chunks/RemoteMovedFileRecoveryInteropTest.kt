@@ -65,7 +65,7 @@ class RemoteMovedFileRecoveryInteropTest {
             assertEquals(File(new, name).path, plan.folder)
             assertEquals(2, plan.files)
             val restored = withContext(RemoteWriteOwnerFence(allowed)) { recovery.restore(plan, start = true) }
-            assertEquals("Files verified and transfer started.", restored)
+            assertEquals(RemoteMovedFileRecovery.RestoreResult("Files verified and transfer started.", true), restored)
             val active = job()
             assertTrue(active.started)
             assertEquals(active.sizeBytes, active.completedBytes)

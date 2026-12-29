@@ -32,6 +32,7 @@ internal class RemoteMovedFileRecovery(
     )
 
     data class Search(val plans: List<Plan>, val message: String?)
+    data class RestoreResult(val message: String, val complete: Boolean = false)
 
     suspend fun search(progress: (String) -> Unit = {}): Search = withContext(Dispatchers.IO) {
         if (!authorized() || !tree.listed || remote.version() !in RTorrentPieceStates.versions)
@@ -83,48 +84,48 @@ internal class RemoteMovedFileRecovery(
     }
 
     /** Never Start on acknowledgement, timeout, a changed registration or partial verification. */
-    suspend fun restore(plan: Plan, start: Boolean, progress: (String) -> Unit = {}): String {
-        val layout = definitionLayout(plan.definition) ?: return "The reviewed definition changed."
+    suspend fun restore(plan: Plan, start: Boolean, progress: (String) -> Unit = {}): RestoreResult {
+        val layout = definitionLayout(plan.definition) ?: return RestoreResult("The reviewed definition changed.")
         if (!authorized() || editor.read() != plan.old ||
             !RecoveryDirectoryScan(tree, root, authorized).missingOriginal(plan.old.directory, layout) ||
             verify(plan.definition, plan.folder, full = false) !is MappingCheck.Verified)
-            return "The original location or candidate changed. Search again."
+            return RestoreResult("The original location or candidate changed. Search again.")
         // A stopped rTorrent job can still be open after a previous check. Its directory setter refuses then.
-        if (!authorized() || editor.read() != plan.old) return "The stopped transfer changed. Search again."
+        if (!authorized() || editor.read() != plan.old) return RestoreResult("The stopped transfer changed. Search again.")
         when (remote.call("d.is_open", listOf(row.hash))) {
             0L -> Unit
             1L -> {
-                if (!authorized() || editor.read() != plan.old) return "The stopped transfer changed. Search again."
+                if (!authorized() || editor.read() != plan.old) return RestoreResult("The stopped transfer changed. Search again.")
                 progress("Closing the stopped transfer before changing its folder")
                 if (remote.setStarted(row.hash, false) != LifecycleOutcome.Verified(false) ||
                     editor.read() != plan.old || remote.call("d.is_open", listOf(row.hash)) != 0L)
-                    return "Could not confirm that the stopped transfer closed. Refresh before trying again."
+                    return RestoreResult("Could not confirm that the stopped transfer closed. Refresh before trying again.")
             }
-            else -> return "Could not read the stopped transfer’s open state. Refresh before trying again."
+            else -> return RestoreResult("Could not read the stopped transfer’s open state. Refresh before trying again.")
         }
         progress("Updating the transfer’s folder")
         val moved = when (val result = editor.set(plan.old, plan.folder, recovery = true, authorized = authorized)) {
             is SettingEditOutcome.Verified -> result.observed
-            is SettingEditOutcome.Refused -> return result.reason
-            is SettingEditOutcome.ChangedSinceReview -> return "The transfer changed. Search again."
-            else -> return "Folder change unconfirmed. Refresh the transfer before taking further action."
+            is SettingEditOutcome.Refused -> return RestoreResult(result.reason)
+            is SettingEditOutcome.ChangedSinceReview -> return RestoreResult("The transfer changed. Search again.")
+            else -> return RestoreResult("Folder change unconfirmed. Refresh the transfer before taking further action.")
         }
-        if (!authorized()) return "Folder changed. File verification was interrupted."
+        if (!authorized()) return RestoreResult("Folder changed. File verification was interrupted.")
         // The new directory must have invalidated the old hash check before an idle bitfield can prove anything.
         val unchecked = remote.call("d.is_hash_checked", listOf(row.hash)) == 0L
         progress("Waiting for rTorrent to verify the files")
         val submitted = remote.requestHashRecheck(row.hash, row.name, moved.directory)
         if (submitted is RemoteHashRecheckOutcome.Uncertain)
-            return "Folder changed. Recheck outcome is uncertain. Inspect Recheck status before starting."
+            return RestoreResult("Folder changed. Recheck outcome is uncertain. Inspect Recheck status before starting.")
         val verified = withTimeoutOrNull(120_000) {
             awaitVerifiedMap(moved, plan.pieces, unchecked || submitted is RemoteHashRecheckOutcome.HashingObserved)
         } ?: false
-        if (!verified) return "Folder changed. Full verification is still unconfirmed. Check the transfer before starting."
-        if (!start) return "Files verified. Transfer kept stopped."
-        if (!authorized() || remote.transferFolder(row) != moved) return "Files verified. Start permission or registration changed."
+        if (!verified) return RestoreResult("Folder changed. Full verification is still unconfirmed. Check the transfer before starting.")
+        if (!start) return RestoreResult("Files verified. Transfer kept stopped.", complete = true)
+        if (!authorized() || remote.transferFolder(row) != moved) return RestoreResult("Files verified. Start permission or registration changed.")
         return when (remote.setStarted(row.hash, true)) {
-            LifecycleOutcome.Verified(true) -> "Files verified and transfer started."
-            else -> "Files verified. Start is unconfirmed. Refresh before taking further action."
+            LifecycleOutcome.Verified(true) -> RestoreResult("Files verified and transfer started.", complete = true)
+            else -> RestoreResult("Files verified. Start is unconfirmed. Refresh before taking further action.")
         }
     }
 

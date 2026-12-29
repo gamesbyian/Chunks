@@ -27,6 +27,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.RemoteMovedFileRecovery.RestoreResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,7 +39,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: RemoteTransfer, files: RemoteFilesOwner,
                                           current: Boolean, acquire: () -> Boolean, settle: () -> Unit,
                                           ownerCurrent: () -> Boolean, activity: (StripItem?) -> Unit) {
-    if (transfer.started || transfer.metadataPending == true) return
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val store = remember(app) { RemotePathRuleStore(app) }
@@ -50,6 +50,7 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
     val sameSession by rememberUpdatedState(ownerCurrent)
     var active by remember(remote, transfer.hash, privacy) { mutableStateOf<Job?>(null) }
     var applying by remember(remote, transfer.hash, privacy) { mutableStateOf(false) }
+    var terminalPublished by remember(remote, transfer.hash, privacy) { mutableStateOf(false) }
     var message by remember(remote, transfer.hash, privacy) { mutableStateOf<String?>(null) }
     var plans by remember(remote, transfer.hash, transfer.directory, privacy) {
         mutableStateOf<List<RemoteMovedFileRecovery.Plan>>(emptyList())
@@ -57,18 +58,31 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
     var route by remember(remote, transfer.hash, transfer.directory, privacy) { mutableStateOf<String?>(null) }
     val publish by rememberUpdatedState(activity)
     val inProgress = active != null
+    val activityId = "recovery " + transfer.hash
     LaunchedEffect(inProgress, applying, message) {
-        publish(if (!inProgress) null else StripItem("recovery " + transfer.hash,
+        if (inProgress) publish(StripItem(activityId,
             if (applying) "Restoring ${transfer.name.take(48)}" else "Finding files for ${transfer.name.take(48)}",
             running = true, details = listOfNotNull(message)))
+        else if (!terminalPublished) publish(null)
     }
-    DisposableEffect(remote, transfer.hash, privacy) { onDispose { publish(null) } }
+    DisposableEffect(remote, transfer.hash, privacy) { onDispose { if (!terminalPublished) publish(null) } }
 
     fun authorized() = RemoteCredentialLock.current(ticket) && privacy == TransferPrivacyRuntime.visibilityRevision &&
         lifecycle == TransferPrivacyRuntime.lifecycleRevision && policy == TransferPrivacyPolicyStore.revision && sameSession()
 
+    fun finish(result: RestoreResult) {
+        if (!authorized()) return
+        terminalPublished = true
+        message = null
+        publish(StripItem(activityId, if (result.complete) result.message else "Restore needs attention",
+            running = false, problem = !result.complete, justNow = result.complete,
+            details = if (result.complete) listOf(transfer.name) else listOf(transfer.name, result.message),
+            dismiss = if (result.complete) null else ({ publish(null) })))
+    }
+
     fun find() {
         if (!current || !authorized() || owner?.current() != true || active != null) return
+        terminalPublished = false
         plans = emptyList()
         route = null
         message = "Checking the reported location…"
@@ -121,23 +135,25 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
         message = "Rechecking the reviewed folder…"
         active = scope.launch {
             try {
-                message = withTimeoutOrNull(180_000) {
+                val result = withTimeoutOrNull(180_000) {
                     withContext(Dispatchers.IO + RemoteWriteOwnerFence { authorized() }) {
                         val rules = (store.read(files.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                         if (rules.none { it.treeUri == reviewedRoute && it.remoteRoot == place.root })
-                            return@withContext "The reviewed file-access folder was removed."
-                        val tree = SftpReadRoutes.recoveryTree(reviewedRoute) ?: return@withContext "Sign in to the SFTP folder and search again."
+                            return@withContext RestoreResult("The reviewed file-access folder was removed.")
+                        val tree = SftpReadRoutes.recoveryTree(reviewedRoute)
+                            ?: return@withContext RestoreResult("Sign in to the SFTP folder and search again.")
                         tree.use {
                             RemoteMovedFileRecovery(remote, transfer, place.root, tree, ::authorized)
                                 .restore(plan, start) { step -> message = step }
                         }
                     }
-                } ?: "Restore did not finish. Refresh and check the transfer before retrying."
+                } ?: RestoreResult("Restore did not finish. Refresh and check the transfer before retrying.")
+                finish(result)
             } catch (cancel: CancellationException) {
-                message = "Restore interrupted. Refresh and check the transfer before retrying."
+                finish(RestoreResult("Restore interrupted. Refresh and check the transfer before retrying."))
                 throw cancel
             } catch (_: Exception) {
-                message = "Restore could not be confirmed. Refresh and check the transfer before retrying."
+                finish(RestoreResult("Restore could not be confirmed. Refresh and check the transfer before retrying."))
             } finally {
                 applying = false
                 active = null
@@ -146,6 +162,7 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
         }
     }
 
+    if (transfer.started || transfer.metadataPending == true) return
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(::find, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             enabled = current && active == null) { Text("Find moved or renamed files…") }
