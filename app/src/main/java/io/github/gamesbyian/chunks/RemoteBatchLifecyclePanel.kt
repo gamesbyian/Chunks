@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteBatchLifecycle
 import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -31,7 +32,8 @@ internal fun RemoteBatchLifecyclePanel(
     enabled: Boolean,
     onMutationStarted: () -> Boolean,
     onSettled: () -> Unit,
-    performLifecycle: suspend (String, Boolean) -> LifecycleOutcome
+    performLifecycle: suspend (String, Boolean) -> LifecycleOutcome,
+    activity: ((StripItem?) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     var confirming by remember { mutableStateOf<Boolean?>(null) }
@@ -39,6 +41,15 @@ internal fun RemoteBatchLifecyclePanel(
     var message by remember { mutableStateOf<String?>(null) }
     val toStart = selected.count { !it.started }
     val toStop = selected.count { it.started }
+    fun publish(text: String, ongoing: Boolean = false, verified: Boolean = false) {
+        if (activity == null) {
+            if (!ongoing) message = text
+            return
+        }
+        activity(StripItem("legacy-remote-batch-lifecycle", text, ongoing, problem = !ongoing && !verified,
+            justNow = verified, details = listOf(text).filter { it.length > 70 },
+            dismiss = if (ongoing || verified) null else ({ activity(null) })))
+    }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Batch Start / Stop", fontWeight = FontWeight.Bold)
@@ -67,12 +78,18 @@ internal fun RemoteBatchLifecyclePanel(
                         return@confirmed
                     }
                     running = true
+                    publish(if (wanted) "Starting selected transfers…" else "Stopping selected transfers…", ongoing = true)
                     val targets = selected.map { RemoteBatchLifecycle.Target(it.hash, it.started) }
                     scope.launch {
-                        message = try {
-                            describe(RemoteBatchLifecycle.run(targets, wanted, performLifecycle))
+                        try {
+                            val report = RemoteBatchLifecycle.run(targets, wanted, performLifecycle)
+                            publish(describe(report), verified = !report.halted && report.pending.isEmpty())
+                        } catch (cancel: CancellationException) {
+                            publish("Batch interrupted. Check the refreshed list before trying again.")
+                            throw cancel
                         } catch (_: IllegalArgumentException) {
-                            "This selection cannot be changed as a batch. Nothing was sent."
+                            message = "This selection cannot be changed as a batch. Nothing was sent."
+                            activity?.invoke(null)
                         } finally {
                             running = false
                             onSettled()
@@ -86,7 +103,7 @@ internal fun RemoteBatchLifecyclePanel(
                     modifier = actionModifier) { Text("Cancel") }
             }
         }
-        if (running) Text("Sending commands one at a time…")
+        if (running && activity == null) Text("Sending commands one at a time…")
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }

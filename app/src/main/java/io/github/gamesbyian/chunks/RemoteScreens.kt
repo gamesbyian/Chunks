@@ -1052,7 +1052,9 @@ internal fun TransfersScreen(
     selectedHash: String?, files: List<RemoteFile>?, filesError: String?,
     filesLoading: Boolean, onInspect: (RemoteTransfer) -> Unit,
     /** Latest verified Add on this exact account; explains a result the view hides. */
-    addedRecord: RemoteAddedRecord? = null
+    addedRecord: RemoteAddedRecord? = null,
+    lifecycleActivity: ((StripItem?) -> Unit)? = null,
+    copyActivity: ((StripItem?) -> Unit)? = null
 ) {
     val knownDownloadingHashes = remember(list) {
         RemoteQueueActivityContext.hashesReportingDownloadTraffic(list)
@@ -1367,7 +1369,8 @@ internal fun TransfersScreen(
                         enabled = !stale && !loading && !batchBusy && batchHashes.isNotEmpty(),
                         onMutationStarted = onMutationStarted,
                         onSettled = onLifecycleSettled,
-                        performLifecycle = remote::setStarted
+                        performLifecycle = remote::setStarted,
+                        activity = lifecycleActivity
                     )
                     RemoteBatchLocalCopyPanel(
                         selected = list.filter { it.hash in batchHashes },
@@ -1376,7 +1379,8 @@ internal fun TransfersScreen(
                         move = { items ->
                             runBatchLocalMove(context, remote, aliasScope, items, list)
                                 .also { serverMoveRevision++ }
-                        }
+                        },
+                        activity = copyActivity
                     )
                     val serverDigest = TransferMoveStore.scopeDigest(aliasScope)
                     val reviewedServerMoves = remember(list, serverMoveRevision, serverDigest) {

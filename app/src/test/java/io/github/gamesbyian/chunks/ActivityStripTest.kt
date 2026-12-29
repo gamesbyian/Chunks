@@ -127,6 +127,25 @@ class ActivityStripTest {
             rule.onNodeWithTag(ChunksSemantics.ACTIVITY_STRIP).getUnclippedBoundsInRoot().bottom)
     }
 
+    @Test fun legacyBatchNoticeLeavesWithItsAuthenticatedAccount() {
+        val alias = RemoteVerifiedUiIdentity.aliasScopeOf(
+            io.github.gamesbyian.chunks.rpc.RemoteCredentials("https://fixture.example/rpc", "fixture", "local-test"))
+        val remote = requireNotNull(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(alias))
+        var connected by mutableStateOf(true)
+        val item = StripItem("legacy-batch", "One remote transfer confirmed", false, justNow = true)
+        rule.setContent {
+            ChunksTheme {
+                RootTransferActivity(emptyList(), null, {}, remote.takeIf { connected }, alias, emptyList(), {}, null,
+                    remoteActivity = listOf(item))
+            }
+        }
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(androidx.compose.ui.test.hasText(item.text)).fetchSemanticsNodes().size == 1
+        }
+        rule.runOnIdle { connected = false }
+        rule.onNodeWithText(item.text).assertDoesNotExist()
+    }
+
     @Test fun artworkWorkOfALockedClientIsNeverNamedOrCounted() {
         var steps by mutableStateOf(mapOf(media(open, 1) to MediaActivityStep.IDENTIFYING, media(locked, 2) to MediaActivityStep.IDENTIFYING))
         var shown: StripItem? = null

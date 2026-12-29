@@ -25,7 +25,7 @@ class RemoteBatchLocalCopyPanelInstrumentedTest {
             RemoteTransfer("BB".repeat(20), "Public two", 10, 10, true, "/srv"))
         rule.setContent {
             MaterialTheme {
-                RemoteBatchLocalCopyPanel(selected, enabled = true, run = { items -> runs += items; "2 added to the local device" })
+                RemoteBatchLocalCopyPanel(selected, enabled = true, run = { items -> runs += items; BatchCopyFeedback("2 added to the local device", true) })
             }
         }
         rule.onNodeWithText("Copy Transfer to the local device (2)…").performClick()
