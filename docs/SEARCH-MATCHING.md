@@ -4,7 +4,7 @@ Owner direction 2026-12-04. Applies to Options, individual and combined Transfer
 
 ## Existing foundations
 
-OptionsSettingIndex.kt and OptionsCategories.kt provide case-insensitive independent word-prefix matching and curated aliases. FilePathSearch.kt and SelectedFileSearch.kt use case-insensitive path substrings. model/TransferCatalog.kt and model/UnifiedTransferCatalog.kt search names, aliases, media titles and hashes; individual catalog also searches directory. Inspect all live callers and tests before changes; source audit is not runtime acceptance.
+OptionsSettingIndex.kt and OptionsCategories.kt provide case-insensitive independent word-prefix matching and curated aliases. InventorySearch.kt and SelectedFileSearch.kt use the shared file-path matcher. InventorySearch.kt owns the query-scoped background result for cached inventories; SelectedFileSearch.kt separately owns explicitly requested reads and checks their authorization. model/TransferCatalog.kt and model/UnifiedTransferCatalog.kt search names, aliases, media titles and hashes; individual catalog also searches directory. Inspect all live callers and tests before changes; source audit is not runtime acceptance.
 
 ## Shared matcher and domain policies
 
