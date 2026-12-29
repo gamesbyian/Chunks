@@ -94,6 +94,7 @@ internal fun FileAccessEditor(
 
     /** The first finished transfer whose bytes are there, or why the first one tried was not. */
     suspend fun test(root: String, tree: String, providerTree: MappedTree? = null,
+                     onSignInRefused: () -> Unit = {},
                      keep: (FileProof, MappingCheck.Verified) -> Boolean): Pair<String?, Pair<FileProof, MappingCheck.Verified>?> {
         val candidates = when (val found = proofs(root)) {
             is FileProofs.None -> return found.why to null
@@ -111,7 +112,10 @@ internal fun FileAccessEditor(
                             if (providerTree == null && check.reason == MappingCheck.Reason.SIGN_IN) KeptServerSignIns.refused(context, tree)
                             why = why ?: RemotePathMapper.explain(check)
                             // Asking again with the same account would only be refused again.
-                            if (check.reason == MappingCheck.Reason.SIGN_IN) break
+                            if (check.reason == MappingCheck.Reason.SIGN_IN) {
+                                onSignInRefused()
+                                break
+                            }
                         }
                     }
                 }
@@ -260,13 +264,14 @@ internal fun FileAccessEditor(
                 val job = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job])
                 // A proposed sign-in stays private to this check until proof and profile readback agree.
                 val tree = WebFolderTree(candidate.folder, password, WebFolderReadRoutes.server()) { job.isActive && lease() }
+                var signInRefused = false
                 val result = kotlinx.coroutines.withTimeoutOrNull(30_000) {
-                    test(candidate.root, route, tree) { _, _ -> true }
+                    test(candidate.root, route, tree, onSignInRefused = { signInRefused = true }) { _, _ -> true }
                 }
                 val proofResult = result?.second
                 if (proofResult == null) {
                     access.status = result?.first ?: "The file access check timed out. Try again or use Manual setup."
-                    separate = true
+                    if (signInRefused) separate = true
                     return@launch
                 }
                 val (candidateFile, check) = proofResult

@@ -103,9 +103,10 @@ class SeedboxFileAccessJourneyTest {
         }
 
         val resumed = AtomicInteger()
-        val pauseProof = AtomicBoolean(!separate)
+        val pauseProof = AtomicBoolean(false)
         val proofStarted = AtomicBoolean(false)
-        val server = startFixture()
+        val offline = AtomicBoolean(!separate)
+        val server = startFixture(offline)
         val route = requireNotNull(SeedboxFileAccess.derive(login, "$root/Films")).folder.encode()
         try {
             WebFolderReadRoutes.server = { server.second }
@@ -124,6 +125,7 @@ class SeedboxFileAccessJourneyTest {
                                 FileProofs.Some(listOf(FileProof(row, torrent.torrent, listOf(file))))
                             },
                             login = { login }, begin = true, ready = { resumed.incrementAndGet() }) { _, _, _ -> }
+                        FileAccessStatus(access)
                     }
                 }
             }
@@ -137,6 +139,15 @@ class SeedboxFileAccessJourneyTest {
                 rule.onNodeWithText("File access password").performTextInput(secret)
                 rule.onNodeWithText("Verify file access").performClick()
             } else {
+                rule.waitUntil(10_000) {
+                    runCatching { rule.onNodeWithText("Not saved.", substring = true).fetchSemanticsNode(); true }.getOrDefault(false)
+                }
+                rule.onNodeWithText("Verify using saved sign-in").assertExists()
+                rule.onNodeWithText("File access password").assertDoesNotExist()
+                assertEquals(0, requests.get())
+                offline.set(false)
+                pauseProof.set(true)
+                rule.onNodeWithText("Verify using saved sign-in").performClick()
                 rule.waitUntil(10_000) { proofStarted.get() && shown("Cancel check") }
                 rule.onNodeWithText("Cancel check").performClick()
                 rule.waitUntil(10_000) { !shown("Cancel check") }
@@ -178,7 +189,7 @@ class SeedboxFileAccessJourneyTest {
         }
     }
 
-    private fun startFixture(): Pair<HttpsServer, WebFolderReader> {
+    private fun startFixture(offline: AtomicBoolean): Pair<HttpsServer, WebFolderReader> {
         val keys = File(temp.root, "fixture.p12")
         val password = "changeit".toCharArray()
         val generated = ProcessBuilder(File(System.getProperty("java.home"), "bin/keytool").path,
@@ -248,7 +259,9 @@ class SeedboxFileAccessJourneyTest {
                 }
             }
         }
-        val resolver: (String) -> List<InetAddress> = { listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))) }
+        val resolver: (String) -> List<InetAddress> = {
+            if (offline.get()) emptyList() else listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        }
         return server to WebFolderReader(resolver, transport)
     }
 }
