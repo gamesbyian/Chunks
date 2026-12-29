@@ -10,6 +10,8 @@
 
 **Next scheduled phase (owner 2026-12-29):** [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md) defines comprehensive source review and corrective implementation after hands-on refinement and before final qualification; not yet dispatched.
 
+**Independent engineering review (2026-12-29):** [findings, priorities and roadmap](audits/ENGINEERING-REVIEW-2026-12-29.md). Advisory input to the consolidation phase; not an assignment.
+
 **Current shared implementation direction:** [Existing-owner convergence](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) maps the affected gate IDs to concrete existing production owners. No separate refactor campaign or scope change.
 
 **Current outcome status:** [work queue](WORK-QUEUE.md) and [December 22 exact-variant register reconciliation](audits/V1-COMPLETION-REGISTER.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals). Older dated status descriptions are historical; product contracts remain binding.
