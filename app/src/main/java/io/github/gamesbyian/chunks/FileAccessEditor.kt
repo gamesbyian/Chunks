@@ -217,6 +217,7 @@ internal fun FileAccessEditor(
     var credentials by remember(clientId) { mutableStateOf<RemoteCredentials?>(null) }
     var suggestion by remember(clientId) { mutableStateOf<SeedboxFileAccess?>(null) }
     var discoveryJob by remember(clientId) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var savingDiscovery by remember(clientId) { mutableStateOf(false) }
     var separate by remember(clientId) { mutableStateOf(false) }
     var inputPassword by remember(clientId) { mutableStateOf("") }
     val noSaved = (access.rules as? RemotePathRuleStore.Read.Rules)?.rules?.isEmpty() == true
@@ -269,11 +270,12 @@ internal fun FileAccessEditor(
                     return@launch
                 }
                 val (candidateFile, check) = proofResult
+                savingDiscovery = true
                 val rule = RemotePathRule(candidate.root, route, RemotePathRule.Proof(candidateFile.torrent.hash.lowercase(),
                     check.pieces, check.files.size, clock()))
                 val stored = withContext(Dispatchers.IO) {
                     // The exact saved profile, including its account, must still be current.
-                    lease() && job.isActive && login() == owner && lease() && store.add(clientId, rule)
+                    lease() && job.isActive && login() == owner && job.isActive && lease() && store.add(clientId, rule)
                 }
                 if (!stored || !lease()) {
                     access.status = "The saved client or its file access changed. Open File access again."
@@ -292,6 +294,7 @@ internal fun FileAccessEditor(
             } catch (_: Exception) {
                 access.status = "The saved client or its file access could not be checked. Try Manual setup."
             } finally {
+                savingDiscovery = false
                 access.busy = false
             }
         }
@@ -313,7 +316,8 @@ internal fun FileAccessEditor(
                 modifier = button) { Text("Verify file access") }
         } else TextButton(onClick = { separate = true }, enabled = enabled) { Text("Use a different password") }
         KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
-        if (access.busy) TextButton(onClick = { discoveryJob?.cancel() }) { Text("Cancel check") }
+        if (savingDiscovery) Text("Saving verified file access…", style = MaterialTheme.typography.bodySmall)
+        else if (access.busy) TextButton(onClick = { discoveryJob?.cancel() }) { Text("Cancel check") }
         else TextButton(onClick = ::start, enabled = current) { Text("Manual setup") }
     } else if (noSaved && !inspected && !draft.expanded) {
         Text("Checking file access options…", style = MaterialTheme.typography.bodySmall)

@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
@@ -25,6 +26,7 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.security.KeyStore
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HttpsURLConnection
@@ -32,6 +34,7 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import kotlin.random.Random
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -53,8 +56,12 @@ class SeedboxFileAccessJourneyTest {
     private val requests = AtomicInteger()
     private val sent = AtomicLong()
 
-    @Test fun detectsAndSavesSeedhostThenOpensExactFileWithAuthenticatedNearEndRead() {
-        val login = RemoteCredentials("https://ds12345.seedhost.eu/alice/rutorrent/", "alice", secret)
+    @Test fun detectsAndSavesSeedhostThenOpensExactFileWithAuthenticatedNearEndRead() = verifyJourney(separate = false)
+
+    @Test fun aDifferentFilePasswordStillUsesTheDerivedMapping() = verifyJourney(separate = true)
+
+    private fun verifyJourney(separate: Boolean) {
+        val login = RemoteCredentials("https://ds12345.seedhost.eu/alice/rutorrent/", "alice", if (separate) "rpc-only" else secret)
         val root = "/home1/alice/downloads"
         val id = "seedhost-shaped-fixture"
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -72,6 +79,8 @@ class SeedboxFileAccessJourneyTest {
         }
 
         val resumed = AtomicInteger()
+        val pauseProof = AtomicBoolean(!separate)
+        val proofStarted = AtomicBoolean(false)
         val server = startFixture()
         val route = requireNotNull(SeedboxFileAccess.derive(login, "$root/Films")).folder.encode()
         try {
@@ -83,16 +92,36 @@ class SeedboxFileAccessJourneyTest {
                         FileAccessRules(access, id, store)
                         FileAccessEditor(id, "Fixture", true, access, store, ::mappedTree,
                             System::currentTimeMillis, rememberRemotePathFolderPicker(), "this transfer",
-                            suggestRoot = { row.downloadDirectory }, proofs = { FileProofs.Some(listOf(FileProof(row, torrent.torrent, listOf(file)))) },
+                            suggestRoot = { row.downloadDirectory }, proofs = {
+                                if (pauseProof.get()) {
+                                    proofStarted.set(true)
+                                    awaitCancellation()
+                                }
+                                FileProofs.Some(listOf(FileProof(row, torrent.torrent, listOf(file))))
+                            },
                             login = { login }, begin = true, ready = { resumed.incrementAndGet() }) { _, _, _ -> }
                     }
                 }
             }
-            rule.waitUntil(10_000) {
-                runCatching { rule.onNodeWithText("Verify using saved sign-in").fetchSemanticsNode(); true }.getOrDefault(false)
-            }
+            fun shown(text: String) = runCatching { rule.onNodeWithText(text).fetchSemanticsNode(); true }.getOrDefault(false)
+            rule.waitUntil(10_000) { shown("Verify using saved sign-in") }
             assertEquals("verifying the route is an explicit action", 0, requests.get())
             rule.onNodeWithText("Verify using saved sign-in").performClick()
+            if (separate) {
+                rule.waitUntil(10_000) { shown("File access password") }
+                assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())
+                rule.onNodeWithText("File access password").performTextInput(secret)
+                rule.onNodeWithText("Verify file access").performClick()
+            } else {
+                rule.waitUntil(10_000) { proofStarted.get() && shown("Cancel check") }
+                rule.onNodeWithText("Cancel check").performClick()
+                rule.waitUntil(10_000) { !shown("Cancel check") }
+                assertEquals(0, requests.get())
+                assertEquals(0, resumed.get())
+                assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())
+                pauseProof.set(false)
+                rule.onNodeWithText("Verify using saved sign-in").performClick()
+            }
             rule.waitUntil(20_000) { resumed.get() == 1 }
             val saved = (store.read(id) as RemotePathRuleStore.Read.Rules).rules.single()
             assertEquals(root, saved.remoteRoot)
