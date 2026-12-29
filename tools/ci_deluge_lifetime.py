@@ -61,6 +61,14 @@ INSTALLED_STAGES = (
     "add-dispatched-once",
     "transfer-receipt-kept-across-recreation",
     "add-receipt-kept-across-recreation",
+    "move-to-device-dispatched-once",
+    "move-copy-verified-on-device",
+    "move-timeout-device-read-present",
+    "move-timeout-device-read-not-observed",
+    "move-timeout-device-read-unavailable",
+    "move-timeout-copy-receipt-blocked",
+    "move-timeout-copy-receipt-final",
+    "move-timeout-copy-receipt-missing",
 )
 INSTALLED_STAGE_LOG = re.compile(
     r"([0-9]{10}\.[0-9]{3,6}) +[0-9]{1,8} +[0-9]{1,8} +I +ChunksDelugeStages: ("

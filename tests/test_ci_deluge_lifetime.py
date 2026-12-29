@@ -284,11 +284,13 @@ class DelugeLifetimeTests(unittest.TestCase):
     def test_installed_milestone_collector_only_emits_exact_logcat_messages(self):
         add = "1797121744.123  112  128 I ChunksDelugeStages: add-dispatched-once"
         recreation = "1797121745.987  112  128 I ChunksDelugeStages: transfer-receipt-kept-across-recreation"
+        copy = "1797121746.789  112  128 I ChunksDelugeStages: move-timeout-device-read-present"
         self.assertEqual(
             {"add-dispatched-once": "1797121744.123",
-             "transfer-receipt-kept-across-recreation": "1797121745.987"},
+             "transfer-receipt-kept-across-recreation": "1797121745.987",
+             "move-timeout-device-read-present": "1797121746.789"},
             installed_stage_times([add + " private/path", recreation.replace("ChunksDelugeStages", "OtherTag"),
-                                   add.replace("1797121744.123", "unknown"), add, recreation]),
+                                   add.replace("1797121744.123", "unknown"), copy + " secret", add, recreation, copy]),
         )
         with self.assertRaises(ValueError):
             installed_stage_times([add, add])

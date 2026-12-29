@@ -121,7 +121,15 @@ class ProtocolClientInstalledJourneyTest {
                 "native-bandwidth-edit-verified-and-restored-deluge",
                 "add-dispatched-once",
                 "transfer-receipt-kept-across-recreation",
-                "add-receipt-kept-across-recreation" -> android.util.Log.i("ChunksDelugeStages", name)
+                "add-receipt-kept-across-recreation",
+                "move-to-device-dispatched-once",
+                "move-copy-verified-on-device",
+                "move-timeout-device-read-present",
+                "move-timeout-device-read-not-observed",
+                "move-timeout-device-read-unavailable",
+                "move-timeout-copy-receipt-blocked",
+                "move-timeout-copy-receipt-final",
+                "move-timeout-copy-receipt-missing" -> android.util.Log.i("ChunksDelugeStages", name)
             }
         } else {
             InstrumentationRegistry.getInstrumentation().sendStatus(0,
@@ -1537,7 +1545,32 @@ class ProtocolClientInstalledJourneyTest {
             clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Copy or move", 60_000)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE + "." + localId, "Copy job to This device")
             stage("move-to-device-dispatched-once")
-            awaitCopy("verified copy to This device can finish")
+            try {
+                awaitCopy("verified copy to This device can finish")
+            } catch (failure: AssertionError) {
+                // Read the exact destination and receipt without dispatching Copy again.
+                // Only fixed observations leave this disposable fixture.
+                val evidence = java.util.concurrent.FutureTask {
+                    val key = ProtocolOperationReceiptOwner.Key(localId, second.infoHashV1)
+                    val receipt = ProtocolOperationReceipts.owner.receipt(key)
+                    val registered = LocalEngineHolder.current()?.status(second.infoHashV1) != null
+                    registered to receipt
+                }
+                Thread(evidence, "chunks-copy-failure-readback").apply { isDaemon = true; start() }
+                val observed = try { evidence.get(3, java.util.concurrent.TimeUnit.SECONDS) }
+                    catch (_: Exception) { evidence.cancel(true); null }
+                stage(when (observed?.first) {
+                    true -> "move-timeout-device-read-present"
+                    false -> "move-timeout-device-read-not-observed"
+                    null -> "move-timeout-device-read-unavailable"
+                })
+                if (observed != null) stage(when (observed.second?.blocksWrites) {
+                    true -> "move-timeout-copy-receipt-blocked"
+                    false -> "move-timeout-copy-receipt-final"
+                    null -> "move-timeout-copy-receipt-missing"
+                })
+                throw failure
+            }
             val local = requireNotNull(LocalEngineHolder.current()) { "Local engine not started by the Move" }
             assertTrue("Independent Local readback: job registered", local.status(second.infoHashV1) != null)
             stage("move-copy-verified-on-device")
