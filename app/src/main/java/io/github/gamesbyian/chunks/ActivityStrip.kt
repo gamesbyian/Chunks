@@ -26,6 +26,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,7 +47,9 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UniversalAddDisplayStage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** One thing under way, or its brief result. [done] of [total] only when both are really known. */
 internal data class StripItem(
@@ -265,19 +268,25 @@ internal fun RootTransferActivity(
     localActivity: StripItem?
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val store = remember(context) { io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore(context) }
     val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
-    val labels = remember(store, revision, remote, aliasScope, profiles) {
-        fun canShow(scope: String?) = scope != null &&
-            store.mode(scope) == io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER
-        buildMap {
-            if (canShow(TransferCollectionStore.LOCAL_ENGINE_SCOPE))
-                put(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "this device")
-            if (remote != null && canShow(io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
-                    .fromAuthenticatedAliasScope(aliasScope))) put(remote, "rTorrent")
-            for (profile in profiles)
-                if (canShow(CombinedReadOnlyProtocolAdmission.privacyScope(profile))) put(profile.environment, profile.label)
+    val labels = androidx.compose.runtime.key(context, revision, remote, aliasScope, profiles) {
+        val admitted by produceState<Map<EnvironmentId, String>>(emptyMap()) {
+            value = withContext(Dispatchers.IO) {
+                val store = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore(context)
+                fun canShow(scope: String?) = scope != null &&
+                    store.mode(scope) == io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER
+                buildMap {
+                    if (canShow(TransferCollectionStore.LOCAL_ENGINE_SCOPE))
+                        put(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "this device")
+                    if (remote != null && canShow(io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
+                            .fromAuthenticatedAliasScope(aliasScope))) put(remote, "rTorrent")
+                    for (profile in profiles)
+                        if (canShow(CombinedReadOnlyProtocolAdmission.privacyScope(profile)))
+                            put(profile.environment, profile.label)
+                }
+            }
         }
+        admitted
     }
     val added = addedStripItem(reveal, labels::get, review, waitForList = false)
     ActivityStrip(buildList {

@@ -110,7 +110,10 @@ class ActivityStripTest {
                 }
             }
         } } }
-        rule.onNodeWithText("Checking the Add on this device").assertExists()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(androidx.compose.ui.test.hasText("Checking the Add on this device"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithText("+1").performClick()
         rule.onNodeWithText("Removal unconfirmed").assertExists()
         rule.onNodeWithText("Other account receipt").assertDoesNotExist()
