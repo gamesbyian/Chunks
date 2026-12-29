@@ -367,7 +367,7 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
     }
 
     private fun assertNoExcludedRequests() {
-        for (category in listOf("search_excluded", "episode_excluded", "metadata_unexpected", "artwork")) {
+        for (category in listOf("search_excluded", "cast_excluded", "episode_excluded", "metadata_unexpected", "artwork")) {
             assertEquals("Independent HTTPS receiver counter for $category", 0, count(category))
         }
     }

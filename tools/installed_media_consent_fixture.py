@@ -91,6 +91,10 @@ class Handler(BaseHTTPRequestHandler):
                         "id": show_id, "name": title, "weight": 100,
                     }}]).encode())
                     return
+                if url.path == f"/shows/{show_id}/cast" and not url.query:
+                    self.count("cast_" + fixture)
+                    self.answer(b"[]")
+                    return
                 if url.path == f"/shows/{show_id}/episodebynumber":
                     self.count("episode_" + fixture)
                     self.answer(b'{"name":"Fixture episode"}')
