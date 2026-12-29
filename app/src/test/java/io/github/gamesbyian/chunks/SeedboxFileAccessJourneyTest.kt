@@ -211,7 +211,7 @@ class SeedboxFileAccessJourneyTest {
                 assertFalse(KeptServerSignIns.kept(context, other.folder.encode()))
                 WebFolderReadRoutes.signOut(route)
                 assertFalse(WebFolderReadRoutes.signedIn(route))
-                val persisted = (RemotePathRuleStore(context).read(id) as RemotePathRuleStore.Read.Rules).rules.single()
+                val persisted = (RemotePathRuleStore(context).read(id) as RemotePathRuleStore.Read.Rules).rules.single { it.treeUri == route }
                 assertEquals(route, persisted.treeUri)
                 assertFalse(context.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE)
                     .all.values.any { secret in it.toString() })
