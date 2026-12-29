@@ -6,10 +6,9 @@ import android.os.Build
 import android.os.Process
 import android.util.Log
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -142,12 +141,10 @@ class LocalInstalledAddProcessDeathTest {
         val incoming = Intent(Intent.ACTION_VIEW, Uri.parse(magnet), context, MainActivity::class.java)
         ActivityScenario.launch<MainActivity>(incoming).use { scenario ->
             AddFormActions.awaitReviewedSource(rule, timeoutMs = 30_000)
-            val submit = hasTestTag(ChunksSemantics.ADD_SUBMIT)
+            // The shared submit is in the footer, outside the scrolling form.
+            val submit = hasTestTag(ChunksSemantics.ADD_SUBMIT) and isEnabled()
             rule.waitUntil(30_000) {
-                runCatching {
-                    rule.onNode(submit).performScrollTo().assertIsEnabled()
-                    true
-                }.getOrDefault(false)
+                rule.onAllNodes(submit).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
             }
             // A fresh review is available, with no previous ticket or result.
             assertFalse(journey.hasReceiptState("Start unverified"))

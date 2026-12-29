@@ -52,7 +52,9 @@ class LocalDownloadPlacePickerInstrumentedTest {
             }
         }
         rule.onNodeWithText("Chunks app folder").assertIsSelected()
-        rule.onNodeWithText("not mounted", substring = true).assertExists()
+        rule.onNodeWithText("Unavailable: not mounted").assertExists()
+        rule.onNodeWithText("Downloads/Chunks Downloads is unavailable (not mounted). New Adds use Chunks app folder.")
+            .assertExists()
         rule.onNodeWithText("Chunks app folder").assertIsNotEnabled()
     }
 
@@ -69,7 +71,7 @@ class LocalDownloadPlacePickerInstrumentedTest {
             }
         }
         rule.onNodeWithText("Chunks app folder").assertIsSelected()
-        rule.onNodeWithText(LocalPublicDownloadsAccess.NEEDS_PERMISSION, substring = true).assertExists()
+        rule.onNodeWithText("Unavailable: " + LocalPublicDownloadsAccess.NEEDS_PERMISSION).assertExists()
         assertEquals("Never requested on its own", 0, requests)
         rule.onNodeWithText("Allow storage access for Downloads/Chunks Downloads").performClick()
         assertEquals(1, requests)
