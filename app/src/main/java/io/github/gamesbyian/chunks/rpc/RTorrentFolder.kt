@@ -68,19 +68,33 @@ internal class RTorrentFolderEditor(private val remote: RTorrentRemote, private 
                     authorized: () -> Boolean = { true }): SettingEditOutcome<RTorrentFolder> =
         edit.apply(reviewed, Unit, chosen) {
             val path = reviewed.within(chosen)?.let(reviewed::owns)
-            val roster = if (recovery) remote.listCompleteSessionTransfers() else remote.listTransfers("main")
-            val taken = roster.any { other ->
-                !other.hash.equals(job.hash, ignoreCase = true) &&
-                    (other.directory == path || other.directory.trimEnd('/') + "/" + other.name == path ||
-                        recovery && path != null && (path.startsWith(other.directory.trimEnd('/') + "/") &&
-                            other.directory.endsWith("/" + other.name) || other.directory.startsWith("$path/")))
-            }
+            val taken = if (path == null) true else if (recovery) recoveryPathTaken(path) else
+                remote.listTransfers("main").any { other ->
+                    !other.hash.equals(job.hash, ignoreCase = true) &&
+                        (other.directory == path || other.directory.trimEnd('/') + "/" + other.name == path)
+                }
             when {
                 !authorized() -> "The current recovery review ended."
                 taken -> "Another transfer already uses $path."
                 else -> null
             }
         }
+
+    private suspend fun recoveryPathTaken(path: String): Boolean {
+        for (other in remote.listCompleteSessionTransfers()) {
+            if (other.hash.equals(job.hash, ignoreCase = true)) continue
+            if (!RuTorrentDeleteData.safeDirectory(other.directory, allowRoot = true)) return true
+            val directory = other.directory.trimEnd('/')
+            if (directory == path || directory.startsWith("$path/")) return true
+            if (path.startsWith("$directory/")) {
+                val effective = remote.transferFolder(other) ?: return true
+                if (effective.directory != other.directory) return true
+                val backing = effective.owns(directory)
+                if (path == backing || path.startsWith("$backing/")) return true
+            }
+        }
+        return false
+    }
 
     /** After a confirmed [set]: rTorrent forgets its earlier check, so the pieces are read again before anything starts. */
     suspend fun check(moved: RTorrentFolder): Boolean = try {

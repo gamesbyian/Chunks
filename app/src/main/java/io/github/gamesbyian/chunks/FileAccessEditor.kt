@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +36,13 @@ import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
+import io.github.gamesbyian.chunks.privacy.activityOrNull
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -77,10 +84,13 @@ internal fun FileAccessEditor(
     /** Starts at the first field when nothing is set up yet. */
     begin: Boolean = false,
     /** Files can be read now: a folder was saved or signed in to. */
-    ready: () -> Unit = {}, lease: () -> Boolean = { current }, verified: (RemotePathRule, FileProof, MappingCheck.Verified) -> Unit
+    ready: () -> Unit = {}, lease: () -> Boolean = { current },
+    discoveryAllowed: (RemoteCredentials) -> Boolean = { true }, verified: (RemotePathRule, FileProof, MappingCheck.Verified) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val liveLease by rememberUpdatedState(lease)
+    val mayDiscover by rememberUpdatedState(discoveryAllowed)
     val draft = folderPicker.draft
     val saved = access.saved
     val enabled = current && !access.busy
@@ -267,20 +277,37 @@ internal fun FileAccessEditor(
 
     fun discover(candidate: SeedboxFileAccess, password: String) {
         if (!enabled || password.length !in 1..512 || !lease()) return
-        val owner = credentials ?: return
+        val owner = credentials?.takeIf(mayDiscover) ?: return
+        val credentialTicket = RemoteCredentialLock.capture()
+        val visibility = TransferPrivacyRuntime.visibilityRevision
+        val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+        val policy = TransferPrivacyPolicyStore.revision
         access.busy = true
         access.status = null
         discoveryJob = scope.launch {
+            var stagedRule: RemotePathRule? = null
+            var installedSignIn = false
+            var installedPassword = false
+            var passwordKept = false
+            var finished = false
             try {
                 val route = candidate.folder.encode()
                 val job = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job])
-                // A proposed sign-in stays private to this check until proof and profile readback agree.
-                val tree = WebFolderTree(candidate.folder, password, WebFolderReadRoutes.server()) { job.isActive && lease() }
+                fun authorized() = job.isActive && liveLease() && RemoteCredentialLock.current(credentialTicket) &&
+                    TransferPrivacyRuntime.visibilityRevision == visibility && TransferPrivacyRuntime.lifecycleRevision == lifecycle &&
+                    TransferPrivacyPolicyStore.revision == policy && mayDiscover(owner)
+
+                // The proposed credential is private to the check until both bytes and profile agree.
+                val tree = WebFolderTree(candidate.folder, password, WebFolderReadRoutes.server(), ::authorized)
                 var signInRefused = false
                 val result = kotlinx.coroutines.withTimeoutOrNull(30_000) {
                     test(candidate.root, route, tree, onSignInRefused = { signInRefused = true }) { _, _ -> true }
                 }
                 val proofResult = result?.second
+                if (!authorized()) {
+                    access.status = "File access authorization ended. Open File access again."
+                    return@launch
+                }
                 if (proofResult == null) {
                     access.status = result?.first ?: "The file access check timed out. Try again or use Manual setup."
                     if (signInRefused) separate = true
@@ -290,43 +317,72 @@ internal fun FileAccessEditor(
                 savingDiscovery = true
                 val rule = RemotePathRule(candidate.root, route, RemotePathRule.Proof(candidateFile.torrent.hash.lowercase(),
                     check.pieces, check.files.size, clock()))
+                val keep = keepPassword
                 val stored = withContext(Dispatchers.IO) {
-                    // The exact saved profile, including its account, must still be current.
-                    lease() && job.isActive && login() == owner && job.isActive && lease() && store.add(clientId, rule)
+                    if (!authorized() || login() != owner) return@withContext false
+                    synchronized(RemoteCredentialLock.monitor) {
+                        if (!authorized() || !store.add(clientId, rule)) return@synchronized false
+                        stagedRule = (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules?.singleOrNull {
+                            it.treeUri == rule.treeUri && it.remoteRoot == rule.remoteRoot && it.proof == rule.proof
+                        } ?: return@synchronized false
+                        if (!authorized()) return@synchronized false
+                        if (!WebFolderReadRoutes.signedIn(route)) {
+                            installedSignIn = WebFolderReadRoutes.signIn(route, password)
+                            if (!installedSignIn) return@synchronized false
+                        }
+                        if (!authorized()) return@synchronized false
+                        if (keep) {
+                            passwordKept = KeptServerSignIns.kept(context, route)
+                            if (!passwordKept) {
+                                KeptServerSignIns.keep(context, route, password)
+                                installedPassword = KeptServerSignIns.kept(context, route)
+                                passwordKept = installedPassword
+                            }
+                        }
+                        authorized()
+                    }
                 }
-                if (!stored || !lease()) {
+                if (!stored || !authorized() || !WebFolderReadRoutes.signedIn(route)) {
                     access.status = "The saved client or its file access changed. Open File access again."
                     return@launch
                 }
-                WebFolderReadRoutes.signIn(route, password)
-                val remembered = !keepPassword || withContext(Dispatchers.IO) {
-                    KeptServerSignIns.keep(context, route, password) && KeptServerSignIns.kept(context, route)
-                }
                 inputPassword = ""
                 draft.expanded = false
-                val savedRule = withContext(Dispatchers.IO) {
-                    (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules?.singleOrNull {
-                        it.remoteRoot == rule.remoteRoot && it.treeUri == route && it.proof == rule.proof
-                    }
-                }
-                if (savedRule == null || !lease()) return@launch
-                verified(savedRule, candidateFile, check)
+                if (!authorized()) return@launch
+                verified(stagedRule ?: return@launch, candidateFile, check)
+                if (!authorized()) return@launch
+                finished = true
                 access.generation++
-                access.status = if (remembered) "File access verified and saved."
-                    else "File access verified and saved. The sign-in could only be kept for this session."
+                access.status = "File access verified and saved." +
+                    if (keep && !passwordKept) " The sign-in is available for this session." else ""
                 ready()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 access.status = "The saved client or its file access could not be checked. Try Manual setup."
             } finally {
+                val staged = stagedRule
+                if (!finished && staged != null) withContext(NonCancellable + Dispatchers.IO) {
+                    synchronized(RemoteCredentialLock.monitor) {
+                        store.remove(clientId, staged)
+                        if (!store.treeInUse(staged.treeUri)) {
+                            if (installedSignIn) WebFolderReadRoutes.signOut(staged.treeUri)
+                            if (installedPassword) KeptServerSignIns.forget(context, staged.treeUri)
+                        }
+                    }
+                }
                 savingDiscovery = false
                 access.busy = false
             }
         }
     }
 
-    val proposed = suggestion
+    val privacyRevision = TransferPrivacyRuntime.visibilityRevision to TransferPrivacyPolicyStore.revision
+    val discoveredFor = credentials
+    val canShowDiscovery = remember(privacyRevision, discoveredFor, discoveryAllowed) {
+        discoveredFor?.let(discoveryAllowed) == true
+    }
+    val proposed = suggestion.takeIf { canShowDiscovery }
     val shownDiscovery = loaded && !draft.expanded && proposed != null &&
         saved.all { compatibleFileAccessRoutes(it, proposed.root, proposed.folder.encode()) }
     if (shownDiscovery && proposed != null) {
@@ -463,6 +519,7 @@ internal class FileAccessClient(val label: String, val client: TorrentClient, va
 internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> Unit,
                                saved: (Context, String) -> FileAccessClient? = FileAccessClient::of,
                                treeFactory: (Context, String) -> MappedTree = ::mappedTree) {
+    val ownerActivity = LocalContext.current.activityOrNull()
     val context = LocalContext.current.applicationContext
     val store = remember(context) { RemotePathRuleStore(context) }
     val access = remember(profileId) { FileAccessState() }
@@ -490,8 +547,24 @@ internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> U
                 Text("Separate from the client's login: a second way in, only to read files. Then open, stream or save them from a transfer's Files.",
                     style = MaterialTheme.typography.bodySmall)
                 val picker = key(profileId) { rememberRemotePathFolderPicker() }
-                FileAccessEditor(profileId, client.label, true, access, store, treeFactory, System::currentTimeMillis, picker,
-                    "a finished transfer", client::usualFolder, client::proofs, testable = true, login = { savedLogin(context, profileId) }) { _, _, _ -> }
+                val profile by produceState<RememberedRemoteProtocolProfiles.Profile?>(null, profileId) {
+                    value = withContext(Dispatchers.IO) {
+                        RemoteBackgroundMonitor.savedClients(context).singleOrNull { it.id == profileId }
+                    }
+                }
+                FileAccessEditor(profileId, client.label, open, access, store, treeFactory, System::currentTimeMillis, picker,
+                    "a finished transfer", client::usualFolder, client::proofs, testable = true,
+                    login = { savedLogin(context, profileId) }, discoveryAllowed = { credentials ->
+                        val exact = profile?.takeIf { it.credentials == credentials && it.lastVerifiedAtMillis > 0 }
+                        val privacyScope = when (exact?.backend) {
+                            null -> null
+                            RemoteBackendKind.RTORRENT -> RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(
+                                RemoteVerifiedUiIdentity.aliasScopeOf(credentials))
+                            else -> CombinedReadOnlyProtocolAdmission.accountPrivacyScope(exact.backend, exact.id)
+                        }
+                        open && privacyScope != null &&
+                            TransferPrivacyVisibility.current(context, ownerActivity, privacyScope).mayShow
+                    }) { _, _, _ -> }
                 FileAccessStatus(access)
             }
         }

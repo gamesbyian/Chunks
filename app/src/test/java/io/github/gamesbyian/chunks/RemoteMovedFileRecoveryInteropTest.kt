@@ -36,8 +36,13 @@ class RemoteMovedFileRecoveryInteropTest {
 
     @Test fun partialRecoveryVerifiesSurvivingPiecesWithoutStarting() = recoverAndObserve(start = false, renamed = true, partial = true)
 
+    @Test fun refusesACompetingNoncanonicalEnclosingDirectory() = recoverAndObserve(start = false, competing = true)
+
+    @Test fun revocationAfterRebindPreventsRecheckAndStart() = recoverAndObserve(start = true, revokeAtRecheck = true)
+
     private fun recoverAndObserve(start: Boolean, renamed: Boolean = false, scattered: Boolean = false,
-                                  ambiguous: Boolean = false, partial: Boolean = false) = runBlocking {
+                                  ambiguous: Boolean = false, partial: Boolean = false, competing: Boolean = false,
+                                  revokeAtRecheck: Boolean = false) = runBlocking {
         assumeTrue(env("URL").startsWith("http://127.0.0.1:") && env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())
         val root = Files.createTempDirectory(File(env("ROOT")).toPath(), "recovery-").toFile()
         val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${env("SSH_PORT")}", env("SSH_USER"), env("SSH_PIN"), root.path))
@@ -60,7 +65,9 @@ class RemoteMovedFileRecoveryInteropTest {
             if (!partial || path == "a.bin")
                 File(wrong, "$name/$path").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(bytes.size)) }
         }
-        val allowed = { true }
+        var current = true
+        val allowed = { current }
+        var competingHash: String? = null
         suspend fun job() = remote.listTransfers().single { it.hash.equals(hash, true) }
         try {
             withContext(RemoteWriteOwnerFence(allowed)) {
@@ -117,9 +124,40 @@ class RemoteMovedFileRecoveryInteropTest {
             if (renamed) assertEquals(2, plan.copyPaths.size)
             else assertEquals(File(new, name).path, plan.folder)
             assertEquals(2, plan.files)
-            val restored = withContext(RemoteWriteOwnerFence(allowed)) { recovery.restore(plan, start) }
+            if (competing) {
+                val otherName = "independent-name-$name"
+                val other = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(otherName,
+                    files.map { (path, bytes) -> TorrentMetainfoBuilder.Entry(listOf(name) + path.split('/'),
+                        bytes.size.toLong()) { bytes.inputStream() } }, pieceLength = 16 * 1024))
+                competingHash = other.infoHashV1
+                client.add(ClientAddRequest(ClientAddSource.TorrentFile(other.torrent), old.path, startNow = false))
+                remote.call("d.directory_base.set", listOf(other.infoHashV1, new.path))
+                val otherRow = remote.listTransfers().single { it.hash.equals(other.infoHashV1, true) }
+                assertEquals(new.path, otherRow.directory)
+                assertTrue(requireNotNull(remote.transferFolder(otherRow)).multiFile)
+            }
+            val restored = runCatching {
+                recovery.restore(plan, start) { step ->
+                    if (revokeAtRecheck && step.startsWith("Waiting for rTorrent")) current = false
+                }
+            }
+            if (competing) {
+                assertEquals("Another transfer already uses ${plan.folder}.", restored.getOrThrow().message)
+                assertEquals(existing.directory, job().directory)
+                assertFalse(job().started)
+                return@runBlocking
+            }
+            if (revokeAtRecheck) {
+                assertFalse(current)
+                assertTrue(restored.isFailure || !restored.getOrThrow().complete)
+                assertEquals(plan.folder, job().directory)
+                assertFalse(job().started)
+                assertEquals(0L, remote.call("d.is_hash_checking", listOf(hash)))
+                assertEquals(0L, remote.call("d.is_hash_checked", listOf(hash)))
+                return@runBlocking
+            }
             val message = if (start) "Files verified and transfer started." else "Files verified. Transfer kept stopped."
-            assertEquals(RemoteMovedFileRecovery.RestoreResult(message, true), restored)
+            assertEquals(RemoteMovedFileRecovery.RestoreResult(message, true), restored.getOrThrow())
             val active = job()
             assertEquals(start, active.started)
             assertEquals(active.sizeBytes, active.completedBytes)
@@ -131,7 +169,10 @@ class RemoteMovedFileRecoveryInteropTest {
             if (renamed) assertFalse(File(old, "$name/a.bin").exists()) else assertFalse(File(old, name).exists())
         } finally {
             tree.close()
-            withContext(RemoteWriteOwnerFence(allowed)) { runCatching { client.remove(hash, deleteData = false) } }
+            withContext(RemoteWriteOwnerFence { true }) {
+                competingHash?.let { runCatching { client.remove(it, deleteData = false) } }
+                runCatching { client.remove(hash, deleteData = false) }
+            }
             root.deleteRecursively()
         }
     }

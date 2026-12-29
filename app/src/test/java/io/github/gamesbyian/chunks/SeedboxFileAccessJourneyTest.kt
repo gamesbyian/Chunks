@@ -86,7 +86,10 @@ class SeedboxFileAccessJourneyTest {
         assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())
     }
 
-    private fun verifyJourney(separate: Boolean, ultra: Boolean = false) {
+    @Test fun revocationAfterContentProofPreventsSavingOrContinuingTheAction() =
+        verifyJourney(separate = false, revokeAfterProof = true)
+
+    private fun verifyJourney(separate: Boolean, ultra: Boolean = false, revokeAfterProof: Boolean = false) {
         val host = if (ultra) "alice.ultra-fixture.usbx.me" else "ds12345.seedhost.eu"
         val endpoint = if (ultra) "https://$host/qbittorrent/" else "https://$host/alice/rutorrent/"
         val login = RemoteCredentials(endpoint, "alice", if (separate) "rpc-only" else secret)
@@ -110,7 +113,8 @@ class SeedboxFileAccessJourneyTest {
         val resumed = AtomicInteger()
         val pauseProof = AtomicBoolean(false)
         val proofStarted = AtomicBoolean(false)
-        val offline = AtomicBoolean(!separate)
+        val offline = AtomicBoolean(!separate && !revokeAfterProof)
+        val current = AtomicBoolean(true)
         val server = startFixture(offline, host, wirePath)
         val route = requireNotNull(SeedboxFileAccess.derive(login, "$root/Films")).folder.encode()
         try {
@@ -129,7 +133,11 @@ class SeedboxFileAccessJourneyTest {
                                 }
                                 FileProofs.Some(listOf(FileProof(row, torrent.torrent, listOf(file))))
                             },
-                            login = { login }, begin = true, ready = { resumed.incrementAndGet() }) { _, _, _ -> }
+                            login = {
+                                // Discovery rereads the exact account after successfully verifying content.
+                                if (revokeAfterProof && sent.get() > 0L) current.set(false)
+                                login
+                            }, begin = true, ready = { resumed.incrementAndGet() }, lease = current::get) { _, _, _ -> }
                         FileAccessStatus(access)
                     }
                 }
@@ -138,6 +146,15 @@ class SeedboxFileAccessJourneyTest {
             rule.waitUntil(10_000) { shown("Verify using saved sign-in") }
             assertEquals("verifying the route is an explicit action", 0, requests.get())
             rule.onNodeWithText("Verify using saved sign-in").performClick()
+            if (revokeAfterProof) {
+                rule.waitUntil(20_000) { !current.get() && shown("The saved client or its file access changed. Open File access again.") }
+                assertTrue(sent.get() > 0L)
+                assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())
+                assertFalse(WebFolderReadRoutes.signedIn(route))
+                assertFalse(KeptServerSignIns.kept(context, route))
+                assertEquals(0, resumed.get())
+                return
+            }
             if (separate) {
                 rule.waitUntil(10_000) { shown("File access password") }
                 assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())

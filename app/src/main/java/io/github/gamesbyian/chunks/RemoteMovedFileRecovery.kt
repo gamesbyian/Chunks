@@ -11,6 +11,7 @@ import io.github.gamesbyian.chunks.rpc.RTorrentPieceStates
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteHashRecheckOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.storage.SftpReadTree
@@ -62,14 +63,22 @@ internal class RemoteMovedFileRecovery(
         val candidates = if (missing == layout.size) scan.candidates(stopped, row.name, layout) else emptyList()
         val plans = ArrayList<Plan>()
         var proofBudget = MAX_PAYLOAD
+        var exhausted = false
         for ((at, folder) in candidates.withIndex()) {
-            if (row.sizeBytes > proofBudget) break
+            if (row.sizeBytes > proofBudget) {
+                exhausted = true
+                break
+            }
+            progress("Screening folder ${at + 1} of ${candidates.size}")
+            val sample = verify(definition, folder, full = false)
+            if (sample is MappingCheck.Refused && sample.reason == MappingCheck.Reason.HASH_DIFFERS) continue
             proofBudget -= row.sizeBytes
-            progress("Checking candidate ${at + 1} of ${candidates.size}")
+            progress("Verifying folder ${at + 1} of ${candidates.size} over SFTP")
             val check = verify(definition, folder, full = true) as? MappingCheck.Verified ?: continue
             plans += Plan(stopped, folder, check.pieces, check.files.size, definition)
         }
-        if (plans.isNotEmpty()) return@withContext Search(plans, null)
+        val limitNotice = "The search used its full verification budget. Some possible matches remain unchecked."
+        if (plans.isNotEmpty() || exhausted) return@withContext Search(plans, limitNotice.takeIf { exhausted })
 
         val choices = RecoveryMemberChoices(layout, scan.members())
         val sftp = tree as? SftpReadTree
@@ -192,7 +201,10 @@ internal class RemoteMovedFileRecovery(
     }
 
     /** Never Start on acknowledgement, timeout, a changed registration or partial verification. */
-    suspend fun restore(plan: Plan, start: Boolean, progress: (String) -> Unit = {}): RestoreResult {
+    suspend fun restore(plan: Plan, start: Boolean, progress: (String) -> Unit = {}): RestoreResult =
+        withContext(RemoteWriteOwnerFence(authorized)) { restoreReviewed(plan, start, progress) }
+
+    private suspend fun restoreReviewed(plan: Plan, start: Boolean, progress: (String) -> Unit): RestoreResult {
         val layout = definitionLayout(plan.definition) ?: return RestoreResult("The reviewed definition changed.")
         if (start && plan.missingFiles.isNotEmpty()) return RestoreResult("A partial restore must stay stopped.")
         val copy = plan.copy
@@ -234,6 +246,7 @@ internal class RemoteMovedFileRecovery(
         // The new directory must have invalidated the old hash check before an idle bitfield can prove anything.
         val unchecked = remote.call("d.is_hash_checked", listOf(row.hash)) == 0L
         progress("Waiting for rTorrent to verify the files")
+        if (!authorized()) return RestoreResult("Folder changed. File-access permission ended before recheck.")
         val submitted = remote.requestHashRecheck(row.hash, row.name, moved.directory)
         if (submitted is RemoteHashRecheckOutcome.Uncertain)
             return RestoreResult("Folder changed. Recheck outcome is uncertain. Inspect Recheck status before starting.")
@@ -242,6 +255,7 @@ internal class RemoteMovedFileRecovery(
                 unchecked || submitted is RemoteHashRecheckOutcome.HashingObserved)
         }
         if (verified == null) return RestoreResult("Folder changed. Verification is unconfirmed. Check the transfer before starting.")
+        if (!authorized()) return RestoreResult("File-access permission ended. Refresh before starting.")
         if (plan.missingFiles.isNotEmpty()) return RestoreResult(
             "Partial restore kept stopped. rTorrent verified $verified pieces. Still missing or unverified: " +
                 plan.missingFiles.take(8).joinToString() + if (plan.missingFiles.size > 8) " and others." else ".")
@@ -316,7 +330,7 @@ internal class RecoveryDirectoryScan(private val tree: MappedTree, private val r
             val matchesName = if (job.multiFile) folder.name == name else children[name]?.folder == false
             if (path != job.directory && matchesName && job.within(path) == path &&
                 files.all { (parts, bytes) -> descend(folder, parts)?.let { !it.folder && it.size == bytes } == true }) result += path
-            if (depth < 6) for (child in children.values) {
+            if (depth < 6) for (child in children.values.sortedBy { it.name }) {
                 if (child.folder && !child.name.startsWith('.') && queue.size < 500) queue.add(child to depth + 1)
             }
         }

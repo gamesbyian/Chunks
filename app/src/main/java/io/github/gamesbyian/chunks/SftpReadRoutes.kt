@@ -115,11 +115,14 @@ internal object SftpReadRoutes {
 
     fun tree(value: String): MappedTree = synchronized(signIns) { signIns[value]?.tree } ?: SignedOut
 
-    /** Recovery reads from the existing pinned session and refuses symlinks. */
-    fun recoveryTree(value: String): SftpReadTree? {
+    /** A recovery review stays bound to the exact pinned sign-in used for discovery. */
+    class RecoveryAccess(val tree: SftpReadTree, val current: () -> Boolean)
+
+    fun recoveryAccess(value: String): RecoveryAccess? {
         val place = place(value) ?: return null
         val session = synchronized(signIns) { signIns[value]?.session } ?: return null
-        return SftpReadTree(place, session.route, session::live, session.login, strict = true)
+        fun current() = synchronized(signIns) { signIns[value]?.session === session && session.live() }
+        return RecoveryAccess(SftpReadTree(place, session.route, ::current, session.login, strict = true), ::current)
     }
 
     /** Separately confirmed: one new folder under this route's root, on its own connection. The read tree never writes. */

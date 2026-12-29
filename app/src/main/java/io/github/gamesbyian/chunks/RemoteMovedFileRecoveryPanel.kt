@@ -27,7 +27,6 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.RemoteMovedFileRecovery.RestoreResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +34,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+private class ReviewedRecoveryRoute(val rule: RemotePathRule, val signInCurrent: () -> Boolean) {
+    fun current(store: RemotePathRuleStore, clientId: String): Boolean =
+        signInCurrent() && rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+}
 
 @Composable
 internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: RemoteTransfer, files: RemoteFilesOwner,
@@ -56,7 +60,7 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
     var plans by remember(remote, transfer.hash, transfer.directory, privacy) {
         mutableStateOf<List<RemoteMovedFileRecovery.Plan>>(emptyList())
     }
-    var route by remember(remote, transfer.hash, transfer.directory, privacy) { mutableStateOf<String?>(null) }
+    var route by remember(remote, transfer.hash, transfer.directory, privacy) { mutableStateOf<ReviewedRecoveryRoute?>(null) }
     val publish by rememberUpdatedState(activity)
     val inProgress = active != null
     val activityId = "recovery " + transfer.hash
@@ -101,11 +105,13 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
                                 place.root == entry.remoteRoot && RemotePaths.below(place.root, transfer.directory) != null
                         } ?: return@withContext null
                         KeptServerSignIns.resume(app, rule.treeUri)
-                        val tree = SftpReadRoutes.recoveryTree(rule.treeUri) ?: return@withContext null
-                        tree.use {
-                            val result = RemoteMovedFileRecovery(remote, transfer, rule.remoteRoot, tree, ::authorized)
-                                .search { step -> message = step }
-                            rule.treeUri to result
+                        val access = SftpReadRoutes.recoveryAccess(rule.treeUri) ?: return@withContext null
+                        val review = ReviewedRecoveryRoute(rule, access.current)
+                        access.tree.use { tree ->
+                            val result = RemoteMovedFileRecovery(remote, transfer, rule.remoteRoot, tree) {
+                                authorized() && review.current(store, files.clientId)
+                            }.search { step -> message = step }
+                            review to result
                         }
                     }
                 }
@@ -129,7 +135,6 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
 
     fun restore(plan: RemoteMovedFileRecovery.Plan, start: Boolean) {
         val reviewedRoute = route ?: return
-        val place = SftpReadRoutes.place(reviewedRoute) ?: return
         if (!current || !authorized() || owner?.current() != true || active != null || plan !in plans || !acquire()) return
         plans = emptyList()
         applying = true
@@ -137,19 +142,16 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
         active = scope.launch {
             try {
                 val result = withTimeoutOrNull(180_000) {
-                    withContext(Dispatchers.IO + RemoteWriteOwnerFence { authorized() }) {
-                        val rules = (store.read(files.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
-                        if (rules.none { it.treeUri == reviewedRoute && it.remoteRoot == place.root })
-                            return@withContext RestoreResult("The reviewed file-access folder was removed.")
-                        val exactRule = rules.singleOrNull { it.treeUri == reviewedRoute && it.remoteRoot == place.root }
-                            ?: return@withContext RestoreResult("The reviewed file-access folder changed.")
-                        fun routeAdmitted() = authorized() && exactRule in
-                            (store.read(files.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
-                        val tree = SftpReadRoutes.recoveryTree(reviewedRoute)
+                    withContext(Dispatchers.IO) {
+                        fun admitted() = authorized() && reviewedRoute.current(store, files.clientId)
+                        if (!admitted()) return@withContext RestoreResult("The reviewed SFTP access ended. Sign in and search again.")
+                        val rule = reviewedRoute.rule
+                        val access = SftpReadRoutes.recoveryAccess(rule.treeUri)
                             ?: return@withContext RestoreResult("Sign in to the SFTP folder and search again.")
-                        tree.use {
-                            RemoteMovedFileRecovery(remote, transfer, place.root, tree, ::routeAdmitted)
-                                .restore(plan, start) { step -> message = step }
+                        access.tree.use { tree ->
+                            RemoteMovedFileRecovery(remote, transfer, rule.remoteRoot, tree) {
+                                admitted() && access.current()
+                            }.restore(plan, start) { step -> message = step }
                         }
                     }
                 } ?: RestoreResult("Restore did not finish. Refresh and check the transfer before retrying.")
@@ -171,6 +173,9 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(::find, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             enabled = current && active == null) { Text("Find moved or renamed files…") }
+        if (active == null && plans.isEmpty())
+            Text("Recovery verifies candidate bytes over SFTP. Large transfers can use substantial data.",
+                style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall) }
         if (active != null && !applying) TextButton(onClick = { active?.cancel() }) { Text("Cancel search") }
         if (plans.isNotEmpty()) Text("Restore points rTorrent at the verified layout and checks its files again.")
