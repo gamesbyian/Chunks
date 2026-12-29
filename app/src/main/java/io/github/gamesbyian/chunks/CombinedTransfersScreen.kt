@@ -64,7 +64,6 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
 import io.github.gamesbyian.chunks.model.LocalInventoryFrame
-import io.github.gamesbyian.chunks.model.TransferSortOrdering
 import io.github.gamesbyian.chunks.model.UnifiedSortKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferCatalog
@@ -450,23 +449,6 @@ internal val CombinedSortChoices = listOf(
     UnifiedSortKey.AVAILABILITY to "Availability", UnifiedSortKey.TIME_LEFT to "Time left",
     UnifiedSortKey.UPLOADED to "Uploaded", UnifiedSortKey.LAST_ACTIVE to "Last active",
     UnifiedSortKey.QUEUE_PLACE to "Queue place")
-
-internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (this) {
-    UnifiedSortKey.NAME -> TransferSortOrdering.Kind.NAME
-    UnifiedSortKey.ADDED_AT, UnifiedSortKey.FINISHED_AT -> TransferSortOrdering.Kind.ADDED
-    UnifiedSortKey.SIZE -> TransferSortOrdering.Kind.SIZE
-    UnifiedSortKey.PROGRESS -> TransferSortOrdering.Kind.PROGRESS
-    UnifiedSortKey.DOWNLOAD_SPEED, UnifiedSortKey.UPLOAD_SPEED -> TransferSortOrdering.Kind.SPEED
-    UnifiedSortKey.PEERS -> TransferSortOrdering.Kind.PEERS
-    UnifiedSortKey.RATIO -> TransferSortOrdering.Kind.RATIO
-    UnifiedSortKey.REMAINING -> TransferSortOrdering.Kind.REMAINING
-    UnifiedSortKey.SEEDS -> TransferSortOrdering.Kind.SEEDS
-    UnifiedSortKey.AVAILABILITY -> TransferSortOrdering.Kind.AVAILABILITY
-    UnifiedSortKey.TIME_LEFT -> TransferSortOrdering.Kind.TIME_LEFT
-    UnifiedSortKey.UPLOADED -> TransferSortOrdering.Kind.UPLOADED
-    UnifiedSortKey.LAST_ACTIVE -> TransferSortOrdering.Kind.ACTIVE
-    UnifiedSortKey.QUEUE_PLACE -> TransferSortOrdering.Kind.QUEUE
-}
 
 internal fun availabilityText(source: EnvironmentTransferSnapshot): String = when (source.availability) {
     EnvironmentAvailability.LIVE -> if (source.canClaimCompleteLiveInventory) "Live" else "Live, list may be incomplete"

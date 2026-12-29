@@ -34,10 +34,17 @@ object TransferCatalog {
         displayName: (RemoteTransfer) -> String = { it.name }
     ): List<RemoteTransfer> {
         val search = LocalSearchQuery(query, LocalSearchQuery.Domain.TRANSFERS)
-        // Resolve a potentially persisted alias exactly once per passing transfer.
-        // Sorting a large remote queue must not rehash/read SharedPreferences on every
-        // comparator invocation (O(N log N) alias lookups for ordinary name ordering).
-        val subset = items.asSequence().filter { item ->
+        // A zero-size (metadata-less) job has UNKNOWN size/progress and an
+        // unreported rate is UNKNOWN, not 0 B/s: both stay last in either direction.
+        fun known(item: RemoteTransfer): Long? = when (order) {
+            TransferOrder.NAME -> null
+            // Divide in floating point: completed * 1e6 overflows Long above ~9.2 TB.
+            TransferOrder.PROGRESS -> item.completedBytes.coerceIn(0, item.sizeBytes)
+                .takeIf { item.sizeBytes > 0 }?.let { (it.toDouble() / item.sizeBytes * 1_000_000).toLong() }
+            TransferOrder.SIZE -> item.sizeBytes.takeIf { it > 0 }
+            TransferOrder.SPEED -> item.downBytesPerSecond?.takeIf { it >= 0 }
+        }
+        val matching = items.asSequence().filter { item ->
             checkActive()
             when (filter) {
                 TransferFilter.ALL -> true
@@ -56,31 +63,13 @@ object TransferCatalog {
                 TransferFilter.STOPPED -> !item.started
                 TransferFilter.NEEDS_SORTING -> Classifier.suggest(item.name).category == "Unsorted"
             }
-        }.map { item -> item to displayName(item) }.filter { (item, label) ->
-            search.matchesTransfer(item.hash, label, item.name, item.directory) { mediaTitle(item) }
-        }.toList()
-
-        // A zero-size (metadata-less) job has UNKNOWN size/progress and an
-        // unreported rate is UNKNOWN, not 0 B/s: both stay last in either direction.
-        fun known(item: RemoteTransfer): Long? = when (order) {
-            TransferOrder.NAME -> null
-            // Divide in floating point: completed * 1e6 overflows Long above ~9.2 TB.
-            TransferOrder.PROGRESS -> item.completedBytes.coerceIn(0, item.sizeBytes)
-                .takeIf { item.sizeBytes > 0 }?.let { (it.toDouble() / item.sizeBytes * 1_000_000).toLong() }
-            TransferOrder.SIZE -> item.sizeBytes.takeIf { it > 0 }
-            TransferOrder.SPEED -> item.downBytesPerSecond?.takeIf { it >= 0 }
+        }.mapNotNull { item ->
+            val label = displayName(item)
+            if (search.matchesTransfer(item.hash, label, item.name, item.directory) { mediaTitle(item) })
+                TransferSortOrdering.QueueRow(item, label, known(item), item.hash)
+            else null
         }
-        val ordered = subset.sortedWith(Comparator { x, y ->
-            checkActive()
-            val primary = if (order == TransferOrder.NAME)
-                TransferSortOrdering.compareNames(x.second, y.second, direction)
-            else TransferSortOrdering.compareKnown(known(x.first), known(y.first), direction)
-            if (primary != 0) primary
-            // Fixed A–Z then exact hash: ties never flip with the direction toggle.
-            else String.CASE_INSENSITIVE_ORDER.compare(x.second, y.second).takeIf { it != 0 }
-                ?: x.first.hash.compareTo(y.first.hash)
-        })
-        return ordered.map { it.first }
+        return TransferSortOrdering.singleQueue(matching, order.kind, direction, checkActive)
     }
 
     fun places(items: List<RemoteTransfer>): List<Pair<String, Int>> =
