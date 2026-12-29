@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.model.LocalInventoryFrame
 import io.github.gamesbyian.chunks.model.LocalInventoryFreshness
 import io.github.gamesbyian.chunks.model.LocalProgressHistory
 import java.util.concurrent.Executors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
@@ -127,16 +128,27 @@ internal class LocalDeviceInventory {
                 if (hash == null && !saveDue) null else {
                     val revision = fence.snapshot()
                     LocalEngineHolder.current()?.let { engine ->
-                        {
-                            val observedFiles = hash?.takeIf { owner.isActive }?.let {
-                                try { engine.files(it) } catch (_: Exception) { null }
-                            }
-                            if (saveDue && owner.isActive && LocalEngineHolder.current() === engine) try { engine.saveResumeData() } catch (_: Exception) { }
-                            DeviceFileRead(session, engine, revision, hash, observedFiles)
-                        }
+                        { readDeviceExtras(session, engine, revision, hash, saveDue, owner) }
                     }
                 }
             }
         )
     }
+}
+
+private fun readDeviceExtras(
+    session: Any,
+    engine: LocalTorrentEngine,
+    revision: Long,
+    hash: String?,
+    saveDue: Boolean,
+    owner: Job
+): DeviceFileRead {
+    val files = hash?.takeIf { owner.isActive }?.let {
+        try { engine.files(it) } catch (_: Exception) { null }
+    }
+    if (saveDue && owner.isActive && LocalEngineHolder.current() === engine) {
+        try { engine.saveResumeData() } catch (_: Exception) { }
+    }
+    return DeviceFileRead(session, engine, revision, hash, files)
 }
