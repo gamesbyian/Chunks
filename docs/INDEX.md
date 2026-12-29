@@ -8,7 +8,11 @@
 
 > **Universal Add client parity:** [One shared Add UX, architecture, status model and acceptance plan](design/UNIVERSAL-ADD-CLIENT-PARITY.md) governs the shared submission authority, navigation continuity and per-client capability behavior. Use [WORK-QUEUE](WORK-QUEUE.md) and [SPEC-COVERAGE](SPEC-COVERAGE.md) for remaining implementation and acceptance obligations.
 
-**Next scheduled phase (owner 2026-12-29):** [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md) defines comprehensive source review and corrective implementation after hands-on refinement and before final qualification; not yet dispatched.
+**Next scheduled phase (owner 2026-12-29):** [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md) is reconciled against both independent reports, ready for explicit implementation dispatch before final qualification.
+
+**Independent engineering review (2026-12-29):** [findings, priorities and roadmap](audits/ENGINEERING-REVIEW-2026-12-29.md). Advisory input to the consolidation phase; not an assignment.
+
+**Independent companion review (GPT-6.2, 2026-12-29):** [source-grounded findings, revalidation, coverage and roadmap](audits/INDEPENDENT-ENGINEERING-REVIEW-2026-12-29.md). Independently authored before inspecting PR #4013; advisory, no implementation authorization.
 
 **Current shared implementation direction:** [Existing-owner convergence](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) maps the affected gate IDs to concrete existing production owners. No separate refactor campaign or scope change.
 
