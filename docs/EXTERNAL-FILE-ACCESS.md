@@ -122,7 +122,7 @@ Incomplete local torrent content requires verified-piece awareness and optionall
 
 ### Provider-assisted file access
 
-For supported Seedhost App Hosting and Whatbox paths, File access can infer the account’s HTTPS downloads folder from the saved HTTPS profile and the transfer’s reported path. The editor asks for approval before using a saved same-origin password. Enter the file-access password when it is separate. Chunks saves the mapping after reading and checking torrent pieces from a completed transfer. A verified mapping can reopen the initiating file through the app’s ranged reader.
+For supported Seedhost App Hosting and Whatbox paths, File access can infer the account’s HTTPS downloads folder from the saved HTTPS profile and the transfer’s reported path. Connections offers the optional File access section just after a recognized rTorrent account is verified and saved. The same editor is available later from the selected file action. The editor asks for approval before using a saved same-origin password. Enter the file-access password when it is separate. Chunks saves the mapping after reading and checking torrent pieces from a completed transfer. A verified mapping can reopen the initiating file through the app’s ranged reader.
 
 The provider registry includes manual guidance where the advertised path, app, port or credential depends on the plan. HTTPS ranged access and authorized filesystem enumeration are separate capabilities. Seedhost’s manually configured VLC playback is recorded in the ninth-batch work queue. The inferred route, authentication and seeking have separate acceptance.
 
