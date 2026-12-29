@@ -1439,10 +1439,9 @@ class ProtocolClientInstalledJourneyTest {
             val refreshedRoutingForAdd = routingForAdd.read() as SmartRoutingPolicyStore.Read.Ready
             assertEquals(SmartRoutingPolicyStore.Save.SAVED,
                 routingForAdd.save(refreshedRoutingForAdd.revision, previousRoutingForAdd.policy))
-            waitFor("protocol Add review") {
-                runCatching { scrollToNode(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)); true }.getOrDefault(false)
-            }
-            rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).performTextReplacement(magnet)
+            AddFormActions.awaitReviewedSource(rule)
+            AddFormActions.source(rule)
+            LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD), magnet)
             rule.waitForIdle()
             ensureStartWhenAddedOff()
             showArtworkChoice()
