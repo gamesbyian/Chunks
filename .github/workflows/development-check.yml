@@ -105,7 +105,9 @@ jobs:
             runner=(python3 tools/run_gitea_release_fixture.py)
             tasks+=(--tests io.github.gamesbyian.chunks.create.PublicReleasePublisherTest.liveGiteaPublishReviseWithdraw --rerun)
           fi
-          "${runner[@]}" bash tools/retry_gradle_maven_central_429.sh --no-daemon "${tasks[@]}"
+          # Give cold Kotlin code generation the same bounded budget as installed debug builds.
+          "${runner[@]}" bash tools/retry_gradle_maven_central_429.sh --no-daemon \
+            -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2 "${tasks[@]}"
           python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
           python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
       - name: Name each failing assertion by its line, never its message
