@@ -23,7 +23,7 @@ class LocalAddDestinationContinuityInstrumentedTest {
         rule.onNodeWithText(text).performClick()
     }
 
-    private fun awaitOneTimeChoice() {
+    private fun awaitOneTimeChoice(expectedDestination: String) {
         rule.waitUntil(20_000) {
             rule.onAllNodes(hasTestTag(ADD_CHANGE_PLACE)).fetchSemanticsNodes().isNotEmpty()
         }
@@ -32,7 +32,8 @@ class LocalAddDestinationContinuityInstrumentedTest {
             rule.onAllNodesWithText("For this Add only.", substring = true)
                 .fetchSemanticsNodes().size == 1
         }
-        rule.onNodeWithText("Chunks app folder").performScrollTo().assertIsSelected()
+        rule.onNodeWithTag(ChunksSemantics.ADD_REMOTE_SAVE_TO).performScrollTo()
+            .assertTextEquals(expectedDestination)
     }
 
     @Test fun oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation() {
@@ -85,7 +86,7 @@ class LocalAddDestinationContinuityInstrumentedTest {
             onChoose()
             destination.performClick()
             awaitRecentCommit()
-            awaitOneTimeChoice()
+            awaitOneTimeChoice("Chunks app folder")
             rule.onNodeWithText("New subfolder (optional)").performScrollTo().performTextInput("chosen-once")
             rule.onNodeWithText("Start when added").performScrollTo()
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
@@ -103,12 +104,12 @@ class LocalAddDestinationContinuityInstrumentedTest {
             awaitScreen(optionsSearch, addSource)
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_ADD), scrollToTarget = false)
             awaitScreen(addSource, optionsSearch)
-            awaitOneTimeChoice()
+            awaitOneTimeChoice("Chunks app folder / chosen-once")
             rule.onNodeWithText("New subfolder (optional)").assertTextContains("chosen-once")
             rule.onNodeWithText("Start when added").assertIsOff()
             org.junit.Assert.assertEquals("A one-time choice must not persist", oldKind, prefs.getString("default-kind", null))
             rule.activityRule.scenario.recreate()
-            awaitOneTimeChoice()
+            awaitOneTimeChoice("Chunks app folder / chosen-once")
             rule.onNodeWithText("New subfolder (optional)").assertTextContains("chosen-once")
             rule.onNodeWithText("Start when added").assertIsOff()
             org.junit.Assert.assertEquals(oldKind, prefs.getString("default-kind", null))
@@ -122,11 +123,12 @@ class LocalAddDestinationContinuityInstrumentedTest {
                         .fetchSemanticsNodes().size == 1
             }
             rule.activityRule.scenario.recreate()
-            awaitOneTimeChoice()
+            awaitOneTimeChoice("Chunks app folder / chosen-once")
             rule.onNodeWithText("For this Add only. Default: Chunks app folder").assertExists()
             clickReady("Use default")
             rule.onNodeWithText("For this Add only.", substring = true).assertDoesNotExist()
-            rule.onNodeWithText("Chunks app folder").performScrollTo().assertIsSelected()
+            rule.onNodeWithTag(ChunksSemantics.ADD_REMOTE_SAVE_TO).performScrollTo()
+                .assertTextEquals("Chunks app folder / chosen-once")
             clickReady("Forget default")
             rule.waitUntil(20_000) {
                 prefs.getString("default-kind", null) == null &&
