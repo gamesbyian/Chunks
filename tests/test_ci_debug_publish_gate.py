@@ -88,14 +88,21 @@ class DebugPublicationTests(unittest.TestCase):
         on = s.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertIn("  workflow_dispatch:", on)
         self.assertNotIn("pull_request:", on)
-        self.assertNotIn("push:", on)
+        self.assertIn("  push:\n    branches: [main]\n    paths:\n      - 'docs/OWNER-APK-REQUEST.md'\n", on)
+        self.assertNotIn("pull_request_target:", on)
+        self.assertNotIn("schedule:", on)
         self.assertIn("      publish_prerelease:", on)
         self.assertIn("        type: boolean", on)
         self.assertIn("        default: false", on)
         self.assertIn("if: github.ref == 'refs/heads/main'", s)
+        self.assertIn("github.actor == github.repository_owner", s)
+        self.assertIn("Verify explicit merged owner build request before reading signing secrets", s)
+        self.assertIn('git diff --name-only HEAD^ HEAD -- "$request"', s)
+        self.assertLess(s.index("Verify explicit merged owner build request"), s.index("Validate signing secrets"))
         self.assertIn("CHUNKS_VERSION_CODE: " + "$" + "{{ github.run_number }}", s)
-        self.assertIn("JVM tests for publication\n        if: inputs.publish_prerelease", s)
-        self.assertIn("Publish immutable signed owner-update prerelease\n        if: inputs.publish_prerelease", s)
+        self.assertIn("JVM tests for publication\n        if: github.event_name == 'workflow_dispatch' && inputs.publish_prerelease == true", s)
+        self.assertIn("Publish immutable signed owner-update prerelease\n        if: github.event_name == 'workflow_dispatch' && inputs.publish_prerelease == true", s)
+        self.assertIn("PUBLISH_PRERELEASE: " + "$" + "{{ github.event_name == 'workflow_dispatch' && inputs.publish_prerelease == true }}", s)
         self.assertEqual(1, s.count(":app:assembleRelease"))
         self.assertNotIn(":app:assembleDebug", s)
         self.assertIn('refusing incompatible Chunks update', s)
@@ -103,7 +110,7 @@ class DebugPublicationTests(unittest.TestCase):
         self.assertLess(s.index("Verify signature, rename and write receipt"),
                         s.index("Publish immutable signed owner-update prerelease"))
         artifact = s.split("      - uses: actions/upload-artifact@", 1)[1]
-        self.assertNotIn("if: inputs.publish_prerelease", artifact)
+        self.assertNotIn("if: github.event_name == 'workflow_dispatch' && inputs.publish_prerelease == true", artifact)
         self.assertIn("app/build/outputs/apk/release/chunks.apk", artifact)
         self.assertIn("CHUNKS-RELEASE-SHA256.txt", artifact)
 
