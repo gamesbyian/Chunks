@@ -673,16 +673,18 @@ class ProtocolClientInstalledJourneyTest {
             val details = hasContentDescription("Details for $name", substring = true)
             waitFor("exact piece fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
-            assertFalse(visible("qBittorrent reported 2 of 3 pieces downloaded."))
+            assertFalse(visible("2 of 3 pieces downloaded · qBittorrent report"))
             DetailsActions.section(rule, DetailsSection.PIECES)
             activate("Review piece states…")
-            val summary = "qBittorrent reported 2 of 3 pieces downloaded."
+            val summary = "2 of 3 pieces downloaded · qBittorrent report"
             val rows = listOf(
                 "Piece 1 · 1 downloaded · 0 requested or downloading · 0 not downloaded",
                 "Piece 2 · 0 downloaded · 0 requested or downloading · 1 not downloaded",
                 "Piece 3 · 1 downloaded · 0 requested or downloading · 0 not downloaded"
             )
-            waitFor("native two-of-three piece states") { visible(summary) && rows.all(::visible) }
+            waitFor("native two-of-three piece states") { visible(summary) }
+            DetailsActions.dashboard(rule)
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             awaitPieceClipboardFocus(scenario)
             activate("Copy reviewed piece states")
             val expected = (listOf(summary) + rows).joinToString("\n")
@@ -732,10 +734,12 @@ class ProtocolClientInstalledJourneyTest {
             waitFor("exact piece fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
             DetailsActions.section(rule, DetailsSection.PIECES)
-            val summary = "Transmission reported 2 of 3 verified pieces."
+            val summary = "2 of 3 pieces verified · Transmission report"
             val rows = listOf("Piece 1 · 1 reported verified · 0 absent", "Piece 2 · 0 reported verified · 1 absent",
                 "Piece 3 · 1 reported verified · 0 absent")
-            waitFor("corroborated bitfield") { visible(summary) && rows.all(::visible) }
+            waitFor("corroborated bitfield") { visible(summary) }
+            DetailsActions.dashboard(rule)
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             awaitPieceClipboardFocus(scenario)
             activate("Copy reviewed piece states")
             val expected = (listOf(summary) + rows).joinToString("\n")
@@ -819,7 +823,7 @@ class ProtocolClientInstalledJourneyTest {
         val endpoint = "http://127.0.0.1:19102/json"
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val expected = listOf("Deluge reported 2 of 3 verified pieces.",
+        val expected = listOf("2 of 3 pieces verified · Deluge report",
             "Piece 1 · 1 verified · 0 downloading · 0 known available · 0 missing with no known source",
             "Piece 2 · 0 verified · 0 downloading · 0 known available · 1 missing with no known source",
             "Piece 3 · 1 verified · 0 downloading · 0 known available · 0 missing with no known source").joinToString("\n")
@@ -841,6 +845,9 @@ class ProtocolClientInstalledJourneyTest {
             }
             LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
             DetailsActions.section(rule, DetailsSection.PIECES)
+            waitFor("Deluge verified piece grid") { visible("2 of 3 pieces verified · Deluge report") }
+            DetailsActions.dashboard(rule)
+            DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             awaitPieceClipboardFocus(scenario)
             scenario.onActivity {
                 val clipboard = it.getSystemService(ClipboardManager::class.java)

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -79,17 +80,22 @@ internal class InstalledUniversalAddJourney(private val rule: ComposeTestRule) {
         backToAdd()
     }
 
-    /** A verified Add has no card in Transfers. Callers check its receipt in Add. */
+    /** Active and uncertain Add summaries appear in the strip. Verified receipts are in Add. */
     fun awaitTransferReceipt(vararg permittedStates: String) {
         val receipt = hasTestTag(ChunksSemantics.TRANSFERS_ADD_RECEIPT)
         val catalog = hasTestTag(ChunksSemantics.TRANSFERS_SCREEN)
+        val phrases = mapOf("Adding" to "Adding to", "Added, checking" to "Added to",
+            "Present, origin unverified" to "Found on", "Start unverified" to "Start not confirmed",
+            "Add unverified" to "Couldn't confirm Add", "Not added" to "Nothing added to")
         rule.waitUntil(45_000) {
             runCatching {
-                if ("Verified" in permittedStates && rule.onAllNodes(catalog).fetchSemanticsNodes().isNotEmpty() &&
-                    runCatching { reveal(receipt) }.isFailure) return@runCatching true
-                reveal(receipt)
-                rule.onAllNodes(receipt).fetchSemanticsNodes().size == 1 &&
-                    permittedStates.any(::hasReceiptState)
+                val notices = rule.onAllNodes(receipt, useUnmergedTree = true).fetchSemanticsNodes()
+                if ("Verified" in permittedStates && notices.isEmpty() &&
+                    rule.onAllNodes(catalog).fetchSemanticsNodes().isNotEmpty()) return@runCatching true
+                permittedStates.mapNotNull(phrases::get).any { prefix ->
+                    rule.onAllNodes(receipt and hasText(prefix, substring = true), useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
             }.getOrDefault(false)
         }
     }
