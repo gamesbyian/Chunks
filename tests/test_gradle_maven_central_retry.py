@@ -79,7 +79,8 @@ done
                  '        if: ${{ !inputs.same_run_apks && (github.event_name != '
                  "'workflow_dispatch' || !inputs.apk_run_id) }}\n"
                  '        run: bash tools/retry_gradle_maven_central_429.sh '
-                 '--no-daemon :app:assembleDebug :app:assembleDebugAndroidTest\n')
+                 '--no-daemon :app:assembleDebug :app:assembleDebugAndroidTest '
+                 '-Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2\n')
         self.assertEqual(1, workflow.count(build))
         # A verified shared artifact remains the first choice; never build it again.
         self.assertNotIn('run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest',

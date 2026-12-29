@@ -174,9 +174,9 @@ jobs:
           if [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
+      # Match the shared native build when this journey compiles its own two APKs.
       - name: Build app and instrumentation APKs
         if: ${{ !inputs.same_run_apks && (github.event_name != 'workflow_dispatch' || !inputs.apk_run_id) }}
-        # Match the shared native build when this journey compiles its own two APKs.
         run: bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2
       - name: Prepare emulator
         run: |
