@@ -558,7 +558,7 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
         rule.waitUntil(5_000) { aliases.get(targetScope, hash) != null }
         rule.waitUntil(5_000) { activity.value?.justNow == true }
-        rule.runOnIdle { assertTrue(activity.value?.text.orEmpty().contains("Job copied to Box Deluge")) }
+        rule.runOnIdle { assertEquals(true, activity.value?.text.orEmpty().contains("Job copied to Box Deluge")) }
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_OPERATION_STATUS).assertDoesNotExist()
         assertEquals("Named On Source", aliases.get(targetScope, hash))
         assertEquals("the source keeps its name", "Named On Source", aliases.get(sourceScope, hash))
