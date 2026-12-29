@@ -351,10 +351,13 @@ private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
         deleted.writeBytes(original)
         val current = requireNotNull(engine.status(jobs[2]))
         val stale = engine.queueDeletionScope(current) as LocalQueueDeletion.Scope
-        val stored = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, current).storedIdentity()
+        val key = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, current)
+        val stored = key.storedIdentity()
         if (hybrid) {
             val identity = requireNotNull(current.verifiedV2Identity)
-            assertEquals(identity.encode(), stored)
+            // A single full topic keeps its digest spelling; a hybrid persists both topics.
+            assertEquals(if (topics == Topics.V2) requireNotNull(identity.v2) else identity.encode(), stored)
+            assertEquals(key, UnifiedTransferKey.restore(EnvironmentSnapshots.LOCAL, stored))
             assertEquals(identity, stale.owner)
             val wrong = identity.copy(v2 = "d".repeat(64))
             assertTrue(engine.queueDeletionScope(current.copy(verifiedV2Identity = null)) is LocalQueueDeletion.Blocked)
