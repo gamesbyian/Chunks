@@ -1869,7 +1869,8 @@ internal fun OrganizeScreen(
     val nameRegistry = remember(context) { CollectionNameRegistry(context) }
     var registeredNames by remember(nameRegistry, scope) { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(nameRegistry, scope) {
-        registeredNames = if (scope.isBlank()) emptyList() else withContext(Dispatchers.IO) { nameRegistry.names(scope) }
+        val loaded = if (scope.isBlank()) emptyList() else withContext(Dispatchers.IO) { nameRegistry.names(scope) }
+        if (registeredNames == null) registeredNames = loaded
     }
     var manualQuery by remember(scope) { mutableStateOf("") }
     var membershipRevision by remember(scope) { mutableStateOf(0) }
