@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.MainActivity
 import io.github.gamesbyian.chunks.LocalOptionsShortcut
+import io.github.gamesbyian.chunks.localOptionsRoutes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -33,15 +34,15 @@ class LocalOptionsSearchTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
     @Test fun indexAnswersOnlyTypedQuestionsWithLiteralAndApproximateMatching() {
-        assertTrue(LocalOptionsShortcut.search("").isEmpty())
-        assertEquals(listOf(LocalOptionsShortcut.SPEED_LIMITS), LocalOptionsShortcut.search("throttle"))
-        assertTrue(LocalOptionsShortcut.SPEED_LIMITS in LocalOptionsShortcut.search("throtle"))
-        assertTrue(LocalOptionsShortcut.SPEED_LIMITS in LocalOptionsShortcut.search("bandwdith"))
-        assertEquals(LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.search("speed limits").first())
-        assertTrue(LocalOptionsShortcut.DHT in LocalOptionsShortcut.search("dht"))
-        assertTrue(LocalOptionsShortcut.MEDIA in LocalOptionsShortcut.search("poster"))
-        assertTrue(LocalOptionsShortcut.ZIP_REVIEW in LocalOptionsShortcut.search("unz"))
-        assertTrue(LocalOptionsShortcut.search("zzqx").isEmpty())
+        assertTrue(localOptionsRoutes("").isEmpty())
+        assertEquals(listOf(LocalOptionsShortcut.SPEED_LIMITS), localOptionsRoutes("throttle"))
+        assertTrue(LocalOptionsShortcut.SPEED_LIMITS in localOptionsRoutes("throtle"))
+        assertTrue(LocalOptionsShortcut.SPEED_LIMITS in localOptionsRoutes("bandwdith"))
+        assertEquals(LocalOptionsShortcut.SPEED_LIMITS, localOptionsRoutes("speed limits").first())
+        assertTrue(LocalOptionsShortcut.DHT in localOptionsRoutes("dht"))
+        assertTrue(LocalOptionsShortcut.MEDIA in localOptionsRoutes("poster"))
+        assertTrue(LocalOptionsShortcut.ZIP_REVIEW in localOptionsRoutes("unz"))
+        assertTrue(localOptionsRoutes("zzqx").isEmpty())
     }
 
     private fun search(text: String) {
@@ -85,17 +86,17 @@ class LocalOptionsSearchTest {
     }
 
     @Test fun clipboardPrefillLivesInCentralOptionsAndIsAbsentFromAdd() {
-        assertTrue(LocalOptionsShortcut.CLIPBOARD_PREFILL in LocalOptionsShortcut.search("clipboard"))
-        assertTrue(LocalOptionsShortcut.PEER_BLOCKLIST in LocalOptionsShortcut.search("blocklist"))
-        assertTrue(LocalOptionsShortcut.PEER_BLOCKLIST in LocalOptionsShortcut.search("ip filter"))
-        assertTrue(LocalOptionsShortcut.PEER_PROXY in LocalOptionsShortcut.search("socks5"))
-        assertTrue(LocalOptionsShortcut.PEER_PROXY in LocalOptionsShortcut.search("proxy"))
-        assertTrue(LocalOptionsShortcut.VPN_REQUIRED in LocalOptionsShortcut.search("kill switch"))
-        assertTrue(LocalOptionsShortcut.VPN_REQUIRED in LocalOptionsShortcut.search("vpn"))
-        assertTrue(LocalOptionsShortcut.PEER_LISTEN_PORT in LocalOptionsShortcut.search("listening port"))
-        assertTrue(LocalOptionsShortcut.DOWNLOAD_SIGNINS in LocalOptionsShortcut.search("cookie"))
-        assertTrue(LocalOptionsShortcut.CONNECTION_PRESET in LocalOptionsShortcut.search("connections"))
-        assertTrue(LocalOptionsShortcut.CONNECTION_PRESET in LocalOptionsShortcut.search("unchoke"))
+        assertTrue(LocalOptionsShortcut.CLIPBOARD_PREFILL in localOptionsRoutes("clipboard"))
+        assertTrue(LocalOptionsShortcut.PEER_BLOCKLIST in localOptionsRoutes("blocklist"))
+        assertTrue(LocalOptionsShortcut.PEER_BLOCKLIST in localOptionsRoutes("ip filter"))
+        assertTrue(LocalOptionsShortcut.PEER_PROXY in localOptionsRoutes("socks5"))
+        assertTrue(LocalOptionsShortcut.PEER_PROXY in localOptionsRoutes("proxy"))
+        assertTrue(LocalOptionsShortcut.VPN_REQUIRED in localOptionsRoutes("kill switch"))
+        assertTrue(LocalOptionsShortcut.VPN_REQUIRED in localOptionsRoutes("vpn"))
+        assertTrue(LocalOptionsShortcut.PEER_LISTEN_PORT in localOptionsRoutes("listening port"))
+        assertTrue(LocalOptionsShortcut.DOWNLOAD_SIGNINS in localOptionsRoutes("cookie"))
+        assertTrue(LocalOptionsShortcut.CONNECTION_PRESET in localOptionsRoutes("connections"))
+        assertTrue(LocalOptionsShortcut.CONNECTION_PRESET in localOptionsRoutes("unchoke"))
         search("clipboard")
         rule.onNodeWithText("Fill an empty Add source from the clipboard · in Options")
             .performScrollTo().performClick()
