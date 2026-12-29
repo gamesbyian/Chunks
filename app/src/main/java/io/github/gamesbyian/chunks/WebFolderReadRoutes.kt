@@ -131,6 +131,17 @@ internal class WebFolderReader(
         return response
     }
 
+    /** The exact file must deny anonymous reads before an optional provider link can be saved. */
+    fun requiresSignIn(folder: WebFolder, file: MappedTree.Node, current: () -> Boolean): Boolean {
+        if (folder.keyed || folder.user.isEmpty() || file.folder || file.id.isBlank()) return false
+        val path = file.id.split('/')
+        return try {
+            request(folder.copy(user = ""), "", path, 0, 0, current).use { false }
+        } catch (_: WebDavDelivery.SignInRefused) {
+            current()
+        }
+    }
+
     /** The size of the file at [path], or null when nothing is there. Reads one byte, which also proves that parts can be read. */
     fun size(folder: WebFolder, secret: String, path: List<String>, current: () -> Boolean): Long? =
         request(folder, secret, path, 0, 0, current).use { response ->

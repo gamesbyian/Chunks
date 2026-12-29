@@ -135,6 +135,15 @@ class WebFolderReadRoutesTest {
         val whatbox = seedhost.copy(endpoint = "https://fixture.whatbox.ca/webui/")
         assertEquals(SeedboxFileAccess.Companion.Sftp("fixture.whatbox.ca:22", "alice"),
             SeedboxFileAccess.sftp(whatbox, "/home/alice/files"))
+        val feralLogin = RemoteCredentials("https://fixture.feralhosting.com/slot/rutorrent/", "rutorrent", "fixture")
+        val feralRoot = "/media/disk2/slot/private/rtorrent/data"
+        val feral = requireNotNull(SeedboxFileAccess.derive(feralLogin, "$feralRoot/Films"))
+        assertEquals("https://fixture.feralhosting.com/slot/links/rtorrent_data/", feral.folder.base)
+        assertEquals("slot", feral.folder.user)
+        assertTrue(feral.requiresProtectedLinks)
+        assertFalse(feral.sameLoginOrigin)
+        assertNull(SeedboxFileAccess.derive(feralLogin, feralRoot.replace("/slot/", "/other/")))
+        assertNull(SeedboxFileAccess.derive(feralLogin.copy(endpoint = "https://fixture.feralhosting.com/other/rutorrent/"), feralRoot))
         val rapid = seedhost.copy(endpoint = "https://tr-192-0-2-42.a.seedbox.vip:1443/transmission/rpc")
         assertEquals("https://dav-192-0-2-42.a.seedbox.vip/" to "", SeedboxFileAccess.webDav(rapid))
         assertNull(SeedboxFileAccess.webDav(rapid.copy(endpoint = "https://tr-999-0-2-42.a.seedbox.vip/")))

@@ -63,6 +63,12 @@ class SeedboxFileAccessJourneyTest {
     @Test fun ultraDownloadsLinkAuthenticatesAndResumesTheOriginalFileAction() =
         verifyJourney(separate = true, ultra = true)
 
+    @Test fun feralProtectedLinksAuthenticateAndContinueTheExactFileAction() =
+        verifyJourney(separate = true, feral = true)
+
+    @Test fun feralPublicLinksDoNotBecomeAProtectedSavedRoute() =
+        verifyJourney(separate = true, feral = true, publicLinks = true)
+
     @Test fun unknownProviderOpensManualSetupWithoutCheckingAnyRemoteFiles() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val id = "unknown-seedbox-fixture"
@@ -90,12 +96,26 @@ class SeedboxFileAccessJourneyTest {
     @Test fun revocationAfterContentProofPreventsSavingOrContinuingTheAction() =
         verifyJourney(separate = false, revokeAfterProof = true)
 
-    private fun verifyJourney(separate: Boolean, ultra: Boolean = false, revokeAfterProof: Boolean = false) {
-        val host = if (ultra) "alice.ultra-fixture.usbx.me" else "ds12345.seedhost.eu"
+    private fun verifyJourney(separate: Boolean, ultra: Boolean = false, revokeAfterProof: Boolean = false,
+                              feral: Boolean = false, publicLinks: Boolean = false) {
+        val host = when {
+            feral -> "fixture.feralhosting.com"
+            ultra -> "alice.ultra-fixture.usbx.me"
+            else -> "ds12345.seedhost.eu"
+        }
         val endpoint = if (ultra) "https://$host/qbittorrent/" else "https://$host/alice/rutorrent/"
-        val login = RemoteCredentials(endpoint, "alice", if (separate) "rpc-only" else secret)
-        val root = if (ultra) "/home/alice/downloads" else "/home1/alice/downloads"
-        val wirePath = (if (ultra) "" else "/alice") + "/downloads/Films/Clip%20%231.mkv"
+        val login = RemoteCredentials(endpoint, if (feral) "rutorrent" else "alice", if (separate) "rpc-only" else secret)
+        val root = when {
+            feral -> "/media/disk1/alice/private/rtorrent/data"
+            ultra -> "/home/alice/downloads"
+            else -> "/home1/alice/downloads"
+        }
+        val wireBase = when {
+            feral -> "/alice/links/rtorrent_data"
+            ultra -> "/downloads"
+            else -> "/alice/downloads"
+        }
+        val wirePath = "$wireBase/Films/Clip%20%231.mkv"
         val id = "seedhost-shaped-fixture"
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = RemotePathRuleStore(context)
@@ -116,7 +136,7 @@ class SeedboxFileAccessJourneyTest {
         val proofStarted = AtomicBoolean(false)
         val offline = AtomicBoolean(!separate && !revokeAfterProof)
         val current = AtomicBoolean(true)
-        val server = startFixture(offline, host, wirePath)
+        val server = startFixture(offline, host, wirePath, publicLinks)
         val folder = requireNotNull(SeedboxFileAccess.derive(login, "$root/Films")).folder
         val route = folder.encode()
         val originalKeys = LocalFolderDeliveries.keys
@@ -152,9 +172,10 @@ class SeedboxFileAccessJourneyTest {
                 }
             }
             fun shown(text: String) = runCatching { rule.onNodeWithText(text).fetchSemanticsNode(); true }.getOrDefault(false)
-            rule.waitUntil(10_000) { shown("Verify using saved sign-in") }
+            rule.waitUntil(10_000) { shown(if (feral) "Verify file access" else "Verify using saved sign-in") }
             assertEquals("verifying the route is an explicit action", 0, requests.get())
-            rule.onNodeWithText("Verify using saved sign-in").performClick()
+            if (feral) rule.onNodeWithText("Verify using saved sign-in").assertDoesNotExist()
+            else rule.onNodeWithText("Verify using saved sign-in").performClick()
             if (revokeAfterProof) {
                 rule.waitUntil(20_000) { !current.get() && shown("The saved client or its file access changed. Open File access again.") }
                 assertTrue(sent.get() > 0L)
@@ -188,6 +209,13 @@ class SeedboxFileAccessJourneyTest {
                 assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())
                 pauseProof.set(false)
                 rule.onNodeWithText("Verify using saved sign-in").performClick()
+            }
+            if (publicLinks) {
+                rule.waitUntil(20_000) { shown("Feral downloads must require a sign-in before Chunks can save this route.") }
+                assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())
+                assertFalse(WebFolderReadRoutes.signedIn(route))
+                assertEquals(0, resumed.get())
+                return
             }
             rule.waitUntil(20_000) { resumed.get() == 1 }
             val saved = (store.read(id) as RemotePathRuleStore.Read.Rules).rules.single()
@@ -245,7 +273,8 @@ class SeedboxFileAccessJourneyTest {
         }
     }
 
-    private fun startFixture(offline: AtomicBoolean, host: String, wirePath: String): Pair<HttpsServer, WebFolderReader> {
+    private fun startFixture(offline: AtomicBoolean, host: String, wirePath: String,
+                             publicLinks: Boolean): Pair<HttpsServer, WebFolderReader> {
         val keys = File(temp.root, "fixture.p12")
         val password = "changeit".toCharArray()
         val generated = ProcessBuilder(File(System.getProperty("java.home"), "bin/keytool").path,
@@ -273,7 +302,7 @@ class SeedboxFileAccessJourneyTest {
                 val range = exchange.requestHeaders.getFirst("Range")
                 val match = range?.let { Regex("bytes=(\\d+)-(\\d+)").matchEntire(it) }
                 when {
-                    exchange.requestHeaders.getFirst("Authorization") != auth -> exchange.sendResponseHeaders(401, -1)
+                    !publicLinks && exchange.requestHeaders.getFirst("Authorization") != auth -> exchange.sendResponseHeaders(401, -1)
                     exchange.requestURI.rawPath != wirePath || exchange.requestURI.rawQuery != null -> exchange.sendResponseHeaders(404, -1)
                     match == null -> exchange.sendResponseHeaders(400, -1)
                     else -> {

@@ -313,7 +313,8 @@ internal fun FileAccessEditor(
                     TransferPrivacyPolicyStore.revision == policy && mayDiscover(owner)
 
                 // The proposed credential is private to the check until both bytes and profile agree.
-                val tree = WebFolderTree(candidate.folder, password, WebFolderReadRoutes.server(), ::authorized)
+                val reader = WebFolderReadRoutes.server()
+                val tree = WebFolderTree(candidate.folder, password, reader, ::authorized)
                 var signInRefused = false
                 val result = kotlinx.coroutines.withTimeoutOrNull(30_000) {
                     test(candidate.root, route, tree, onSignInRefused = { signInRefused = true }) { _, _ -> true }
@@ -329,6 +330,15 @@ internal fun FileAccessEditor(
                     return@launch
                 }
                 val (candidateFile, check) = proofResult
+                if (candidate.requiresProtectedLinks) {
+                    val protected = withContext(Dispatchers.IO) {
+                        check.files.firstOrNull()?.let { reader.requiresSignIn(candidate.folder, it.node, ::authorized) } == true
+                    }
+                    if (!protected || !authorized()) {
+                        access.status = "Feral downloads must require a sign-in before Chunks can save this route."
+                        return@launch
+                    }
+                }
                 savingDiscovery = true
                 val rule = RemotePathRule(candidate.root, route, RemotePathRule.Proof(candidateFile.torrent.hash.lowercase(),
                     check.pieces, check.files.size, clock()))
@@ -408,10 +418,18 @@ internal fun FileAccessEditor(
                 modifier = button) { Text("Verify using saved sign-in") }
         }
         if (!canReuse || separate) {
-            Text(proposed.provider.files?.guidance.orEmpty(), style = MaterialTheme.typography.bodySmall)
+            val privateLinks = proposed.requiresProtectedLinks
+            var account by remember(proposed.folder) { mutableStateOf(proposed.folder.user) }
+            Text(if (privateLinks) "Use the sign-in for your protected Feral downloads folder."
+                else proposed.provider.files?.guidance.orEmpty(), style = MaterialTheme.typography.bodySmall)
+            if (privateLinks) OutlinedTextField(account, { if (it.length <= 128) account = it }, enabled = enabled,
+                label = { Text("File access account") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             SecurePasswordInput(inputPassword, { inputPassword = it }, label = "File access password", enabled = enabled)
-            OutlinedButton(onClick = { discover(proposed, inputPassword) }, enabled = enabled && inputPassword.isNotEmpty(),
-                modifier = button) { Text("Verify file access") }
+            val folder = if (!privateLinks) proposed.folder
+                else (WebFolder.review(proposed.folder.base, account) as? WebFolder.Review.Folder)?.folder
+                    ?.takeIf { it.user.isNotEmpty() }
+            OutlinedButton(onClick = { folder?.let { discover(proposed.copy(folder = it), inputPassword) } },
+                enabled = enabled && inputPassword.isNotEmpty() && folder != null, modifier = button) { Text("Verify file access") }
         } else TextButton(onClick = { separate = true }, enabled = enabled) { Text("Use a different password") }
         KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
         if (savingDiscovery) Text("Saving verified file access…", style = MaterialTheme.typography.bodySmall)

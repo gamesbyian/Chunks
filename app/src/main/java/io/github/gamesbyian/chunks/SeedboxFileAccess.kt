@@ -10,7 +10,8 @@ internal data class SeedboxFileAccess(
     val root: String,
     val folder: WebFolder,
     val provider: RemoteProviderCatalog.Provider,
-    val sameLoginOrigin: Boolean
+    val sameLoginOrigin: Boolean,
+    val requiresProtectedLinks: Boolean = false
 ) {
     companion object {
         private val accountName = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -21,12 +22,13 @@ internal data class SeedboxFileAccess(
         fun provider(endpoint: String): RemoteProviderCatalog.Provider? =
             endpointUri(endpoint)?.let { RemoteProviderCatalog.match(it.host) }
 
-        val autoHttpsProviders = setOf("seedhost", "whatbox", "ultra")
+        val autoHttpsProviders = setOf("seedhost", "whatbox", "ultra", "feral")
 
         fun derive(login: RemoteCredentials, reportedPath: String): SeedboxFileAccess? {
             val endpoint = endpointUri(login.endpoint) ?: return null
             val host = endpoint.host.lowercase(Locale.ROOT)
             val provider = RemoteProviderCatalog.match(host) ?: return null
+            if (provider.id == "feral") return feral(endpoint, reportedPath, provider)
             val account = login.username.takeIf(accountName::matches) ?: return null
             val path = RemotePaths.segments(reportedPath.trimEnd('/')) ?: return null
             if (path.size < 3 || !homeVolume.matches(path[0]) || path[1] != account) return null
@@ -63,6 +65,22 @@ internal data class SeedboxFileAccess(
             }
             val folder = (WebFolder.review(address, account) as? WebFolder.Review.Folder)?.folder ?: return null
             return SeedboxFileAccess("/" + path.take(3).joinToString("/"), folder, provider, sameServer(login, folder))
+        }
+
+        /** Feral's optional link tree is public until the slot owner protects it. */
+        private fun feral(endpoint: URI, reportedPath: String, provider: RemoteProviderCatalog.Provider): SeedboxFileAccess? {
+            val host = endpoint.host.lowercase(Locale.ROOT)
+            if (!host.matches(Regex("[a-z0-9-]+\\.feralhosting\\.com"))) return null
+            val route = endpoint.path.trim('/').split('/')
+            val account = route.first().takeIf(accountName::matches) ?: return null
+            if (route.getOrNull(1) != "rutorrent") return null
+            val path = RemotePaths.segments(reportedPath.trimEnd('/')) ?: return null
+            if (path.size < 6 || path[0] != "media" || path[2] != account ||
+                path.subList(3, 6) != listOf("private", "rtorrent", "data")) return null
+            val address = "https://$host/$account/links/rtorrent_data/"
+            val folder = (WebFolder.review(address, account) as? WebFolder.Review.Folder)?.folder ?: return null
+            return SeedboxFileAccess("/" + path.take(6).joinToString("/"), folder, provider,
+                sameLoginOrigin = false, requiresProtectedLinks = true)
         }
 
         data class Sftp(val server: String, val user: String, val needsPort: Boolean = false)
