@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.tickProtocolRemotePolicies
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFile
@@ -48,8 +49,8 @@ class RemoteSeedingTickTest {
         listOf(FinishInOrderPlanner.OrderedFile(0, "series/01.mkv", 100L),
             FinishInOrderPlanner.OrderedFile(1, "series/02.mkv", 100L)), 1))
 
-    @Test fun measuresRemoteSeedingActivationAndQuietPollAtCatalogSizes() {
-        fun sample(block: () -> Unit): Long {
+    @Test fun measuresRemoteSeedingActivationAndQuietPollAtCatalogSizes(): Unit = runBlocking {
+        suspend fun sample(block: suspend () -> Unit): Long {
             val start = System.nanoTime()
             block()
             return (System.nanoTime() - start) / 1_000
@@ -197,7 +198,7 @@ class RemoteSeedingTickTest {
     private val old = "a".repeat(40)
     private val new = "b".repeat(40)
 
-    @Test fun failedOrRetiredFirstInventoryCannotActivatePoliciesForExistingJobs() {
+    @Test fun failedOrRetiredFirstInventoryCannotActivatePoliciesForExistingJobs(): Unit = runBlocking {
         val profile = "cannot-activate-from-retired-inventory"
         val environment = RemoteSeeding.protocolEnvironment(profile)
         val store = PreferencesAssignmentStore(context, environment)
@@ -230,7 +231,7 @@ class RemoteSeedingTickTest {
         assertEquals(0, client.stops)
     }
 
-    @Test fun aMagnetWithoutMetadataIsNotFrozenFromItsHintTrackersUntilItsOwnFactsArrive() {
+    @Test fun aMagnetWithoutMetadataIsNotFrozenFromItsHintTrackersUntilItsOwnFactsArrive(): Unit = runBlocking {
         val profile = "pending-magnet-not-frozen"
         val environment = RemoteSeeding.protocolEnvironment(profile)
         val store = PreferencesAssignmentStore(context, environment)
@@ -261,7 +262,7 @@ class RemoteSeedingTickTest {
         assertEquals(0, client.stops)
     }
 
-    @Test fun retainedAssignmentWaitsForTheNewMagnetsOwnFactsBeforeAnyAttempt() {
+    @Test fun retainedAssignmentWaitsForTheNewMagnetsOwnFactsBeforeAnyAttempt(): Unit = runBlocking {
         val profile = "readded-pending-magnet"
         val environment = RemoteSeeding.protocolEnvironment(profile)
         val store = PreferencesAssignmentStore(context, environment)
@@ -297,7 +298,7 @@ class RemoteSeedingTickTest {
         assertEquals(1, inner.stops)
     }
 
-    @Test fun previouslyActivatedAccountRetainsSavedPolicyAndUnresolvedJournalBytes() {
+    @Test fun previouslyActivatedAccountRetainsSavedPolicyAndUnresolvedJournalBytes(): Unit = runBlocking {
         val profile = "baseline-upgrade"
         val environment = RemoteSeeding.protocolEnvironment(profile)
         val store = PreferencesAssignmentStore(context, environment)
@@ -322,7 +323,7 @@ class RemoteSeedingTickTest {
         assertEquals(0, client.stops)
     }
 
-    @Test fun knownKeepSeedingAndTerminalPoliciesDoNotReadPerJobCounters() {
+    @Test fun knownKeepSeedingAndTerminalPoliciesDoNotReadPerJobCounters(): Unit = runBlocking {
         val client = FakeClient()
         val profile = "steady-policy-catalog"
         val environment = RemoteSeeding.protocolEnvironment(profile)
@@ -351,7 +352,7 @@ class RemoteSeedingTickTest {
         assertTrue(store.get(new)?.stoppedByRule != null)
     }
 
-    @Test fun offReadsNothingAndOnStopsOnlyANewJobOnceWithAPersistedJournal() {
+    @Test fun offReadsNothingAndOnStopsOnlyANewJobOnceWithAPersistedJournal(): Unit = runBlocking {
         val client = FakeClient().apply {
             jobs[old] = true
             facts[old] = ClientSeedingFacts(old, 9_000, 1_000, 100, true, false, emptyList(), metadataPending = false)
@@ -424,7 +425,7 @@ class RemoteSeedingTickTest {
         assertEquals(0, client.fileReads) // Stop retired the active inventory.
     }
 
-    @Test fun disablingEnforcementDuringObservationRevokesThePendingStop() {
+    @Test fun disablingEnforcementDuringObservationRevokesThePendingStop(): Unit = runBlocking {
         val profile = "revoked-opt-in"
         val environment = RemoteSeeding.protocolEnvironment(profile)
         val client = FakeClient()
@@ -447,7 +448,7 @@ class RemoteSeedingTickTest {
     }
 
     /** The installed switch journey's exact production path: a saved default cap, applied once. */
-    @Test fun theSavedDefaultCapIsWrittenOnceOnANewJobThroughTheProductionTick() {
+    @Test fun theSavedDefaultCapIsWrittenOnceOnANewJobThroughTheProductionTick(): Unit = runBlocking {
         val client = object : TorrentClient by FakeClient() {
             val caps = HashMap<String, Long>()
             var capWrites = 0
@@ -480,7 +481,36 @@ class RemoteSeedingTickTest {
         assertEquals("never rewritten when it already matches", 1, client.capWrites)
     }
 
-    @Test fun cancelledCapStepOrReadOrPostWriteReadbackAbortsThePolicyTick() {
+    @Test fun parentCancellationEndsAnInFlightInventoryWithoutActivatingTheProfile(): Unit = runBlocking {
+        val profile = "cancel-in-flight-inventory"
+        val environment = RemoteSeeding.protocolEnvironment(profile)
+        val fake = FakeClient()
+        val inventoryStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val inventoryReleased = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val client = object : TorrentClient by fake {
+            override suspend fun torrents(): List<ClientTorrent> {
+                inventoryStarted.complete(Unit)
+                try {
+                    kotlinx.coroutines.withTimeout(10_000) { kotlinx.coroutines.awaitCancellation() }
+                } finally {
+                    inventoryReleased.complete(Unit)
+                }
+            }
+        }
+        assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
+        kotlinx.coroutines.withTimeout(5_000) {
+            val tick = launch { RemoteSeeding.tickProtocol(context, profile, ClientOperations(client)) }
+            inventoryStarted.await()
+            tick.cancel()
+            inventoryReleased.await()
+            tick.join()
+        }
+        assertFalse(PreferencesAssignmentStore(context, environment).remoteBaselineComplete())
+        assertEquals(0, fake.stops)
+        assertEquals(0, fake.capWrites)
+    }
+
+    @Test fun cancelledCapStepOrReadOrPostWriteReadbackAbortsThePolicyTick(): Unit = runBlocking {
         for (stage in listOf("step", "read", "readback")) {
             val inner = FakeClient()
             val cancelled = CancellationException("cancelled $stage")
@@ -520,7 +550,7 @@ class RemoteSeedingTickTest {
             inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList(), metadataPending = false)
 
             val thrown = org.junit.Assert.assertThrows(CancellationException::class.java) {
-                RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000)
+                runBlocking { RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000) }
             }
             assertEquals(cancelled.message, thrown.message)
             assertEquals("no later Stop after cancellation at $stage", 0, inner.stops)
@@ -573,7 +603,7 @@ class RemoteSeedingTickTest {
         assertNull(PreferencesAssignmentStore(context, environment).get(new)?.stopAttemptedReason)
     }
 
-    @Test fun cancelledStopRetainsTheDurableAttemptAndNeverReplays() {
+    @Test fun cancelledStopRetainsTheDurableAttemptAndNeverReplays(): Unit = runBlocking {
         val inner = FakeClient()
         val cancelled = CancellationException("Stop reply cancelled")
         val client = object : TorrentClient by inner {
@@ -594,7 +624,7 @@ class RemoteSeedingTickTest {
         inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList(), metadataPending = false)
 
         org.junit.Assert.assertThrows(CancellationException::class.java) {
-            RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000)
+            runBlocking { RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000) }
         }
         assertEquals(1, inner.stops)
         val restored = PreferencesAssignmentStore(context, environment).get(new)
@@ -607,7 +637,7 @@ class RemoteSeedingTickTest {
         assertEquals(true, inner.jobs[new])
     }
 
-    @Test fun ordinaryCapReadFailureDoesNotAuthorizeCapWriteOrSuppressRatioPolicy() {
+    @Test fun ordinaryCapReadFailureDoesNotAuthorizeCapWriteOrSuppressRatioPolicy(): Unit = runBlocking {
         val inner = FakeClient()
         val client = object : TorrentClient by inner {
             var writes = 0
@@ -636,7 +666,7 @@ class RemoteSeedingTickTest {
         assertEquals(1, inner.stops)
     }
 
-    @Test fun aPrivateOrUnprovenTransferNeverHasItsTrackersUsed() {
+    @Test fun aPrivateOrUnprovenTransferNeverHasItsTrackersUsed(): Unit = runBlocking {
         val client = FakeClient()
         val port = ProtocolSeedingPort(ClientOperations(client, 2, 1), activationBaseline = false)
         client.facts[new] = ClientSeedingFacts(new, 1, 1, 1, true, isPrivate = null,

@@ -577,7 +577,7 @@ class FullIdentityJobInteropTest {
             }
             return id
         }
-        fun tick() = RemoteSeeding.tickProtocol(context, profile, ClientOperations(a))
+        suspend fun tick() = RemoteSeeding.tickProtocol(context, profile, ClientOperations(a))
         val earlier = seed(false)
         repeat(3) { tick() }
         val later = listOf(seed(true), seed(false))

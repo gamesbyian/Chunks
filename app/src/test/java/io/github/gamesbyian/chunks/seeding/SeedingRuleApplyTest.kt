@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.seeding
 
 import java.math.BigDecimal
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,15 +84,15 @@ class SeedingRuleApplyTest {
         assertEquals(ratio2, map.getValue("a").policy)
     }
 
-    @Test fun anUncertainPauseIsNeverReplayedAfterApplyingAndAConfirmedStopIsNotUndone() {
+    @Test fun anUncertainPauseIsNeverReplayedAfterApplyingAndAConfirmedStopIsNotUndone(): Unit = runBlocking {
         // Engine: every transfer is seeding and far past any ratio goal; records every Pause.
         val pauses = mutableListOf<String>()
         val engine = object : SeedingController.EnginePort {
-            override fun transfers() = listOf("attempted", "stopped", "fresh").map { facts(it, "example.org") }
-            override fun observe(infoHash: String) = SeedingObservation(1_000, 100, 10, seeding = true)
-            override fun uploadLimit(infoHash: String) = 0
-            override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?) = true
-            override fun pause(infoHash: String): Boolean { pauses += infoHash; return true }
+            override suspend fun transfers() = listOf("attempted", "stopped", "fresh").map { facts(it, "example.org") }
+            override suspend fun observe(infoHash: String) = SeedingObservation(1_000, 100, 10, seeding = true)
+            override suspend fun uploadLimit(infoHash: String) = 0
+            override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?) = true
+            override suspend fun pause(infoHash: String): Boolean { pauses += infoHash; return true }
         }
         val map = mutableMapOf("attempted" to frozen(forever, attempt = "earlier"),
             "stopped" to frozen(forever, stopped = "earlier"), "fresh" to frozen(forever))

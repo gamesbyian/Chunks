@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.seeding
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal const val CAP_UNCONFIRMED = "The client did not confirm the upload limit."
 
@@ -28,24 +30,24 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
 
     interface EnginePort {
         /** False for engines with no per-transfer upload cap (rTorrent only has shared throttles). */
-        val supportsPerTransferUploadCap: Boolean get() = true
-        fun transfers(): List<Facts>
+        suspend fun supportsPerTransferUploadCap(): Boolean = true
+        suspend fun transfers(): List<Facts>
         /**
          * Tracker/private facts for a transfer not yet assigned, when [transfers]
          * leaves them unknown to avoid a per-transfer read every tick.
          */
-        fun details(facts: Facts): Facts = facts
-        fun observe(infoHash: String): SeedingObservation?
-        fun uploadLimit(infoHash: String): Int?
-        fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean
+        suspend fun details(facts: Facts): Facts = facts
+        suspend fun observe(infoHash: String): SeedingObservation?
+        suspend fun uploadLimit(infoHash: String): Int?
+        suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean
         /** Whether this exact cap can be stored without rounding (else it is never written). */
-        fun uploadCapRepresentable(bytesPerSecond: Long): Boolean = true
+        suspend fun uploadCapRepresentable(bytesPerSecond: Long): Boolean = true
         /** A saved assignment can outlive the registration that supplied its metadata. */
-        fun readyForCapWrite(infoHash: String): Boolean = true
+        suspend fun readyForCapWrite(infoHash: String): Boolean = true
         /** True only after the engine confirms the transfer is paused. */
-        fun pause(infoHash: String): Boolean
+        suspend fun pause(infoHash: String): Boolean
         fun mayMutate(): Boolean = true
-        fun withPolicyAccess(infoHash: String, work: () -> Unit) = work()
+        suspend fun withPolicyAccess(infoHash: String, work: suspend () -> Unit) = work()
     }
 
     data class Assignment(
@@ -76,10 +78,12 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
             get(infoHash) == expected && put(infoHash, next)
     }
 
-    fun tick(environment: String, rules: List<SeedingRule>, default: SeedingPolicy, nowMs: Long) {
+    suspend fun tick(environment: String, rules: List<SeedingRule>, default: SeedingPolicy, nowMs: Long) {
+        currentCoroutineContext().ensureActive()
         if (!engine.mayMutate()) return
         val epoch = store.epoch() ?: nowMs.also { if (!store.setEpoch(it)) return }
         for (facts in engine.transfers()) {
+            currentCoroutineContext().ensureActive()
             if (!engine.mayMutate()) return
             var assignment = store.get(facts.infoHash)
             if (assignment == null) {
@@ -97,6 +101,7 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
                     if (r.source == SeedingResolution.Source.PENDING) continue
                     Assignment(r.policy, r.source, r.ruleId, r.reasons, r.conflicts)
                 }
+                currentCoroutineContext().ensureActive()
                 if (!store.replace(facts.infoHash, null, assignment)) continue
             }
             val policy = assignment.policy ?: continue
@@ -112,7 +117,7 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
     private inline fun <T> policyAttempt(block: () -> T): Result<T> =
         runCatching(block).onFailure { if (it is CancellationException) throw it }
 
-    private fun enforce(hash: String, policy: SeedingPolicy, original: Assignment, mayStop: Boolean) {
+    private suspend fun enforce(hash: String, policy: SeedingPolicy, original: Assignment, mayStop: Boolean) {
         var assignment = original
         fun save(next: Assignment): Boolean {
             if (!store.replace(hash, assignment, next)) return false
@@ -126,7 +131,7 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
         // before checking it: overflow used to produce negative readbacks
         // and could throw from the foreground service's periodic tick.
         policy.uploadLimit?.bytesPerSecond?.let { bytes ->
-            if (!engine.supportsPerTransferUploadCap) {
+            if (!engine.supportsPerTransferUploadCap()) {
                 // Never emulate a per-transfer cap with a shared throttle group.
                 if (assignment.note == null) save(assignment.copy(
                     note = "This client has no per-transfer upload limit; the rule's limit was not applied."))
@@ -158,6 +163,7 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
                         if (assignment != clean) save(clean)
                     } else if (!assignment.capPending && engine.mayMutate()) {
                         if (!policyAttempt { engine.readyForCapWrite(hash) }.getOrDefault(false)) return@let
+                        currentCoroutineContext().ensureActive()
                         val pending = assignment.copy(capPending = true, note = clean.note ?: CAP_UNCONFIRMED)
                         if (!save(pending)) return@let
                         if (!engine.mayMutate()) return
@@ -179,6 +185,7 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
             // Commit the attempt BEFORE calling the engine. A failed commit is
             // a known no-write outcome. If the process dies after this commit,
             // the durable marker prevents repeating an uncertain Pause.
+            currentCoroutineContext().ensureActive()
             val attempted = assignment.copy(
                 stopAttemptedReason = decision.reason,
                 note = "Automatic stop is pending confirmation; it will not be retried automatically."

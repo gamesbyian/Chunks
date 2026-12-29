@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
 import java.net.InetSocketAddress
 import kotlin.random.Random
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -34,7 +35,7 @@ class LocalSeedingEngineTest {
         override fun put(infoHash: String, assignment: SeedingController.Assignment): Boolean { map[infoHash] = assignment; return true }
     }
 
-    @Test fun capIsAppliedAndTheTimeLimitPausesTheRealTransfer() {
+    @Test fun capIsAppliedAndTheTimeLimitPausesTheRealTransfer(): Unit = runBlocking {
         val root = File(temp.newFolder("seed"), "Fixture").apply { mkdirs() }
         File(root, "data.bin").writeBytes(ByteArray(300_000).also(Random(5)::nextBytes))
         val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024)
@@ -64,7 +65,7 @@ class LocalSeedingEngineTest {
         assertNotNull("never removed", leecher.status(hash))
     }
 
-    @Test fun activationAfterRegistrationDoesNotRetroactivelyManageTheJob() {
+    @Test fun activationAfterRegistrationDoesNotRetroactivelyManageTheJob(): Unit = runBlocking {
         val file = File(temp.newFolder("old"), "test.bin").apply { writeBytes(ByteArray(33000)) }
         val torrent = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
             .generate().entry().bencode()
@@ -82,7 +83,7 @@ class LocalSeedingEngineTest {
         assertEquals(before, local.uploadLimit(row.infoHash))
     }
 
-    @Test fun sessionOnlyHybridCannotBorrowItsV1PolicyOrIssueCommands() {
+    @Test fun sessionOnlyHybridCannotBorrowItsV1PolicyOrIssueCommands(): Unit = runBlocking {
         val file = File(temp.newFolder("unbound"), "test.bin").apply { writeBytes(ByteArray(33000)) }
         val torrent = TorrentBuilder().path(file).pieceSize(16384).generate().entry().bencode()
         val local = engine()
