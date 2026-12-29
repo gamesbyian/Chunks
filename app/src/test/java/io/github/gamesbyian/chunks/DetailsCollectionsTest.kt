@@ -101,7 +101,10 @@ class DetailsCollectionsTest {
             assertTrue(aliases.save(secondScope, hash, "VelvetOak"))
             rule.setContent { ChunksTheme { OrganizeScreen(listOf(transfer), scope.value, aliases, 0) } }
             waitText(oneResult)
-            LazyComposeActions.replaceText(rule, hasText("Find a transfer to organize"), "QuartzZephyr")
+            val search = hasText("Find a transfer to organize") and hasSetTextAction()
+            LazyComposeActions.replaceText(rule, search, "zzzkxqvww")
+            waitText("Found 0 matching transfers in the loaded client view and selected collection. Page 1 of 1.")
+            LazyComposeActions.replaceText(rule, search, "QuartzZephyr")
             waitText(oneResult)
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("QuartzZephyr"))
             rule.onNodeWithText("Original torrent title: Original fixture").assertExists()
