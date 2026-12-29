@@ -971,15 +971,7 @@ internal fun ProtocolClientOperationsPanel(
                     beginWrite = { inFlightReceipt.get()?.let(receiptOwner::possibleWrite) == true },
                     settleReceipt = { result ->
                         inFlightReceipt.get()?.let { ticket ->
-                            val phase = receiptOwner.receipt(receiptKey)?.phase
-                            val outcome = when {
-                                result.complete || result.partial -> ClientOperationOutcome.Verified(hash, null)
-                                phase == ProtocolOperationReceiptOwner.Phase.PREFLIGHT ->
-                                    ClientOperationOutcome.Refused(hash, result.message)
-                                else -> ClientOperationOutcome.Uncertain(hash, result.message)
-                            }
-                            receiptOwner.complete(ticket, outcome)
-                            if (phase != ProtocolOperationReceiptOwner.Phase.PREFLIGHT && isOwnerCurrent()) onChanged()
+                            if (settleRecoveryReceipt(receiptOwner, receiptKey, ticket, result) && isOwnerCurrent()) onChanged()
                         }
                     })
             }

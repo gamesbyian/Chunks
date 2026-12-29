@@ -549,8 +549,16 @@ internal class TransmissionClient(
             exactWireInteger(args.opt("rpc-version")) == 17L && args.opt("incomplete-dir-enabled") == false
     }
 
-    internal suspend fun recoveryState(hash: String): RecoveryState? {
-        val row = readFileRow(ClientHashes.requireHash(hash), RECOVERY_FIELDS, searchBounded = true, exactDecimals = true)
+    internal suspend fun recoveryStatus(hash: String, expected: RecoveryState): Long? {
+        val observed = readRecoveryState(hash, unchangedFiles = expected.files) ?: return null
+        return observed.status.takeIf { observed.copy(status = expected.status) == expected }
+    }
+
+    internal suspend fun recoveryState(hash: String): RecoveryState? = readRecoveryState(hash, unchangedFiles = null)
+
+    private suspend fun readRecoveryState(hash: String, unchangedFiles: List<Pair<String, Long>>?): RecoveryState? {
+        val fields = if (unchangedFiles == null) RECOVERY_FIELDS else RECOVERY_FIELDS - "files"
+        val row = readFileRow(ClientHashes.requireHash(hash), fields, searchBounded = true, exactDecimals = true)
         val session = csrfSession?.generation ?: return null
         val state = row.exactFileInteger("status") ?: return null
         val dir = row.opt("downloadDir") as? String ?: return null
@@ -559,7 +567,7 @@ internal class TransmissionClient(
         val added = row.exactFileInteger("addedDate")?.takeIf { it > 0 } ?: return null
         if (RemotePaths.normalRoot(dir) != dir ||
             exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0) return null
-        return RecoveryState(state, dir, name, recoveryFiles(row) ?: return null, id, added, session)
+        return RecoveryState(state, dir, name, unchangedFiles ?: recoveryFiles(row) ?: return null, id, added, session)
     }
 
     internal suspend fun rebindRecovery(hash: String, expected: RecoveryState, target: String) =

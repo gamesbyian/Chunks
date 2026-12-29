@@ -12,6 +12,9 @@ import io.github.gamesbyian.chunks.storage.SftpReadTree
 import java.io.File
 import java.nio.file.Files
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -28,10 +31,11 @@ class TransmissionRecoveryInteropTest {
     @Test fun partialCopiesStayStopped() = recover(Layout.PARTIAL)
     @Test fun rejectsWrongContent() = recover(Layout.WRONG)
     @Test fun routeRevocationAfterRebindPreventsStart() = recover(Layout.INTACT, start = true, revoke = true)
+    @Test fun stopWaitingLetsTheNativeCheckFinishWithoutStarting() = recover(Layout.INTACT, start = true, stopWaiting = true)
 
     private enum class Layout { INTACT, RENAMED, SCATTERED, PARTIAL, WRONG }
 
-    private fun recover(layout: Layout, start: Boolean = false, revoke: Boolean = false) = runBlocking {
+    private fun recover(layout: Layout, start: Boolean = false, revoke: Boolean = false, stopWaiting: Boolean = false) = runBlocking {
         fun env(name: String) = System.getenv("CHUNKS_RECOVERY_FIXTURE_$name").orEmpty()
         val url = env("TRANSMISSION_URL")
         assumeTrue(url.startsWith("http://127.0.0.1:") && env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())
@@ -83,6 +87,28 @@ class TransmissionRecoveryInteropTest {
             }
             assertEquals(search.message, 1, search.plans.size)
             val plan = search.plans.single()
+            if (stopWaiting) {
+                val observation = async {
+                    recovery.restore(plan, start = true) { step ->
+                        if (step == "Verification: Files are being checked on the client") cancel()
+                    }
+                }
+                assertTrue(runCatching { observation.await() }.exceptionOrNull() is CancellationException)
+                val after = withTimeout(5_000) {
+                    var state = requireNotNull(client.recoveryState(hash))
+                    while (state.status == 1L || state.status == 2L) {
+                        delay(30)
+                        state = requireNotNull(client.recoveryState(hash))
+                    }
+                    state
+                }
+                assertEquals(before.copy(directory = File(plan.folder).parentFile!!.path), after)
+                val map = requireNotNull(client.readPieceMap(hash,
+                    io.github.gamesbyian.chunks.rpc.TransmissionPieceStates.VERSION))
+                assertEquals(plan.pieces, map.ranges.sumOf { it.downloaded })
+                assertFalse(File(old, name).exists())
+                return@runBlocking
+            }
             val restored = recovery.restore(plan, start) { step ->
                 if (revoke && step.startsWith("Waiting for Transmission")) allowed = false
             }

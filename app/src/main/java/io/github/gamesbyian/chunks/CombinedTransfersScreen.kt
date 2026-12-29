@@ -1226,7 +1226,7 @@ internal fun CombinedTransfersScreen(
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
     var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
     var protocolActionActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
-    var batchRecoveryActivity by rememberRecoveryStripItem(server?.authenticatedSession, privacyVisibilityRevision)
+    var batchRecoveryActivity by rememberRecoveryStripItem(batchIdentity, privacyVisibilityRevision)
     val activityItems = combinedTransferActivity(appActivity, addActivityByEnvironment, addReveal, onReviewAdd,
         aliasScopes.keys, labels, rowLabels, listRefresh, sources, sourcesByEnvironment, batchControls,
         localPrivacy.mayShow, recoveryActivity, batchRecoveryActivity, protocolActionActivity)
@@ -2684,6 +2684,11 @@ internal fun CombinedTransfersScreen(
             latestBatchIdentity.value == batchIdentity && live.serverMayShow &&
                 verifiedCombinedLifecycleOwner(live.server, live.serverId) === expectedServer
         }
+        if (more && batchControls.selected.size in 2..8) CombinedTransmissionSelectionRecovery(
+            protocolProfiles, protocolAllowed, sourcesByEnvironment, batchControls.selected, result.transfers,
+            !batchControls.batchRunning, batchRecoveryActivity, { batchRecoveryActivity = it },
+            onChanged = { protocolSources.reload(it) }
+        ) { profile -> latestBatchIdentity.value == batchIdentity && protocolOwnerCurrent(profile) }
         if ((more && batchControls.selected.isNotEmpty()) || clientMove.working)
             CombinedClientBatchTools(protocolSources, clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
                 protocolOwnerCurrent, server.takeIf { serverPrivacy?.mayShow == true && !it.staleOrMissing() }, serverId,
@@ -2754,6 +2759,32 @@ private fun CombinedSelectionRecoveryAction(
         .filter { !it.started && it.metadataPending != true }.sortedBy { it.hash }.toList()
     SelectedRemoteRecovery(owner, eligible, selection, environment.value, lease, enabled && !source.stale,
         activity, publish) { current(owner) }
+}
+
+@Composable
+private fun CombinedTransmissionSelectionRecovery(
+    profiles: List<CombinedReadOnlyProtocolProfile>, allowed: Set<EnvironmentId>,
+    sources: Map<EnvironmentId, EnvironmentTransferSnapshot>, selection: Set<UnifiedTransferKey>,
+    visible: List<UnifiedTransferObservation>, enabled: Boolean, activity: StripItem?, publish: (StripItem?) -> Unit,
+    onChanged: (EnvironmentId) -> Unit, ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
+) {
+    val environment = selection.first().environment
+    if (environment !in allowed || selection.any { it.environment != environment }) return
+    val profile = profiles.singleOrNull {
+        it.environment == environment && it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION &&
+            it.operations != null
+    } ?: return
+    val rows = visible.mapNotNull { observation ->
+        val key = observation.key
+        if (key !in selection || key.identity.v2 != null || !key.infoHash.matches(V1_TRANSFER_HASH) ||
+            observation.started != false || observation.metadataPending == true) return@mapNotNull null
+        val path = observation.reportedSaveFolder ?: return@mapNotNull null
+        val bytes = observation.sizeBytes ?: return@mapNotNull null
+        RemoteTransfer(key.infoHash, observation.originalName, bytes, observation.completedPayloadBytes ?: 0L, false, path)
+    }.sortedBy { it.hash }
+    SelectedTransmissionRecovery(profile, rows, selection,
+        enabled && sources[environment]?.canClaimCompleteLiveInventory == true && ownerCurrent(profile),
+        activity, publish, { onChanged(environment) }) { ownerCurrent(profile) }
 }
 
 @Composable
