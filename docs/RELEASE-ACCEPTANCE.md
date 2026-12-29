@@ -8,6 +8,10 @@
 
 **Repository governance verification:** On the 2026-11-21 read, the public branch endpoint reported `main.protected=false` and an active ruleset exposed deletion/non-fast-forward restrictions, but no visible required-status rule. A fresh 2026-11-24 read on `1046dbb5` still reported `protected=false`. Classic branch-protection inspection returned HTTP 403, and the only listed GitHub environment was `github-pages`. This is an **unverified release governance gate**, tracked in [#10](https://github.com/gamesbyian/Chunks/issues/10), not permission to presume no other rules exist or to silently waive source-exact checks. An authorized administrator must verify configured effective rules, PR-only merges and required status contexts. Required checks must be always-emitted or otherwise explicitly resolved for docs-only/path-filtered PRs; do not require absent optional jobs.
 
+## Engineering consolidation before final qualification
+
+- [ ] The scheduled [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md) has completed at an identified integrated commit; whole-codebase coverage and material corrections/justified exceptions are reconciled in the existing handoff/issue, with affected verification and measured performance evidence. Resolve known material gaps or obtain explicit owner disposition. This is part of consolidated review and the existing final go/no-go decision, not a new functional scoring gate. Ordinary owner testing builds may continue before this is done; freeze the final successor after consolidation.
+
 ## Making the test candidate
 
 Only after the owner authorizes testing:
