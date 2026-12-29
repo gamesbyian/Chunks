@@ -1,6 +1,6 @@
 name: Build signed Chunks release APK (manual)
 
-# Manual main-only persistent-key owner updates. A stable signing key and
+# Trusted-main persistent-key owner updates. A stable signing key and
 # certificate pin are mandatory in both modes; no unsigned fallback.
 on:
   workflow_dispatch:
@@ -10,12 +10,17 @@ on:
         type: boolean
         required: true
         default: false
+  push:
+    branches: [main]
+    paths:
+      - 'docs/OWNER-APK-REQUEST.md'
 
 permissions:
   contents: write
 
 # Actions are pinned to reviewed immutable git SHAs to prevent mutable tag drift.
-# Keep manual, trusted main-only signing and exact-artifact verification.
+# Keep trusted main-only signing and exact-artifact verification.
+# The owner-only merged request path can never publish a prerelease.
 
 concurrency:
   group: chunks-signed-release
@@ -23,7 +28,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.actor == github.repository_owner))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -34,8 +39,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Verify exact trusted source checkout
         run: test "$(git rev-parse HEAD)" = "$CHUNKS_SOURCE_SHA"
+      - name: Verify explicit merged owner build request before reading signing secrets
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          request='docs/OWNER-APK-REQUEST.md'
+          test -s "$request"
+          test "$(git diff --name-only HEAD^ HEAD -- "$request")" = "$request"
       - name: Validate signing secrets and certificate pin
         env:
           KEYSTORE_B64: ${{ secrets.CHUNKS_RELEASE_KEYSTORE_BASE64 }}
@@ -92,7 +105,7 @@ jobs:
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
       - name: JVM tests for publication
-        if: inputs.publish_prerelease
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_prerelease == true
         run: gradle --no-daemon -Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker" :app:testDebugUnitTest
       - name: Build permanently signed APK
         env:
@@ -110,7 +123,7 @@ jobs:
       - name: Verify signature, rename and write receipt
         env:
           EXPECTED_CERT: ${{ vars.CHUNKS_SIGNING_CERT_SHA256 }}
-          PUBLISH_PRERELEASE: ${{ inputs.publish_prerelease }}
+          PUBLISH_PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_prerelease == true }}
         run: |
           set -euo pipefail
           out=app/build/outputs/apk/release
@@ -143,6 +156,7 @@ jobs:
             echo "Source commit: $CHUNKS_SOURCE_SHA"
             echo "Source tree: $(git rev-parse HEAD^{tree})"
             echo "Workflow run: $GITHUB_RUN_ID"
+            echo "Workflow event: $GITHUB_EVENT_NAME"
             echo "Prerelease requested: $PUBLISH_PRERELEASE"
             if [ "$PUBLISH_PRERELEASE" != "true" ]; then
               echo "Owner test artifact only; full JVM suite not rerun by this workflow."
@@ -153,7 +167,7 @@ jobs:
           } > "$out/CHUNKS-RELEASE-SHA256.txt"
           cat "$out/CHUNKS-RELEASE-SHA256.txt"
       - name: Publish immutable signed owner-update prerelease
-        if: inputs.publish_prerelease
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_prerelease == true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

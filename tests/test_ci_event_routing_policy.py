@@ -399,7 +399,13 @@ class CiDispatchRelevance(unittest.TestCase):
         skills = workflow("portable-agent-skills.yml")
         self.assertEqual(("main",), push_branches(event_block(block(skills, "on"), "push")))
         self.assertIn("  pull_request:", block(skills, "on"))
-        for name in ("release-apk.yml", "publish-debug-apk.yml",
+        signed = block(workflow("release-apk.yml"), "on")
+        self.assertIn("  workflow_dispatch:", signed)
+        self.assertNotIn("  pull_request:", signed)
+        self.assertNotIn("  pull_request_target:", signed)
+        self.assertEqual(("main",), push_branches(event_block(signed, "push")))
+        self.assertEqual("    branches: [main]\n    paths:\n      - \'docs/OWNER-APK-REQUEST.md\'", event_block(signed, "push").strip("\n"))
+        for name in ("publish-debug-apk.yml",
                      "seedhost-active-start-once.yml", "seedhost-android-mutation-once.yml"):
             with self.subTest(file=name):
                 on = block(workflow(name), "on")
