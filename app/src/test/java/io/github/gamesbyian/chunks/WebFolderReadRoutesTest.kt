@@ -85,6 +85,12 @@ class WebFolderReadRoutesTest {
         val alternateOrigin = requireNotNull(SeedboxFileAccess.derive(
             login.copy(endpoint = "https://alice.ds12345.seedhost.eu/rutorrent2/"), root))
         assertFalse(alternateOrigin.sameLoginOrigin)
+        val whatbox = requireNotNull(SeedboxFileAccess.derive(
+            login.copy(endpoint = "https://fixture.whatbox.ca/rutorrent/"), "/home/alice/files/Films"))
+        assertEquals("/home/alice/files", whatbox.root)
+        assertEquals("https://fixture.whatbox.ca/private/files/", whatbox.folder.base)
+        assertTrue(whatbox.sameLoginOrigin)
+        assertNull(SeedboxFileAccess.derive(login.copy(endpoint = "https://fixture.whatbox.ca/rutorrent/"), "/home/alice/custom"))
 
         val payload = bytes(524_288)
         val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Clip #1.mkv",
@@ -168,6 +174,9 @@ class WebFolderReadRoutesTest {
         val before = server.asked.size
         assertThrows(IOException::class.java) { reader.size(web, "", listOf("a.bin")) { false } }
         assertEquals("a sign-out sends nothing", before, server.asked.size)
+        val offline = WebFolderReader({ emptyList() }, server)
+        assertThrows(MappedTree.Refused::class.java) { offline.size(web, "", listOf("a.bin")) { true } }
+        assertEquals("an unavailable endpoint sends nothing", before, server.asked.size)
     }
 
     private val names = linkedMapOf("Sub é/01 #1 & more?.mkv" to bytes(70_000), "extra.srt" to bytes(33_333), "last.nfo" to bytes(900))

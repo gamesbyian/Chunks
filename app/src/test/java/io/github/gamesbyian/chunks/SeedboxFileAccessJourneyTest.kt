@@ -60,6 +60,30 @@ class SeedboxFileAccessJourneyTest {
 
     @Test fun aDifferentFilePasswordStillUsesTheDerivedMapping() = verifyJourney(separate = true)
 
+    @Test fun unknownProviderOpensManualSetupWithoutCheckingAnyRemoteFiles() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val id = "unknown-seedbox-fixture"
+        val store = RemotePathRuleStore(context)
+        rule.setContent {
+            ChunksTheme {
+                Column {
+                    val access = remember { FileAccessState() }
+                    FileAccessRules(access, id, store)
+                    FileAccessEditor(id, "Fixture", true, access, store, ::mappedTree,
+                        System::currentTimeMillis, rememberRemotePathFolderPicker(), "this transfer",
+                        suggestRoot = { "/data/torrents" }, proofs = { error("Manual setup must wait for an explicit check") },
+                        login = { RemoteCredentials("https://unrecognized.example/rpc", "alice", "fixture") },
+                        begin = true) { _, _, _ -> }
+                }
+            }
+        }
+        rule.waitUntil(10_000) {
+            runCatching { rule.onNodeWithText("Downloads folder on the client").fetchSemanticsNode(); true }.getOrDefault(false)
+        }
+        rule.onNodeWithText("Verify using saved sign-in").assertDoesNotExist()
+        assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())
+    }
+
     private fun verifyJourney(separate: Boolean) {
         val login = RemoteCredentials("https://ds12345.seedhost.eu/alice/rutorrent/", "alice", if (separate) "rpc-only" else secret)
         val root = "/home1/alice/downloads"
