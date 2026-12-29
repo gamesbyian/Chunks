@@ -44,6 +44,16 @@ internal fun <T : Any> rememberTransferInventorySearch(
     if (rawQuery.isBlank() || candidateCount <= IMMEDIATE_TRANSFER_COUNT) {
         return remember(rawQuery, *inputs) { search {} }
     }
+    return rememberBackgroundInventorySearch(rawQuery, *inputs, search = search)
+}
+
+/** Drop the previous result slot and cancel its work when the query or observed inputs change. */
+@Composable
+private fun <T : Any> rememberBackgroundInventorySearch(
+    rawQuery: String,
+    vararg inputs: Any?,
+    search: (() -> Unit) -> T
+): T? {
     val result = remember(rawQuery, *inputs) { mutableStateOf<T?>(null) }
     LaunchedEffect(result) {
         result.value = withContext(Dispatchers.Default) {
@@ -52,6 +62,31 @@ internal fun <T : Any> rememberTransferInventorySearch(
         }
     }
     return result.value
+}
+
+/**
+ * Stable read-only search into an already observed per-transfer file inventory.
+ * Returned indices always refer to ORIGINAL provider positions, so file
+ * mutation adapters never receive a filtered-list position as authority.
+ */
+internal fun matchingFileIndices(
+    paths: List<String>, rawQuery: String, checkActive: () -> Unit = {}
+): List<Int> {
+    val query = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.FILES)
+    if (query.isBlank) return paths.indices.toList()
+    return paths.indices.filter { index ->
+        checkActive()
+        query.cost(paths[index]) != null
+    }
+}
+
+/** Null is a pending search. A changed inventory or query gets a new result slot. */
+@Composable
+internal fun rememberMatchingFileIndices(paths: List<String>, rawQuery: String): List<Int>? {
+    if (rawQuery.isBlank()) return remember(paths.size) { paths.indices.toList() }
+    return rememberBackgroundInventorySearch(rawQuery, paths) { checkActive ->
+        matchingFileIndices(paths, rawQuery, checkActive)
+    }
 }
 
 @Composable
