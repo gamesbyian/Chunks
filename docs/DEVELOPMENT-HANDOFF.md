@@ -2,11 +2,11 @@
 
 Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/V1-COMPLETION-REGISTER.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
 
-## Current state — December 26: functional development complete; visual refinement authorized
+## Current state — visual refinement authorized; one functional residual reopened December 28
 
 **Progress:** see the [canonical functional scoring projection](audits/V1-COMPLETION-REGISTER.md#functional-completion-measurement-active-baseline-2026-12-22). Check live main for newer work.
 
-**Owner direction:** software-only functional development is complete; do not reopen finished features or start speculative ones. The functional test candidate is frozen at `819e0b8f54d8985210d3d2be68af9ae61d534864` and preliminary visual atlas acquisition was authorized and performed. The owner now authorizes active visual refinement, explicitly replacing the chronological progress-bar appearance. Start from the [visual refinement implementation handoff](design/V1-VISUAL-REFINEMENT-HANDOFF-2026-12-26.md) and [updated progress contract](TRANSFER-PROGRESS-CHUNKS.md). Preserve baseline artifacts; later exact-build atlas refresh and acceptance are separate. Physical testing, broad qualification and release remain subject to their existing owner steps; no publication during visual work.
+**Owner direction:** software-only functional development was assessed complete on December 26. December 28 owner review established one concrete existing functional residual: automated remote moved/renamed file recovery (O100), now recorded at 3/4. See [recovery source reconciliation](TRANSFER-FILE-RECOVERY.md#december-28-owner-review-automated-remote-recovery-remains-open-o100) and the pending ninth hands-on batch. Do not reopen other finished features or start speculative ones. The functional test candidate is frozen at `819e0b8f54d8985210d3d2be68af9ae61d534864` and preliminary visual atlas acquisition was authorized and performed. The owner now authorizes active visual refinement, explicitly replacing the chronological progress-bar appearance. Start from the [visual refinement implementation handoff](design/V1-VISUAL-REFINEMENT-HANDOFF-2026-12-26.md) and [updated progress contract](TRANSFER-PROGRESS-CHUNKS.md). Preserve baseline artifacts; later exact-build atlas refresh and acceptance are separate. Physical testing, broad qualification and release remain subject to their existing owner steps; no publication during visual work.
 
 ### Done in [#3964](https://github.com/gamesbyian/Chunks/pull/3964)
 
