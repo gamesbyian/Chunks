@@ -2677,26 +2677,13 @@ internal fun CombinedTransfersScreen(
                 }
             }
         )
-        if (more && batchControls.selected.size in 2..8 && serverPrivacy?.mayShow == true && server != null &&
-            serverId != null && server.fullView) {
-            val selectedVisible = result.transfers.asSequence().map { it.key }.filter { it in batchControls.selected }.toSet()
-            val selectedServer = batchControls.selected.intersect(selectedVisible).filter { it.environment == serverId }
-            val boundServer = verifiedCombinedLifecycleOwner(server, serverId)
-            val eligible = selectedServer.mapNotNull { chosen ->
-                authenticatedExactRemovalRow(chosen, server, serverId)?.takeUnless {
-                    it.started || it.metadataPending == true
-                }
-            }.sortedBy { it.hash }
-            val lease = server.lifecycle
-            if (boundServer != null && lease != null) {
-                SelectedRemoteRecovery(boundServer, eligible, batchControls.selected, serverId.value, lease,
-                    !server.stale && !batchControls.batchRunning, batchRecoveryActivity,
-                    publish = { batchRecoveryActivity = it }) {
-                    val live = latestDetailScope.value
-                    latestBatchIdentity.value == batchIdentity && live.serverMayShow &&
-                        verifiedCombinedLifecycleOwner(live.server, live.serverId) === boundServer
-                }
-            }
+        if (more && serverPrivacy?.mayShow == true) CombinedSelectionRecoveryAction(
+            server, serverId, batchControls.selected, result.transfers, !batchControls.batchRunning,
+            batchRecoveryActivity, { batchRecoveryActivity = it }
+        ) { expectedServer ->
+            val live = latestDetailScope.value
+            latestBatchIdentity.value == batchIdentity && live.serverMayShow &&
+                verifiedCombinedLifecycleOwner(live.server, live.serverId) === expectedServer
         }
         if ((more && batchControls.selected.isNotEmpty()) || clientMove.working)
             CombinedClientBatchTools(protocolSources, clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
@@ -2754,6 +2741,27 @@ internal fun CombinedTransfersScreen(
  * The caller supplies only the already observed inventory and exact visible owner scopes.
  * Keep the fallback media session and its current authorization witness in one composition group.
  */
+@Composable
+private fun CombinedSelectionRecoveryAction(
+    source: CombinedServerSource?,
+    environment: EnvironmentId?,
+    selection: Set<UnifiedTransferKey>,
+    visible: List<UnifiedTransferObservation>,
+    enabled: Boolean,
+    activity: StripItem?,
+    publish: (StripItem?) -> Unit,
+    current: (RTorrentRemote) -> Boolean
+) {
+    if (selection.size !in 2..8 || source == null || environment == null || !source.fullView) return
+    val owner = verifiedCombinedLifecycleOwner(source, environment) ?: return
+    val lease = source.lifecycle ?: return
+    val eligible = visible.asSequence().filter { it.key.environment == environment && it.key in selection }
+        .mapNotNull { authenticatedExactRemovalRow(it.key, source, environment) }
+        .filter { !it.started && it.metadataPending != true }.sortedBy { it.hash }.toList()
+    SelectedRemoteRecovery(owner, eligible, selection, environment.value, lease, enabled && !source.stale,
+        activity, publish) { current(owner) }
+}
+
 @Composable
 private fun rememberCombinedObservedInventory(
     context: Context,
