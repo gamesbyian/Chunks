@@ -163,6 +163,13 @@ internal class RemotePathRuleStore(context: Context) {
         edit.commit()
     }
 
+    /** Rolls back only the exact rule installed by this attempt. */
+    fun remove(clientId: String, rule: RemotePathRule): Boolean = synchronized(lock) {
+        val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
+        if (rule !in current) return false
+        prefs.edit().putString(key(clientId), encode(current - rule)).commit()
+    }
+
     /** True when any client's rule still uses [treeUri], so its read grant must be kept. */
     fun treeInUse(treeUri: String): Boolean = synchronized(lock) {
         prefs.all.values.any { value -> ((decode(value as? String) as? Read.Rules)?.rules ?: emptyList()).any { it.treeUri == treeUri } }

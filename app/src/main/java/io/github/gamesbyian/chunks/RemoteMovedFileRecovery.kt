@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.rpc.RTorrentPieceStates
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteHashRecheckOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.IOException
@@ -84,7 +85,10 @@ internal class RemoteMovedFileRecovery(
     }
 
     /** Never Start on acknowledgement, timeout, a changed registration or partial verification. */
-    suspend fun restore(plan: Plan, start: Boolean, progress: (String) -> Unit = {}): RestoreResult {
+    suspend fun restore(plan: Plan, start: Boolean, progress: (String) -> Unit = {}): RestoreResult =
+        withContext(RemoteWriteOwnerFence(authorized)) { restoreReviewed(plan, start, progress) }
+
+    private suspend fun restoreReviewed(plan: Plan, start: Boolean, progress: (String) -> Unit): RestoreResult {
         val layout = definitionLayout(plan.definition) ?: return RestoreResult("The reviewed definition changed.")
         if (!authorized() || editor.read() != plan.old ||
             !RecoveryDirectoryScan(tree, root, authorized).missingOriginal(plan.old.directory, layout) ||
@@ -114,6 +118,7 @@ internal class RemoteMovedFileRecovery(
         // The new directory must have invalidated the old hash check before an idle bitfield can prove anything.
         val unchecked = remote.call("d.is_hash_checked", listOf(row.hash)) == 0L
         progress("Waiting for rTorrent to verify the files")
+        if (!authorized()) return RestoreResult("Folder changed. File-access permission ended before recheck.")
         val submitted = remote.requestHashRecheck(row.hash, row.name, moved.directory)
         if (submitted is RemoteHashRecheckOutcome.Uncertain)
             return RestoreResult("Folder changed. Recheck outcome is uncertain. Inspect Recheck status before starting.")
@@ -121,6 +126,7 @@ internal class RemoteMovedFileRecovery(
             awaitVerifiedMap(moved, plan.pieces, unchecked || submitted is RemoteHashRecheckOutcome.HashingObserved)
         } ?: false
         if (!verified) return RestoreResult("Folder changed. Full verification is still unconfirmed. Check the transfer before starting.")
+        if (!authorized()) return RestoreResult("File-access permission ended. Refresh the transfer before starting.")
         if (!start) return RestoreResult("Files verified. Transfer kept stopped.", complete = true)
         if (!authorized() || remote.transferFolder(row) != moved) return RestoreResult("Files verified. Start permission or registration changed.")
         return when (remote.setStarted(row.hash, true)) {
