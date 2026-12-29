@@ -19,11 +19,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,7 +47,12 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UniversalAddDisplayStage
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
+import io.github.gamesbyian.chunks.privacy.activityOrNull
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** One thing under way, or its brief result. [done] of [total] only when both are really known. */
 internal data class StripItem(
@@ -249,3 +257,83 @@ internal fun addStripItem(receipt: UniversalAddTransferReceipt, review: (Environ
 }
 
 private val NO_STEPS = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, MediaActivityStep>())
+
+private data class FooterTransferAdmission(
+    val labels: Map<EnvironmentId, String> = emptyMap(),
+    val showLocalAction: Boolean = false
+)
+
+/** The app footer may show an exact receipt outside a client gate only for an unlocked-by-policy scope. */
+@Composable
+internal fun RootTransferActivity(
+    adds: List<Pair<EnvironmentId, StripItem>>,
+    reveal: AddReveal?,
+    review: (EnvironmentId) -> Unit,
+    remote: EnvironmentId?,
+    aliasScope: String,
+    profiles: List<CombinedReadOnlyProtocolProfile>,
+    refresh: () -> Unit,
+    localActivity: StripItem?
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
+    val visibility = TransferPrivacyRuntime.visibilityRevision
+    val activity = context.activityOrNull()
+    val admission = androidx.compose.runtime.key(context, revision, visibility, remote, aliasScope, profiles) {
+        val admitted by produceState(FooterTransferAdmission()) {
+            value = withContext(Dispatchers.IO) {
+                val store = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore(context)
+                fun canShow(scope: String?) = scope != null &&
+                    store.mode(scope) == io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER
+                val localScope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+                val localUnlockedByPolicy = canShow(localScope)
+                val labels = buildMap {
+                    if (localUnlockedByPolicy) put(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "this device")
+                    if (remote != null && canShow(io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
+                            .fromAuthenticatedAliasScope(aliasScope))) put(remote, "rTorrent")
+                    for (profile in profiles)
+                        if (canShow(CombinedReadOnlyProtocolAdmission.privacyScope(profile)))
+                            put(profile.environment, profile.label)
+                }
+                FooterTransferAdmission(labels,
+                    localUnlockedByPolicy || TransferPrivacyVisibility.current(context, activity, localScope).mayShow)
+            }
+        }
+        admitted
+    }
+    val labels = admission.labels
+    val added = addedStripItem(reveal, labels::get, review, waitForList = false)
+    ActivityStrip(buildList {
+        added?.let(::add)
+        if (admission.showLocalAction) localActivity?.let(::add)
+        adds.forEach { (environment, item) -> if (environment in labels) add(item) }
+        TransferRemovals.runs.forEach { run ->
+            if (run.key.environment in labels) add(removalStripItem(run, refresh))
+        }
+    })
+}
+
+@Composable
+internal fun LocalTransferOperationActivity(
+    message: String?, needsAttention: Boolean, shared: MutableState<StripItem?>?, dismissed: () -> Unit
+) {
+    val dismiss by androidx.compose.runtime.rememberUpdatedState(dismissed)
+    val item = remember(message, needsAttention) {
+        message?.let {
+            StripItem("local-screen", it, running = false, problem = needsAttention, justNow = !needsAttention,
+                details = if (needsAttention) listOf(it) else emptyList(),
+                dismiss = if (needsAttention) ({ dismiss() }) else null)
+        }
+    }
+    LaunchedEffect(item) {
+        if (item?.justNow == true) {
+            delay(TERMINAL_MS)
+            dismiss()
+        }
+    }
+    if (shared == null) ActivityStrip(listOfNotNull(item))
+    else {
+        SideEffect { shared.value = item }
+        DisposableEffect(shared) { onDispose { shared.value = null } }
+    }
+}

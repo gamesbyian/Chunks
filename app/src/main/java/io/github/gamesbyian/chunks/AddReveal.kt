@@ -156,15 +156,18 @@ internal fun LeaveAddWhenVerified(reveal: AddReveal, inAdd: Boolean, inTransfers
 
 /** The short confirmation. [review] opens the Add's own receipt, which stays there until the next Add. */
 @Composable
-internal fun addedStripItem(reveal: AddReveal?, label: (EnvironmentId) -> String?, review: (EnvironmentId) -> Unit): StripItem? {
+internal fun addedStripItem(
+    reveal: AddReveal?, label: (EnvironmentId) -> String?, review: (EnvironmentId) -> Unit, waitForList: Boolean = true
+): StripItem? {
     val said = reveal?.confirmation
     val client = said?.let { label(it.key.environment) }
     val readable = readingTime(STRIP_MS)
-    LaunchedEffect(said, reveal?.notListed, client == null) {
+    LaunchedEffect(said, reveal?.notListed, client == null, waitForList) {
         if (said == null) return@LaunchedEffect
         // Its list may still be on its way. A client that stays locked is never named.
         if (client == null) { delay(WAIT_MS); reveal.forget(said.key.environment); return@LaunchedEffect }
         delay(readable)
+        if (!waitForList) { reveal.said(said); return@LaunchedEffect }
         // While the list is still being read, it stays to say how that ended.
         val waited = reveal.target != null
         snapshotFlow { reveal.target }.first { it == null }
