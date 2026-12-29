@@ -67,6 +67,9 @@ class LocalCompletionNoticePrivacyTest {
 
     @Test fun membershipRequiresJournalThenFreshExactHybridAndLeavesBothAliasesUntouched() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val owner = LocalCompletionNotices
+        // Other Robolectric completion cases can leave receipts in the process-wide owner.
+        assertTrue("Start this collection journey with an empty receipt history", owner.clearHistory(context))
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
             "Local transfers", NotificationManager.IMPORTANCE_LOW))
@@ -85,7 +88,6 @@ class LocalCompletionNoticePrivacyTest {
         assertTrue(collections.add(local, record, "Existing"))
         val bystander = requireNotNull(row.verifiedV2Identity?.v2)
         assertTrue(collections.add(local, bystander, "Other"))
-        val owner = LocalCompletionNotices
         val action = LocalCompletionWatches.CollectionAction("Linux", TransferPrivacyPolicyStore.revision)
         assertFalse(owner.watches.watch(row, selected, LocalCompletionWatches.Rule("Not both", offerHandoff = true), action))
         fun runWatch(token: String, changed: Boolean) {
