@@ -258,6 +258,11 @@ internal fun addStripItem(receipt: UniversalAddTransferReceipt, review: (Environ
 
 private val NO_STEPS = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, MediaActivityStep>())
 
+private data class FooterTransferAdmission(
+    val labels: Map<EnvironmentId, String> = emptyMap(),
+    val showLocalAction: Boolean = false
+)
+
 /** The app footer may show an exact receipt outside a client gate only for an unlocked-by-policy scope. */
 @Composable
 internal fun RootTransferActivity(
@@ -273,32 +278,34 @@ internal fun RootTransferActivity(
     val context = androidx.compose.ui.platform.LocalContext.current
     val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
     val visibility = TransferPrivacyRuntime.visibilityRevision
-    val localGate = localActivity != null
     val activity = context.activityOrNull()
-    val labels = androidx.compose.runtime.key(context, revision, visibility, localGate, remote, aliasScope, profiles) {
-        val admitted by produceState<Map<EnvironmentId, String>>(emptyMap()) {
+    val admission = androidx.compose.runtime.key(context, revision, visibility, remote, aliasScope, profiles) {
+        val admitted by produceState(FooterTransferAdmission()) {
             value = withContext(Dispatchers.IO) {
                 val store = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore(context)
                 fun canShow(scope: String?) = scope != null &&
                     store.mode(scope) == io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER
-                buildMap {
-                    val localScope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
-                    if (canShow(localScope) || localGate && TransferPrivacyVisibility.current(context, activity, localScope).mayShow)
-                        put(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "this device")
+                val localScope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+                val localUnlockedByPolicy = canShow(localScope)
+                val labels = buildMap {
+                    if (localUnlockedByPolicy) put(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "this device")
                     if (remote != null && canShow(io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
                             .fromAuthenticatedAliasScope(aliasScope))) put(remote, "rTorrent")
                     for (profile in profiles)
                         if (canShow(CombinedReadOnlyProtocolAdmission.privacyScope(profile)))
                             put(profile.environment, profile.label)
                 }
+                FooterTransferAdmission(labels,
+                    localUnlockedByPolicy || TransferPrivacyVisibility.current(context, activity, localScope).mayShow)
             }
         }
         admitted
     }
+    val labels = admission.labels
     val added = addedStripItem(reveal, labels::get, review, waitForList = false)
     ActivityStrip(buildList {
         added?.let(::add)
-        if (io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL in labels) localActivity?.let(::add)
+        if (admission.showLocalAction) localActivity?.let(::add)
         adds.forEach { (environment, item) -> if (environment in labels) add(item) }
         TransferRemovals.runs.forEach { run ->
             if (run.key.environment in labels) add(removalStripItem(run, refresh))
