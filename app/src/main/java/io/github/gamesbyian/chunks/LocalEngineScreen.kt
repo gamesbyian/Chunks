@@ -5,7 +5,6 @@ import android.content.Context
 import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -84,19 +83,15 @@ import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import io.github.gamesbyian.chunks.engine.LocalTrackerRepairOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
-import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.canRepairMissingTrackers
 import io.github.gamesbyian.chunks.engine.matchesTrackerRepair
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.UniversalAddDisplayProjector
-import io.github.gamesbyian.chunks.model.LocalInventoryFrame
 import io.github.gamesbyian.chunks.snapshots.LocalInventorySnapshotPanel
 import io.github.gamesbyian.chunks.snapshots.SnapshotFilePriorities
 import io.github.gamesbyian.chunks.snapshots.applyLocalSnapshotAlias
 import io.github.gamesbyian.chunks.snapshots.SnapshotSettingsCapture
-import io.github.gamesbyian.chunks.model.LocalInventoryFreshness
-import io.github.gamesbyian.chunks.model.LocalProgressHistory
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import io.github.gamesbyian.chunks.model.ManualCollectionPager
 import io.github.gamesbyian.chunks.model.LocalQueueFilter
@@ -146,42 +141,6 @@ internal class LocalMoveServer(
     val aliasScope: String,
     val observe: suspend (String) -> TransferMove.Observation
 )
-
-private data class LocalScreenReadout(
-    val transfers: List<LocalTransferStatus>?,
-    val filesHash: String?,
-    val files: List<LocalTransferFile>?,
-    val restoreNotice: String?,
-    val revision: Long
-)
-
-/**
- * One screen observation lane per process, not per navigation instance.
- * If a libtorrent JNI call never returns, leaving and reopening the screen
- * cannot create a second blocked worker or a growing backlog of reads.
- */
-private object LocalScreenReader {
-    // Fixed phase only; no paths, transfer identity or native exception text.
-    val diagnosticPhase = java.util.concurrent.atomic.AtomicReference("not-observed")
-    val revision get() = LocalMutationFence.revision
-    val pump = LocalScreenObservationPump<LocalScreenReadout>(
-        java.util.concurrent.Executors.newSingleThreadExecutor { task ->
-            Thread(task, "chunks-local-screen-status").apply { isDaemon = true }
-        }
-    )
-}
-
-/** Read-only first-failure evidence; never starts, retries or consumes a poll. */
-internal fun localInventoryObservationDiagnostic(): String {
-    val age = LocalScreenReader.pump.inFlightMillis()
-    val phase = LocalScreenReader.diagnosticPhase.get()
-    val flight = when {
-        age == null -> "idle"
-        age >= 15_000 -> "overdue"
-        else -> "active"
-    }
-    return "local_poll=$flight local_poll_phase=$phase"
-}
 
 /**
  * Process-memory-only reviewed local .torrent. Never Bundle/save metainfo:
@@ -346,20 +305,13 @@ internal fun LocalEngineScreen(
     var registeredNames by remember {
         mutableStateOf(nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE))
     }
-    var inventoryFrame by remember {
-        mutableStateOf(LocalInventoryFrame<LocalTransferStatus>(emptyList(),
-            stale = LocalScreenReader.revision.blocksMutations()))
-    }
-    // An initial empty Compose list is not an observed empty engine. Restore
-    // comparisons require at least one actually accepted native list read.
-    var hasConfirmedLocalInventory by remember { mutableStateOf(false) }
-    // Accept timestamp is updated only by the exact current native poll generation.
-    var lastAcceptedInventoryAt by remember { mutableStateOf(0L) }
-    val transfers = inventoryFrame.entries
-    val inventoryStale = inventoryFrame.stale || LocalScreenReader.revision.blocksMutations()
-    LocalArchiveAutomaticObservation(transfers, lastAcceptedInventoryAt, inventoryStale)
+    val inventory = remember { LocalDeviceInventory() }
+    LaunchedEffect(inventory, context) { inventory.observe(context) }
+    val transfers = inventory.frame.entries
+    val inventoryStale = inventory.frame.stale || LocalMutationFence.revision.blocksMutations()
+    LocalArchiveAutomaticObservation(transfers, inventory.acceptedAt, inventoryStale)
     val addInventoryReady = LocalUniversalAddAdapter.inventoryReadyForReview(
-        hasConfirmedLocalInventory, inventoryStale)
+        inventory.confirmed, inventoryStale)
     var transferPage by remember { mutableStateOf(0) }
     val listSettings = rememberLocalTransferListSettings(context, searchState, initialSearch, onSearchConsumed)
     // View-only disclosure; no native engine work is started by these flags.
@@ -412,8 +364,6 @@ internal fun LocalEngineScreen(
             }
         }
     }
-    var filesFor by remember { mutableStateOf<String?>(null) }
-    var files by remember { mutableStateOf<List<LocalTransferFile>?>(null) }
     val localReviewHolder = pendingAddState ?: remember { mutableStateOf<PendingLocalAdd?>(null) }
     var pending by localReviewHolder
     var snapshotRestoreDraft by remember { mutableStateOf<LocalSnapshotStoppedRestoreDraft?>(null) }
@@ -490,10 +440,6 @@ internal fun LocalEngineScreen(
             if (sourceReadJob === read) sourceReadJob = null
         }
     }
-    val progressHistory = remember { LocalProgressHistory() }
-    var observedDeltas by remember {
-        mutableStateOf<Map<String, LocalProgressHistory.ObservedDelta>>(emptyMap())
-    }
 
     fun localTorrentAddWitness(stage: String) {
         if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
@@ -508,15 +454,13 @@ internal fun LocalEngineScreen(
         onBlocked: (() -> Unit)? = null,
         operation: suspend () -> Unit
     ) {
-        if (busy || inventoryFrame.stale || !LocalScreenReader.revision.beginMutation()) {
+        if (busy || inventory.frame.stale || !LocalMutationFence.revision.beginMutation()) {
             message = "A prior native action needs a fresh confirmed transfer list before another change."
             onBlocked?.invoke()
             return
         }
         // A new native mutation invalidates cross-command growth attribution.
-        progressHistory.clear()
-        observedDeltas = emptyMap()
-        inventoryFrame = inventoryFrame.copy(stale = true)
+        inventory.invalidateForMutation()
         busy = true
         // An accepted Add must not be cancelled just because its Compose route
         // is removed. Other mutations keep their existing screen lifetime.
@@ -529,8 +473,8 @@ internal fun LocalEngineScreen(
             try { operation() } finally {
                 adding?.attention = problemOutcome != null && problemOutcome == message
                 adding?.working = false
-                LocalScreenReader.revision.settledMutation()
-                inventoryFrame = inventoryFrame.copy(stale = true)
+                LocalMutationFence.revision.settledMutation()
+                inventory.markStale()
                 busy = false
             }
         }
@@ -767,85 +711,6 @@ internal fun LocalEngineScreen(
     // The ongoing notification is how Android lets downloads continue in the background.
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    var restoreNotice by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        var tick = 0
-        val pace = LocalScreenReadPace()
-        while (true) {
-            // Consume exactly one completed native observation without awaiting JNI
-            // on this coroutine. A read that never returns must not freeze the UI.
-            when (val outcome = LocalScreenReader.pump.takeCompleted()) {
-                is LocalScreenPollOutcome.Fresh -> {
-                    val frame = outcome.value
-                    // A sample scheduled before an uncertain mutation cannot
-                    // clear its safety latch, even if it finishes afterward.
-                    if (LocalScreenReader.revision.acceptObservation(frame.revision, frame.transfers)) {
-                        LocalScreenReader.diagnosticPhase.set(if (frame.transfers == null) "accepted-unavailable" else "accepted-inventory")
-                        if (frame.transfers != null) {
-                            hasConfirmedLocalInventory = true
-                            lastAcceptedInventoryAt = System.currentTimeMillis()
-                        }
-                        inventoryFrame = LocalInventoryFreshness.advance(inventoryFrame, frame.transfers)
-                        observedDeltas = if (frame.transfers != null) {
-                            progressHistory.observe(frame.transfers, SystemClock.elapsedRealtime())
-                        } else {
-                            progressHistory.clear()
-                            emptyMap()
-                        }
-                        restoreNotice = frame.restoreNotice
-                        if (frame.transfers != null && frame.filesHash != null &&
-                            frame.filesHash == filesFor) files = frame.files
-                        frame.transfers?.let { TransferProgressChunks.observeLocal(context, it) }
-                    }
-                }
-                LocalScreenPollOutcome.Unavailable -> {
-                    LocalScreenReader.diagnosticPhase.set("worker-unavailable")
-                    progressHistory.clear()
-                    observedDeltas = emptyMap()
-                    inventoryFrame = LocalInventoryFreshness.advance(inventoryFrame, null)
-                }
-                null -> Unit
-            }
-            // A hung native read cannot produce an exception or be cancelled.
-            // Retain the last known queue but withhold mutations until a new,
-            // genuinely successful observation eventually arrives.
-            if ((LocalScreenReader.pump.inFlightMillis() ?: 0L) >= 15_000L) {
-                progressHistory.clear()
-                observedDeltas = emptyMap()
-                inventoryFrame = LocalInventoryFreshness.advance(inventoryFrame, null)
-            }
-
-            val chosenFilesHash = filesFor
-            val sampleRevision = LocalScreenReader.revision.snapshot()
-            val starting = pace.begin()
-            val saveDue = starting && ++tick % 30 == 0
-            if (starting) LocalScreenReader.pump.tryObserve {
-                try {
-                    LocalScreenReader.diagnosticPhase.set("restore-check")
-                    val engine = LocalEngineHolder.current() ?: LocalEngineHolder.restoreIfSaved(context)
-                    LocalScreenReader.diagnosticPhase.set(if (engine == null) "cold-inventory" else "native-list")
-                    val problems = engine?.restoreProblems.orEmpty()
-                    val notice = if (problems.isEmpty()) null
-                        else problems.size.toString() + " saved transfer record(s) could not be restored and were left untouched."
-                    // A failed list is unknown, not an authoritative empty queue.
-                    val observed = try { engine?.list().orEmpty() } catch (_: Exception) { null }
-                    val observedFiles = chosenFilesHash?.let { hash ->
-                        try { engine?.files(hash) } catch (_: Exception) { null }
-                    }
-                    // Persist periodically off the screen coroutine. A blocked
-                    // native save occupies this same bounded observation slot.
-                    if (saveDue) try { engine?.saveResumeData() } catch (_: Exception) { }
-                    LocalScreenReader.diagnosticPhase.set(if (observed == null) "list-unavailable" else "read-complete")
-                    LocalScreenReadout(observed, chosenFilesHash, observedFiles, notice, sampleRevision)
-                } catch (_: Exception) {
-                    LocalScreenReader.diagnosticPhase.set("restore-or-read-exception")
-                    LocalScreenReadout(null, chosenFilesHash, null, "Saved transfers could not be restored.", sampleRevision)
-                }
-            }
-            pace.rest(LocalScreenReader.pump::hasCompleted)
-        }
-    }
-
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         // Explicit picker selection supersedes an older queued handoff. Keep
@@ -949,10 +814,10 @@ internal fun LocalEngineScreen(
         // A destination must only display its own content. No Back breadcrumb,
         // Add disclosure, or settings stack precedes the first transfer row.
         val firstRunVisible = onConnections != null && showLocalFirstRunWelcome(
-            hasConfirmedLocalInventory, inventoryStale, transfers.isEmpty(),
+            inventory.confirmed, inventoryStale, transfers.isEmpty(),
             !showFirstRunWelcome, listSettings.query, addExpanded,
             listSettings.filter == LocalQueueFilter.ALL,
-            restoreNotice == null,
+            inventory.restoreNotice == null,
             initialTorrentUri == null && initialMagnet.isNullOrBlank() && pending == null)
         if (pane == LocalPane.TRANSFERS) {
             // An unconfigured, genuinely empty first launch needs no environment scope buttons.
@@ -1034,7 +899,7 @@ internal fun LocalEngineScreen(
                     return@addMagnet
                 }
                 if (LocalUniversalAddAdapter.alreadyPresentInFreshInventory(
-                        checkedMagnet.infoHash, transfers, hasConfirmedLocalInventory && !inventoryStale)) {
+                        checkedMagnet.infoHash, transfers, inventory.confirmed && !inventoryStale)) {
                     noteProblem("This exact torrent already exists on this device. No second Add was sent. Open its transfer card instead.")
                     return@addMagnet
                 }
@@ -1125,7 +990,7 @@ internal fun LocalEngineScreen(
                                     wroteNative = run.writeMayHaveHappened; run.result
                                 }
                                 is io.github.gamesbyian.chunks.model.UniversalAddRun.Failed -> {
-                                    inventoryFrame = inventoryFrame.copy(stale = true)
+                                    inventory.markStale()
                                     noteProblem(if (run.writeMayHaveHappened)
                                         "Magnet Add may have reached the native engine. Wait for a fresh exact transfer list; no retry occurred."
                                         else "The magnet could not be prepared for Add. Nothing was sent.")
@@ -1207,7 +1072,7 @@ internal fun LocalEngineScreen(
                     } catch (_: Exception) {
                         // Only post-Add bookkeeping can fail here: the lifecycle already
                         // settled the ticket from what the native engine returned.
-                        inventoryFrame = inventoryFrame.copy(stale = true)
+                        inventory.markStale()
                         noteProblem("Magnet Add may have reached the native engine. Wait for a fresh exact transfer list; no retry occurred.")
                     }
                 }
@@ -1230,7 +1095,7 @@ internal fun LocalEngineScreen(
                     return@confirm
                 }
                 if (LocalUniversalAddAdapter.alreadyPresentInFreshInventory(
-                        add.preview.identity.legacyLocator(), transfers, hasConfirmedLocalInventory && !inventoryStale)) {
+                        add.preview.identity.legacyLocator(), transfers, inventory.confirmed && !inventoryStale)) {
                     localTorrentAddWitness("duplicate")
                     noteProblem(if (add.preview.v2InfoHash != null)
                         "A Local job already uses this transfer ID. Check its full hashes in Details. Nothing was added."
@@ -1449,7 +1314,7 @@ internal fun LocalEngineScreen(
                                 }
                                 is io.github.gamesbyian.chunks.model.UniversalAddRun.Failed -> {
                                     localTorrentAddWitness(if (run.writeMayHaveHappened) "unverified-native-result" else "prewrite-failure")
-                                    inventoryFrame = inventoryFrame.copy(stale = true)
+                                    inventory.markStale()
                                     noteProblem(if (run.writeMayHaveHappened)
                                         "Torrent Add may have reached the native engine. Check the next fresh exact transfer list; no retry occurred."
                                         else "The .torrent could not be prepared for Add. Nothing was sent.")
@@ -1477,7 +1342,7 @@ internal fun LocalEngineScreen(
                                 LocalCommandOutcome.REFUSED ->
                                     localAddStartRefusal(started)
                                 LocalCommandOutcome.UNCERTAIN -> {
-                                    inventoryFrame = inventoryFrame.copy(stale = true)
+                                    inventory.markStale()
                                     "Added, but Start was not confirmed. Check the next local transfer list before trying again."
                                 }
                                 LocalCommandOutcome.NOT_FOUND ->
@@ -1548,7 +1413,7 @@ internal fun LocalEngineScreen(
                         localTorrentAddWitness("operation-failed")
                         // The owner still reconciles from a fresh exact inventory after an
                         // exception outside the lifecycle result.
-                        inventoryFrame = inventoryFrame.copy(stale = true)
+                        inventory.markStale()
                         noteProblem("Torrent Add may have reached the native engine. Check the next fresh exact transfer list; no retry occurred.")
                     }
                 }
@@ -2022,7 +1887,7 @@ internal fun LocalEngineScreen(
                                 LateRouteAfterAdd(it, lateCopyTargets, enabled = !busy && !inventoryStale)
                             }
                         }
-                    restoreNotice?.let {
+                    inventory.restoreNotice?.let {
                         SelectableMessage(it, color = MaterialTheme.colorScheme.error)
                         LocalReturnedMagnetRecovery(!inventoryStale && !busy) { engine, review ->
                             performLocalMutation {
@@ -2093,7 +1958,7 @@ internal fun LocalEngineScreen(
                                                 LocalTrackerRepairOutcome.NOT_FOUND ->
                                                     "That torrent is no longer in the local device engine."
                                                 LocalTrackerRepairOutcome.UNCERTAIN -> {
-                                                    inventoryFrame = inventoryFrame.copy(stale = true)
+                                                    inventory.markStale()
                                                     "Tracker repair or resume persistence was not verified. " +
                                                     "Refresh the local device list before making another change; " +
                                                     "do not blindly retry."
@@ -2102,7 +1967,7 @@ internal fun LocalEngineScreen(
                                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                                             throw cancel
                                         } catch (_: Exception) {
-                                            inventoryFrame = inventoryFrame.copy(stale = true)
+                                            inventory.markStale()
                                             noteProblem("Tracker repair was not confirmed. Check a fresh " +
                                                 "local status before any other change.")
                                         }
@@ -2121,10 +1986,10 @@ internal fun LocalEngineScreen(
             }
 
         snapshotRestoreDraft?.let { draft ->
-            val eligible = hasConfirmedLocalInventory && !inventoryStale && !busy && !sourceReading &&
+            val eligible = inventory.confirmed && !inventoryStale && !busy && !sourceReading &&
                 pending == null && place != null &&
                 draft.frozenHashes == transfers.map { it.infoHash } &&
-                LocalScreenReader.revision.snapshot() == draft.frozenGeneration
+                LocalMutationFence.revision.snapshot() == draft.frozenGeneration
             LocalSnapshotStoppedRestoreReview(
                 draft = draft,
                 selectedPlace = place?.title ?: "No verified local download location",
@@ -2222,10 +2087,10 @@ internal fun LocalEngineScreen(
         }
 
         snapshotBatchDraft?.let { draft ->
-            val eligible = hasConfirmedLocalInventory && !inventoryStale && !busy &&
+            val eligible = inventory.confirmed && !inventoryStale && !busy &&
                 !sourceReading && sourceReadJob == null && pending == null &&
                 place != null && draft.frozenHashes == transfers.map { it.infoHash } &&
-                LocalScreenReader.revision.snapshot() == draft.frozenGeneration
+                LocalMutationFence.revision.snapshot() == draft.frozenGeneration
             LocalSnapshotBatchStoppedRestoreReview(
                 draft = draft,
                 selectedPlace = place?.title ?: "No verified local download location",
@@ -2314,10 +2179,10 @@ internal fun LocalEngineScreen(
         }
 
         snapshotBatchRecoveryDraft?.let { draft ->
-            val eligible = hasConfirmedLocalInventory && !inventoryStale && !busy &&
+            val eligible = inventory.confirmed && !inventoryStale && !busy &&
                 !sourceReading && pending == null && place != null &&
                 draft.frozenHashes == transfers.map { it.infoHash } &&
-                LocalScreenReader.revision.snapshot() == draft.frozenGeneration
+                LocalMutationFence.revision.snapshot() == draft.frozenGeneration
             LocalSnapshotBatchRecoveryReview(
                 draft = draft,
                 selectedPlace = place?.title ?: "No previously reviewed local destination",
@@ -2462,7 +2327,7 @@ internal fun LocalEngineScreen(
                 direction = TransferMove.Direction.LOCAL_TO_SERVER,
                 serverAliasScope = server.aliasScope,
                 visibleSourceHashes = transfers.map { it.infoHash },
-                enabled = !busy && !inventoryStale && hasConfirmedLocalInventory,
+                enabled = !busy && !inventoryStale && inventory.confirmed,
                 revision = moveRevision,
                 observeSource = { hash -> TransferMoveObservations.local(hash) },
                 onChanged = {
@@ -2715,7 +2580,7 @@ internal fun LocalEngineScreen(
                 onConnections = onConnections!!
             )
             when {
-                !hasConfirmedLocalInventory -> Text("Loading transfers on this device…", style = MaterialTheme.typography.bodySmall)
+                !inventory.confirmed -> Text("Loading transfers on this device…", style = MaterialTheme.typography.bodySmall)
                 inventoryStale -> Text("The transfer list on this device is not current.", style = MaterialTheme.typography.bodySmall)
                 !firstRunVisible -> Text("No transfers on this device yet.", style = MaterialTheme.typography.bodySmall)
             }
@@ -2742,15 +2607,15 @@ internal fun LocalEngineScreen(
             val prepareRemoteHandoff: (() -> Unit)? = onPrepareRemote?.takeIf { remoteSource?.v1 != null }?.let { send ->
                 {
                     val engine = LocalEngineHolder.current()
-                    val generation = LocalScreenReader.revision.snapshot()
+                    val generation = LocalMutationFence.revision.snapshot()
                     scope.launch {
                         val review = withContext(Dispatchers.IO) {
                             engine?.remoteReview(transfer, onPrepareRemoteTorrent != null)
                         }
                         val document = review?.definition
                         when {
-                            review == null || engine !== LocalEngineHolder.current() || busy || inventoryFrame.stale ||
-                                !LocalScreenReader.revision.isCurrent(generation) ->
+                            review == null || engine !== LocalEngineHolder.current() || busy || inventory.frame.stale ||
+                                !LocalMutationFence.revision.isCurrent(generation) ->
                                 message = "Cannot confirm this source for remote review. Check the transfer and its privacy."
                             document != null && onPrepareRemoteTorrent != null -> {
                                 if (!onPrepareRemoteTorrent(document, null))
@@ -2791,7 +2656,7 @@ internal fun LocalEngineScreen(
                     message = null
                     trackerRepairPicker.launch(arrayOf("*/*"))
                 }) else null,
-                observedGrowth = observedDeltas[transfer.infoHash].takeIf {
+                observedGrowth = inventory.observedDeltas[transfer.infoHash].takeIf {
                     !inventoryStale && !busy
                 },
                 seeding = transfer.seedingIdentity()?.let(seedingAssignments::get),
@@ -2843,7 +2708,7 @@ internal fun LocalEngineScreen(
                                     if (transfer.stopped) "Start was refused. Check the registration and destination files before another review."
                                     else "Stop was refused. Refresh the transfer before another review."
                                 LocalCommandOutcome.UNCERTAIN -> {
-                                    inventoryFrame = inventoryFrame.copy(stale = true)
+                                    inventory.markStale()
                                     "The engine has not confirmed the change yet. Wait for fresh status before trying again."
                                 }
                                 LocalCommandOutcome.NOT_FOUND -> "This transfer is no longer in the local device engine."
@@ -2853,16 +2718,16 @@ internal fun LocalEngineScreen(
                         } catch (_: Exception) {
                             // The command may have reached libtorrent before the read or JNI call failed.
                             // Do not invite another write until a successful inventory read.
-                            inventoryFrame = inventoryFrame.copy(stale = true)
+                            inventory.markStale()
                             noteProblem("Start/Stop was not confirmed. Wait for fresh local torrent status before trying again.")
                         }
                     }
                 },
-                files = files.takeIf { filesFor == transfer.infoHash },
-                filesShown = filesFor == transfer.infoHash,
+                files = inventory.files.takeIf { inventory.filesFor == transfer.infoHash },
+                filesShown = inventory.filesFor == transfer.infoHash,
                 onShowFiles = {
-                    files = null
-                    filesFor = if (filesFor == transfer.infoHash) null else transfer.infoHash
+                    inventory.files = null
+                    inventory.filesFor = if (inventory.filesFor == transfer.infoHash) null else transfer.infoHash
                 },
                 onFileWanted = { reviewed, wanted ->
                     performLocalMutation {
@@ -2872,15 +2737,15 @@ internal fun LocalEngineScreen(
                                     ?: LocalCommandOutcome.NOT_FOUND
                             }
                             if (outcome != LocalCommandOutcome.VERIFIED) {
-                                inventoryFrame = inventoryFrame.copy(stale = true)
+                                inventory.markStale()
                             }
                             message = localFileWantedFeedback(outcome)
-                            files = withContext(Dispatchers.IO) { LocalEngineHolder.current()?.files(transfer.infoHash) }
+                            inventory.files = withContext(Dispatchers.IO) { LocalEngineHolder.current()?.files(transfer.infoHash) }
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
-                            inventoryFrame = inventoryFrame.copy(stale = true)
-                            files = null
+                            inventory.markStale()
+                            inventory.files = null
                             noteProblem("File selection or readback failed. Wait for fresh status before trying again.")
                         }
                     }
@@ -2889,7 +2754,7 @@ internal fun LocalEngineScreen(
                     FinishInOrderPanel(transfer.infoHash, shownFiles, busy || inventoryStale, registration = transfer,
                         onPrioritiesChanged = {
                             scope.launch {
-                                files = try {
+                                inventory.files = try {
                                     withContext(Dispatchers.IO) {
                                         LocalEngineHolder.current()?.files(transfer.infoHash)
                                     }
@@ -2913,17 +2778,17 @@ internal fun LocalEngineScreen(
                             }
                             if (result !in setOf(LocalFileBatchOutcome.VERIFIED,
                                     LocalFileBatchOutcome.UNCHANGED)) {
-                                inventoryFrame = inventoryFrame.copy(stale = true)
+                                inventory.markStale()
                             }
                             message = localEpisodeFocusFeedback(result)
-                            files = withContext(Dispatchers.IO) {
+                            inventory.files = withContext(Dispatchers.IO) {
                                 LocalEngineHolder.current()?.files(transfer.infoHash)
                             }
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
-                            inventoryFrame = inventoryFrame.copy(stale = true)
-                            files = null
+                            inventory.markStale()
+                            inventory.files = null
                             noteProblem("Episode-priority change is uncertain. Refresh first.")
                         }
                     }
@@ -2938,17 +2803,17 @@ internal fun LocalEngineScreen(
                             }
                             if (outcome !in setOf(LocalFileBatchOutcome.VERIFIED,
                                     LocalFileBatchOutcome.UNCHANGED)) {
-                                inventoryFrame = inventoryFrame.copy(stale = true)
+                                inventory.markStale()
                             }
                             message = localFilePriorityFeedback(outcome)
-                            files = withContext(Dispatchers.IO) {
+                            inventory.files = withContext(Dispatchers.IO) {
                                 LocalEngineHolder.current()?.files(transfer.infoHash)
                             }
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
-                            inventoryFrame = inventoryFrame.copy(stale = true)
-                            files = null
+                            inventory.markStale()
+                            inventory.files = null
                             noteProblem("File priority outcome is uncertain. Refresh before another change.")
                         }
                     }
@@ -2963,17 +2828,17 @@ internal fun LocalEngineScreen(
                             }
                             if (result !in setOf(LocalFileBatchOutcome.VERIFIED,
                                     LocalFileBatchOutcome.UNCHANGED)) {
-                                inventoryFrame = inventoryFrame.copy(stale = true)
+                                inventory.markStale()
                             }
                             message = localFileBatchFeedback(result)
-                            files = withContext(Dispatchers.IO) {
+                            inventory.files = withContext(Dispatchers.IO) {
                                 LocalEngineHolder.current()?.files(transfer.infoHash)
                             }
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
-                            inventoryFrame = inventoryFrame.copy(stale = true)
-                            files = null
+                            inventory.markStale()
+                            inventory.files = null
                             noteProblem("Native batch file selection was not confirmed. " +
                                 "Wait for fresh status before trying again.")
                         }
@@ -3029,7 +2894,7 @@ internal fun LocalEngineScreen(
                         }
                         val deletion = withContext(Dispatchers.IO) { awaitDeleteReadback(receipt) }
                         message = localDeleteDataFeedback(receipt, deletion)
-                        inventoryFrame = inventoryFrame.copy(stale = true)
+                        inventory.markStale()
                     }
                 } } else null,
                 onRemove = {
@@ -3060,12 +2925,12 @@ internal fun LocalEngineScreen(
                             }
                             message = localRemoveReadbackFeedback(removed, stillPresent)
                             if (removed != true || stillPresent != false)
-                                inventoryFrame = inventoryFrame.copy(stale = true)
+                                inventory.markStale()
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
                             // Session removal may have succeeded before the exception.
-                            inventoryFrame = inventoryFrame.copy(stale = true)
+                            inventory.markStale()
                             noteProblem("Session removal was not confirmed. Wait for fresh status before trying again. Downloaded files were not requested for deletion.")
                         }
                     }
@@ -3417,8 +3282,8 @@ SettingsCard {
             restorePlace = place,
             onBep52Alias = { review ->
                 val engine = LocalEngineHolder.current()
-                if (engine == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||
-                    !LocalScreenReader.revision.isCurrent(review.generation) || pending != null ||
+                if (engine == null || busy || sourceReading || inventoryStale || !inventory.confirmed ||
+                    !LocalMutationFence.revision.isCurrent(review.generation) || pending != null ||
                     transfers.map(SnapshotRestorePreviewV1::observe) != review.inventory) {
                     bep52Notice = "The transfer list changed. Compare the snapshot again."
                 } else performLocalMutation {
@@ -3439,8 +3304,8 @@ SettingsCard {
             },
             onBep52Group = { group, checkOnly ->
                 val selected = place
-                if (selected == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||
-                    !LocalScreenReader.revision.isCurrent(group.generation) || pending != null ||
+                if (selected == null || busy || sourceReading || inventoryStale || !inventory.confirmed ||
+                    !LocalMutationFence.revision.isCurrent(group.generation) || pending != null ||
                     transfers.map(SnapshotRestorePreviewV1::observe) != group.before) {
                     bep52Notice = "The transfer list or Add review changed. Compare the snapshot again."
                 } else performLocalMutation {
@@ -3474,8 +3339,8 @@ SettingsCard {
             },
             onBep52 = { review, checkOnly ->
                 val selected = place
-                if (selected == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||
-                    !LocalScreenReader.revision.isCurrent(review.generation) || pending != null ||
+                if (selected == null || busy || sourceReading || inventoryStale || !inventory.confirmed ||
+                    !LocalMutationFence.revision.isCurrent(review.generation) || pending != null ||
                     transfers.map(SnapshotRestorePreviewV1::observe) != review.inventory) {
                     bep52Notice = "The transfer list or Add review changed. Compare the snapshot again."
                 } else performLocalMutation(retainAddAfterNavigation = !checkOnly) {
@@ -3497,13 +3362,13 @@ SettingsCard {
                     }
                 }
             },
-            inventoryConfirmed = hasConfirmedLocalInventory,
+            inventoryConfirmed = inventory.confirmed,
             inventoryStale = inventoryStale,
             busyEngine = busy || sourceReading,
-            mutationGeneration = LocalScreenReader.revision.snapshot(),
+            mutationGeneration = LocalMutationFence.revision.snapshot(),
             onApplyAlias = { entry, generation, report ->
-                if (inventoryStale || !hasConfirmedLocalInventory || busy || sourceReading ||
-                    !LocalScreenReader.revision.isCurrent(generation)) {
+                if (inventoryStale || !inventory.confirmed || busy || sourceReading ||
+                    !LocalMutationFence.revision.isCurrent(generation)) {
                     report("The local inventory changed. Compare the snapshot again.")
                 } else performLocalMutation {
                     val outcome = withContext(Dispatchers.IO) {
@@ -3535,8 +3400,8 @@ SettingsCard {
                 }
             },
             onApplyPriorities = { review, generation, report ->
-                if (inventoryStale || !hasConfirmedLocalInventory || busy || sourceReading ||
-                    !LocalScreenReader.revision.isCurrent(generation)) {
+                if (inventoryStale || !inventory.confirmed || busy || sourceReading ||
+                    !LocalMutationFence.revision.isCurrent(generation)) {
                     report("The Local inventory changed. Compare the snapshot again.")
                 } else performLocalMutation {
                     val outcome = withContext(Dispatchers.IO) {
@@ -3610,8 +3475,8 @@ SettingsCard {
                         }
                         if (sourceReadJob !== read) return@launch
                         if (request == snapshotPreparationRevision &&
-                            LocalScreenReader.revision.snapshot() == generation &&
-                            !LocalScreenReader.revision.blocksMutations()) {
+                            LocalMutationFence.revision.snapshot() == generation &&
+                            !LocalMutationFence.revision.blocksMutations()) {
                             snapshotRestoreDraft = null
                             snapshotBatchDraft = null
                             snapshotBatchRecoveryDraft = draft
@@ -3664,8 +3529,8 @@ SettingsCard {
                         }
                         if (sourceReadJob !== read) return@launch
                         if (request == snapshotPreparationRevision &&
-                            LocalScreenReader.revision.snapshot() == generation &&
-                            !LocalScreenReader.revision.blocksMutations()) {
+                            LocalMutationFence.revision.snapshot() == generation &&
+                            !LocalMutationFence.revision.blocksMutations()) {
                             snapshotRestoreDraft = null
                             snapshotBatchRecoveryDraft = null
                             snapshotBatchDraft = draft
@@ -3709,8 +3574,8 @@ SettingsCard {
                         }
                         if (sourceReadJob !== read) return@launch
                         if (request == snapshotPreparationRevision &&
-                            LocalScreenReader.revision.snapshot() == generation &&
-                            !LocalScreenReader.revision.blocksMutations()) {
+                            LocalMutationFence.revision.snapshot() == generation &&
+                            !LocalMutationFence.revision.blocksMutations()) {
                             snapshotBatchDraft = null
                             snapshotBatchRecoveryDraft = null
                             snapshotRestoreDraft = draft
@@ -3756,8 +3621,8 @@ SettingsCard {
                         }
                         if (sourceReadJob !== read) return@launch
                         if (request == snapshotPreparationRevision &&
-                            LocalScreenReader.revision.snapshot() == generation &&
-                            !LocalScreenReader.revision.blocksMutations()) {
+                            LocalMutationFence.revision.snapshot() == generation &&
+                            !LocalMutationFence.revision.blocksMutations()) {
                             snapshotBatchDraft = null
                             snapshotBatchRecoveryDraft = null
                             snapshotRestoreDraft = draft
@@ -3825,11 +3690,11 @@ SettingsCard {
                     }
                 )
             },
-            sourceGeneration = LocalScreenReader.revision.snapshot(),
+            sourceGeneration = LocalMutationFence.revision.snapshot(),
             sourceStillCurrent = { generation ->
                 LocalEngineHolder.current() === snapshotEngine &&
-                    LocalScreenReader.revision.snapshot() == generation &&
-                    !LocalScreenReader.revision.blocksMutations()
+                    LocalMutationFence.revision.snapshot() == generation &&
+                    !LocalMutationFence.revision.blocksMutations()
             }
         )
         LocalTransferHealthExportPanel(
