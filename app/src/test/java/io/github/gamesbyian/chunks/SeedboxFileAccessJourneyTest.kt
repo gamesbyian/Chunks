@@ -29,6 +29,7 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -116,8 +117,16 @@ class SeedboxFileAccessJourneyTest {
         val offline = AtomicBoolean(!separate && !revokeAfterProof)
         val current = AtomicBoolean(true)
         val server = startFixture(offline, host, wirePath)
-        val route = requireNotNull(SeedboxFileAccess.derive(login, "$root/Films")).folder.encode()
+        val folder = requireNotNull(SeedboxFileAccess.derive(login, "$root/Films")).folder
+        val route = folder.encode()
+        val originalKeys = LocalFolderDeliveries.keys
         try {
+            if (ultra) LocalFolderDeliveries.keys = object : SealingKeys {
+                private val key = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
+                override fun encryptionKey() = key
+                override fun decryptionKey() = key
+                override fun erase() = Unit
+            }
             WebFolderReadRoutes.server = { server.second }
             rule.setContent {
                 ChunksTheme {
@@ -159,6 +168,7 @@ class SeedboxFileAccessJourneyTest {
                 rule.waitUntil(10_000) { shown("File access password") }
                 assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())
                 rule.onNodeWithText("File access password").performTextInput(secret)
+                if (ultra) rule.onNodeWithText("Keep the password on this device").performClick()
                 rule.onNodeWithText("Verify file access").performClick()
             } else {
                 rule.waitUntil(10_000) {
@@ -195,6 +205,17 @@ class SeedboxFileAccessJourneyTest {
             assertTrue(recoveryRoute.complementary)
             assertFalse(store.add(id, saved.copy(remoteRoot = "$root/Films")))
 
+            if (ultra) {
+                assertTrue(KeptServerSignIns.kept(context, route))
+                val other = WebFolder.review(folder.base, "other-account") as WebFolder.Review.Folder
+                assertFalse(KeptServerSignIns.kept(context, other.folder.encode()))
+                WebFolderReadRoutes.signOut(route)
+                assertFalse(WebFolderReadRoutes.signedIn(route))
+                val persisted = (RemotePathRuleStore(context).read(id) as RemotePathRuleStore.Read.Rules).rules.single()
+                assertEquals(route, persisted.treeUri)
+                assertFalse(context.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE)
+                    .all.values.any { secret in it.toString() })
+            }
             val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
             val source = remoteFileSource(context, id, "Fixture", row.hash, client, scope)
             runBlocking {
@@ -216,6 +237,8 @@ class SeedboxFileAccessJourneyTest {
             assertTrue(sent.get() < payload.size)
         } finally {
             WebFolderReadRoutes.signOut(route)
+            if (ultra) KeptServerSignIns.forget(context, route)
+            LocalFolderDeliveries.keys = originalKeys
             WebFolderReadRoutes.server = { WebFolderReader() }
             store.remove(id, root)
             server.first.stop(0)

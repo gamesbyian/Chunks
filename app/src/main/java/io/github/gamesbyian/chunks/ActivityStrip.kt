@@ -148,7 +148,7 @@ private fun justEnded(active: Boolean): Boolean {
 private const val TERMINAL_MS = 4_000L
 
 @Composable
-internal fun rememberRecoveryStripItem(owner: UnifiedTransferKey?, visibility: Int): MutableState<StripItem?> {
+internal fun rememberRecoveryStripItem(owner: Any?, visibility: Int): MutableState<StripItem?> {
     val state = remember(owner, visibility) { mutableStateOf<StripItem?>(null) }
     val item = state.value
     LaunchedEffect(item) {

@@ -1225,10 +1225,11 @@ internal fun CombinedTransfersScreen(
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
     var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
+    var batchRecoveryActivity by rememberRecoveryStripItem(server?.authenticatedSession, privacyVisibilityRevision)
     val addActivity = addReceipts.filter { it.key.environment in aliasScopes }.mapNotNull { receipt ->
         androidx.compose.runtime.key(receipt.key) { addStripItem(receipt, onReviewAdd) }
     }
-    val activityItems = appActivity + addActivity + listOfNotNull(recoveryActivity) +
+    val activityItems = appActivity + addActivity + listOfNotNull(recoveryActivity, batchRecoveryActivity) +
         listOfNotNull(addedStripItem(addReveal, { id -> environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()).takeIf { id in aliasScopes } }, onReviewAdd)) + transferActivity(listRefresh, TransferRemovals.runs.toList(), sources,
         // The scopes authorized for this view. A locked client has none, so its work is never named here.
         visible = { it in aliasScopes }, batchRunning = batchControls.batchRunning,
@@ -2676,6 +2677,27 @@ internal fun CombinedTransfersScreen(
                 }
             }
         )
+        if (more && batchControls.selected.size in 2..8 && serverPrivacy?.mayShow == true && server != null &&
+            serverId != null && server.fullView) {
+            val selectedVisible = result.transfers.asSequence().map { it.key }.filter { it in batchControls.selected }.toSet()
+            val selectedServer = batchControls.selected.intersect(selectedVisible).filter { it.environment == serverId }
+            val boundServer = verifiedCombinedLifecycleOwner(server, serverId)
+            val eligible = selectedServer.mapNotNull { chosen ->
+                authenticatedExactRemovalRow(chosen, server, serverId)?.takeUnless {
+                    it.started || it.metadataPending == true
+                }
+            }.sortedBy { it.hash }
+            val lease = server.lifecycle
+            if (boundServer != null && lease != null) {
+                SelectedRemoteRecovery(boundServer, eligible, batchControls.selected, serverId.value, lease,
+                    !server.stale && !batchControls.batchRunning, batchRecoveryActivity,
+                    publish = { batchRecoveryActivity = it }) {
+                    val live = latestDetailScope.value
+                    latestBatchIdentity.value == batchIdentity && live.serverMayShow &&
+                        verifiedCombinedLifecycleOwner(live.server, live.serverId) === boundServer
+                }
+            }
+        }
         if ((more && batchControls.selected.isNotEmpty()) || clientMove.working)
             CombinedClientBatchTools(protocolSources, clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
                 protocolOwnerCurrent, server.takeIf { serverPrivacy?.mayShow == true && !it.staleOrMissing() }, serverId,

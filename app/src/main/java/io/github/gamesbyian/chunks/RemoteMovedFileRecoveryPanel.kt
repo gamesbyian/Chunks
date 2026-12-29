@@ -1,9 +1,12 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -11,6 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -199,4 +204,46 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
             }
         }
     }
+}
+
+/** Review each selected registration separately, through the same live rTorrent mutation lease. */
+@Composable
+internal fun SelectedRemoteRecovery(
+    remote: RTorrentRemote, rows: List<RemoteTransfer>, selection: Set<io.github.gamesbyian.chunks.model.UnifiedTransferKey>,
+    clientId: String, lease: CombinedServerLifecycle, fresh: Boolean, activity: StripItem?, publish: (StripItem?) -> Unit,
+    ownerCurrent: () -> Boolean
+) {
+    var reviewed by remember(remote, selection) { mutableStateOf(emptyList<RemoteTransfer>()) }
+    var index by remember(remote, selection) { mutableIntStateOf(0) }
+    if (reviewed.isEmpty()) {
+        if (rows.size > 1) OutlinedButton(onClick = { reviewed = rows; index = 0 }, enabled = fresh,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Find moved files for selected transfers…")
+        }
+        return
+    }
+    val row = reviewed[index]
+    val stillListed = rows.any { it.hash == row.hash && it.directory == row.directory && it.name == row.name }
+    val latestOwner by rememberUpdatedState(ownerCurrent)
+    val busy = activity?.running == true
+    AlertDialog(
+        onDismissRequest = { if (!busy) reviewed = emptyList() },
+        title = { Text("Review recovery · ${index + 1} of ${reviewed.size}") },
+        text = {
+            key(row.hash) {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(row.name, style = MaterialTheme.typography.titleSmall)
+                    val owner = remember(remote, row.hash) { DetailCopyOwner(remote) { latestOwner() } }
+                    val files = remember(owner, clientId) { RemoteFilesOwner(clientId, "rTorrent", owner) }
+                    RemoteMovedFileRecoveryPanel(remote, row, files, fresh && stillListed && ownerCurrent(), lease.begin, lease.settled,
+                        ownerCurrent, publish)
+                }
+            }
+        },
+        confirmButton = {
+            if (index < reviewed.lastIndex) TextButton(onClick = { index++ }, enabled = !busy) { Text("Next transfer") }
+        },
+        dismissButton = { TextButton(onClick = { reviewed = emptyList() }, enabled = !busy) { Text("Close") } }
+    )
 }
