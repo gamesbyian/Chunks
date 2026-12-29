@@ -227,6 +227,7 @@ internal fun LocalEngineScreen(
     onBack: (() -> Unit)? = null,
     pane: LocalPane = LocalPane.TRANSFERS,
     showNavigationFooter: Boolean = true,
+    operationActivity: androidx.compose.runtime.MutableState<StripItem?>? = null,
     /** Opens Smart Seeding Rules; null hides the entry. */
     onSeedingRules: (() -> Unit)? = null,
     /** Options > Downloads: Smart Routing rules (suggest an Add target). */
@@ -964,10 +965,7 @@ internal fun LocalEngineScreen(
                 if (onCombined != null) OutlinedButton(onClick = onCombined,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("All clients") }
             }
-            // This screen owns Stop/Remove outcomes. A successful native
-            // deletion removes its row, but must not remove the user's
-            // independently verified confirmation with it.
-            message?.let { LocalOutcomeNotice(it, needsAttention = problemOutcome == it) }
+
         }
         if (pane == LocalPane.ADD) {
             val magnetCheck = remember(magnet) { LocalAddAvailability.pendingDraft(magnet) }
@@ -3966,6 +3964,10 @@ SettingsCard {
     )
     } // scroll viewport
     if (pane == LocalPane.ADD) UniversalAddFooter(addFooter.submit)
+    if (pane == LocalPane.TRANSFERS) LocalTransferOperationActivity(
+        message, needsAttention = problemOutcome != null && problemOutcome == message,
+        shared = operationActivity, dismissed = { message = null }
+    )
     if (showNavigationFooter) AuthenticatedTransfersFooter(
         // Standalone local tests retain their footer; ChunksApp owns the global one.
         optionsOpen = null,

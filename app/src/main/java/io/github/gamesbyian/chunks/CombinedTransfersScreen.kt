@@ -576,7 +576,7 @@ internal fun CombinedTransfersScreen(
     searchState: androidx.compose.runtime.MutableState<String>? = null,
     initialAddSearch: String? = null,
     onManualSearchEdited: () -> Unit = {},
-    addReceipts: List<UniversalAddTransferReceipt> = emptyList(),
+    addActivityByEnvironment: List<Pair<EnvironmentId, StripItem>> = emptyList(),
     onReviewAdd: (EnvironmentId) -> Unit = {},
     /** What the app itself is doing or has just done, for the strip above the footer. */
     appActivity: List<StripItem> = emptyList(),
@@ -1225,16 +1225,10 @@ internal fun CombinedTransfersScreen(
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
     var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
-    val addActivity = addReceipts.filter { it.key.environment in aliasScopes }.mapNotNull { receipt ->
-        androidx.compose.runtime.key(receipt.key) { addStripItem(receipt, onReviewAdd) }
-    }
-    val activityItems = appActivity + addActivity + listOfNotNull(recoveryActivity) +
-        listOfNotNull(addedStripItem(addReveal, { id -> environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()).takeIf { id in aliasScopes } }, onReviewAdd)) + transferActivity(listRefresh, TransferRemovals.runs.toList(), sources,
-        // The scopes authorized for this view. A locked client has none, so its work is never named here.
-        visible = { it in aliasScopes }, batchRunning = batchControls.batchRunning,
-        quickName = batchControls.quickRunning?.let { key ->
-            sourcesByEnvironment[key.environment]?.transfers?.firstOrNull { it.key == key }?.displayName ?: "a transfer" },
-        priority = batchControls.filePriority, localChange = localPrivacy.mayShow && LocalDetailsRuns.running.isNotEmpty())
+    val activityItems = combinedTransferActivity(appActivity, addActivityByEnvironment, addReveal, onReviewAdd,
+        aliasScopes.keys, labels, rowLabels, listRefresh, sources, sourcesByEnvironment, batchControls,
+        localPrivacy.mayShow, recoveryActivity)
+
 
     // Quick Start/Stop for one expanded row uses the SAME canonical command path as batch
     // tools (exact key, per-environment gate, readback, no blind retry) and reports truthfully.
@@ -2732,6 +2726,35 @@ internal fun CombinedTransfersScreen(
  * The caller supplies only the already observed inventory and exact visible owner scopes.
  * Keep the fallback media session and its current authorization witness in one composition group.
  */
+@Composable
+private fun combinedTransferActivity(
+    appActivity: List<StripItem>,
+    addReceipts: List<Pair<EnvironmentId, StripItem>>,
+    reveal: AddReveal?,
+    review: (EnvironmentId) -> Unit,
+    visible: Set<EnvironmentId>,
+    labels: Map<EnvironmentId, String>,
+    rowLabels: Map<EnvironmentId, String>,
+    refresh: ListRefresh,
+    sources: Collection<EnvironmentTransferSnapshot>,
+    byEnvironment: Map<EnvironmentId, EnvironmentTransferSnapshot>,
+    controls: CombinedBatchViewControls,
+    localMayShow: Boolean,
+    recovery: StripItem?
+): List<StripItem> {
+    val added = addedStripItem(reveal, { id ->
+        if (id in visible) environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()) else null
+    }, review)
+    val quick = controls.quickRunning?.let { key ->
+        byEnvironment[key.environment]?.transfers?.firstOrNull { it.key == key }?.displayName ?: "a transfer"
+    }
+    return appActivity + addReceipts.mapNotNull { (environment, item) ->
+        item.takeIf { environment in visible }
+    } + listOfNotNull(recovery, added) + transferActivity(refresh, TransferRemovals.runs.toList(), sources,
+        visible = visible::contains, batchRunning = controls.batchRunning, quickName = quick,
+        priority = controls.filePriority, localChange = localMayShow && LocalDetailsRuns.running.isNotEmpty())
+}
+
 @Composable
 private fun rememberCombinedObservedInventory(
     context: Context,
