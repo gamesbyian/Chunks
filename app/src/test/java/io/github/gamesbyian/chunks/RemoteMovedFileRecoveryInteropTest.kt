@@ -55,6 +55,7 @@ class RemoteMovedFileRecoveryInteropTest {
             repeat(60) { if (job().completedBytes != job().sizeBytes) delay(250) }
             val existing = job()
             assertEquals(existing.sizeBytes, existing.completedBytes)
+            assertEquals(1L, remote.call("d.is_open", listOf(hash)))
             assertArrayEquals(metainfo.torrent, remote.readOriginalMetainfo(hash))
             assertTrue(RemoteMovedFileRecovery(remote, existing, root.path, tree, allowed).search().plans.isEmpty())
             Files.move(File(old, name).toPath(), File(new, name).toPath())

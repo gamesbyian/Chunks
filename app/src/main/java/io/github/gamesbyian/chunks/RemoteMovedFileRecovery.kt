@@ -89,6 +89,19 @@ internal class RemoteMovedFileRecovery(
             !RecoveryDirectoryScan(tree, root, authorized).missingOriginal(plan.old.directory, layout) ||
             verify(plan.definition, plan.folder, full = false) !is MappingCheck.Verified)
             return "The original location or candidate changed. Search again."
+        // A stopped rTorrent job can still be open after a previous check. Its directory setter refuses then.
+        if (!authorized() || editor.read() != plan.old) return "The stopped transfer changed. Search again."
+        when (remote.call("d.is_open", listOf(row.hash))) {
+            0L -> Unit
+            1L -> {
+                if (!authorized() || editor.read() != plan.old) return "The stopped transfer changed. Search again."
+                progress("Closing the stopped transfer before changing its folder")
+                if (remote.setStarted(row.hash, false) != LifecycleOutcome.Verified(false) ||
+                    editor.read() != plan.old || remote.call("d.is_open", listOf(row.hash)) != 0L)
+                    return "Could not confirm that the stopped transfer closed. Refresh before trying again."
+            }
+            else -> return "Could not read the stopped transfer’s open state. Refresh before trying again."
+        }
         progress("Updating the transfer’s folder")
         val moved = when (val result = editor.set(plan.old, plan.folder, recovery = true, authorized = authorized)) {
             is SettingEditOutcome.Verified -> result.observed

@@ -46,7 +46,7 @@ import org.robolectric.annotation.Config
 class SeedboxFileAccessJourneyTest {
     @get:Rule val rule = createComposeRule()
     @get:Rule val temp = TemporaryFolder()
-    private val payload = Random(85).nextBytes(512 * 1024)
+    private val payload = Random(85).nextBytes(4 * 1024 * 1024)
     private val filename = "Clip #1.mkv"
     private val wirePath = "/alice/downloads/Films/Clip%20%231.mkv"
     private val secret = "fixture-password"
@@ -112,7 +112,9 @@ class SeedboxFileAccessJourneyTest {
                     assertFalse(secret in link)
                 }
                 val from = payload.size - 1024
+                val beforeSeek = sent.get()
                 assertArrayEquals(payload.copyOfRange(from, payload.size), grant.bytes { true }.read(from.toLong(), 1024))
+                assertTrue("seek stays within one handoff block", sent.get() - beforeSeek in 1..(1024L * 1024L))
             }
             assertTrue(sent.get() < payload.size)
         } finally {
