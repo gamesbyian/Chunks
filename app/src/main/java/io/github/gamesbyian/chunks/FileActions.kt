@@ -430,19 +430,32 @@ internal fun remoteFileSource(
             if (rules().isEmpty()) return@withContext FileReading.Setup(null)
             val torrent = transfer(hash)?.takeIf { it.hash.equals(hash, ignoreCase = true) } ?: return@withContext FileReading.Refused("$clientLabel no longer lists this transfer.")
             val directory = torrent.downloadDirectory
-            val rule = directory?.let { d -> rules().firstOrNull { RemotePaths.below(it.remoteRoot, d) != null } }
-                ?: return@withContext FileReading.Setup("This transfer is in a folder on $clientLabel that is not set up yet. Add that folder.")
-            if (isServerRoute(rule.treeUri) && !serverSignedIn(rule.treeUri)) KeptServerSignIns.resume(app, rule.treeUri)
-            if (isServerRoute(rule.treeUri) && !serverSignedIn(rule.treeUri)) return@withContext FileReading.Setup("Sign in to ${serverRouteLabel(rule.treeUri)} to read this file.")
-            val tree = treeFactory(app, rule.treeUri)
+            val routes = directory?.let { rules().readRoutes(it) }.orEmpty()
+            if (routes.isEmpty())
+                return@withContext FileReading.Setup("This transfer is in a folder on $clientLabel that is not set up yet. Add that folder.")
             val files = try { client.finishedFiles(hash) } catch (cancel: CancellationException) { throw cancel }
-            when (val check = RemotePathMapper.check(rule.remoteRoot, tree, torrent, metainfo(hash), registered = registered, files = files, only = listed.index)) {
-                is MappingCheck.Refused -> if (check.reason == MappingCheck.Reason.SIGN_IN) {
-                    KeptServerSignIns.refused(app, rule.treeUri)
-                    FileReading.Setup("${serverRouteLabel(rule.treeUri)} refused the sign-in. Enter its password again.")
-                } else FileReading.Refused(RemotePathMapper.explain(check))
-                is MappingCheck.Verified -> ready(app, rule, check.files.single(), listed, privacyScope, treeFactory) { rule in rules() }
+            val definition = metainfo(hash)
+            var refusal: FileReading? = null
+            for (rule in routes) {
+                fun current() = rule in rules()
+                if (!current()) continue
+                val route = rule.treeUri
+                if (isServerRoute(route) && !serverSignedIn(route)) KeptServerSignIns.resume(app, route)
+                if (isServerRoute(route) && !serverSignedIn(route)) {
+                    if (refusal == null) refusal = FileReading.Setup("Sign in to ${serverRouteLabel(route)} to read this file.")
+                    continue
+                }
+                when (val check = RemotePathMapper.check(rule.remoteRoot, treeFactory(app, route), torrent,
+                    definition, registered = registered, files = files, only = listed.index, current = ::current)) {
+                    is MappingCheck.Verified -> if (current()) return@withContext ready(
+                        app, rule, check.files.single(), listed, privacyScope, treeFactory, ::current)
+                    is MappingCheck.Refused -> if (check.reason == MappingCheck.Reason.SIGN_IN) {
+                        KeptServerSignIns.refused(app, route)
+                        if (refusal == null) refusal = FileReading.Setup("${serverRouteLabel(route)} refused the sign-in. Enter its password again.")
+                    } else if (refusal == null) refusal = FileReading.Refused(RemotePathMapper.explain(check))
+                }
             }
+            refusal ?: FileReading.Setup("File access changed. Check the saved routes.")
         }
     })
 }

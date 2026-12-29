@@ -396,6 +396,19 @@ public final class SftpDelivery {
         return new CopyHandle(engine, path, handle);
     }
 
+    /** Same-server copy into a new private file. Callers verify both layouts and own the destination folder. */
+    static void recoveryCopy(SFTPClient client, String source, String target, long size, BooleanSupplier current)
+            throws IOException {
+        check(current.getAsBoolean());
+        try (CopyHandle original = open(client, source, false)) {
+            check(original.length() == size && current.getAsBoolean());
+            try (CopyHandle fresh = open(client, target, true)) {
+                original.copyPrefix(fresh, size, current);
+                check(current.getAsBoolean() && fresh.length() == size);
+            }
+        }
+    }
+
     private SSHClient connect(Login login, BooleanSupplier current) throws IOException {
         return connect(host, port, user, pin, route, login, current, true);
     }

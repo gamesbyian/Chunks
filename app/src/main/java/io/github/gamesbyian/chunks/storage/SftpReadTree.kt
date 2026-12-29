@@ -14,6 +14,7 @@ import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
 import net.schmizz.sshj.sftp.RemoteFile
 import net.schmizz.sshj.sftp.SFTPClient
+import net.schmizz.sshj.sftp.SFTPEngine
 
 /** Where a client's files are reached over SFTP. No password. The pin is the server's own host key. */
 internal data class SftpReadPlace(val host: String, val port: Int, val user: String, val pin: String, val root: String) {
@@ -43,6 +44,11 @@ internal class SftpReadTree(
     private val strict: Boolean = false
 ) : MappedTree, Closeable {
     private class Session(val ssh: SSHClient, val sftp: SFTPClient)
+    // SSHJ's public extension query only accepts names containing a vendor suffix.
+    private class RecoveryEngine(ssh: SSHClient) : SFTPEngine(ssh) {
+        private val openSsh = ssh.transport.serverVersion.startsWith("OpenSSH_")
+        val canCopy get() = openSsh && serverExtensions["copy-data"] == "1"
+    }
     private var session: Session? = null
     private var active = 0
     private var use = 0L
@@ -53,7 +59,10 @@ internal class SftpReadTree(
         val live = session?.takeIf { it.ssh.isConnected && it.ssh.isAuthenticated } ?: run {
             drop()
             val ssh = SftpDelivery.connect(place.host, place.port, place.user, place.pin, route, login, { current() }, false)
-            try { Session(ssh, ssh.newSFTPClient()).also { session = it } }
+            try {
+                val client = if (strict) SFTPClient(RecoveryEngine(ssh).init()) else ssh.newSFTPClient()
+                Session(ssh, client).also { session = it }
+            }
             catch (failure: Exception) { ssh.close(); throw failure }
         }
         active++
@@ -127,6 +136,40 @@ internal class SftpReadTree(
     private fun node(path: String, name: String, attributes: FileAttributes) = MappedTree.Node(path, name,
         attributes.type == FileMode.Type.DIRECTORY,
         attributes.size.takeIf { attributes.has(FileAttributes.Flag.SIZE) }, "sftp:$path", null)
+
+    fun supportsRecoveryCopy(): Boolean = strict && call {
+        (it.sftpEngine as? RecoveryEngine)?.canCopy == true
+    }
+
+    /** Reserve a private recovery folder once. A failed or lost reply is never retried. */
+    fun createRecoveryDirectory(path: String, allowed: () -> Boolean) = writeOnce { sftp ->
+        val parent = path.substringBeforeLast('/')
+        if (!allowed() || !current() || RemotePaths.below(place.root, path).isNullOrEmpty() ||
+            sftp.canonicalize(parent) != parent || sftp.lstat(parent).type != FileMode.Type.DIRECTORY)
+            throw IOException("The recovery folder changed")
+        sftp.sftpEngine.makeDir(path, FileAttributes.Builder().withPermissions(448).build()) // 0700
+        if (sftp.canonicalize(path) != path || sftp.lstat(path).type != FileMode.Type.DIRECTORY)
+            throw IOException("The new recovery folder could not be confirmed")
+    }
+
+    fun copyRecoveryMember(source: MappedTree.Node, target: String, recoveryRoot: String, size: Long,
+                           allowed: () -> Boolean) = writeOnce { sftp ->
+        val parent = target.substringBeforeLast('/')
+        if ((sftp.sftpEngine as? RecoveryEngine)?.canCopy != true ||
+            RemotePaths.below(place.root, source.id).isNullOrEmpty() ||
+            RemotePaths.below(place.root, recoveryRoot).isNullOrEmpty() ||
+            RemotePaths.below(recoveryRoot, target).isNullOrEmpty() ||
+            sftp.canonicalize(source.id) != source.id || sftp.canonicalize(parent) != parent ||
+            sftp.lstat(source.id).type != FileMode.Type.REGULAR || !allowed() || !current())
+            throw IOException("The source or recovery folder changed")
+        SftpDelivery.recoveryCopy(sftp, source.id, target, size) { current() && allowed() }
+    }
+
+    private fun writeOnce(action: (SFTPClient) -> Unit) {
+        check(strict)
+        val live = begin()
+        try { action(live.sftp) } finally { end() }
+    }
 
     override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
         val live = begin()

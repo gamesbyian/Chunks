@@ -46,6 +46,7 @@ internal class StandingCopySource(val profileId: String, val label: String, val 
             val store = RemotePathRuleStore(context)
             return RemoteBackgroundMonitor.savedClients(context).filter(RemoteBackgroundMonitor::takesFeeds).flatMap { client ->
                 (store.read(client.id) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+                    .filterNot { it.complementary }
                     .map { StandingCopySource(client.id, client.label, CompletionHandoff.clientBinding(client), it) }
             }
         }

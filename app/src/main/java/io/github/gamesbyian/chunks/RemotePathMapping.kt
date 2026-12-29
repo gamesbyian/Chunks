@@ -35,11 +35,28 @@ internal data class RemotePathRule(
     val remoteRoot: String,
     /** The Android tree URI the person chose, with a persisted read grant. */
     val treeUri: String,
-    val proof: Proof
+    val proof: Proof,
+    /** A second route must never inherit a standing copy's authorization for the original route. */
+    val complementary: Boolean = false
 ) {
     /** What made the rule usable: the exact transfer and how many pieces matched. */
     data class Proof(val infoHash: String, val pieces: Int, val files: Int, val atMillis: Long)
 }
+
+private fun fileAccessRouteOrder(route: String) = when {
+    WebFolderReadRoutes.isWebFolder(route) -> 0
+    SftpReadRoutes.isSftp(route) -> 1
+    WebDavReadRoutes.isWebDav(route) -> 2
+    else -> 3
+}
+
+internal fun compatibleFileAccessRoutes(saved: RemotePathRule, root: String, route: String): Boolean =
+    !RemotePaths.overlaps(saved.remoteRoot, root) || saved.remoteRoot == root &&
+        fileAccessRouteOrder(saved.treeUri) != fileAccessRouteOrder(route)
+
+/** Opening a file prefers ranged HTTPS. Recovery selects a separately admitted listing route. */
+internal fun List<RemotePathRule>.readRoutes(directory: String): List<RemotePathRule> =
+    filter { RemotePaths.below(it.remoteRoot, directory) != null }.sortedBy { fileAccessRouteOrder(it.treeUri) }
 
 /** Path rules for remote folder names. Exact and case-sensitive, like the Linux filesystems remote clients run on. */
 internal object RemotePaths {

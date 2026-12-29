@@ -28,7 +28,16 @@ class RemoteMovedFileRecoveryInteropTest {
 
     @Test fun restoresAndVerifiesWithoutStartingWhenRequested() = recoverAndObserve(start = false)
 
-    private fun recoverAndObserve(start: Boolean) = runBlocking {
+    @Test fun copiesRenamedMemberAndPreservesIntactSiblings() = recoverAndObserve(start = false, renamed = true)
+
+    @Test fun copiesScatteredMembersAndResumesSeeding() = recoverAndObserve(start = true, renamed = true, scattered = true)
+
+    @Test fun ambiguousVerifiedCopiesAreNotRestored() = recoverAndObserve(start = false, renamed = true, ambiguous = true)
+
+    @Test fun partialRecoveryVerifiesSurvivingPiecesWithoutStarting() = recoverAndObserve(start = false, renamed = true, partial = true)
+
+    private fun recoverAndObserve(start: Boolean, renamed: Boolean = false, scattered: Boolean = false,
+                                  ambiguous: Boolean = false, partial: Boolean = false) = runBlocking {
         assumeTrue(env("URL").startsWith("http://127.0.0.1:") && env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())
         val root = Files.createTempDirectory(File(env("ROOT")).toPath(), "recovery-").toFile()
         val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${env("SSH_PORT")}", env("SSH_USER"), env("SSH_PIN"), root.path))
@@ -40,14 +49,16 @@ class RemoteMovedFileRecoveryInteropTest {
         val remote = RTorrentRemote(RemoteCredentials(env("URL"), env("USER"), env("PASS")))
         val client = RTorrentClientAdapter(remote)
         val name = "recovery-${System.nanoTime()}"
-        val files = linkedMapOf("a.bin" to Random(1).nextBytes(37_001), "dir/b.bin" to Random(2).nextBytes(194_002))
+        val files = linkedMapOf("a.bin" to Random(1).nextBytes(if (partial) 32_768 else 37_001),
+            "dir/b.bin" to Random(2).nextBytes(194_002))
         val metainfo = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
             files.map { (path, bytes) -> TorrentMetainfoBuilder.Entry(path.split('/'), bytes.size.toLong()) { bytes.inputStream() } },
             trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
         val hash = metainfo.infoHashV1
         for ((path, bytes) in files) {
             File(old, "$name/$path").apply { parentFile!!.mkdirs(); writeBytes(bytes) }
-            File(wrong, "$name/$path").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(bytes.size)) }
+            if (!partial || path == "a.bin")
+                File(wrong, "$name/$path").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(bytes.size)) }
         }
         val allowed = { true }
         suspend fun job() = remote.listTransfers().single { it.hash.equals(hash, true) }
@@ -62,11 +73,49 @@ class RemoteMovedFileRecoveryInteropTest {
             assertEquals(1L, remote.call("d.is_open", listOf(hash)))
             assertArrayEquals(metainfo.torrent, remote.readOriginalMetainfo(hash))
             assertTrue(RemoteMovedFileRecovery(remote, existing, root.path, tree, allowed).search().plans.isEmpty())
-            Files.move(File(old, name).toPath(), File(new, name).toPath())
+            val originalLocations = if (!renamed) {
+                Files.move(File(old, name).toPath(), File(new, name).toPath())
+                files.keys.associateWith { File(new, "$name/$it") }
+            } else {
+                val a = File(old, "$name/different-a")
+                Files.move(File(old, "$name/a.bin").toPath(), a.toPath())
+                val b = if (scattered) File(new, "different-b").also {
+                    Files.move(File(old, "$name/dir/b.bin").toPath(), it.toPath())
+                } else File(old, "$name/dir/b.bin")
+                if (ambiguous) File(new, "same-a").writeBytes(requireNotNull(files["a.bin"]))
+                mapOf("a.bin" to a, "dir/b.bin" to b)
+            }
+            if (partial) {
+                // No bytes of the second file are available. Use a unique size match for the surviving file.
+                assertTrue(requireNotNull(originalLocations["dir/b.bin"]).delete())
+                assertTrue(File(wrong, "$name/a.bin").delete())
+            }
             Files.createSymbolicLink(File(root, "linked").toPath(), wrong.toPath())
             val recovery = RemoteMovedFileRecovery(remote, existing, root.path, tree, allowed)
-            val plan = recovery.search().plans.single()
-            assertEquals(File(new, name).path, plan.folder)
+            val search = recovery.search()
+            if (ambiguous) {
+                assertTrue(search.message.orEmpty(), search.message.orEmpty().contains("More than one complete layout"))
+                assertTrue(search.plans.isEmpty())
+                assertEquals(existing.directory, job().directory)
+                assertTrue(root.listFiles().orEmpty().none { it.name.startsWith(".chunks-recovery-") })
+                return@runBlocking
+            }
+            val plan = search.plans.single()
+            if (partial) {
+                assertEquals(listOf("dir/b.bin"), plan.missingFiles)
+                assertEquals(1, plan.copyPaths.size)
+                val denied = withContext(RemoteWriteOwnerFence(allowed)) { recovery.restore(plan, start = true) }
+                assertTrue(denied.message.contains("must stay stopped"))
+                val restored = withContext(RemoteWriteOwnerFence(allowed)) { recovery.restore(plan, start = false) }
+                assertTrue(restored.message, restored.message.contains("rTorrent verified 2 pieces"))
+                assertFalse(job().started)
+                assertEquals(plan.folder, job().directory)
+                assertArrayEquals(files["a.bin"], File(plan.folder, "a.bin").readBytes())
+                assertArrayEquals(files["a.bin"], requireNotNull(originalLocations["a.bin"]).readBytes())
+                return@runBlocking
+            }
+            if (renamed) assertEquals(2, plan.copyPaths.size)
+            else assertEquals(File(new, name).path, plan.folder)
             assertEquals(2, plan.files)
             val restored = withContext(RemoteWriteOwnerFence(allowed)) { recovery.restore(plan, start) }
             val message = if (start) "Files verified and transfer started." else "Files verified. Transfer kept stopped."
@@ -75,8 +124,11 @@ class RemoteMovedFileRecoveryInteropTest {
             assertEquals(start, active.started)
             assertEquals(active.sizeBytes, active.completedBytes)
             assertEquals(plan.folder, active.directory)
-            for ((path, expected) in files) assertArrayEquals(expected, File(new, "$name/$path").readBytes())
-            assertFalse(File(old, name).exists())
+            for ((path, expected) in files) {
+                assertArrayEquals(expected, File(plan.folder, path).readBytes())
+                assertArrayEquals(expected, requireNotNull(originalLocations[path]).readBytes())
+            }
+            if (renamed) assertFalse(File(old, "$name/a.bin").exists()) else assertFalse(File(old, name).exists())
         } finally {
             tree.close()
             withContext(RemoteWriteOwnerFence(allowed)) { runCatching { client.remove(hash, deleteData = false) } }

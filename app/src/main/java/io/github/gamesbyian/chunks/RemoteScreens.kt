@@ -416,7 +416,7 @@ internal fun ConnectionScreen(
             }
             val setupProfile = savedProfiles.singleOrNull { profile ->
                 profile.id == offerFileAccessFor && profile.id == connectedProfileId && connectedSessionVerified &&
-                    SeedboxFileAccess.provider(profile.credentials.endpoint)?.id in setOf("seedhost", "whatbox")
+                    SeedboxFileAccess.provider(profile.credentials.endpoint)?.id in SeedboxFileAccess.autoHttpsProviders
             }
             if (setupProfile != null) item(key = "new-connection-file-access") {
                 FileAccessSection(setupProfile.id, setupFileAccessOpen, { setupFileAccessOpen = !setupFileAccessOpen })

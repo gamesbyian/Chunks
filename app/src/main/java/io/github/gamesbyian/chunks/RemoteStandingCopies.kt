@@ -47,7 +47,9 @@ internal object RemoteStandingCopies {
          * and not every folder's app can continue a file, so without progress the transfer waits until Chunks is open.
          */
         val begun: Map<String, Long> = emptyMap(),
-        val id: String = UUID.randomUUID().toString()
+        val id: String = UUID.randomUUID().toString(),
+        /** The exact verified route to which the standing password belongs. */
+        val sourceRoute: String? = null
     )
 
     const val MAX_RULES = 8
@@ -136,7 +138,7 @@ internal object RemoteStandingCopies {
             toServer(rule) && SftpReadRoutes.place(rule.target) == null && LocalFolderDeliveries.DavRoute.of(rule.target)?.place(targetPassword) == null) return false
         return ((!isAccountRoute(mapping.treeUri) || LocalFolderDeliveries.keepStanding(context, rule.id, password)) &&
             (!toServer(rule) || LocalFolderDeliveries.keepStanding(context, targetKey(rule.id), targetPassword)) &&
-            save(context, now + rule)).also { if (!it) endPasswords(context, rule.id) }
+            save(context, now + rule.copy(sourceRoute = mapping.treeUri))).also { if (!it) endPasswords(context, rule.id) }
     }
 
     private fun endPasswords(context: Context, id: String) {
@@ -175,7 +177,9 @@ internal object RemoteStandingCopies {
     }
 
     private fun mapping(context: Context, rule: Rule) =
-        (RemotePathRuleStore(context).read(rule.profileId) as? RemotePathRuleStore.Read.Rules)?.rules?.singleOrNull { it.remoteRoot == rule.remoteRoot }
+        (RemotePathRuleStore(context).read(rule.profileId) as? RemotePathRuleStore.Read.Rules)?.rules?.singleOrNull {
+            it.remoteRoot == rule.remoteRoot && (rule.sourceRoute?.let { route -> route == it.treeUri } ?: !it.complementary)
+        }
 
     /** Every SFTP or WebDAV address these rules sign in to by themselves, with its kept password. Off main. */
     internal fun signIns(context: Context): List<Pair<String, String>> {
@@ -326,6 +330,7 @@ internal object RemoteStandingCopies {
             .put("unmetered", it.unmetered).put("charging", it.charging).put("files", it.files.name).put("checks", it.checks)
             .put("failures", it.failures).put("due", it.nextDue).put("note", it.note ?: JSONObject.NULL).put("stopped", it.stopped).put("plex", it.plex).put("background", it.background)
             .put("begun", JSONObject(it.begun as Map<*, *>))
+            .put("source", it.sourceRoute ?: JSONObject.NULL)
             .put("settled", JSONArray(it.settled))
     }))
 
@@ -340,7 +345,8 @@ internal object RemoteStandingCopies {
                 one.getBoolean("unmetered"), one.getBoolean("charging"), LocalFolderDeliveries.Files.valueOf(one.getString("files")),
                 (0 until settled.length()).mapTo(LinkedHashSet()) { settled.getString(it) }, one.getInt("checks"), one.getInt("failures"),
                 one.getLong("due"), if (one.isNull("note")) null else one.getString("note"), one.getBoolean("stopped"), one.optBoolean("plex"), one.optBoolean("background"),
-                one.optJSONObject("begun")?.let { begun -> begun.keys().asSequence().associateWith(begun::getLong) }.orEmpty(), one.getString("id"))
+                one.optJSONObject("begun")?.let { begun -> begun.keys().asSequence().associateWith(begun::getLong) }.orEmpty(), one.getString("id"),
+                if (one.isNull("source")) null else one.getString("source"))
         }
     }
 }

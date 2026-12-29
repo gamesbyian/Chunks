@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
@@ -140,10 +141,14 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
                         val rules = (store.read(files.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                         if (rules.none { it.treeUri == reviewedRoute && it.remoteRoot == place.root })
                             return@withContext RestoreResult("The reviewed file-access folder was removed.")
+                        val exactRule = rules.singleOrNull { it.treeUri == reviewedRoute && it.remoteRoot == place.root }
+                            ?: return@withContext RestoreResult("The reviewed file-access folder changed.")
+                        fun routeAdmitted() = authorized() && exactRule in
+                            (store.read(files.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                         val tree = SftpReadRoutes.recoveryTree(reviewedRoute)
                             ?: return@withContext RestoreResult("Sign in to the SFTP folder and search again.")
                         tree.use {
-                            RemoteMovedFileRecovery(remote, transfer, place.root, tree, ::authorized)
+                            RemoteMovedFileRecovery(remote, transfer, place.root, tree, ::routeAdmitted)
                                 .restore(plan, start) { step -> message = step }
                         }
                     }
@@ -168,13 +173,24 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
             enabled = current && active == null) { Text("Find moved or renamed files…") }
         message?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall) }
         if (active != null && !applying) TextButton(onClick = { active?.cancel() }) { Text("Cancel search") }
-        if (plans.isNotEmpty()) Text("Verified folders for this transfer. Restore points rTorrent at the selected folder and checks its files again.")
+        if (plans.isNotEmpty()) Text("Restore points rTorrent at the verified layout and checks its files again.")
         for (plan in plans) {
             Text(plan.folder, style = MaterialTheme.typography.titleSmall)
             Text("${plan.files} files · ${plan.pieces} pieces matched", style = MaterialTheme.typography.bodySmall)
+            if (plan.copyPaths.isNotEmpty()) {
+                Text("This creates ${Units.bytes(plan.copyBytes)} of server-side copies under the folder shown above. " +
+                    "Your original files keep their names. Any copies that remain after an interruption stay in this new folder.")
+                for ((source, target) in plan.copyPaths) Text("$source → $target", style = MaterialTheme.typography.bodySmall)
+            }
+            if (plan.missingFiles.isNotEmpty())
+                Text("The transfer will stay stopped. Still missing or unverified: ${plan.missingFiles.joinToString()}.")
             ResponsiveActionGroup(maxColumns = 2) { cell ->
-                OutlinedButton({ restore(plan, false) }, modifier = cell, enabled = current) { Text("Restore and keep stopped") }
-                OutlinedButton({ restore(plan, true) }, modifier = cell, enabled = current) { Text("Restore and start") }
+                OutlinedButton({ restore(plan, false) }, modifier = cell, enabled = current) {
+                    Text(if (plan.copyPaths.isEmpty()) "Restore and keep stopped" else "Copy and restore stopped")
+                }
+                if (plan.missingFiles.isEmpty()) OutlinedButton({ restore(plan, true) }, modifier = cell, enabled = current) {
+                    Text(if (plan.copyPaths.isEmpty()) "Restore and start" else "Copy, restore and start")
+                }
             }
         }
     }

@@ -51,7 +51,6 @@ class SeedboxFileAccessJourneyTest {
     @get:Rule val temp = TemporaryFolder()
     private val payload = Random(85).nextBytes(4 * 1024 * 1024)
     private val filename = "Clip #1.mkv"
-    private val wirePath = "/alice/downloads/Films/Clip%20%231.mkv"
     private val secret = "fixture-password"
     private val requests = AtomicInteger()
     private val sent = AtomicLong()
@@ -59,6 +58,9 @@ class SeedboxFileAccessJourneyTest {
     @Test fun detectsAndSavesSeedhostThenOpensExactFileWithAuthenticatedNearEndRead() = verifyJourney(separate = false)
 
     @Test fun aDifferentFilePasswordStillUsesTheDerivedMapping() = verifyJourney(separate = true)
+
+    @Test fun ultraDownloadsLinkAuthenticatesAndResumesTheOriginalFileAction() =
+        verifyJourney(separate = true, ultra = true)
 
     @Test fun unknownProviderOpensManualSetupWithoutCheckingAnyRemoteFiles() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -84,9 +86,12 @@ class SeedboxFileAccessJourneyTest {
         assertTrue((store.read(id) as RemotePathRuleStore.Read.Rules).rules.isEmpty())
     }
 
-    private fun verifyJourney(separate: Boolean) {
-        val login = RemoteCredentials("https://ds12345.seedhost.eu/alice/rutorrent/", "alice", if (separate) "rpc-only" else secret)
-        val root = "/home1/alice/downloads"
+    private fun verifyJourney(separate: Boolean, ultra: Boolean = false) {
+        val host = if (ultra) "alice.ultra-fixture.usbx.me" else "ds12345.seedhost.eu"
+        val endpoint = if (ultra) "https://$host/qbittorrent/" else "https://$host/alice/rutorrent/"
+        val login = RemoteCredentials(endpoint, "alice", if (separate) "rpc-only" else secret)
+        val root = if (ultra) "/home/alice/downloads" else "/home1/alice/downloads"
+        val wirePath = (if (ultra) "" else "/alice") + "/downloads/Films/Clip%20%231.mkv"
         val id = "seedhost-shaped-fixture"
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = RemotePathRuleStore(context)
@@ -106,7 +111,7 @@ class SeedboxFileAccessJourneyTest {
         val pauseProof = AtomicBoolean(false)
         val proofStarted = AtomicBoolean(false)
         val offline = AtomicBoolean(!separate)
-        val server = startFixture(offline)
+        val server = startFixture(offline, host, wirePath)
         val route = requireNotNull(SeedboxFileAccess.derive(login, "$root/Films")).folder.encode()
         try {
             WebFolderReadRoutes.server = { server.second }
@@ -164,6 +169,15 @@ class SeedboxFileAccessJourneyTest {
             assertFalse(secret in saved.treeUri)
             assertEquals(1, resumed.get())
 
+            val sftp = SftpReadRoutes.encode(requireNotNull(io.github.gamesbyian.chunks.storage.SftpReadPlace.of(
+                host, "alice", "SHA256:" + "A".repeat(43), root)))
+            assertTrue(store.add(id, saved.copy(treeUri = sftp)))
+            val routes = (RemotePathRuleStore(context).read(id) as RemotePathRuleStore.Read.Rules).rules
+            assertEquals(listOf(route, sftp), routes.readRoutes("$root/Films").map { it.treeUri })
+            val recoveryRoute = routes.single { SftpReadRoutes.place(it.treeUri)?.root == root }
+            assertTrue(recoveryRoute.complementary)
+            assertFalse(store.add(id, saved.copy(remoteRoot = "$root/Films")))
+
             val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
             val source = remoteFileSource(context, id, "Fixture", row.hash, client, scope)
             runBlocking {
@@ -180,6 +194,8 @@ class SeedboxFileAccessJourneyTest {
                 assertArrayEquals(payload.copyOfRange(from, payload.size), grant.bytes { true }.read(from.toLong(), 1024))
                 assertTrue("seek stays within one handoff block", sent.get() - beforeSeek in 1..(1024L * 1024L))
             }
+            assertTrue(store.remove(id, recoveryRoute))
+            assertEquals(listOf(saved), (store.read(id) as RemotePathRuleStore.Read.Rules).rules)
             assertTrue(sent.get() < payload.size)
         } finally {
             WebFolderReadRoutes.signOut(route)
@@ -189,7 +205,7 @@ class SeedboxFileAccessJourneyTest {
         }
     }
 
-    private fun startFixture(offline: AtomicBoolean): Pair<HttpsServer, WebFolderReader> {
+    private fun startFixture(offline: AtomicBoolean, host: String, wirePath: String): Pair<HttpsServer, WebFolderReader> {
         val keys = File(temp.root, "fixture.p12")
         val password = "changeit".toCharArray()
         val generated = ProcessBuilder(File(System.getProperty("java.home"), "bin/keytool").path,
@@ -240,7 +256,7 @@ class SeedboxFileAccessJourneyTest {
 
             override fun getSignedLarge(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                                         current: () -> Boolean): TorrentLinkHop {
-                check(current() && uri.host == "ds12345.seedhost.eu" && uri.scheme == "https" &&
+                check(current() && uri.host == host && uri.scheme == "https" &&
                     uri.rawQuery == null && uri.rawUserInfo == null)
                 // Only the disposable server replaces the provider transport. TLS still checks its pinned certificate.
                 val url = URI("https://127.0.0.1:${server.address.port}${uri.rawPath}").toURL()
