@@ -1349,14 +1349,12 @@ class ProtocolClientInstalledJourneyTest {
                 assertTrue("Shared sibling registered", siblingAdded is ClientOperationOutcome.Verified)
                 assertTrue("Sibling uses exact reviewed root", ClientHashes.sameDirectory(
                     runBlocking { independentRead(siblingHash) }?.downloadDirectory, reviewedRoot))
-                clickOnce(ChunksSemantics.PROTOCOL_REMOVE, "Review shared payload Remove", 60_000)
-                val deleteChoice = hasText("Also delete its downloaded files on the remote client")
-                scrollToNode(deleteChoice)
-                rule.onNode(deleteChoice).assertIsEnabled().performClick()
-                rule.onNodeWithText("Remove and delete files").assertExists()
-                clickOnce(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM, "Explicit Remove and delete files", 60_000)
+                clickOnce(ChunksSemantics.TRANSFER_REMOVE, "Review shared payload Remove", 60_000)
+                clickOnce(ChunksSemantics.TRANSFER_REMOVE_DATA, "Explicit Remove transfer + data", 60_000)
                 waitFor("shared payload deletion refused", 60_000) {
-                    visible("Another transfer in this client uses some of these files")
+                    rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_REMOVE_RESULT) and
+                        hasText("Another transfer in this client uses some of these files", substring = true))
+                        .fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals("Reviewed registration remains", hash, runBlocking { independentRead(hash) }?.hash)
                 assertEquals("Shared sibling registration remains", siblingHash,

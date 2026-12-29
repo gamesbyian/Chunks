@@ -5,6 +5,8 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -39,13 +41,17 @@ class Android10StoragePermissionDialogInstrumentedTest {
     @Test fun allowingTheSystemDialogSwitchesNewAddsToSharedDownloads() {
         assumeTrue("Android 10 only", Build.VERSION.SDK_INT == Build.VERSION_CODES.Q)
         assumeTrue("Needs a fresh install without the storage grant", !granted())
-        rule.setContent { MaterialTheme { LocalEngineScreen(pane = LocalPane.ADD) } }
-        // Render the dedicated Add destination; keep OS/readback checks intact.
-        rule.onNodeWithText("Add a transfer").assertExists()
-
+        val source = "magnet:?xt=urn:btih:" + "a".repeat(40)
+        rule.setContent { MaterialTheme { LocalEngineScreen(pane = LocalPane.ADD, initialMagnet = source) } }
+        // The source-first form offers a destination only for a reviewed source.
+        val saveTo = ChunksSemantics.ADD_REMOTE_SAVE_TO
+        rule.waitUntil(30_000) {
+            runCatching { rule.onNodeWithTag(saveTo).assertTextEquals("Chunks app folder"); true }
+                .getOrDefault(false)
+        }
+        rule.onNodeWithTag(ADD_CHANGE_PLACE).performScrollTo().performClick()
         val button = "Allow storage access for Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME
         rule.waitUntil(30_000) { rule.onAllNodesWithText(button).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Saves to: Chunks app folder").assertExists()
         rule.onNodeWithText(button).performScrollTo().performClick()
 
         // The platform permission controller, not Chunks, draws this dialog.
@@ -56,8 +62,10 @@ class Android10StoragePermissionDialogInstrumentedTest {
         allow.click()
 
         rule.waitUntil(30_000) {
-            rule.onAllNodesWithText("Saves to: Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
-                .fetchSemanticsNodes().isNotEmpty()
+            runCatching {
+                rule.onNodeWithTag(saveTo).assertTextEquals("Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
+                true
+            }.getOrDefault(false)
         }
         assertTrue("Both storage permissions are granted after Allow", granted())
         rule.onNodeWithText(button).assertDoesNotExist()
