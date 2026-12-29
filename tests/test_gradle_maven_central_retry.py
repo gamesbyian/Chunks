@@ -11,10 +11,12 @@ MAVEN_FAILURE = (
     "Received status code 429 from server: Too Many Requests"
 )
 TASKS = ("--no-daemon", ":app:assembleDebug", ":app:assembleDebugAndroidTest")
+INSTALLED_BUILD = SCRIPT.with_name("build_installed_debug_apks.sh")
 
 
 class GradleMavenCentralRetryTest(unittest.TestCase):
-    def invoke(self, first_status, first_output, second_status=0, always=False, simulate_valid_pins=False):
+    def invoke(self, first_status, first_output, second_status=0, always=False, simulate_valid_pins=False,
+               installed=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             gradle = root / "gradle"
@@ -56,7 +58,8 @@ done
             if always:
                 env["RETRY_TEST_ALWAYS"] = "1"
             result = subprocess.run(
-                ["bash", str(SCRIPT), *TASKS], env=env, capture_output=True, text=True, timeout=5,
+                ["bash", str(INSTALLED_BUILD)] if installed else ["bash", str(SCRIPT), *TASKS],
+                env=env, capture_output=True, text=True, timeout=5,
             )
             return result, calls.read_text().splitlines()
 
@@ -71,6 +74,15 @@ done
                 result, calls = self.invoke(status, output)
                 self.assertEqual(status, result.returncode)
                 self.assertEqual(["gradle " + " ".join(TASKS)], calls)
+
+    def test_installed_apk_pair_keeps_compiler_budget_and_exact_dependency_retry(self):
+        result, calls = self.invoke(17, "Kotlin compile failed", installed=True)
+        self.assertEqual(17, result.returncode)
+        build = "gradle " + " ".join((*TASKS, "-Pkotlin.daemon.jvmargs=-Xmx6g", "--max-workers=2"))
+        self.assertEqual([build], calls)
+        result, calls = self.invoke(17, MAVEN_FAILURE, installed=True)
+        self.assertEqual(0, result.returncode)
+        self.assertEqual([build, "sleep 30", build], calls)
 
     def test_combined_direct_build_reuses_the_existing_bounded_dependency_policy(self):
         workflow = (SCRIPT.parents[1] /

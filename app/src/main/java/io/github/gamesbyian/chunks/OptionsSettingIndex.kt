@@ -171,24 +171,41 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
 
     companion object {
         // Search exact native names without initializing JNI or changing ordinary fuzzy rankings.
-        fun search(rawQuery: String): List<LocalOptionsShortcut> {
+        fun search(rawQuery: String): List<LocalOptionsSearchResult> {
             val key = rawQuery.trim()
-            // A setting is found by the name its page shows, after matches of the page itself.
+            if (key.isEmpty()) return emptyList()
+            val deviceSettings = findNamed(SettingsRegistry.descriptors, key) { it }
+                .groupBy { it.shortcut }
             val ranked = (rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where }) +
-                findNamed(SettingsRegistry.descriptors, key) { it }.map { it.shortcut }).distinct()
-            val named = when {
+                deviceSettings.keys).distinct()
+            val clientSettings = ClientSettings.find(key)
+            val withClient = when {
                 NativeSettingSearch.knows(key) -> listOf(REMOTE_CLIENT_SETTINGS) + (ranked - REMOTE_CLIENT_SETTINGS)
-                REMOTE_CLIENT_SETTINGS !in ranked && ClientSettings.find(key).isNotEmpty() -> ranked + REMOTE_CLIENT_SETTINGS
+                REMOTE_CLIENT_SETTINGS !in ranked && clientSettings.isNotEmpty() -> ranked + REMOTE_CLIENT_SETTINGS
                 else -> ranked
             }
-            if ('_' !in key) return named
+            val localNativeRoute = if ('_' in key) localNativeRoute(key) else null
+            val routes = if (localNativeRoute == null) withClient else listOf(localNativeRoute) + (withClient - localNativeRoute)
+            return routes.map { shortcut ->
+                val labels = if (shortcut == REMOTE_CLIENT_SETTINGS) {
+                    clientSettings.map { it.section.title + ": " + it.descriptor.label }
+                } else {
+                    deviceSettings[shortcut].orEmpty().mapNotNull { it.label.takeUnless { label -> label == shortcut.title } }
+                }
+                LocalOptionsSearchResult(shortcut, labels)
+            }
+        }
+
+        private fun localNativeRoute(key: String): LocalOptionsShortcut? {
             fun matches(field: SettingDescriptor) = field.searchAliases.any { it.equals(key, ignoreCase = true) }
-            val route = when {
+            return when {
                 matches(SettingsRegistry.localCountSlow) || SettingsRegistry.queueTuning.any(::matches) -> QUEUE_ACTIVITY
                 SettingsRegistry.peerTuning.any(::matches) -> CONNECTION_PRESET
-                else -> return named
+                else -> null
             }
-            return listOf(route) + (named - route)
         }
     }
 }
+
+/** A route plus the existing settings that matched under that route. */
+internal data class LocalOptionsSearchResult(val shortcut: LocalOptionsShortcut, val settingLabels: List<String>)

@@ -66,7 +66,7 @@ jobs:
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
       - name: Build app and instrumentation APKs
-        run: bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash tools/build_installed_debug_apks.sh
       - name: Freeze source and APK pair
         run: |
           mkdir -p "$RUNNER_TEMP/protocol-apks"

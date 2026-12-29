@@ -2,12 +2,12 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.LocalScreenObservationPump
 import io.github.gamesbyian.chunks.LocalScreenPollOutcome
-import io.github.gamesbyian.chunks.LocalScreenReadPace
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,15 +39,18 @@ class LocalScreenCadenceMeasurementTest {
             await { (local.status(hash)?.doneBytes ?: 0L) > 0L }
 
             val pump = LocalScreenObservationPump<Pair<Long, Int>>(worker)
-            val pace = LocalScreenReadPace()
             val shown = mutableListOf<Triple<Long, Long, Int>>()
             fun now() = System.nanoTime() / 1_000_000
             runBlocking {
-                val end = now() + 8_000
-                while (now() < end) {
-                    (pump.takeCompleted() as? LocalScreenPollOutcome.Fresh)?.value?.let { (readAt, ppm) -> shown += Triple(now(), readAt, ppm) }
-                    if (pace.begin()) pump.tryObserve { val status = local.list().single(); now() to status.progressPpm }
-                    pace.rest(pump::hasCompleted)
+                withTimeoutOrNull(8_000) {
+                    pump.observe(
+                        consume = { outcome ->
+                            val (readAt, ppm) = (outcome as LocalScreenPollOutcome.Fresh).value
+                            shown += Triple(now(), readAt, ppm)
+                        },
+                        overdue = { error("The native read stalled") },
+                        prepareRead = { { val status = local.list().single(); now() to status.progressPpm } }
+                    )
                 }
             }
             val gaps = shown.zipWithNext { a, b -> b.first - a.first }.sorted()
@@ -60,6 +63,47 @@ class LocalScreenCadenceMeasurementTest {
         } finally {
             worker.shutdownNow()
             seeder.close(); local.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun serviceActivityEvidenceMatchesInventoryWithoutBuildingTransferRows() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = Files.createTempDirectory("chunks-service-activity-").toFile()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0")
+        try {
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val hashes = List(96) { index ->
+                    val file = File(root, "fixture-$index.bin").apply { writeText(index.toString()) }
+                    val torrent = TorrentBuilder().path(file).pieceSize(16 * 1024)
+                        .flags(TorrentBuilder.V1_ONLY).addTracker("http://127.0.0.1:1/announce").generate().entry().bencode()
+                    (engine.addStopped(torrent, root) as LocalAddResult.AddedStopped).status.infoHash
+                }
+                assertEquals(hashes.size, engine.list().size)
+                fun sameAnswer(expected: Boolean) {
+                    assertEquals(expected, engine.list().any { !it.stopped })
+                    assertEquals(expected, engine.hasRunningOrQueuedTransfers())
+                }
+                sameAnswer(false)
+                repeat(4) { sameAnswer(false) }
+                val paired = List(25) {
+                    val start = System.nanoTime()
+                    assertTrue(engine.list().none { !it.stopped })
+                    val listed = System.nanoTime()
+                    assertTrue(!engine.hasRunningOrQueuedTransfers())
+                    val checked = System.nanoTime()
+                    (listed - start) to (checked - listed)
+                }
+                val inventoryUs = paired.map { it.first }.sorted()[paired.size / 2] / 1_000
+                val activityUs = paired.map { it.second }.sorted()[paired.size / 2] / 1_000
+                println("CHUNKS_LOCAL_SERVICE_ACTIVITY jobs=${hashes.size} list_us=$inventoryUs status_us=$activityUs")
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hashes.last()).outcome)
+                sameAnswer(true)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(hashes.last()).outcome)
+                sameAnswer(false)
+            }
+        } finally {
             root.deleteRecursively()
         }
     }
