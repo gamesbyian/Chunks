@@ -220,6 +220,7 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
     val media = remember(context) { ChunksMedia.get(context) }
     var loaded by remember { mutableStateOf<MediaPrivacySettings?>(null) }
     var summary by remember { mutableStateOf("") }
+    val storageMessage by media.controller.assignmentStorageMessage.collectAsState()
     var keySet by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -239,7 +240,7 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
             scope.launch(Dispatchers.IO) { media.updateSettings(next) }
         },
         onSetProviderKey = { id, value -> scope.launch(Dispatchers.IO) { media.setProviderKey(id, value); generation++ } },
-        cacheSummary = summary,
+        cacheSummary = storageMessage ?: summary,
         onClearData = { scope.launch { media.clearAllMediaData().join(); generation++ } },
         modifier = modifier, showHeading = showHeading)
     var rules by remember { mutableStateOf<List<io.github.gamesbyian.chunks.media.MediaAssignmentRule>?>(null) }

@@ -3,6 +3,13 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheReceipt
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.READ
 import java.security.MessageDigest
 
 /** A cached provider answer for one sanitized query: receipt + (for VERIFIED) normalized candidates. */
@@ -61,11 +68,31 @@ class FileMediaQueryCache(private val file: File, maxEntries: Int = 600) : InMem
 }
 
 internal object MediaFiles {
-    /** Write-then-rename within app-private storage, so a crash never leaves a truncated store. */
-    fun atomicWrite(file: File, text: String) {
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+    class UnconfirmedReplacement(cause: IOException) : IOException(cause)
+
+    fun atomicWrite(file: File, text: String) = atomicWrite(file, text.toByteArray(Charsets.UTF_8))
+
+    /** Sync staged bytes, replace within the same directory, then sync the directory entry. */
+    fun atomicWrite(file: File, bytes: ByteArray) {
+        val target = file.absoluteFile.toPath()
+        val parent = target.parent
+        Files.createDirectories(parent)
+        val staged = Files.createTempFile(parent, ".media-", ".tmp")
+        try {
+            FileChannel.open(parent, READ).use { directory ->
+                FileOutputStream(staged.toFile()).use { output ->
+                    output.write(bytes)
+                    output.fd.sync()
+                }
+                Files.move(staged, target, ATOMIC_MOVE, REPLACE_EXISTING)
+                try {
+                    directory.force(true)
+                } catch (failure: IOException) {
+                    throw UnconfirmedReplacement(failure)
+                }
+            }
+        } finally {
+            staged.toFile().delete()
+        }
     }
 }
