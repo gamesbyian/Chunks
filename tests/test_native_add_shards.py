@@ -453,7 +453,7 @@ class ShardedNativeAddTests(unittest.TestCase):
         self.assertIn("  build-once:", workflow)
         self.assertIn("  add-review-device-test:\n    needs: [select, build-once]", workflow)
         self.assertIn("  verify-complete-native-add:\n    needs: [select, add-review-device-test]", workflow)
-        self.assertEqual(workflow.count(":app:assembleDebug :app:assembleDebugAndroidTest"), 1)
+        self.assertEqual(workflow.count("bash tools/build_installed_debug_apks.sh"), 1)
         self.assertNotIn("connectedDebugAndroidTest", workflow)
         for expected in (
             "chunks-shared-debug-apks-attempt-",
