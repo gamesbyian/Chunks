@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.material3.Surface
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import java.io.File
@@ -28,12 +30,12 @@ class LocalDownloadPlacePickerTest {
             listOf(LocalPlaceChoice(public, null), LocalPlaceChoice(app, null)))
         rule.setContent {
             ChunksTheme { Surface {
-                LocalDownloadPlacePicker(resolution, enabled = true, onChoose = {})
+                LocalAddPlaceChoices(resolution, enabled = true, defaultResolution = resolution, onChoose = {})
             } }
         }
-        rule.onNodeWithText("Saves to: Downloads/Chunks Downloads").assertExists()
-        rule.onNodeWithText("Automatic local default", substring = true).assertExists()
-        rule.onNodeWithText("Temporary fallback", substring = true).assertDoesNotExist()
+        rule.onNodeWithText(public.title).assertIsSelected()
+        rule.onNodeWithText("Forget default").assertDoesNotExist()
+        rule.onNodeWithText("Unavailable:", substring = true).assertDoesNotExist()
     }
 
     @Test fun unmountedSavedLocationIsClearlyOnlyAWorkingFallback() {
@@ -41,11 +43,12 @@ class LocalDownloadPlacePickerTest {
             listOf(LocalPlaceChoice(public, "unmounted"), LocalPlaceChoice(app, null)))
         rule.setContent {
             ChunksTheme { Surface {
-                LocalDownloadPlacePicker(resolution, enabled = true, onChoose = {})
+                LocalAddPlaceChoices(resolution, enabled = true, defaultResolution = resolution, onChoose = {})
             } }
         }
-        rule.onNodeWithText("Saves to: Chunks app folder").assertExists()
-        rule.onNodeWithText("Temporary fallback:", substring = true).assertExists()
+        rule.onNodeWithText(app.title).assertIsSelected()
+        rule.onNodeWithText(public.title).assertIsNotEnabled()
+        rule.onNodeWithText("Forget default").assertExists()
         rule.onNodeWithText("Your saved download location", substring = true).assertExists()
     }
 }
