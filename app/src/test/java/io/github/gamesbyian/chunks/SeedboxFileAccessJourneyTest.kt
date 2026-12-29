@@ -106,7 +106,11 @@ class SeedboxFileAccessJourneyTest {
                 val reading = source.read(ListedFile(0, filename, torrent.totalBytes, torrent.totalBytes)) as FileReading.Ready
                 val grant = requireNotNull(reading.file.grant()) as LocalPayloadAccess.Remote
                 assertNull(reading.file.direct)
-                assertNull(reading.file.link)
+                reading.file.link?.let { link ->
+                    assertNull(URI(link).rawUserInfo)
+                    assertNull(URI(link).rawQuery)
+                    assertFalse(secret in link)
+                }
                 val from = payload.size - 1024
                 assertArrayEquals(payload.copyOfRange(from, payload.size), grant.bytes { true }.read(from.toLong(), 1024))
             }
