@@ -138,7 +138,11 @@ class TransferRemovalTest {
                 TransferRemoveControl(row(), target(client), opened.value, { opened.value = it }, null,
                     problemWithFiles = { _, _ -> problem }) { target, files ->
                     TransferRemovals.start(row(), target, files, ProtocolOperationReceiptOwner()) { _, _ -> } }
-                TransferRemovalResult(row().key)
+                val refresh = remember { ListRefresh() }
+                val priority = remember { SelectedFilePriorityRun() }
+                ActivityStrip(transferActivity(refresh, TransferRemovals.runs.toList(), emptyList(),
+                    visible = { it == environment }, batchRunning = false, quickName = null,
+                    priority = priority, localChange = false))
             } } }
         }
     }
@@ -175,7 +179,7 @@ class TransferRemovalTest {
         rule.onNodeWithTag(ChunksSemantics.TRANSFER_REMOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.TRANSFER_REMOVE_KEEP).performClick()
         rule.waitUntil(5_000) { rule.waitForIdle(); TransferRemovals.run(row().key)?.phase == RemovalPhase.UNCONFIRMED }
-        rule.onNodeWithTag(ChunksSemantics.TRANSFER_REMOVE_RESULT).assertExists()
+        rule.onNodeWithText("Removal unconfirmed · Show").assertExists()
         assertEquals(1, RemovedTransfers.visible(list(System.currentTimeMillis(), row())).single().transfers.size)
         assertEquals(1, client.sent.size)
     }

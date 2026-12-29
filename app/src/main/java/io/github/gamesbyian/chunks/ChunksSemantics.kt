@@ -206,7 +206,6 @@ internal object ChunksSemantics {
     const val TRANSFER_REMOVE = "chunks.transfer.remove"
     const val TRANSFER_REMOVE_KEEP = "chunks.transfer.remove.keep-files"
     const val TRANSFER_REMOVE_DATA = "chunks.transfer.remove.with-data"
-    const val TRANSFER_REMOVE_RESULT = "chunks.transfer.remove.result"
     const val TRANSFERS_REFRESH = "chunks.transfers.refresh"
     const val ACTIVITY_STRIP = "chunks.activity.strip"
     const val MODAL = "chunks-modal"

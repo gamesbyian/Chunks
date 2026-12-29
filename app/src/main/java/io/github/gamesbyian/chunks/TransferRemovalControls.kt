@@ -66,15 +66,6 @@ internal fun TransferRemoveControl(
 internal fun removalChoosing(key: UnifiedTransferKey, open: Boolean): Boolean =
     open && TransferRemovals.run(key)?.phase != RemovalPhase.RUNNING
 
-/** The last result of this transfer's own removal, until the next attempt. */
-@Composable
-internal fun TransferRemovalResult(key: UnifiedTransferKey) {
-    val run = TransferRemovals.run(key)?.takeIf { it.phase != RemovalPhase.RUNNING } ?: return
-    Text(run.text, style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.testTag(ChunksSemantics.TRANSFER_REMOVE_RESULT)
-            .semantics { liveRegion = LiveRegionMode.Polite })
-}
-
 /** Checking the files is a read. It never holds back the ordinary choice, which keeps them. */
 private sealed interface FileChoice {
     data object Checking : FileChoice

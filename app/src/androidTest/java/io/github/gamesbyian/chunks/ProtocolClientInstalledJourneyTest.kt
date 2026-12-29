@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -1351,10 +1352,18 @@ class ProtocolClientInstalledJourneyTest {
                     runBlocking { independentRead(siblingHash) }?.downloadDirectory, reviewedRoot))
                 clickOnce(ChunksSemantics.TRANSFER_REMOVE, "Review shared payload Remove", 60_000)
                 clickOnce(ChunksSemantics.TRANSFER_REMOVE_DATA, "Explicit Remove transfer + data", 60_000)
+                val inActivity = hasAnyAncestor(hasTestTag(ChunksSemantics.ACTIVITY_STRIP))
+                val explanation = inActivity and hasText(
+                    "Another transfer in this client uses some of these files", substring = true)
+                val expand = inActivity and hasClickAction() and
+                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed")
                 waitFor("shared payload deletion refused", 60_000) {
-                    rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_REMOVE_RESULT) and
-                        hasText("Another transfer in this client uses some of these files", substring = true))
-                        .fetchSemanticsNodes().isNotEmpty()
+                    rule.onAllNodes(explanation or expand, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                if (rule.onAllNodes(expand, useUnmergedTree = true).fetchSemanticsNodes().size == 1)
+                    rule.onNode(expand, useUnmergedTree = true).performClick()
+                waitFor("overlap explanation in activity details", 60_000) {
+                    rule.onAllNodes(explanation, useUnmergedTree = true).fetchSemanticsNodes().size == 1
                 }
                 assertEquals("Reviewed registration remains", hash, runBlocking { independentRead(hash) }?.hash)
                 assertEquals("Shared sibling registration remains", siblingHash,
