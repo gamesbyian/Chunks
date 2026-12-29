@@ -13,6 +13,7 @@ on:
       - "tools/ci_exact_jvm_order.init.gradle"
       - "tools/ci_exact_jvm_prepare.init.gradle"
       - "tools/ci_pinned_native_assets.py"
+      - "tools/build_installed_debug_apks.sh"
       - "tests/test_ci_pinned_native_assets.py"
       - ".github/actions/prepare-pinned-native-assets/action.yml"
       - "tools/ci_ordered_jvm_cases.init.gradle"
@@ -236,7 +237,7 @@ jobs:
         if: inputs.apk_producer_run == '' && inputs.failed_native_run == ''
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          bash tools/build_installed_debug_apks.sh
           dir="$RUNNER_TEMP/shared-installed-apks"
           mkdir -p "$dir"
           cp app/build/outputs/apk/debug/app-debug.apk "$dir/app.apk"

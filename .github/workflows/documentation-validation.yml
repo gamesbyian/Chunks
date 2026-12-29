@@ -156,6 +156,7 @@ on:
       - 'tools/install_android35_image_retry.sh'
       - 'tests/test_ci_android35_image_retry.py'
       - 'tools/retry_gradle_maven_central_429.sh'
+      - 'tools/build_installed_debug_apks.sh'
       - 'tests/test_gradle_maven_central_retry.py'
       - 'tools/installed_second_add_media_consent.sh'
       - 'tests/test_second_add_media_receipts.py'
@@ -345,6 +346,7 @@ on:
       - 'tools/install_android35_image_retry.sh'
       - 'tests/test_ci_android35_image_retry.py'
       - 'tools/retry_gradle_maven_central_429.sh'
+      - 'tools/build_installed_debug_apks.sh'
       - 'tests/test_gradle_maven_central_retry.py'
       - 'tools/installed_second_add_media_consent.sh'
       - 'tests/test_second_add_media_receipts.py'
@@ -514,6 +516,7 @@ jobs:
           bash -n tools/install_android35_image_retry.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_android35_image_retry.py
           bash -n tools/retry_gradle_maven_central_429.sh
+          bash -n tools/build_installed_debug_apks.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_maven_central_retry.py
           bash -n tools/installed_second_add_media_consent.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_second_add_media_receipts.py

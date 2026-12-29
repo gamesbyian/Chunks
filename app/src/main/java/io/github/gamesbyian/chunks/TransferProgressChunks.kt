@@ -6,6 +6,7 @@ import android.util.AtomicFile
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.LocalContext
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -14,8 +15,14 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,6 +37,7 @@ internal object ProgressChunks {
     const val INTERVAL_MS = 2_000L
     const val MINIMUM = 50_000
     private const val WHOLE = 1_000_000
+    const val MAX_ENDS = WHOLE / MINIMUM + 1
 
     /** The ends after [value] was seen. [due]: at least one interval has passed since the last look that could add one. */
     fun next(ends: List<Int>, value: Int, due: Boolean): List<Int> {
@@ -50,49 +58,79 @@ internal object ProgressChunks {
     /** Seams to draw inside a bar filled to [value]; the last chunk may still be growing. */
     fun seams(ends: List<Int>, value: Int): List<Int> = ends.filter { it in 1 until value }
 
-    fun valid(ends: List<Int>): Boolean = ends.size <= WHOLE / MINIMUM + 1 && ends.all { it in 1..WHOLE } &&
+    fun valid(ends: List<Int>): Boolean = ends.size <= MAX_ENDS && ends.all { it in 1..WHOLE } &&
         ends.zipWithNext().all { (a, b) -> a < b }
 }
 
+private const val MAX_TRANSFERS = 2_000
+private const val FLUSH_INTERVAL_MS = 2_000L
+
 /** Private digests and chunk ends only: no name, address or folder. A lost file only means a plain bar. */
-internal class ProgressChunkStore(context: Context) {
-    private val file = AtomicFile(File(context.applicationContext.noBackupFilesDir, "progress-chunks-v1.json"))
-    private var rows: LinkedHashMap<String, List<Int>>? = null
+internal class ProgressChunkStore(path: File) {
+    private val file = AtomicFile(path)
+    private val rows = load()
+    private var dirty = false
 
-    fun read(digest: String): List<Int> = load()[digest].orEmpty()
+    fun read(digest: String): List<Int> = rows[digest].orEmpty()
+    val hasPendingWrite: Boolean get() = dirty
 
-    fun save(changed: Map<String, List<Int>>) {
-        if (changed.isEmpty()) return
-        val all = load()
-        changed.forEach { (digest, ends) -> all.remove(digest); if (ends.isNotEmpty()) all[digest] = ends }
-        while (all.size > MAX_TRANSFERS) all.remove(all.keys.first())
-        val output = try { file.startWrite() } catch (_: IOException) { return }
+    fun update(digest: String, ends: List<Int>) {
+        if (read(digest) == ends) return
+        rows.remove(digest)
+        if (ends.isNotEmpty()) rows[digest] = ends
+        while (rows.size > MAX_TRANSFERS) rows.remove(rows.keys.first())
+        dirty = true
+    }
+
+    /** Returns the bytes written, useful for comparing the same observation workload. */
+    fun flush(): Int {
+        if (!dirty) return 0
+        val bytes = JSONObject().apply { rows.forEach { (digest, ends) -> put(digest, JSONArray(ends)) } }
+            .toString().toByteArray(Charsets.UTF_8)
+        val output = try { file.startWrite() } catch (_: IOException) { return 0 }
         try {
-            output.write(JSONObject().apply { all.forEach { (digest, ends) -> put(digest, JSONArray(ends)) } }
-                .toString().toByteArray(Charsets.UTF_8))
+            output.write(bytes)
             file.finishWrite(output)
-        } catch (_: IOException) { file.failWrite(output) }
+        } catch (_: IOException) {
+            file.failWrite(output)
+            return 0
+        }
+        dirty = false
+        return bytes.size
     }
 
-    private fun load(): LinkedHashMap<String, List<Int>> = rows ?: LinkedHashMap<String, List<Int>>().also { all ->
+    private fun load() = LinkedHashMap<String, List<Int>>().also { all ->
         try {
-            val json = JSONObject(String(file.readFully(), Charsets.UTF_8))
+            // A valid record is below 300 bytes even with the maximum number of ends.
+            val raw = file.openRead().use { input ->
+                val size = input.channel.size()
+                if (size !in 1L..(MAX_TRANSFERS * 300L)) return@also
+                input.bufferedReader(Charsets.UTF_8).readText()
+            }
+            val json = JSONObject(raw)
             json.keys().forEach { digest -> runCatching {
-                val ends = json.getJSONArray(digest).let { list -> List(list.length()) { list.getInt(it) } }
-                if (ProgressChunks.valid(ends)) all[digest] = ends
+                val list = json.getJSONArray(digest)
+                if (all.size < MAX_TRANSFERS && list.length() <= ProgressChunks.MAX_ENDS) {
+                    val ends = List(list.length()) { list.getInt(it) }
+                    if (ProgressChunks.valid(ends)) all[digest] = ends
+                }
             } }
-        } catch (_: Exception) { }
-        rows = all
+        } catch (_: IOException) {
+            // Missing or unreadable history starts as a plain bar.
+        } catch (_: org.json.JSONException) {
+            all.clear()
+        }
     }
-
-    private companion object { const val MAX_TRANSFERS = 2_000 }
 }
 
 /** One owner for every bar of a transfer, so its row and its Details always show the same chunks. */
 internal object TransferProgressChunks {
+    private data class Observation(val digest: String, val observedAt: Long, val lookedAt: Long)
     private val shown = mutableStateMapOf<UnifiedTransferKey, List<Int>>()
-    private val looked = HashMap<UnifiedTransferKey, Long>()
+    private val recent = LinkedHashMap<UnifiedTransferKey, Observation>(16, 0.75f, true)
     private val work = Mutex()
+    private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var flushJob: Job? = null
     private var store: ProgressChunkStore? = null
 
     fun of(key: UnifiedTransferKey?): List<Int> = key?.let(shown::get).orEmpty()
@@ -104,22 +142,47 @@ internal object TransferProgressChunks {
     /** Current readings only. A last-known or hidden value is not something that was seen now. */
     suspend fun observe(context: Context, readings: Map<UnifiedTransferKey, Int>, now: Long = SystemClock.elapsedRealtime()) {
         if (readings.isEmpty()) return
-        withContext(Dispatchers.IO + NonCancellable) { work.withLock {
-            val saved = store ?: ProgressChunkStore(context).also { store = it }
-            val changed = HashMap<String, List<Int>>()
-            readings.forEach { (key, value) ->
-                val digest by lazy(LazyThreadSafetyMode.NONE) {
-                    runCatching { privateTransferRecordKey(key.environment.value, key.storedIdentity()) }.getOrNull() }
-                val before = shown[key] ?: digest?.let(saved::read) ?: return@forEach
-                val last = looked[key]
-                val due = last == null || now - last >= ProgressChunks.INTERVAL_MS || now < last
-                if (due) looked[key] = now
-                val after = ProgressChunks.next(before, value, due)
-                if (shown[key] != after) shown[key] = after
-                if (after != before) digest?.let { changed[it] = after }
+        withContext(Dispatchers.IO) {
+            val observation = currentCoroutineContext()
+            work.withLock {
+                observation.ensureActive()
+                val saved = store ?: ProgressChunkStore(File(context.applicationContext.noBackupFilesDir,
+                    "progress-chunks-v1.json")).also { store = it }
+                Snapshot.withMutableSnapshot {
+                    // For a roster above the history limit, use a stable subset of its frame.
+                    // Cycling the whole roster through the LRU on every look would forget all its timing.
+                    for ((key, value) in readings.entries.asSequence().take(MAX_TRANSFERS)) {
+                        val previous = recent[key]
+                        if (previous != null && now < previous.observedAt) continue
+                        val digest = previous?.digest ?: runCatching { privateTransferRecordKey(key.environment.value, key.storedIdentity()) }
+                            .getOrNull() ?: continue
+                        val before = shown[key] ?: saved.read(digest)
+                        val due = previous == null || now - previous.lookedAt >= ProgressChunks.INTERVAL_MS
+                        val after = ProgressChunks.next(before, value, due)
+                        recent[key] = Observation(digest, now, if (due) now else requireNotNull(previous).lookedAt)
+                        if (after.isEmpty()) shown.remove(key) else if (shown[key] != after) shown[key] = after
+                        if (after != before) saved.update(digest, after)
+                        if (recent.size > MAX_TRANSFERS) {
+                            val evicted = recent.keys.first()
+                            recent.remove(evicted)
+                            shown.remove(evicted)
+                        }
+                    }
+                }
+                if (saved.hasPendingWrite) scheduleFlush(saved)
             }
-            saved.save(changed)
-        } }
+        }
+    }
+
+    private fun scheduleFlush(saved: ProgressChunkStore) {
+        if (flushJob != null) return
+        flushJob = writer.launch {
+            delay(FLUSH_INTERVAL_MS)
+            work.withLock {
+                flushJob = null
+                saved.flush()
+            }
+        }
     }
 
     /** The device's own screen reads the same rows without the combined list. */
@@ -127,7 +190,23 @@ internal object TransferProgressChunks {
         observe(context, EnvironmentSnapshots.local(io.github.gamesbyian.chunks.model.LocalInventoryFrame(rows, stale = false),
             confirmed = true, locked = false, observedAtEpochMillis = 1L).transfers.current())
 
-    internal suspend fun forgetForTest() = work.withLock { shown.clear(); looked.clear(); store = null }
+    internal suspend fun flushForTest(): Int = withContext(Dispatchers.IO) {
+        work.withLock {
+            flushJob?.cancel()
+            flushJob = null
+            store?.flush() ?: 0
+        }
+    }
+
+    internal suspend fun retainedForTest(): Int = work.withLock { recent.size }
+
+    internal suspend fun forgetForTest() = work.withLock {
+        flushJob?.cancel()
+        flushJob = null
+        Snapshot.withMutableSnapshot { shown.clear() }
+        recent.clear()
+        store = null
+    }
 }
 
 /** Every client's current rows, whether or not they are scrolled into view. */

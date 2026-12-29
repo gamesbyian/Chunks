@@ -397,7 +397,7 @@ class LocalEngineService : Service() {
         // their input inventory or from the time a delayed main-thread callback arrives.
         val deadline = android.os.SystemClock.elapsedRealtime() + 3 * TICK_MS
         val stillActive = poll is LocalServicePoll.Active && !stopping && try {
-            liveEngine?.list()?.any { !it.stopped } == true
+            liveEngine?.hasRunningOrQueuedTransfers() == true
         } catch (_: Exception) { false }
         handler.post {
             if (stopping || generation != requests.generation || liveEngine !== LocalEngineHolder.current()) return@post

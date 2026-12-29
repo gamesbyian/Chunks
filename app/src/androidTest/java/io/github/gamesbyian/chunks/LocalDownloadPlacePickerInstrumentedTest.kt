@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,23 +21,22 @@ class LocalDownloadPlacePickerInstrumentedTest {
     private fun choice(kind: LocalPlaceKind, title: String, failure: String? = null) = LocalPlaceChoice(
         LocalDownloadPlace(kind, File("/storage/x/" + kind.key), title, "$title detail"), failure)
 
-    @Test fun defaultIsVisibleChangeIsOptionalAndOnlyVerifiedPlacesAreSelectable() {
+    @Test fun defaultIsSelectedAndOnlyVerifiedPlacesAreSelectable() {
         val public = choice(LocalPlaceKind.PUBLIC_DOWNLOADS, "Downloads/Chunks Downloads")
         val app = choice(LocalPlaceKind.APP_STORAGE, "Chunks app folder")
         val sd = choice(LocalPlaceKind.REMOVABLE_APP_STORAGE, "SD card (Chunks app folder)", "card is read-only")
         val chosen = ArrayList<LocalPlaceKind>()
         rule.setContent {
             MaterialTheme {
-                LocalDownloadPlacePicker(
+                LocalAddPlaceChoices(
                     LocalDownloadPlacePolicy.resolve(null, listOf(public, app, sd)),
-                    enabled = true, onChoose = { chosen += it.place.kind })
+                    enabled = true, defaultResolution = null, onChoose = { chosen += it.place.kind })
             }
         }
         rule.onNodeWithText("Use default").assertDoesNotExist()
-        rule.onNodeWithText("Chunks app folder").assertDoesNotExist()
-        rule.onNodeWithText("Change download location").performClick()
+        rule.onNodeWithText(public.place.title).assertIsSelected()
         rule.onNodeWithText("Unavailable: card is read-only").assertExists()
-        rule.onNodeWithText("SD card (Chunks app folder)").performClick()
+        rule.onNodeWithText(sd.place.title).assertIsNotEnabled()
         assertEquals(emptyList<LocalPlaceKind>(), chosen)
         rule.onNodeWithText("Chunks app folder").performClick()
         assertEquals(listOf(LocalPlaceKind.APP_STORAGE), chosen)
@@ -45,15 +45,15 @@ class LocalDownloadPlacePickerInstrumentedTest {
     @Test fun unavailablePublicDownloadsFallbackIsStated() {
         rule.setContent {
             MaterialTheme {
-                LocalDownloadPlacePicker(LocalDownloadPlacePolicy.resolve(null, listOf(
+                LocalAddPlaceChoices(LocalDownloadPlacePolicy.resolve(null, listOf(
                     choice(LocalPlaceKind.PUBLIC_DOWNLOADS, "Downloads/Chunks Downloads", "not mounted"),
                     choice(LocalPlaceKind.APP_STORAGE, "Chunks app folder"))),
-                    enabled = false, onChoose = {})
+                    enabled = false, defaultResolution = null, onChoose = {})
             }
         }
-        rule.onNodeWithText("Saves to: Chunks app folder").assertExists()
+        rule.onNodeWithText("Chunks app folder").assertIsSelected()
         rule.onNodeWithText("not mounted", substring = true).assertExists()
-        rule.onNodeWithText("Change download location").assertIsNotEnabled()
+        rule.onNodeWithText("Chunks app folder").assertIsNotEnabled()
     }
 
     @Test fun android10PermissionIsOnlyRequestedFromAnExplicitButton() {
@@ -63,12 +63,12 @@ class LocalDownloadPlacePickerInstrumentedTest {
             LocalPublicDownloadsAccess.NEEDS_PERMISSION, needsStoragePermission = true)
         rule.setContent {
             MaterialTheme {
-                LocalDownloadPlacePicker(LocalDownloadPlacePolicy.resolve(null, listOf(
+                LocalAddPlaceChoices(LocalDownloadPlacePolicy.resolve(null, listOf(
                     waiting, choice(LocalPlaceKind.APP_STORAGE, "Chunks app folder"))),
-                    enabled = true, onChoose = {}, onRequestStoragePermission = { requests++ })
+                    enabled = true, defaultResolution = null, onChoose = {}, onRequestStoragePermission = { requests++ })
             }
         }
-        rule.onNodeWithText("Saves to: Chunks app folder").assertExists()
+        rule.onNodeWithText("Chunks app folder").assertIsSelected()
         rule.onNodeWithText(LocalPublicDownloadsAccess.NEEDS_PERMISSION, substring = true).assertExists()
         assertEquals("Never requested on its own", 0, requests)
         rule.onNodeWithText("Allow storage access for Downloads/Chunks Downloads").performClick()
@@ -78,10 +78,10 @@ class LocalDownloadPlacePickerInstrumentedTest {
     @Test fun noPermissionButtonWhenNothingNeedsIt() {
         rule.setContent {
             MaterialTheme {
-                LocalDownloadPlacePicker(LocalDownloadPlacePolicy.resolve(null, listOf(
+                LocalAddPlaceChoices(LocalDownloadPlacePolicy.resolve(null, listOf(
                     choice(LocalPlaceKind.PUBLIC_DOWNLOADS, "Downloads/Chunks Downloads"),
                     choice(LocalPlaceKind.APP_STORAGE, "Chunks app folder"))),
-                    enabled = true, onChoose = {})
+                    enabled = true, defaultResolution = null, onChoose = {})
             }
         }
         rule.onNodeWithText("Allow storage access", substring = true).assertDoesNotExist()

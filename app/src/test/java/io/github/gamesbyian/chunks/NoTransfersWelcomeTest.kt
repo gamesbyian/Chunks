@@ -42,13 +42,14 @@ class NoTransfersWelcomeTest {
         assertEquals(1, connections)
     }
     @Test fun firstRunRequiresAConfirmedFreshUnfilteredEmptyInventory() {
-        fun show(confirmed: Boolean = true, stale: Boolean = false, empty: Boolean = true,
+        fun show(hasConnections: Boolean = true, confirmed: Boolean = true, stale: Boolean = false, empty: Boolean = true,
                  profiles: Boolean = false, query: String = "", addOpen: Boolean = false,
                  defaultFilter: Boolean = true, restoreHealthy: Boolean = true,
                  noIncoming: Boolean = true) =
-            showLocalFirstRunWelcome(confirmed, stale, empty, profiles, query, addOpen,
+            showLocalFirstRunWelcome(hasConnections, confirmed, stale, empty, profiles, query, addOpen,
                 defaultFilter, restoreHealthy, noIncoming)
         org.junit.Assert.assertTrue(show())
+        org.junit.Assert.assertFalse(show(hasConnections = false))
         org.junit.Assert.assertFalse(show(confirmed = false))
         org.junit.Assert.assertFalse(show(stale = true))
         org.junit.Assert.assertFalse(show(empty = false))

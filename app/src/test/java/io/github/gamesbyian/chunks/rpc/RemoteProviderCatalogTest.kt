@@ -47,7 +47,8 @@ class RemoteProviderCatalogTest {
             assertTrue(p.id, p.reference.startsWith("https://"))
             assertTrue(p.id, Regex("\\d{4}-\\d{2}-\\d{2}").matches(p.reviewed))
             assertTrue(p.id, p.domains.isNotEmpty() && p.domains.all { '.' in it && !it.startsWith(".") })
-            assertTrue(p.id, p.templates.isNotEmpty() || p.tip != null)
+            assertTrue(p.id, p.templates.isNotEmpty() || p.tip != null || p.files != null)
+            p.files?.let { assertTrue(p.id, it.reference.startsWith("https://")) }
             assertTrue(p.id, p.templates.all { it.path.startsWith("/") && ".." !in it.path })
             // No provider has a recorded handset journey yet; flip only with ledger evidence.
             assertFalse(p.id, p.liveAccepted)

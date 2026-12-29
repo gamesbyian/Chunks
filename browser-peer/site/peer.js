@@ -1,6 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
+import { PeerSession } from './session.mjs'
 import { MissingPieces, checkPiece, completeFromCopy, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, iceServers, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
@@ -13,22 +14,16 @@ let session
 function stop(message) {
   const old = session
   session = null
-  old?.cancelScan?.()
-  old?.cancelCheck?.()
-  clearInterval(old?.timer)
-  if (old?.client && !old.client.destroyed) old.client.destroy()
+  old?.dispose().catch(() => {
+    if (!session) report('Disconnect unconfirmed. Close this tab.')
+  })
   ui.pause.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = true
   ui.receiptPanel.hidden = true
   ui.saveReceipt.removeAttribute('href')
-  if (old?.receiptLink) URL.revokeObjectURL(old.receiptLink)
   ui.saveDefinition.removeAttribute('href')
-  if (old?.definitionLink) URL.revokeObjectURL(old.definitionLink)
-  if (old?.repairLink) URL.revokeObjectURL(old.repairLink)
-  if (old?.link) URL.revokeObjectURL(old.link)
   ui.comparison.hidden = true
   ui.digest.textContent = ui.otherDigest.value = ui.compared.textContent = ''
   ui.inputs.disabled = false
-  if (old?.qrLink) URL.revokeObjectURL(old.qrLink)
   ui.qrExport.hidden = ui.showQr.hidden = ui.displayQr.hidden = ui.saveQr.hidden = true
   ui.displayQr.width = 0
   ui.saveQr.removeAttribute('href')
@@ -96,7 +91,7 @@ ui.scan.onclick = async () => {
     return report('Clear the existing definition, image or code before scanning.')
   if (window.top !== window || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
     return report('Camera unavailable here. Choose a PNG or paste the browser code.')
-  const s = (session = {})
+  const s = (session = new PeerSession())
   ui.inputs.disabled = true
   ui.camera.hidden = false
   ui.cancelScan.focus()
@@ -206,8 +201,7 @@ function offerQr(s, code) {
 
 function offerSharing(s, file, code) {
   const { plan } = s
-  s.link = URL.createObjectURL(new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
-  ui.download.href = s.link
+  ui.download.href = s.offerDownload('definition', new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
   ui.generated.value = code
   try {
     s.definitionLinkForSharing = definitionLink(location.href, code)
@@ -273,7 +267,7 @@ ui.review.onclick = async () => {
   if (!window.isSecureContext || (!offline && !window.RTCPeerConnection))
     return report('Use a secure WebRTC browser.')
   const supplied = ui.expectedRow.hidden ? '' : ui.expected.value
-  const s = (session = { expected: '' })
+  const s = (session = new PeerSession({ expected: '' }))
   ui.inputs.disabled = true
   ui.stop.hidden = false
   report('Checking locally…')
@@ -360,8 +354,7 @@ ui.review.onclick = async () => {
       s.data = null
       offerSharing(s, original, toCode(s.plan))
       if (repairing) {
-        s.repairLink = URL.createObjectURL(original)
-        ui.save.href = s.repairLink
+        ui.save.href = s.offerDownload('payload', original)
         ui.save.hidden = false
       }
       report(
@@ -430,8 +423,7 @@ ui.showQr.onclick = async () => {
     const target = ui.displayQr
     target.width = target.height = canvas.width
     target.getContext('2d').drawImage(canvas, 0, 0)
-    s.qrLink = URL.createObjectURL(png)
-    ui.saveQr.href = s.qrLink
+    ui.saveQr.href = s.offerDownload('qr', png)
     target.hidden = ui.saveQr.hidden = false
     ui.qrStatus.textContent = s.original || s.inspecting
       ? 'Scan in Local Add or Receive, or use the PNG in Receive. Compare the V1 hash.'
@@ -473,20 +465,15 @@ function directCandidate(s) {
 // Keep the verified blobs under the original visibility and expiry rules.
 ui.disconnect.onclick = () => {
   const s = session
-  if (!s?.definitionLink || !s.client || s.client.destroyed || s.disconnecting) return
+  if (!s?.hasDownload('payload') || !s.client || s.client.destroyed || s.disconnecting) return
   s.disconnecting = true
   ui.disconnect.hidden = true
   report('Closing peer and tracker connections…')
-  const unconfirmed = () => stop('Disconnect unconfirmed. Close this tab.')
-  try {
-    s.client.destroy((error) => {
-      if (session !== s) return
-      if (error) return unconfirmed()
-      report('Sharing stopped. Save the verified bytes and definition before clearing or leaving this page.')
-    })
-  } catch {
-    if (session === s) unconfirmed()
-  }
+  s.disconnect().then(() => {
+    if (session === s) report('Sharing stopped. Save the verified bytes and definition before clearing or leaving this page.')
+  }).catch(() => {
+    if (session === s) stop('Disconnect unconfirmed. Close this tab.')
+  })
 }
 
 // Snapshot only pieces marked complete by the peer. Close before rehashing them.
@@ -509,7 +496,7 @@ ui.pause.onclick = async () => {
     }
     const captured = await Promise.all(reads)
     if (s !== session) return
-    await new Promise((resolve, reject) => s.client.destroy(error => error ? reject(error) : resolve()))
+    await s.disconnect()
     if (s !== session) return
     const pieces = new Map()
     let reused = 0
@@ -521,13 +508,14 @@ ui.pause.onclick = async () => {
     }
     if (s !== session) return
     if (reused >= s.plan.length) return stop('Transfer finished during disconnection. Check again before saving.')
-    const next = { tracker: s.tracker, plan: s.plan, expected: s.expected, expires: s.expires,
-      partial: reused ? { pieces, reused } : null }
-    clearInterval(s.timer)
+    const next = new PeerSession({ tracker: s.tracker, plan: s.plan, expected: s.expected, expires: s.expires,
+      partial: reused ? { pieces, reused } : null })
+    await s.dispose()
+    if (session !== s) return
     session = next
-    next.timer = setTimeout(() => {
+    next.expire(() => {
       if (session === next) stop('Session expired.')
-    }, Math.max(0, next.expires - performance.now()))
+    })
     showReview(next)
     ui.finishLocal.hidden = !next.partial
     report('Disconnected. ' + byteCount(reused, 'verified') + ' kept in memory. Connect again to resume. ' +
@@ -560,10 +548,8 @@ ui.completeLocal.onclick = async () => {
     if (s.expected && s.expected !== result.digest)
       return stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
     s.digest = result.digest
-    s.link = URL.createObjectURL(new Blob([result.data], { type: 'application/octet-stream' }))
-    s.definitionLink = URL.createObjectURL(new Blob([s.plan.bytes], { type: 'application/x-bittorrent' }))
-    ui.save.href = s.link
-    ui.saveDefinition.href = s.definitionLink
+    ui.save.href = s.offerDownload('payload', new Blob([result.data], { type: 'application/octet-stream' }))
+    ui.saveDefinition.href = s.offerDownload('definition', new Blob([s.plan.bytes], { type: 'application/x-bittorrent' }))
     ui.save.hidden = ui.saveDefinition.hidden = false
     ui.summary.hidden = ui.finishLocal.hidden = true
     s.partial = s.tracker = null
@@ -597,10 +583,9 @@ ui.start.onclick = async () => {
   s.started = performance.now()
   s.expires ??= s.started + 900000
   if (s.started >= s.expires) return stop('Session expired.')
-  clearTimeout(s.timer)
-  s.timer = setTimeout(() => {
+  s.expire(() => {
     if (session === s) stop('Session expired.')
-  }, s.expires - s.started)
+  })
   ui.start.hidden = true
   ui.stun.disabled = true
   const fail = () => {
@@ -645,7 +630,7 @@ ui.start.onclick = async () => {
     function update() {
       if (session !== s) return
       if (performance.now() >= s.expires) return stop('Session expired.')
-      if (s.pausing || (!s.data && s.link)) return
+      if (s.pausing || (!s.data && s.hasDownload('payload'))) return
       const progress = s.data
         ? torrent.uploaded + ' bytes uploaded. Receipt unknown.'
         : Math.floor(100 * torrent.progress) + '% received'
@@ -659,8 +644,7 @@ ui.start.onclick = async () => {
           progress,
       )
     }
-    clearTimeout(s.timer)
-    s.timer = setInterval(update, 1000)
+    s.reportEverySecond(update)
     update()
     torrent.on('wire', (wire) => {
       if (wire.type !== 'webrtc') fail()
@@ -690,9 +674,6 @@ ui.start.onclick = async () => {
           if (session !== s) return
           if (s.expected && s.expected !== s.digest)
             return stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
-          s.link = URL.createObjectURL(
-            new Blob([data], { type: 'application/octet-stream' }),
-          )
           showDigest(s.digest)
           if (s.connected && performance.now() < s.expires && !document.hidden) {
             const receipt = {
@@ -705,17 +686,13 @@ ui.start.onclick = async () => {
               previouslyCheckedBytes: s.partial?.reused ?? 0,
               expectedChecksumMatched: s.expected ? true : null,
             }
-            s.receiptLink = URL.createObjectURL(
+            ui.saveReceipt.href = s.offerDownload('receipt',
               new Blob([JSON.stringify(receipt, null, 2)], { type: 'application/json' }),
             )
-            ui.saveReceipt.href = s.receiptLink
             ui.receiptPanel.hidden = false
           }
-          ui.save.href = s.link
-          s.definitionLink = URL.createObjectURL(
-            new Blob([bytes], { type: 'application/x-bittorrent' }),
-          )
-          ui.saveDefinition.href = s.definitionLink
+          ui.save.href = s.offerDownload('payload', new Blob([data], { type: 'application/octet-stream' }))
+          ui.saveDefinition.href = s.offerDownload('definition', new Blob([bytes], { type: 'application/x-bittorrent' }))
           ui.save.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = false
           report('Verified ' + length + ' bytes. ' +
             (s.partial ? 'Reused ' + byteCount(s.partial.reused, 'local') + '. ' : '') +

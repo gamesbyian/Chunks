@@ -48,9 +48,9 @@ class SettingsRegistryTest {
             assertEquals(field, SettingsRegistry.definition(field.id))
             val key = field.searchAliases.single()
             val expected = if (field in queue) LocalOptionsShortcut.QUEUE_ACTIVITY else LocalOptionsShortcut.CONNECTION_PRESET
-            assertEquals(key, expected, LocalOptionsShortcut.search(" ${key.uppercase()} ").first())
+            assertEquals(key, expected, localOptionsRoutes(" ${key.uppercase()} ").first())
         }
-        assertEquals(LocalOptionsShortcut.QUEUE_ACTIVITY, LocalOptionsShortcut.search("dont_count_slow_torrents").first())
+        assertEquals(LocalOptionsShortcut.QUEUE_ACTIVITY, localOptionsRoutes("dont_count_slow_torrents").first())
     }
 
     @Test fun everyRegisteredSettingIsBoundOnceToTheStoreThatOwnsIt() {

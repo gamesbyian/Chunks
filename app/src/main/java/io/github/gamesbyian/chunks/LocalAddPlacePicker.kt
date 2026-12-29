@@ -24,96 +24,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/**
- * Always shows the resolved default; changing it is optional. Only Places
- * that passed this session's write probe can be chosen, and a refused Place
- * shows why rather than disappearing.
- */
-@Composable
-internal fun LocalDownloadPlacePicker(
-    resolution: LocalPlaceResolution?,
-    enabled: Boolean,
-    onChoose: (LocalPlaceChoice) -> Unit,
-    onRequestStoragePermission: () -> Unit = {},
-    /** Forget a saved choice; shown only while one is saved. */
-    onUseAutomatic: (() -> Unit)? = null
-) {
-    var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val selected = resolution?.selected
-        when {
-            resolution == null -> Text("Checking where this device can save downloads…")
-            selected == null -> SelectableMessage("No local download location is available.",
-                color = MaterialTheme.colorScheme.error)
-            else -> {
-                Text("Saves to: " + selected.title, fontWeight = FontWeight.Bold)
-                when (resolution.provenance) {
-                    LocalPlaceResolution.Provenance.AUTOMATIC ->
-                        Text("Automatic local default, selected from locations checked for writing.",
-                            style = MaterialTheme.typography.bodySmall)
-                    LocalPlaceResolution.Provenance.SAVED_CHOICE ->
-                        Text("Your saved default for future local downloads.",
-                            style = MaterialTheme.typography.bodySmall)
-                    LocalPlaceResolution.Provenance.FALLBACK ->
-                        Text("Temporary fallback: your saved location is unavailable. " +
-                            "The saved choice is preserved for when it works again.",
-                            style = MaterialTheme.typography.bodySmall)
-                    LocalPlaceResolution.Provenance.CURRENT_ADD ->
-                        Text("For this Add only. Saving a local default is a separate action.",
-                            style = MaterialTheme.typography.bodySmall)
-                    null -> Unit
-                }
-                val clipboard = rememberInformationClipboard(selected, sensitive = true) { enabled }
-                if (enabled) {
-                    SelectableInformation(clipboard) {
-                        Text(selected.detail, style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = { clipboard.copy(selected.title) },
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy location name") }
-                } else {
-                    Text(selected.detail, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-        resolution?.notice?.let {
-            SelectableMessage(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-        }
-        // Android 10 only: an explicit, user-started request. Granting it lets
-        // the regular write probe decide; it is never asked for on its own.
-        if (resolution != null && resolution.choices.any { it.needsStoragePermission }) {
-            TextButton(onClick = onRequestStoragePermission, enabled = enabled,
-                modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Allow storage access for Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
-            }
-        }
-        if (resolution != null && resolution.choices.size > 1) {
-            TextButton(onClick = { expanded = !expanded }, enabled = enabled,
-                modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (expanded) "Done choosing location" else "Change download location")
-            }
-        }
-        val savedChoice = resolution?.provenance == LocalPlaceResolution.Provenance.SAVED_CHOICE ||
-            resolution?.provenance == LocalPlaceResolution.Provenance.FALLBACK
-        if (savedChoice && onUseAutomatic != null) {
-            TextButton(onClick = onUseAutomatic, enabled = enabled,
-                modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Use automatic location for new local downloads")
-            }
-        }
-        if (expanded && resolution != null) {
-            LocalPlaceList(resolution, enabled) { onChoose(it); expanded = false }
-            Text("Your choice is remembered for new local Adds only. Existing transfers keep their files where they are.",
-                style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
 
 @Composable
 private fun LocalPlaceList(resolution: LocalPlaceResolution, enabled: Boolean, pinned: String? = null, recent: List<String> = emptyList(),

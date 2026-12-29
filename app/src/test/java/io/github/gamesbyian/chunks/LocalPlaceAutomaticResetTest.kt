@@ -31,13 +31,14 @@ class LocalPlaceAutomaticResetTest {
     private val app = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE,
         File("/app/Downloads"), "Chunks app folder", "Private folder")
     private val choices = listOf(LocalPlaceChoice(public, null), LocalPlaceChoice(app, null))
-    private val label = "Use automatic location for new local downloads"
+    private val label = "Forget default"
 
     private fun show(remembered: LocalPlaceKind?, onReset: () -> Unit) {
         val resolution = LocalDownloadPlacePolicy.resolve(remembered, choices)
         rule.setContent {
             ChunksTheme { Surface {
-                LocalDownloadPlacePicker(resolution, enabled = true, onChoose = {}, onUseAutomatic = onReset)
+                LocalAddPlaceChoices(resolution, enabled = true, defaultResolution = resolution,
+                    onChoose = {}, onUseAutomatic = onReset)
             } }
         }
     }
@@ -45,7 +46,6 @@ class LocalPlaceAutomaticResetTest {
     @Test fun savedChoiceOffersAReturnToAutomaticAtLargeText() {
         var resets = 0
         show(LocalPlaceKind.APP_STORAGE) { resets++ }
-        rule.onNodeWithText("Your saved default for future local downloads.").assertExists()
         rule.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(1, resets)
     }
@@ -57,7 +57,6 @@ class LocalPlaceAutomaticResetTest {
 
     @Test fun automaticDefaultOffersNoReset() {
         show(null) { error("nothing to reset") }
-        rule.onNodeWithText("Automatic local default", substring = true).assertExists()
         rule.onNodeWithText(label).assertDoesNotExist()
     }
 
