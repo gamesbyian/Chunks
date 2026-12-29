@@ -8,7 +8,7 @@
 
 > **Universal Add client parity:** [One shared Add UX, architecture, status model and acceptance plan](design/UNIVERSAL-ADD-CLIENT-PARITY.md) governs the shared submission authority, navigation continuity and per-client capability behavior. Use [WORK-QUEUE](WORK-QUEUE.md) and [SPEC-COVERAGE](SPEC-COVERAGE.md) for remaining implementation and acceptance obligations.
 
-**Next scheduled phase (owner 2026-12-29):** [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md) defines comprehensive source review and corrective implementation after hands-on refinement and before final qualification; not yet dispatched.
+**Next scheduled phase (owner 2026-12-29):** [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md) is reconciled against both independent reports, ready for explicit implementation dispatch before final qualification.
 
 **Independent engineering review (2026-12-29):** [findings, priorities and roadmap](audits/ENGINEERING-REVIEW-2026-12-29.md). Advisory input to the consolidation phase; not an assignment.
 

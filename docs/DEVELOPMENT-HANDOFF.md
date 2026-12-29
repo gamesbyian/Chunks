@@ -45,7 +45,7 @@ Checked in source and recorded as met: split nested extraction (O053), byte chec
 
 ### What is left
 
-**Scheduled next engineering phase:** after integrated hands-on refinements, the owner will dispatch the [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md). Its whole-codebase coverage, correction and integrated closeout are required before the successor candidate is frozen for final qualification. Retain ordinary focused integration until dispatch; no new functional scoring gate.
+**Next engineering dispatch (owner 2026-12-29):** the [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md#reconciled-implementation-order-owner-approved-2026-12-29) incorporates both independent assessments in #4013. Upon the owner's Codex dispatch, start concrete durability fixes, restore actual Foundation test execution, bound progress history and begin measured ownership extraction; continue through the ordered stages as dependencies permit. Inspect current main and unique pending hands-on/DEX work before overlapping changes. Use #687 for compact coverage/dispositions, preserve ordinary risk-proportionate integration and the fixed functional scoring basis. No redundant audit, global CI hold or separate release permission.
 
 No adopted functional requirement has a known software gap. The owner has authorized the software-only visual refinements linked above. The following final acceptance items remain separately open:
 
