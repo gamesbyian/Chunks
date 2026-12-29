@@ -31,6 +31,8 @@ The standard search accepts up to 512 files in a v1 definition and uses an aggre
 
 An independently verified HTTPS streaming route can coexist at the same root while SFTP provides listing and optionally copying. OpenSSH copy-data preserves the source and exclusively creates each destination. The adopted reader has no qualified reflink operation. Hardlinks share writable data, which would allow a torrent write through the restored name to change the original. Recovery does not use either. qBittorrent 5.1.2 and 5.3.1’s location commands also move storage, while Deluge 2.1.1 and 2.2.0’s move command may delete sources when destinations already exist. A disposable qBittorrent 5.3.1 run confirmed that its location command physically moved the bytes of a stopped job. They need a separately qualified repair at the original backing paths or a safe native API before Chunks enables O100 for those engines. [qBittorrent location source](https://github.com/qbittorrent/qBittorrent/blob/release-5.3.1/src/base/bittorrent/torrentimpl.cpp) · [Deluge storage source](https://github.com/deluge-torrent/deluge/blob/deluge-2.2.0/deluge/core/torrent.py)
 
+The adopted aria2 adapter cannot rebind or recheck an existing registration through its supported RPC surface. BiglyBT XMWebUI does expose a stopped folder edit, but its piece report depends on an active disk manager. Recovery there still needs evidence of a fresh completed stopped check and a matching original definition before Start can be offered.
+
 See the [ninth-batch work queue](WORK-QUEUE.md#ninth-batch) for integration and evidence. Handset and live-provider acceptance are separate.
 
 ## User goal
