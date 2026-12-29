@@ -67,13 +67,14 @@ class DebugPublicationTests(unittest.TestCase):
         self.assertNotIn("actions/upload-artifact@", s)
 
     def test_distributable_apks_require_pinned_isolated_worker_before_publication(self):
-        for workflow, builds in ((FILE, 2), (FILE.with_name("release-apk.yml"), 1)):
+        for workflow, invocations in ((FILE, 2), (FILE.with_name("release-apk.yml"), 2)):
             with self.subTest(workflow=workflow.name):
                 source = workflow.read_text()
                 self.assertIn("ref: cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41", source)
                 prepare = source.index("bash tools/build_rar_worker_overlay.sh build")
                 self.assertLess(prepare, source.index("gradle --no-daemon"))
-                self.assertEqual(builds, source.count(
+                # Signed release has a separate publication-only JVM test invocation and one APK build.
+                self.assertEqual(invocations, source.count(
                     '-Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker"'))
                 self.assertNotIn("chunksArchiveTestJni", source)
                 verify = source.index("verify_native_dependency_notices.py --require-rar-worker")
@@ -81,6 +82,30 @@ class DebugPublicationTests(unittest.TestCase):
                 self.assertLess(verify, source.index("sha256sum", verify))
                 self.assertIn("zipalign", source[verify:])
         self.assertIn('for artifact in "$apk" app/build/outputs/apk/debug/chunks-preview.apk', FILE.read_text())
+
+    def test_signed_owner_artifact_is_private_by_default(self):
+        s = FILE.with_name("release-apk.yml").read_text()
+        on = s.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("  workflow_dispatch:", on)
+        self.assertNotIn("pull_request:", on)
+        self.assertNotIn("push:", on)
+        self.assertIn("      publish_prerelease:", on)
+        self.assertIn("        type: boolean", on)
+        self.assertIn("        default: false", on)
+        self.assertIn("if: github.ref == 'refs/heads/main'", s)
+        self.assertIn("CHUNKS_VERSION_CODE: " + "$" + "{{ github.run_number }}", s)
+        self.assertIn("JVM tests for publication\n        if: inputs.publish_prerelease", s)
+        self.assertIn("Publish immutable signed owner-update prerelease\n        if: inputs.publish_prerelease", s)
+        self.assertEqual(1, s.count(":app:assembleRelease"))
+        self.assertNotIn(":app:assembleDebug", s)
+        self.assertIn('refusing incompatible Chunks update', s)
+        self.assertIn('verify_release_apk_identity.py', s)
+        self.assertLess(s.index("Verify signature, rename and write receipt"),
+                        s.index("Publish immutable signed owner-update prerelease"))
+        artifact = s.split("      - uses: actions/upload-artifact@", 1)[1]
+        self.assertNotIn("if: inputs.publish_prerelease", artifact)
+        self.assertIn("app/build/outputs/apk/release/chunks.apk", artifact)
+        self.assertIn("CHUNKS-RELEASE-SHA256.txt", artifact)
 
     def test_reviewed_immutable_action_revisions(self):
         s = FILE.read_text()
