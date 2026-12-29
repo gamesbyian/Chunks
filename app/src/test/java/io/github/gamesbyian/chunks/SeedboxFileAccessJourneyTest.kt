@@ -282,9 +282,10 @@ class SeedboxFileAccessJourneyTest {
                         val end = b.toInt()
                         val length = end - begin + 1
                         exchange.responseHeaders.add("Content-Range", "bytes $begin-$end/${payload.size}")
+                        // Account for the admitted range before its last bytes can reach the test reader.
+                        sent.addAndGet(length.toLong())
                         exchange.sendResponseHeaders(206, length.toLong())
                         exchange.responseBody.write(payload, begin, length)
-                        sent.addAndGet(length.toLong())
                     }
                 }
             }

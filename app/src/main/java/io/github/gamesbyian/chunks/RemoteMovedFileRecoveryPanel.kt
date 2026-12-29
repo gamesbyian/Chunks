@@ -49,6 +49,17 @@ private class ReviewedRecoveryRoute(val rule: RemotePathRule, val signInCurrent:
 internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: RemoteTransfer, files: RemoteFilesOwner,
                                           current: Boolean, acquire: () -> Boolean, settle: () -> Unit,
                                           ownerCurrent: () -> Boolean, activity: (StripItem?) -> Unit) {
+    val binding = remember(remote, transfer.hash, transfer.name, transfer.directory) { RTorrentRecoveryBinding(remote, transfer) }
+    RecoveryReviewPanel(binding, transfer, files, current, acquire, settle, ownerCurrent, activity,
+        accountMatches = { RemoteVerifiedUiIdentity.aliasScopeOf(it) == remote.addAccountScope() })
+}
+
+@Composable
+internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: RemoteTransfer, files: RemoteFilesOwner,
+                                 current: Boolean, acquire: () -> Boolean, settle: () -> Unit,
+                                 ownerCurrent: () -> Boolean, activity: (StripItem?) -> Unit,
+                                 accountMatches: (io.github.gamesbyian.chunks.rpc.RemoteCredentials) -> Boolean,
+                                 beginWrite: () -> Boolean = { true }, settleReceipt: (RestoreResult) -> Unit = {}) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val store = remember(app) { RemotePathRuleStore(app) }
@@ -58,15 +69,18 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
     val ticket = RemoteCredentialLock.capture()
     val owner by rememberUpdatedState(files.owner)
     val sameSession by rememberUpdatedState(ownerCurrent)
-    var active by remember(remote, transfer.hash, privacy) { mutableStateOf<Job?>(null) }
-    var applying by remember(remote, transfer.hash, privacy) { mutableStateOf(false) }
-    var terminalPublished by remember(remote, transfer.hash, privacy) { mutableStateOf(false) }
-    var message by remember(remote, transfer.hash, privacy) { mutableStateOf<String?>(null) }
-    var plans by remember(remote, transfer.hash, transfer.directory, privacy) {
+    var active by remember(binding, transfer.hash, privacy) { mutableStateOf<Job?>(null) }
+    var applying by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
+    var terminalPublished by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
+    var message by remember(binding, transfer.hash, privacy) { mutableStateOf<String?>(null) }
+    var plans by remember(binding, transfer.hash, transfer.directory, privacy) {
         mutableStateOf<List<RemoteMovedFileRecovery.Plan>>(emptyList())
     }
-    var route by remember(remote, transfer.hash, transfer.directory, privacy) { mutableStateOf<ReviewedRecoveryRoute?>(null) }
+    var route by remember(binding, transfer.hash, transfer.directory, privacy) { mutableStateOf<ReviewedRecoveryRoute?>(null) }
+    var extended by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
     val publish by rememberUpdatedState(activity)
+    val writing by rememberUpdatedState(beginWrite)
+    val receipt by rememberUpdatedState(settleReceipt)
     val inProgress = active != null
     val activityId = "recovery " + transfer.hash
     LaunchedEffect(inProgress, applying, message) {
@@ -75,12 +89,13 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
             running = true, details = listOfNotNull(message)))
         else if (!terminalPublished) publish(null)
     }
-    DisposableEffect(remote, transfer.hash, privacy) { onDispose { if (!terminalPublished) publish(null) } }
+    DisposableEffect(binding, transfer.hash, privacy) { onDispose { if (!terminalPublished) publish(null) } }
 
     fun authorized() = RemoteCredentialLock.current(ticket) && privacy == TransferPrivacyRuntime.visibilityRevision &&
         lifecycle == TransferPrivacyRuntime.lifecycleRevision && policy == TransferPrivacyPolicyStore.revision && sameSession()
 
     fun finish(result: RestoreResult) {
+        receipt(result)
         if (!authorized()) return
         terminalPublished = true
         message = null
@@ -96,24 +111,28 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
         plans = emptyList()
         route = null
         message = "Checking the reported location…"
+        val budget = if (extended) RemoteMovedFileRecovery.Budget.EXTENDED else RemoteMovedFileRecovery.Budget.STANDARD
         active = scope.launch {
             try {
-                val found = withTimeoutOrNull(180_000) {
+                val found = withTimeoutOrNull(budget.timeMillis) {
                     withContext(Dispatchers.IO) {
                         val login = savedLogin(app, files.clientId) ?: return@withContext null
-                        if (RemoteVerifiedUiIdentity.aliasScopeOf(login) != remote.addAccountScope()) return@withContext null
+                        if (!accountMatches(login)) return@withContext null
                         val host = java.net.URI(login.endpoint).host ?: return@withContext null
                         val saved = (store.read(files.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                         val rule = saved.firstOrNull { entry ->
                             val place = SftpReadRoutes.place(entry.treeUri)
-                            place != null && place.host.equals(host, true) && place.user == login.username &&
+                            val provider = SeedboxFileAccess.sftp(login, entry.remoteRoot)
+                            val sameProviderAccount = provider != null &&
+                                provider.server.substringBefore(':').equals(place?.host, true) && provider.user == place?.user
+                            place != null && (place.host.equals(host, true) && place.user == login.username || sameProviderAccount) &&
                                 place.root == entry.remoteRoot && RemotePaths.below(place.root, transfer.directory) != null
                         } ?: return@withContext null
                         KeptServerSignIns.resume(app, rule.treeUri)
                         val access = SftpReadRoutes.recoveryAccess(rule.treeUri) ?: return@withContext null
                         val review = ReviewedRecoveryRoute(rule, access.current)
                         access.tree.use { tree ->
-                            val result = RemoteMovedFileRecovery(remote, transfer, rule.remoteRoot, tree) {
+                            val result = RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget) {
                                 authorized() && review.current(store, files.clientId)
                             }.search { step -> message = step }
                             review to result
@@ -124,7 +143,7 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
                     route = found?.first
                     plans = found?.second?.plans.orEmpty()
                     message = found?.second?.message ?: if (found == null)
-                        "Set up a verified SFTP folder for this client in File access, then search again. Web streaming alone cannot list or repair these files."
+                        "The search could not finish. Check the authorized SFTP route in File access or allow a longer search."
                     else null
                 }
             } catch (cancel: CancellationException) {
@@ -143,10 +162,12 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
         if (!current || !authorized() || owner?.current() != true || active != null || plan !in plans || !acquire()) return
         plans = emptyList()
         applying = true
+        val retryDetail = plan.copy?.let { " Check ${it.stagingRoot} for any copies before trying again." }.orEmpty()
         message = "Rechecking the reviewed folder…"
+        val budget = if (extended) RemoteMovedFileRecovery.Budget.EXTENDED else RemoteMovedFileRecovery.Budget.STANDARD
         active = scope.launch {
             try {
-                val result = withTimeoutOrNull(180_000) {
+                val result = withTimeoutOrNull(budget.timeMillis) {
                     withContext(Dispatchers.IO) {
                         fun admitted() = authorized() && reviewedRoute.current(store, files.clientId)
                         if (!admitted()) return@withContext RestoreResult("The reviewed SFTP access ended. Sign in and search again.")
@@ -154,18 +175,18 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
                         val access = SftpReadRoutes.recoveryAccess(rule.treeUri)
                             ?: return@withContext RestoreResult("Sign in to the SFTP folder and search again.")
                         access.tree.use { tree ->
-                            RemoteMovedFileRecovery(remote, transfer, rule.remoteRoot, tree) {
+                            RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget) {
                                 admitted() && access.current()
-                            }.restore(plan, start) { step -> message = step }
+                            }.restore(plan, start, writing) { step -> message = step }
                         }
                     }
-                } ?: RestoreResult("Restore did not finish. Refresh and check the transfer before retrying.")
+                } ?: RestoreResult("Restore did not finish. Refresh and check the transfer before retrying." + retryDetail)
                 finish(result)
             } catch (cancel: CancellationException) {
-                finish(RestoreResult("Restore interrupted. Refresh and check the transfer before retrying."))
+                finish(RestoreResult("Restore interrupted. Refresh and check the transfer before retrying." + retryDetail))
                 throw cancel
             } catch (_: Exception) {
-                finish(RestoreResult("Restore could not be confirmed. Refresh and check the transfer before retrying."))
+                finish(RestoreResult("Restore could not be confirmed. Refresh and check the transfer before retrying." + retryDetail))
             } finally {
                 applying = false
                 active = null
@@ -178,12 +199,18 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(::find, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             enabled = current && active == null) { Text("Find moved or renamed files…") }
-        if (active == null && plans.isEmpty())
-            Text("Recovery verifies candidate bytes over SFTP. Large transfers can use substantial data.",
-                style = MaterialTheme.typography.bodySmall)
-        message?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall) }
+        if (active == null && plans.isEmpty()) {
+            Text(if (extended) "Extended search can read up to 32 GiB over SFTP for up to 30 minutes."
+                else "Search can read up to 8 GiB over SFTP for up to 3 minutes.", style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { extended = !extended }, enabled = current) {
+                Text(if (extended) "Use standard search" else "Allow a longer search")
+            }
+        }
+        if (active == null && !terminalPublished) message?.let {
+            Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+        }
         if (active != null && !applying) TextButton(onClick = { active?.cancel() }) { Text("Cancel search") }
-        if (plans.isNotEmpty()) Text("Restore points rTorrent at the verified layout and checks its files again.")
+        if (plans.isNotEmpty()) Text("Restore points ${binding.engineName} at the verified layout and checks its files again.")
         for (plan in plans) {
             Text(plan.folder, style = MaterialTheme.typography.titleSmall)
             Text("${plan.files} files · ${plan.pieces} pieces matched", style = MaterialTheme.typography.bodySmall)

@@ -147,6 +147,7 @@ internal class SftpReadTree(
         if (!allowed() || !current() || RemotePaths.below(place.root, path).isNullOrEmpty() ||
             sftp.canonicalize(parent) != parent || sftp.lstat(parent).type != FileMode.Type.DIRECTORY)
             throw IOException("The recovery folder changed")
+        if (!allowed() || !current()) throw IOException("Recovery authorization ended")
         sftp.sftpEngine.makeDir(path, FileAttributes.Builder().withPermissions(448).build()) // 0700
         if (sftp.canonicalize(path) != path || sftp.lstat(path).type != FileMode.Type.DIRECTORY)
             throw IOException("The new recovery folder could not be confirmed")

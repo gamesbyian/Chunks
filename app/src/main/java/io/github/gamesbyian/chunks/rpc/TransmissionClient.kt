@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.RemotePaths
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import java.io.IOException
 import java.net.URI
@@ -536,6 +537,80 @@ internal class TransmissionClient(
         return exactProtocolRow(get(listOf(exact)), exact) { it.optString("hashString") }?.let(::torrentOf)
     }
 
+    internal data class RecoveryState(
+        val status: Long, val directory: String, val name: String, val files: List<Pair<String, Long>>,
+        private val id: Long, private val addedAt: Long, val session: Any
+    )
+
+    internal suspend fun admitsRecovery(): Boolean {
+        val args = call("session-get", JSONObject().put("fields",
+            JSONArray(listOf("version", "rpc-version", "incomplete-dir-enabled"))), mutating = false)
+        return args.opt("version") == TransmissionPieceStates.VERSION &&
+            exactWireInteger(args.opt("rpc-version")) == 17L && args.opt("incomplete-dir-enabled") == false
+    }
+
+    internal suspend fun recoveryState(hash: String): RecoveryState? {
+        val row = readFileRow(ClientHashes.requireHash(hash), RECOVERY_FIELDS, searchBounded = true, exactDecimals = true)
+        val session = csrfSession?.generation ?: return null
+        val state = row.exactFileInteger("status") ?: return null
+        val dir = row.opt("downloadDir") as? String ?: return null
+        val name = (row.opt("name") as? String)?.takeIf { RemotePaths.safeSegment(it) && '/' !in it } ?: return null
+        val id = row.exactFileInteger("id")?.takeIf { it > 0 } ?: return null
+        val added = row.exactFileInteger("addedDate")?.takeIf { it > 0 } ?: return null
+        if (RemotePaths.normalRoot(dir) != dir ||
+            exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0) return null
+        return RecoveryState(state, dir, name, recoveryFiles(row) ?: return null, id, added, session)
+    }
+
+    internal suspend fun rebindRecovery(hash: String, expected: RecoveryState, target: String) =
+        recoveryWrite("torrent-set-location", ids(hash).put("location", ClientHashes.requireDirectory(target))
+            .put("move", false), expected)
+
+    internal suspend fun recheckRecovery(hash: String, expected: RecoveryState) =
+        recoveryWrite("torrent-verify", ids(hash), expected)
+
+    internal suspend fun startRecovered(hash: String, expected: RecoveryState) =
+        recoveryWrite("torrent-start", ids(hash), expected)
+
+    private suspend fun recoveryWrite(method: String, args: JSONObject, expected: RecoveryState) {
+        call(method, args, mutating = true, allowNegotiation = false, beforeWrite = {
+            if (csrfSession?.generation !== expected.session) throw ClientRefusedException("The Transmission session changed")
+        })
+    }
+
+    private fun recoveryFiles(row: JSONObject): List<Pair<String, Long>>? {
+        val files = row.optJSONArray("files")?.takeIf { it.length() in 1..1024 } ?: return null
+        return (0 until files.length()).map { index ->
+            val file = files.optJSONObject(index) ?: return null
+            val name = file.exactFilePath("name")
+            if (RemotePaths.segments("/$name").isNullOrEmpty()) return null
+            name to (file.exactFileInteger("length")?.takeIf { it >= 0 } ?: return null)
+        }
+    }
+
+    internal suspend fun recoveryPathIsIndependent(hash: String, path: String): Boolean {
+        val fields = JSONArray(listOf("hashString", "downloadDir"))
+        val rows = call("torrent-get", JSONObject().put("fields", fields),
+            mutating = false, searchBounded = true).optJSONArray("torrents") ?: return false
+        val seen = hashSetOf<String>()
+        var inspections = 0
+        for (index in 0 until rows.length()) {
+            val candidate = rows.optJSONObject(index) ?: return false
+            val other = ClientHashes.requireHash(candidate.getString("hashString"))
+            if (!seen.add(other)) return false
+            if (other == hash) continue
+            val dir = (candidate.opt("downloadDir") as? String)?.trimEnd('/') ?: return false
+            if (RemotePaths.segments(dir.ifEmpty { "/" }) == null) return false
+            if (dir.isNotEmpty() && !RemotePaths.overlaps(dir, path)) continue
+            if (++inspections > 64) return false
+            val witnessed = readFileRow(other, listOf("hashString", "downloadDir", "files"), searchBounded = true)
+            if (witnessed.optString("downloadDir").trimEnd('/') != dir) return false
+            val files = recoveryFiles(witnessed) ?: return false
+            if (files.any { (name, _) -> RemotePaths.overlaps("$dir/$name", path) }) return false
+        }
+        return hash in seen
+    }
+
     /** Read only. The native ID corroborates the exact hash across both reports. */
     suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? {
         if (sessionVersion !in pieceMapVersions) return null
@@ -732,6 +807,9 @@ internal class TransmissionClient(
         return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hashString") }
             ?: throw IOException("Transmission transfer not found")
     }
+
+    private val RECOVERY_FIELDS = listOf("hashString", "id", "addedDate", "downloadDir", "status",
+        "metadataPercentComplete", "name", "files")
 
     private data class FileRosterStamp(val nativeId: Long, val count: Long?)
 

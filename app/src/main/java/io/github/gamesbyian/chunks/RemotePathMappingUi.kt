@@ -129,7 +129,7 @@ internal class SafMappedTree(private val context: Context, private val tree: Uri
  * Chunks metadata; no password, passkey or torrent is stored. An SFTP rule keeps the server, account name and host key. The client's identity is
  * fingerprinted before it becomes a key.
  */
-internal class RemotePathRuleStore(context: Context) {
+internal class RemotePathRuleStore(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     sealed interface Read {
@@ -141,37 +141,49 @@ internal class RemotePathRuleStore(context: Context) {
     fun read(clientId: String): Read = synchronized(lock) { decode(prefs.getString(key(clientId), null)) }
 
     /** Adds a proven route. Different transports may share the exact same root. */
-    fun add(clientId: String, rule: RemotePathRule): Boolean = synchronized(lock) {
-        if (RemotePaths.normalRoot(rule.remoteRoot) != rule.remoteRoot) return false
-        val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
-        if (current.size >= MAX_RULES || current.any { !compatibleFileAccessRoutes(it, rule.remoteRoot, rule.treeUri) }) return false
-        val entry = rule.copy(complementary = current.any { it.remoteRoot == rule.remoteRoot })
-        prefs.edit().putString(key(clientId), encode(current + entry)).commit()
+    fun add(clientId: String, rule: RemotePathRule): Boolean {
+        if (!RemoteStandingCopies.pinLegacySources(context, clientId)) return false
+        return synchronized(lock) {
+            if (RemotePaths.normalRoot(rule.remoteRoot) != rule.remoteRoot) return false
+            val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
+            if (current.size >= MAX_RULES || current.any { !compatibleFileAccessRoutes(it, rule.remoteRoot, rule.treeUri) }) return false
+            val entry = rule.copy(complementary = current.any { it.remoteRoot == rule.remoteRoot })
+            prefs.edit().putString(key(clientId), encode(current + entry)).commit()
+        }
     }
 
     /** Puts [rule] in the place of [old], after its proof. Nothing changes when it overlaps another saved root. */
-    fun replace(clientId: String, old: RemotePathRule, rule: RemotePathRule): Boolean = synchronized(lock) {
-        if (RemotePaths.normalRoot(rule.remoteRoot) != rule.remoteRoot) return false
-        val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
-        val others = current - old
-        if (old !in current || others.any { !compatibleFileAccessRoutes(it, rule.remoteRoot, rule.treeUri) }) return false
-        val entry = rule.copy(complementary = if (old.remoteRoot == rule.remoteRoot) old.complementary
-            else others.any { it.remoteRoot == rule.remoteRoot })
-        prefs.edit().putString(key(clientId), encode(current.map { if (it == old) entry else it })).commit()
+    fun replace(clientId: String, old: RemotePathRule, rule: RemotePathRule): Boolean {
+        if (!RemoteStandingCopies.pinLegacySources(context, clientId)) return false
+        return synchronized(lock) {
+            if (RemotePaths.normalRoot(rule.remoteRoot) != rule.remoteRoot) return false
+            val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
+            val others = current - old
+            if (old !in current || others.any { !compatibleFileAccessRoutes(it, rule.remoteRoot, rule.treeUri) }) return false
+            val entry = rule.copy(complementary = if (old.remoteRoot == rule.remoteRoot) old.complementary
+                else others.any { it.remoteRoot == rule.remoteRoot })
+            prefs.edit().putString(key(clientId), encode(current.map { if (it == old) entry else it })).commit()
+        }
     }
 
     /** Removes exactly the route shown to the user. Older grants must not apply to its replacement. */
-    fun remove(clientId: String, rule: RemotePathRule): Boolean = synchronized(lock) {
-        val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
-        if (rule !in current) return false
-        prefs.edit().putString(key(clientId), encode(current - rule)).commit()
+    fun remove(clientId: String, rule: RemotePathRule): Boolean {
+        RemoteStandingCopies.pinLegacySources(context, clientId)
+        return synchronized(lock) {
+            val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
+            if (rule !in current) return false
+            prefs.edit().putString(key(clientId), encode(current - rule)).commit()
+        }
     }
 
-    fun remove(clientId: String, remoteRoot: String): Boolean = synchronized(lock) {
-        val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules
-        val edit = prefs.edit()
-        if (current == null) edit.remove(key(clientId)) else edit.putString(key(clientId), encode(current.filter { it.remoteRoot != remoteRoot }))
-        edit.commit()
+    fun remove(clientId: String, remoteRoot: String): Boolean {
+        RemoteStandingCopies.pinLegacySources(context, clientId)
+        return synchronized(lock) {
+            val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules
+            val edit = prefs.edit()
+            if (current == null) edit.remove(key(clientId)) else edit.putString(key(clientId), encode(current.filter { it.remoteRoot != remoteRoot }))
+            edit.commit()
+        }
     }
 
     /** True when any client's rule still uses [treeUri], so its read grant must be kept. */

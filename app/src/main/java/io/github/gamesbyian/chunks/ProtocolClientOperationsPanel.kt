@@ -213,7 +213,9 @@ internal fun ProtocolClientOperationsPanel(
     copyOwner: DetailCopyOwner? = null,
     waitingForDownload: Boolean = false,
     waitingToSeed: Boolean = false,
-    unfinished: Boolean = false
+    unfinished: Boolean = false,
+    recoveryActivity: ((StripItem?) -> Unit)? = null,
+    operationActivity: ((StripItem?) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val fileEvidence = io.github.gamesbyian.chunks.media.LocalDetailFileEvidence.current
@@ -303,8 +305,15 @@ internal fun ProtocolClientOperationsPanel(
             return
         }
         val localQueueCommand = kind == ProtocolOperationKind.QUEUE_ORDER && localQueueGeneration != null
-        fun showResult(text: String) {
-            if (localQueueCommand) {
+        fun showResult(text: String, running: Boolean = false, verified: Boolean = false) {
+            if (operationActivity != null) {
+                notice = null
+                localQueueNotice = null
+                val dismiss: (() -> Unit)? = if (running || verified) null else ({ operationActivity(null) })
+                operationActivity(StripItem("command:$sourceClientId:$hash", text, running,
+                    problem = !running && !verified, justNow = verified, details = listOfNotNull(transferName),
+                    dismiss = dismiss, tag = ChunksSemantics.PROTOCOL_OPERATION_STATUS))
+            } else if (localQueueCommand) {
                 notice = null
                 localQueueNotice = text
             } else notice = text
@@ -320,7 +329,7 @@ internal fun ProtocolClientOperationsPanel(
                 lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
         }
         busy = true
-        showResult("$action…")
+        showResult("$action…", running = true)
         // Start the structured body before returning from the click, so even
         // cancellation before its first suspension settles the acquired lease.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -340,10 +349,14 @@ internal fun ProtocolClientOperationsPanel(
                 val admitted = if (kind == ProtocolOperationKind.START && outcome is ClientOperationOutcome.Verified)
                     admission?.confirmed else null
                 val result = admitted ?: ProtocolOperationText.describe(action, outcome, clientLabel)
-                showResult(if (receiptOwner.receipt(key)?.clearancePending == true)
-                    "$result $RECEIPT_SAVE_FAILURE" else result)
+                val clearancePending = receiptOwner.receipt(key)?.clearancePending == true
+                if (ownerCurrent()) showResult(if (clearancePending) "$result $RECEIPT_SAVE_FAILURE" else result,
+                    verified = outcome is ClientOperationOutcome.Verified && !clearancePending)
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
+            } catch (cancel: CancellationException) {
+                if (ownerCurrent() && operationActivity != null) showResult("Command interrupted. Check its receipt before retrying.")
+                throw cancel
             } finally {
                 receiptOwner.cancel(ticket)
                 inFlightReceipt.compareAndSet(ticket, null)
@@ -902,6 +915,42 @@ internal fun ProtocolClientOperationsPanel(
                 if (folder != null) run("Remove and delete files", ProtocolOperationKind.REMOVE_DATA) {
                     operations.removeReviewedPayload(hash, folder)
                 } else run("Remove", ProtocolOperationKind.REMOVE) { operations.remove(hash, deleteData = false) }
+            }
+        }
+        if (!moveOnly && transmission != null && observedStarted == false && copyOwner != null &&
+            observedDownloadDirectory != null && recoveryActivity != null && receiptKey != null &&
+            activeSession?.version == io.github.gamesbyian.chunks.rpc.TransmissionPieceStates.VERSION) {
+            InSection(DetailsSection.STORAGE) {
+                TransmissionRecoveryPanel(transmission, hash, sourceClientId, clientLabel, observedDownloadDirectory,
+                    enabled, copyOwner,
+                    acquire = {
+                        if (busy || latched || !isOwnerCurrent()) false
+                        else receiptOwner.begin(receiptKey, sourceGeneration, ProtocolOperationKind.SET_LOCATION)?.let {
+                            inFlightReceipt.set(it)
+                            busy = true
+                            true
+                        } ?: false
+                    },
+                    settle = {
+                        inFlightReceipt.getAndSet(null)?.let(receiptOwner::cancel)
+                        busy = false
+                    },
+                    ownerCurrent = { currentOwner === operations && isOwnerCurrent() },
+                    folderPicker = remoteFolderPicker, activity = recoveryActivity,
+                    beginWrite = { inFlightReceipt.get()?.let(receiptOwner::possibleWrite) == true },
+                    settleReceipt = { result ->
+                        inFlightReceipt.get()?.let { ticket ->
+                            val phase = receiptOwner.receipt(receiptKey)?.phase
+                            val outcome = when {
+                                result.complete || result.partial -> ClientOperationOutcome.Verified(hash, null)
+                                phase == ProtocolOperationReceiptOwner.Phase.PREFLIGHT ->
+                                    ClientOperationOutcome.Refused(hash, result.message)
+                                else -> ClientOperationOutcome.Uncertain(hash, result.message)
+                            }
+                            receiptOwner.complete(ticket, outcome)
+                            if (phase != ProtocolOperationReceiptOwner.Phase.PREFLIGHT && isOwnerCurrent()) onChanged()
+                        }
+                    })
             }
         }
         if (!moveOnly) TransferChecks(operations.client, hash, clientLabel, sourceClientId, observedStarted, current, enabled,

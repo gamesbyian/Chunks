@@ -194,7 +194,14 @@ internal fun FileAccessEditor(
         val editing = draft.editing?.takeIf { it in saved }
         // A server setup signs in first; a setup that cannot be tested must not keep that sign-in.
         fun abandon() { if (isServerRoute(tree) && saved.none { it.treeUri == tree }) signOutServerRoute(tree) }
-        if (access.busy) return abandon()
+        if (access.busy || !liveLease()) return abandon()
+        val epoch = RemoteCredentialLock.capture()
+        val visibility = TransferPrivacyRuntime.visibilityRevision
+        val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+        val policy = TransferPrivacyPolicyStore.revision
+        fun authorized() = liveLease() && RemoteCredentialLock.current(epoch) &&
+            TransferPrivacyRuntime.visibilityRevision == visibility && TransferPrivacyRuntime.lifecycleRevision == lifecycle &&
+            TransferPrivacyPolicyStore.revision == policy
         if (root == null) { access.status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return abandon() }
         if (saved.any { it != editing && !compatibleFileAccessRoutes(it, root, tree) }) {
             access.status = "Use the exact saved root with a different connection method, or choose a separate folder."; return abandon()
@@ -205,7 +212,9 @@ internal fun FileAccessEditor(
                 var stored: RemotePathRule? = null
                 val (why, ok) = test(root, tree) { candidate, check ->
                     val rule = RemotePathRule(root, tree, RemotePathRule.Proof(candidate.torrent.hash.lowercase(), check.pieces, check.files.size, clock()))
-                    val written = if (editing == null) store.add(clientId, rule) else store.replace(clientId, editing, rule)
+                    val written = synchronized(RemoteCredentialLock.monitor) {
+                        authorized() && (if (editing == null) store.add(clientId, rule) else store.replace(clientId, editing, rule))
+                    }
                     if (written) stored = (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules?.singleOrNull {
                         it.remoteRoot == root && it.treeUri == tree && it.proof == rule.proof
                     }
@@ -213,13 +222,18 @@ internal fun FileAccessEditor(
                 }
                 val rule = stored
                 access.status = if (ok == null || rule == null) why else {
+                    if (!authorized()) return@work
                     val remembered = !keep || withContext(Dispatchers.IO) {
-                        KeptServerSignIns.keep(context, tree, requireNotNull(password)) && KeptServerSignIns.kept(context, tree)
+                        synchronized(RemoteCredentialLock.monitor) {
+                            authorized() && KeptServerSignIns.keep(context, tree, requireNotNull(password)) &&
+                                KeptServerSignIns.kept(context, tree)
+                        }
                     }
                     if (editing != null && editing.treeUri != tree) release(editing.treeUri)
+                    if (!authorized()) return@work
                     draft.expanded = false; draft.editing = null
                     verified(rule, ok.first, ok.second); access.generation++
-                    ready()
+                    if (authorized()) ready()
                     "Saved. $root on $clientLabel is this folder; ${ok.second.pieces} pieces match." +
                         if (remembered) "" else " The sign-in could only be kept for this session."
                 }
