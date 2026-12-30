@@ -5,10 +5,18 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -30,6 +38,7 @@ class CreateTorrentSourceTest {
     class FakeProvider : ContentProvider() {
         override fun onCreate() = true
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor {
+            beforeQuery?.invoke()
             val segments = uri.pathSegments
             val docId = segments[3]
             val cursor = MatrixCursor(projection)
@@ -44,7 +53,10 @@ class CreateTorrentSourceTest {
                     else -> null
                 } }.toTypedArray())
             }
-            if (segments.size == 5 && segments[4] == "children") docs.getValue(docId).children.forEach(::row) else row(docId)
+            if (segments.size == 5 && segments[4] == "children") {
+                docs.getValue(docId).children.forEach(::row)
+                cursor.extras = Bundle().apply { putBoolean(DocumentsContract.EXTRA_LOADING, incomplete) }
+            } else row(docId)
             return cursor
         }
         override fun getType(uri: Uri): String? = null
@@ -55,6 +67,8 @@ class CreateTorrentSourceTest {
 
     companion object {
         const val AUTHORITY = "test.documents"
+        @Volatile private var beforeQuery: (() -> Unit)? = null
+        @Volatile private var incomplete = false
         val docs = mapOf(
             "root" to Doc("Holiday", true, children = listOf("b", "dir", "a")),
             "a" to Doc("a.jpg", false, 30_000),
@@ -74,7 +88,7 @@ class CreateTorrentSourceTest {
             DocumentsContract.buildDocumentUriUsingTree(tree, id)) { bytes(id).inputStream() }
     }
 
-    @Test fun folderBecomesAStableNameSortedMultiFileTorrent() {
+    @Test fun folderBecomesAStableNameSortedMultiFileTorrent() = runBlocking {
         val source = CreateTorrentSource.fromTree(context, tree)
         assertEquals("Holiday", source.name)
         assertEquals(listOf("Clips/c.mp4", "a.jpg", "b.jpg"), source.entries.map { it.path.joinToString("/") })
@@ -86,7 +100,7 @@ class CreateTorrentSourceTest {
         assertEquals(100_001L, preview.sizeBytes)
     }
 
-    @Test fun singlePickedFileBecomesASingleFileTorrent() {
+    @Test fun singlePickedFileBecomesASingleFileTorrent() = runBlocking {
         val document = DocumentsContract.buildDocumentUriUsingTree(tree, "c")
         val source = CreateTorrentSource.fromDocument(context, document)
         assertEquals("c.mp4", source.name)
@@ -94,11 +108,36 @@ class CreateTorrentSourceTest {
         assertEquals(1, TorrentMetainfoReader.preview(built.torrent).fileCount)
     }
 
-    @Test fun cancellingTheListingStopsIt() {
+    @Test fun aCancelledQueryCannotReturnAnOldSourceWhenTheProviderIgnoresIt() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var delivered = false
+        beforeQuery = {
+            started.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        }
         try {
-            CreateTorrentSource.fromTree(context, tree) { true }
-            fail("expected cancellation")
-        } catch (_: TorrentMetainfoBuilder.Cancelled) { }
+            val pending = launch(start = CoroutineStart.UNDISPATCHED) {
+                CreateTorrentSource.fromTree(context, tree)
+                delivered = true
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            pending.cancelAndJoin()
+            assertFalse(delivered)
+        } finally {
+            beforeQuery = null
+            release.countDown()
+        }
+    }
+
+    @Test fun aPartialProviderListingDoesNotBecomeATorrentSource() = runBlocking {
+        incomplete = true
+        try {
+            val result = runCatching { CreateTorrentSource.fromTree(context, tree) }
+            assertTrue(result.exceptionOrNull() is IOException)
+        } finally {
+            incomplete = false
+        }
     }
 
     @Test fun torrentFileNamesAreSafeForTheSaveDialog() {
