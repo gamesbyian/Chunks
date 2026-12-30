@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.visual
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.MainActivity
+import io.github.gamesbyian.chunks.LazyComposeActions
 import io.github.gamesbyian.chunks.OptionsCategory
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -32,8 +34,13 @@ import org.robolectric.annotation.GraphicsMode
 class OptionsCategoriesNavigationTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
+    private fun openOptions() {
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS),
+            scrollToTarget = false, allowTransientMissingRoot = true)
+    }
+
     @Test fun indexShowsEveryCategoryAndEveryLocalDestinationReturns() {
-        rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+        openOptions()
         for (category in OptionsCategory.entries) {
             rule.onNodeWithTag(category.tag).performScrollTo().assertIsDisplayed()
             if (category !in setOf(OptionsCategory.CONNECTIONS, OptionsCategory.ARTWORK)) {
@@ -56,7 +63,7 @@ class OptionsCategoriesNavigationTest {
     }
 
     @Test fun settingSearchReturnsToItsQueryAfterVisitingTheCanonicalControl() {
-        rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+        openOptions()
         rule.onNode(hasSetTextAction() and hasText("Search options")).performTextInput("speed")
         rule.onNodeWithText("Download and upload limits for this device · in Options")
             .performScrollTo().performClick()
@@ -73,7 +80,7 @@ class OptionsCategoriesNavigationTest {
     private fun index() = rule.onNode(hasSetTextAction() and hasText("Search options")).assertExists()
 
     @Test fun systemBackReturnsToTheOptionsIndexFromEverySection() {
-        rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+        openOptions()
         for (category in OptionsCategory.entries) {
             rule.onNodeWithTag(category.tag).performScrollTo().performClick()
             rule.onNodeWithTag(category.tag).assertDoesNotExist()
@@ -85,7 +92,7 @@ class OptionsCategoriesNavigationTest {
     }
 
     @Test fun connectionsReturnsWhereItWasOpenedAndIsAFirstScreenFromTheFooter() {
-        rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+        openOptions()
         rule.onNodeWithTag(OptionsCategory.APPEARANCE.tag).performScrollTo().performClick()
         rule.onNodeWithTag("colours.clients").performScrollTo().performClick()
         rule.onNodeWithTag(ChunksSemantics.CONNECTION_ADD).assertIsDisplayed().performClick()
