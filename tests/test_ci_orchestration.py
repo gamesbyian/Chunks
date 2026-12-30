@@ -1,6 +1,7 @@
 """Dispatch topology negative controls. Verify event routing, not job names alone."""
 from pathlib import Path
 import unittest
+from tools.check_docs_dispatch_contract import event_filters
 
 ROOT = Path(__file__).resolve().parent.parent / ".github" / "workflows"
 
@@ -52,7 +53,8 @@ class DispatchTests(unittest.TestCase):
         text = (ROOT / "documentation-validation.yml").read_text()
         for filename in ("tools/ci_failure_digest.py", "tests/test_ci_failure_digest.py",
                          "tests/test_ci_orchestration.py"):
-            self.assertEqual(text.count("      - '" + filename + "'"), 2)
+            for event in ("push", "pull_request"):
+                self.assertIn(filename, event_filters(text, event))
         self.assertIn("test_ci_orchestration.py", text)
         self.assertIn("test_ci_failure_digest.py", text)
 

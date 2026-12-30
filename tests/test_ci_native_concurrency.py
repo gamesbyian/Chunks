@@ -1,6 +1,7 @@
 """Contract for native research supersession without cross-PR cancellation."""
 from pathlib import Path
 import unittest
+from tools.check_docs_dispatch_contract import event_filters
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = (
@@ -68,7 +69,8 @@ class NativeRunCancellationTests(unittest.TestCase):
         for path in ("tests/test_ci_native_concurrency.py",) + tuple(
             ".github/workflows/" + n for n in NAMES
         ):
-            self.assertEqual(2, text.count("      - '" + path + "'"))
+            for event in ("push", "pull_request"):
+                self.assertIn(path, event_filters(text, event))
         self.assertIn(
             "python3 -m unittest discover -s tests -p test_ci_native_concurrency.py",
             text,

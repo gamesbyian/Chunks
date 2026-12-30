@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from tools.check_docs_dispatch_contract import event_filters
 
 ROOT = Path(__file__).resolve().parents[1]
 PROBE = ROOT / "tools/ci_avd_pilot_probe.sh"
@@ -121,7 +122,8 @@ class CleanAvdProbeTests(unittest.TestCase):
         docs = DOC_CI.read_text(encoding="utf-8")
         self.assertNotIn(".github/workflows/avd-snapshot-pilot.yml", docs)
         for path in ("tools/ci_avd_pilot_probe.sh", "tests/test_ci_avd_pilot_probe.py"):
-            self.assertEqual(2, docs.count(f"      - '{path}'"))
+            for event in ("push", "pull_request"):
+                self.assertIn(path, event_filters(docs, event))
         self.assertIn(
             "python3 -m unittest discover -s tests -p test_ci_avd_pilot_probe.py",
             docs,

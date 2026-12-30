@@ -43,6 +43,13 @@ class DocumentationDispatchContractTests(unittest.TestCase):
         source = self.workflow(["docs/**", "docs/**"], ["docs/**"])
         self.assertTrue(any("duplicated" in e for e in problems(source, self.root)))
 
+    def test_unknown_shared_paths_fail_closed(self):
+        source = self.workflow(["docs/**"], ["docs/**"]).replace(
+            "  pull_request:\n    paths:\n      - 'docs/**'",
+            "  pull_request:\n    paths: *unknown",
+        )
+        self.assertIn("pull_request: no documentation validation path filters", problems(source, self.root))
+
     def test_missing_file_fails_closed_without_echoing_sensitive_name(self):
         secret = "PASSWORD-IN-FILENAME"
         source = self.workflow([secret], [secret])

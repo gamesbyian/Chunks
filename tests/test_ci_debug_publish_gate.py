@@ -1,6 +1,7 @@
 """Publishing debug APKs must be explicit, main-only and SHA-pinned."""
 from pathlib import Path
 import unittest
+from tools.check_docs_dispatch_contract import event_filters
 
 ROOT = Path(__file__).resolve().parents[1]
 FILE = ROOT / ".github/workflows/publish-debug-apk.yml"
@@ -124,8 +125,10 @@ class DebugPublicationTests(unittest.TestCase):
 
     def test_ci_self_change_is_tested_offline(self):
         s = (ROOT / ".github/workflows/documentation-validation.yml").read_text()
-        self.assertEqual(2, s.count("      - 'tests/test_ci_debug_publish_gate.py'"))
-        self.assertEqual(2, s.count("      - '.github/workflows/publish-debug-apk.yml'"))
+        for event in ("push", "pull_request"):
+            paths = event_filters(s, event)
+            self.assertIn('tests/test_ci_debug_publish_gate.py', paths)
+            self.assertIn('.github/workflows/publish-debug-apk.yml', paths)
         self.assertIn("python3 -m unittest discover -s tests -p test_ci_debug_publish_gate.py", s)
 
 

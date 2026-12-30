@@ -8,6 +8,7 @@ import re
 import unittest
 
 from test_ci_trigger_contract import dispatches_for_changed_paths, pull_request_paths, shared_route_source
+from tools.check_docs_dispatch_contract import event_filters
 from tools.ci_workflow_inventory import block, event_block, collect
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,10 +92,13 @@ class CiDispatchRelevance(unittest.TestCase):
                     # A main -> feature sync PR must never fan out 18+ hosted
                     # workflows before the actual feature -> main PR is tested.
                     self.assertEqual(("main",), push_branches(pr))
-                    self.assertRegex(pr, r"(?m)^    paths:\s*$")
-                    self.assertRegex(pr, r"(?m)^      - .+$")
+                    if file.name == "documentation-validation.yml":
+                        self.assertTrue(event_filters(source, "pull_request"))
+                    else:
+                        self.assertRegex(pr, r"(?m)^    paths:\s*$")
+                        self.assertRegex(pr, r"(?m)^      - .+$")
                 if "  push:" in events:
-                    self.assertRegex(push, r"(?m)^    paths:\s*$")
+                    self.assertRegex(push, r"(?m)^    paths:[ \t]*(?:&[\w-]+)?$")
                     expected = (LEGACY_PUSH_BRANCHES[file.name],) if file.name in LEGACY_PUSH_BRANCHES else ("main",)
                     self.assertEqual(expected, push_branches(push))
 
