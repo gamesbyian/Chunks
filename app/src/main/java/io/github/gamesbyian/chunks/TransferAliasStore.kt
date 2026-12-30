@@ -286,6 +286,6 @@ internal class TransferAliasStore(context: Context) {
             return "alias_" + privateTransferRecordKey(scope, hash)
         val identity = scope + "\u0000" + hash.trim().uppercase(Locale.ROOT)
         val bytes = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
-        return "alias_" + bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "alias_" + bytes.toHexString()
     }
 }

@@ -118,8 +118,7 @@ internal class LocalArchiveDiskStage private constructor(
                 }
                 for (writer in writers.values) writer.descriptor.close()
                 val hashes = readers.mapIndexed { index, volume ->
-                    val expected = writers.getValue(plan.selected[index].index).digest.digest()
-                        .joinToString("") { "%02x".format(it.toInt() and 255) }
+                    val expected = writers.getValue(plan.selected[index].index).digest.digest().toHexString()
                     val fd = volume.descriptor.fileDescriptor
                     val readback = IndependentReadbackWitness.read(volume.size, {
                         ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd))

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.io.IOException
 import java.net.URLDecoder
 import java.util.Locale
@@ -732,27 +733,9 @@ internal object ClientHashes {
         val raw = xt.single().substring(9)
         return when (raw.length) {
             40 -> requireHash(raw)
-            32 -> base32ToHex(raw)
+            32 -> requireNotNull(TorrentMagnetTopics.decodeBase32Btih(raw)) { "Invalid base32 magnet hash" }
             else -> throw IllegalArgumentException("Only v1 info hashes are supported")
         }
-    }
-
-    private fun base32ToHex(value: String): String {
-        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-        var buffer = 0L
-        var bits = 0
-        val out = StringBuilder()
-        for (c in value.uppercase(Locale.ROOT)) {
-            val v = alphabet.indexOf(c)
-            require(v >= 0) { "Invalid base32 magnet hash" }
-            buffer = (buffer shl 5) or v.toLong()
-            bits += 5
-            if (bits >= 8) {
-                bits -= 8
-                out.append("%02x".format(((buffer shr bits) and 0xff).toInt()))
-            }
-        }
-        return requireHash(out.toString())
     }
 }
 

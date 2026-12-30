@@ -167,7 +167,7 @@ internal object ClientPayloadOverlap {
             // Control characters (including newline) cannot occur in a validated path.
             digest.update("${file.index}:${file.sizeBytes}:${file.path}\n".toByteArray(Charsets.UTF_8))
         }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        return digest.digest().toHexString()
     }
 
     fun full(directory: String, path: String) =

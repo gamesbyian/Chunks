@@ -58,8 +58,7 @@ class PreferencesAssignmentStore(
         private val fullDigest = Regex("[0-9a-f]{64}")
         /** A stable, non-reversible file/key name for an environment ID (no endpoint or user in storage names). */
         internal fun digest(environment: String): String =
-            java.security.MessageDigest.getInstance("SHA-256").digest(environment.toByteArray())
-                .take(16).joinToString("") { "%02x".format(it) }
+            java.security.MessageDigest.getInstance("SHA-256").digest(environment.toByteArray()).toHexString(0, 16)
     }
     /**
      * A corrupt/wrong-type epoch must never crash the service poll or be

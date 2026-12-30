@@ -45,7 +45,7 @@ internal class RetrievalCheckpoint private constructor(
         }
         if (length != st.st_size || !current()) return null
         return Review(this, st.st_size, st.st_dev, st.st_ino, st.st_mtime,
-            digest.digest().joinToString("") { "%02x".format(it) })
+            digest.digest().toHexString())
     }
 
     fun review(current: () -> Boolean) = synchronized(owner) { read(current) }

@@ -56,7 +56,7 @@ object ArtworkBytesPolicy {
 
     fun cacheKey(url: String, role: ArtworkRole, size: Int): String {
         val d = MessageDigest.getInstance("SHA-256").digest("v1|$url|${role.name}|$size".toByteArray(Charsets.UTF_8))
-        return d.take(20).joinToString("") { "%02x".format(it) }
+        return d.toHexString(0, 20)
     }
 }
 

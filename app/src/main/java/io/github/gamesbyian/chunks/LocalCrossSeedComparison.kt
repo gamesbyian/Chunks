@@ -724,7 +724,7 @@ internal object LocalCrossSeedComparison {
             remaining -= count
         }
         if (cancelled() || input.read() != -1) return false
-        val observed = sha256.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val observed = sha256.digest().toHexString()
         return !cancelled() && observed == pinnedSha256
     }
 
@@ -742,8 +742,7 @@ internal object LocalCrossSeedComparison {
     }
 
     internal fun pieceHashesMatch(bytes: ByteArray, pieceLength: Int, expected: ByteArray): Boolean {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
         return verifyPieceStream(bytes.inputStream(), bytes.size.toLong(), pieceLength, expected, digest) ==
             Verification.MATCH
     }

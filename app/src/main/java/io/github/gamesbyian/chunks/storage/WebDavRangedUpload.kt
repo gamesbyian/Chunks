@@ -67,7 +67,7 @@ internal class WebDavRangedUpload(
             digest.update(block, 0, count)
             left -= count
         }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        return digest.digest().toHexString()
     }
 
     private fun active() { if (!current()) throw IOException("Upload paused") }

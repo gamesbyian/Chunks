@@ -65,10 +65,11 @@ internal class TorrentMagnetTopics private constructor(val btih: String?, val bt
                 when {
                     topic.startsWith("urn:btih:", ignoreCase = true) -> {
                         require(btih == null) { "Duplicate v1 magnet topic" }
-                        val hash = topic.substring(9).lowercase(Locale.ROOT)
+                        val hash = topic.substring(9)
                         btih = when (hash.length) {
-                            40 -> hash.also { require(it.all(::isLowerHex)) { "Invalid v1 magnet digest" } }
-                            32 -> decodeBase32(hash)
+                            40 -> hash.lowercase(Locale.ROOT)
+                                .also { require(it.all(::isLowerHex)) { "Invalid v1 magnet digest" } }
+                            32 -> requireNotNull(decodeBase32Btih(hash)) { "Invalid base32 magnet digest" }
                             else -> throw IllegalArgumentException("Invalid v1 magnet digest length")
                         }
                     }
@@ -86,14 +87,20 @@ internal class TorrentMagnetTopics private constructor(val btih: String?, val bt
             return TorrentMagnetTopics(btih, btmh)
         }
 
-        private fun decodeBase32(value: String): String {
+        /** RFC 4648 encoding of the 20-byte v1 identity, without padding. */
+        fun decodeBase32Btih(value: String): String? {
+            if (value.length != 32) return null
             val bytes = ByteArray(20)
             var buffer = 0
             var bits = 0
             var index = 0
             for (character in value) {
-                val digit = "abcdefghijklmnopqrstuvwxyz234567".indexOf(character)
-                require(digit >= 0) { "Invalid base32 magnet digest" }
+                val digit = when (character) {
+                    in 'A'..'Z' -> character - 'A'
+                    in 'a'..'z' -> character - 'a'
+                    in '2'..'7' -> character - '2' + 26
+                    else -> return null
+                }
                 buffer = (buffer shl 5) or digit
                 bits += 5
                 if (bits >= 8) {

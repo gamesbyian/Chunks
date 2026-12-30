@@ -37,6 +37,5 @@ internal fun privateTransferRecordKey(scope: String, storedIdentity: String): St
         require(pair.v1 != null && pair.v2 != null) { "Expected both hybrid digests" }
         pair.encode()
     }
-    return MessageDigest.getInstance("SHA-256").digest((scope + "\u0000" + owner).toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    return MessageDigest.getInstance("SHA-256").digest((scope + "\u0000" + owner).toByteArray(Charsets.UTF_8)).toHexString()
 }

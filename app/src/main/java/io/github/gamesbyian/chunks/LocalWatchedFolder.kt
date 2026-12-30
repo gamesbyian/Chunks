@@ -256,8 +256,7 @@ internal class LocalWatchedFolder(
             name.none { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
 
     private fun digest(entry: Entry): String = MessageDigest.getInstance("SHA-256")
-        .digest("${entry.uri}\u0000${entry.name}\u0000${entry.sizeBytes}".toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
+        .digest("${entry.uri}\u0000${entry.name}\u0000${entry.sizeBytes}".toByteArray(Charsets.UTF_8)).toHexString()
 
     private fun SharedPreferences.Editor.clearBackground() =
         remove(BACKGROUND).remove(NOTICES).remove(BASELINE).remove(WAITING).remove(CHECKED)

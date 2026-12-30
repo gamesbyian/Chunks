@@ -423,13 +423,12 @@ internal object LocalPinnedPayloadRead {
             if (!sameObject(namedAfter) || !sameObject(after) ||
                 !MessageDigest.isEqual(first, digestSecond.digest()))
                 throw IOException("Source was replaced or changed during read")
-            fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
             val legacy = if (includeLegacy) mapOf(
-                LocalChecksumComparison.Algorithm.SHA1 to hex(requireNotNull(sha1).digest()),
-                LocalChecksumComparison.Algorithm.MD5 to hex(requireNotNull(md5).digest()),
+                LocalChecksumComparison.Algorithm.SHA1 to requireNotNull(sha1).digest().toHexString(),
+                LocalChecksumComparison.Algorithm.MD5 to requireNotNull(md5).digest().toHexString(),
                 LocalChecksumComparison.Algorithm.CRC32 to requireNotNull(crc).value.toString(16).padStart(8, '0')
             ) else emptyMap()
-            return consume(fd, Result(hex(first), output.toByteArray(), legacy))
+            return consume(fd, Result(first.toHexString(), output.toByteArray(), legacy))
         } finally {
             android.system.Os.close(fd)
         }

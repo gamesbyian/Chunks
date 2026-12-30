@@ -48,7 +48,6 @@ internal sealed class MagnetDraftCheck {
         const val MAX_LENGTH = 8192
         private const val MAX_NAME = 160
         private val HEX = Regex("^[0-9a-fA-F]{40}$")
-        private val BASE32 = Regex("^[A-Za-z2-7]{32}$")
 
         const val NOT_A_MAGNET =
             "Paste a magnet link (magnet:?xt=urn:btih:…) or an https:// link to a .torrent file."
@@ -98,12 +97,12 @@ internal sealed class MagnetDraftCheck {
             }
             if (btih > 1) return Problem(SEVERAL_HASHES)
             if (btih == 0) return Problem(if (v2Index >= 0) V2_ONLY else NO_HASH)
-            val hex = when {
-                HEX.matches(hashValue) -> hashValue.lowercase(Locale.ROOT)
-                BASE32.matches(hashValue) -> base32ToHex(hashValue)
-                else -> null
-            } ?: return Problem(BAD_HASH)
             val converted = !HEX.matches(hashValue)
+            val hex = if (converted) {
+                TorrentMagnetTopics.decodeBase32Btih(hashValue) ?: return Problem(BAD_HASH)
+            } else {
+                hashValue.lowercase(Locale.ROOT)
+            }
             // Parse both exact topics before passing anything to a client. A second
             // btmh must never silently override the reviewed one, even if encoded.
             val topics = try { TorrentMagnetTopics.parse(text) }
@@ -135,25 +134,6 @@ internal sealed class MagnetDraftCheck {
                 .trim()
             if (clean.isEmpty()) return null
             return if (clean.length <= MAX_NAME) clean else clean.take(MAX_NAME - 1).trimEnd() + "…"
-        }
-
-        /** RFC 4648 base32 (no padding) of exactly 20 bytes → 40 lowercase hex. */
-        internal fun base32ToHex(value: String): String? {
-            if (!BASE32.matches(value)) return null
-            val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-            val out = StringBuilder(40)
-            var buffer = 0L
-            var bits = 0
-            for (c in value.uppercase(Locale.ROOT)) {
-                buffer = (buffer shl 5) or alphabet.indexOf(c).toLong()
-                bits += 5
-                while (bits >= 8) {
-                    bits -= 8
-                    out.append(String.format(Locale.ROOT, "%02x", (buffer shr bits) and 0xFF))
-                }
-                buffer = buffer and ((1L shl bits) - 1)
-            }
-            return out.toString().takeIf { it.length == 40 }
         }
 
         /** Short, readable hash label: the first and last eight characters. */

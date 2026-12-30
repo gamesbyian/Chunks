@@ -94,7 +94,7 @@ internal object LocalSingleZipMediaStoreExport {
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     enum class State { EXPORTED, BLOCKED, NEEDS_ATTENTION }
