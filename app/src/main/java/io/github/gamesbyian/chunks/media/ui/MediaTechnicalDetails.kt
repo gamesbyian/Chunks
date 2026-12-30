@@ -60,6 +60,7 @@ import java.math.RoundingMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -244,7 +245,8 @@ internal suspend fun inspectReviewedMedia(readAllowed: () -> Boolean, open: () -
         MediaTrackInspector.inspect(object : MediaByteSource {
             override val size = reviewed.size
             override fun read(offset: Long, length: Int): ByteArray {
-                check(allowed()) { "Media review expired" }
+                job?.ensureActive()
+                check(readAllowed()) { "Media review expired" }
                 return reviewed.read(offset, length)
             }
         }).takeIf { allowed() }
