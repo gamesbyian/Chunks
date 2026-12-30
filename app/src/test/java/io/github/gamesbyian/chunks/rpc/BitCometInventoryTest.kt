@@ -1,5 +1,16 @@
 package io.github.gamesbyian.chunks.rpc
 
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -50,6 +61,45 @@ class BitCometInventoryTest {
         }
         assertThrows(Exception::class.java) { BitCometInventory.parse(byteArrayOf(0xff.toByte())) }
         assertThrows(Exception::class.java) { BitCometInventory.parse(ByteArray(524289)) }
+    }
+
+    @Test fun challengedInventoryUsesOneAuthenticatedGetAndCancelsAHeldBody() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = CopyOnWriteArrayList<Triple<String, String, Boolean>>()
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val bytes = xml().toByteArray()
+        server.createContext("/panel/task_list_xml") { exchange ->
+            exchange.use {
+                val authorized = it.requestHeaders.getFirst("Authorization") == "Basic YWxpY2U6Zml4dHVyZQ=="
+                requests += Triple(it.requestMethod, it.requestURI.path, authorized)
+                if (!authorized) {
+                    it.responseHeaders.add("WWW-Authenticate", "Basic realm="inventory"")
+                    it.sendResponseHeaders(401, -1)
+                } else {
+                    it.responseHeaders.set("Content-Type", "text/xml; charset=UTF-8")
+                    it.sendResponseHeaders(200, bytes.size.toLong())
+                    if (requests.size == 4) {
+                        it.responseBody.write(bytes, 0, 1)
+                        it.responseBody.flush()
+                        held.countDown()
+                        release.await(12, TimeUnit.SECONDS)
+                    } else it.responseBody.write(bytes)
+                }
+            }
+        }
+        server.start()
+        val credentials = RemoteCredentials("http://127.0.0.1:${server.address.port}/", "alice", "fixture")
+        try {
+            assertEquals(hash, BitCometInventory.inspect(credentials).tasks.single().hash)
+            val inspect = launch { BitCometInventory.inspect(credentials) }
+            assertTrue(withContext(Dispatchers.IO) { held.await(5, TimeUnit.SECONDS) })
+            withTimeout(2_000) { inspect.cancelAndJoin() }
+            assertEquals(listOf(false, true, false, true).map { Triple("GET", "/panel/task_list_xml", it) }, requests.toList())
+        } finally {
+            release.countDown()
+            server.stop(0)
+        }
     }
 
     @Test fun requireAnOriginWithoutUserDataOrPath() {
