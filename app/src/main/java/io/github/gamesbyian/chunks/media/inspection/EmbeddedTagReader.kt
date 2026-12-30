@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks.media.inspection
 
-import java.io.File
 import java.nio.charset.Charset
 import java.util.concurrent.CancellationException
 
@@ -36,8 +35,9 @@ data class EmbeddedMediaTags(
         (albumArtist ?: artist) != null)
     override fun equals(other: Any?) = other is EmbeddedMediaTags && other.format == format && other.title == title &&
         other.artist == artist && other.albumArtist == albumArtist && other.album == album && other.year == year &&
-        other.track == track && other.pictureMime == pictureMime && other.video == video && (other.picture?.contentEquals(picture) ?: (picture == null))
-    override fun hashCode() = listOf(format, title, artist, albumArtist, album, year, track).hashCode()
+        other.track == track && other.pictureMime == pictureMime && other.isbn == isbn && other.video == video &&
+        (other.picture?.contentEquals(picture) ?: (picture == null))
+    override fun hashCode() = listOf(format, title, artist, albumArtist, album, year, track, isbn).hashCode()
 }
 
 /**
@@ -51,6 +51,7 @@ object EmbeddedTagReader {
     private const val MAX_ATOMS = 4_000
     const val READ_BUDGET = 8L * 1024 * 1024 + 128 * 1024
     private const val MAX_TEXT_BYTES = 64 * 1024
+    private val id3Fields = setOf("TIT2", "TPE1", "TPE2", "TALB", "TDRC", "TYER", "TRCK")
 
     fun read(source: MediaByteSource): EmbeddedMediaTags? = mediaObservation {
         val bounded = BudgetedMediaByteSource(source, READ_BUDGET)
@@ -67,8 +68,6 @@ object EmbeddedTagReader {
             else -> null
         }
     }
-
-    fun read(file: File): EmbeddedMediaTags? = if (file.isFile) read(FileMediaByteSource(file)) else null
 
     // ---------------- ID3v2 ----------------
     internal fun syncsafe(b: ByteArray, o: Int): Int =
@@ -97,16 +96,18 @@ object EmbeddedTagReader {
             if (!id.all { it in 'A'..'Z' || it in '0'..'9' }) break
             val len = if (major == 4) syncsafe(tag, p + 4) else be32(tag, p + 4).toInt()
             val fflags = tag[p + 9].toInt()
-            if (len <= 0 || p + 10 + len > tag.size) break
-            val body = tag.copyOfRange(p + 10, p + 10 + len)
-            p += 10 + len
+            val from = p + 10
+            if (len <= 0 || len > tag.size - from) break
+            p = from + len
             // Compressed/encrypted/unsynchronised frames are skipped rather than mis-read.
             if ((major == 3 && fflags and 0xE0 != 0) || (major == 4 && fflags and 0x0F != 0)) continue
             when {
-                id.startsWith("T") && id != "TXXX" -> id3Text(body)?.let { if (id !in t) t[id] = it }
-                id == "APIC" && body.size > 4 -> id3Picture(body)?.let { (mime, type, data) ->
-                    // Prefer the front cover (type 3); otherwise keep the first picture.
-                    if (pic == null || (type == 3 && picType != 3)) { pic = data; picMime = mime; picType = type }
+                id in id3Fields && id !in t -> id3Text(tag, from, p)?.let { t[id] = it }
+                // Keep the first picture unless a front cover replaces it.
+                id == "APIC" && len > 4 && picType != 3 -> id3Picture(tag, from, p, frontOnly = pic != null)?.let { (mime, type, data) ->
+                    pic = data
+                    picMime = mime
+                    picType = type
                 }
             }
         }
@@ -119,33 +120,33 @@ object EmbeddedTagReader {
         0 -> Charsets.ISO_8859_1; 1 -> Charsets.UTF_16; 2 -> Charsets.UTF_16BE; 3 -> Charsets.UTF_8; else -> null
     }
 
-    private fun id3Text(body: ByteArray): String? {
-        if (body.isEmpty()) return null
-        val cs = charset(body[0].toInt()) ?: return null
-        return clean(String(body, 1, body.size - 1, cs).split('\u0000').firstOrNull { it.isNotBlank() })
+    private fun id3Text(tag: ByteArray, from: Int, end: Int): String? {
+        val cs = charset(tag[from].toInt()) ?: return null
+        return clean(String(tag, from + 1, end - from - 1, cs).split('\u0000').firstOrNull { it.isNotBlank() })
     }
 
     /** Index just past a terminator for [enc] starting at [from]; -1 if none. */
-    private fun terminator(b: ByteArray, from: Int, enc: Int): Int {
+    private fun terminator(b: ByteArray, from: Int, end: Int, enc: Int): Int {
         if (enc == 1 || enc == 2) {
             var i = from
-            while (i + 1 < b.size) { if (b[i].toInt() == 0 && b[i + 1].toInt() == 0) return i + 2; i += 2 }
+            while (i + 1 < end) { if (b[i].toInt() == 0 && b[i + 1].toInt() == 0) return i + 2; i += 2 }
             return -1
         }
-        for (i in from until b.size) if (b[i].toInt() == 0) return i + 1
+        for (i in from until end) if (b[i].toInt() == 0) return i + 1
         return -1
     }
 
-    private fun id3Picture(b: ByteArray): Triple<String, Int, ByteArray>? {
-        val enc = b[0].toInt()
-        val mimeEnd = terminator(b, 1, 0).takeIf { it > 0 } ?: return null
-        val mime = String(b, 1, mimeEnd - 2, Charsets.ISO_8859_1).lowercase()
-        if (mimeEnd >= b.size) return null
+    private fun id3Picture(b: ByteArray, from: Int, end: Int, frontOnly: Boolean): Triple<String, Int, ByteArray>? {
+        val enc = b[from].toInt()
+        val mimeEnd = terminator(b, from + 1, end, 0)
+        if (mimeEnd < 0 || mimeEnd == end) return null
         val type = b[mimeEnd].toInt() and 0xFF
-        val descEnd = terminator(b, mimeEnd + 1, enc).takeIf { it > 0 } ?: return null
-        val data = b.copyOfRange(descEnd, b.size)
-        if (data.isEmpty() || data.size > MAX_PICTURE_BYTES || mime == "-->") return null
-        return Triple(mime.ifEmpty { "image/jpeg" }, type, data)
+        if (frontOnly && type != 3) return null
+        val descEnd = terminator(b, mimeEnd + 1, end, enc)
+        if (descEnd < 0 || end - descEnd !in 1..MAX_PICTURE_BYTES) return null
+        val mime = String(b, from + 1, mimeEnd - from - 2, Charsets.ISO_8859_1).lowercase()
+        if (mime == "-->") return null
+        return Triple(mime.ifEmpty { "image/jpeg" }, type, b.copyOfRange(descEnd, end))
     }
 
     // ---------------- FLAC ----------------

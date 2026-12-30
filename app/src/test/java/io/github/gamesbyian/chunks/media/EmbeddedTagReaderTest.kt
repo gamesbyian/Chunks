@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,6 +34,27 @@ class EmbeddedTagReaderTest {
         val t = tags("tagged-id3v24-utf8.mp3")
         assertEquals("Ünïcödé Sóng", t.title); assertEquals("Sigur Rós", t.artist); assertEquals("( )", t.album); assertEquals(2002, t.year)
         assertNull(t.picture)
+    }
+
+    @Test fun id3FramesStayWithinTheirBoundsAndPreferTheFirstFrontCover() {
+        fun frame(id: String, body: ByteArray): ByteArray = java.nio.ByteBuffer.allocate(10 + body.size)
+            .put(id.encodeToByteArray()).putInt(body.size).putShort(0).put(body).array()
+        fun picture(type: Int, content: ByteArray) = frame("APIC", byteArrayOf(0) + "image/jpeg".encodeToByteArray() +
+            byteArrayOf(0, type.toByte(), 0) + content)
+        val front = byteArrayOf(7, 11, 13)
+        val frames = frame("TXXX", ByteArray(1024 * 1024)) + frame("APIC", byteArrayOf(0, 1, 2, 3, 4)) +
+            picture(0, byteArrayOf(1)) + picture(3, front) + picture(3, byteArrayOf(2)) +
+            frame("TIT2", byteArrayOf(3) + "Selected title".encodeToByteArray())
+        val size = ByteArray(4) { (frames.size shr (7 * (3 - it)) and 127).toByte() }
+        val file = byteArrayOf(73, 68, 51, 3, 0, 0) + size + frames
+        val tags = requireNotNull(EmbeddedTagReader.read(ByteArrayMediaByteSource(file)))
+        assertEquals("Selected title", tags.title)
+        assertArrayEquals(front, tags.picture)
+    }
+
+    @Test fun aChangedBookIdentifierIsDifferentEmbeddedEvidence() {
+        val first = EmbeddedMediaTags(EmbeddedTagFormat.EPUB, album = "Title", isbn = "9780441569595")
+        assertNotEquals(first, first.copy(isbn = null))
     }
 
     @Test fun flacVorbisCommentsAndPictureBlock() {
