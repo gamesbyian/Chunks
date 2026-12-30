@@ -127,6 +127,30 @@ class ActivityStripTest {
             rule.onNodeWithTag(ChunksSemantics.ACTIVITY_STRIP).getUnclippedBoundsInRoot().bottom)
     }
 
+    @Test fun rootOperationDisplayStateKeepsLocalButClearsRemoteNoticesOnAccountChange() {
+        var account by mutableStateOf("first-account")
+        lateinit var operations: RootOperationActivityState
+        val local = StripItem("local", "Local result", false, problem = true)
+        val lifecycle = StripItem("lifecycle", "Remote lifecycle result", false, problem = true)
+        val copy = StripItem("copy", "Remote copy result", false, problem = true)
+        rule.setContent { operations = rememberRootOperationActivity(null, account) }
+        rule.runOnIdle {
+            operations.local.value = local
+            operations.remoteLifecycle.value = lifecycle
+            operations.remoteCopy.value = copy
+        }
+        rule.runOnIdle {
+            assertEquals(lifecycle, operations.remoteLifecycle.value)
+            assertEquals(copy, operations.remoteCopy.value)
+            account = "second-account"
+        }
+        rule.runOnIdle {
+            assertEquals(local, operations.local.value)
+            assertEquals(null, operations.remoteLifecycle.value)
+            assertEquals(null, operations.remoteCopy.value)
+        }
+    }
+
     @Test fun legacyBatchNoticeLeavesWithItsAuthenticatedAccount() {
         val alias = RemoteVerifiedUiIdentity.aliasScopeOf(
             io.github.gamesbyian.chunks.rpc.RemoteCredentials("https://fixture.example/rpc", "fixture", "local-test"))
