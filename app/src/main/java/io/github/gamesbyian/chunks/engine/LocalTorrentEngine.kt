@@ -6669,39 +6669,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalFileBatchOutcome.UNCERTAIN -> LocalCommandOutcome.UNCERTAIN
         }
 
-    fun setFileWanted(infoHash: String, index: Int, wanted: Boolean, readbackTimeoutMs: Long = 5_000): LocalCommandOutcome =
-        recorded(infoHash, TransferActionKind.FILE_PRIORITY, LocalCommandOutcome::recorded) {
-            setFileWantedNow(infoHash, index, wanted, readbackTimeoutMs)
-        }
-
-    private fun setFileWantedNow(
-        infoHash: String, index: Int, wanted: Boolean, readbackTimeoutMs: Long
-    ): LocalCommandOutcome {
-        require(readbackTimeoutMs in 0..60_000)
-        val key = normal(infoHash)
-        val dispatched: TorrentHandle
-        synchronized(this) {
-            val handle = handles[key] ?: return LocalCommandOutcome.NOT_FOUND
-            dispatched = handle
-            val files = handle.torrentFile()?.files() ?: return LocalCommandOutcome.NOT_FOUND
-            require(index in 0 until files.numFiles() && !files.padFileAt(index)) { "No such file" }
-            if (checkedPayloadReservations.isRebinding(key) || shareModeHeld(key, handle) ||
-                (if (wanted) checkedPriorityMutationProblem(key, handle) else layoutPriorityHold(key, handle)) != null)
-                return LocalCommandOutcome.REFUSED
-            handle.filePriority(index, if (wanted) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE)
-        }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000
-        while (true) {
-            val observed = synchronized(this) {
-                if (handles[key] !== dispatched) return LocalCommandOutcome.UNCERTAIN
-                dispatched.filePriorities()?.getOrNull(index)
-            } ?: return LocalCommandOutcome.UNCERTAIN
-            if ((observed != org.libtorrent4j.Priority.IGNORE) == wanted) return LocalCommandOutcome.VERIFIED
-            if (System.nanoTime() >= deadline) return LocalCommandOutcome.UNCERTAIN
-            Thread.sleep(25)
-        }
-    }
-
     /** The shared client accepts only v1 keys. Commit one native vector including untouched padding. */
     /** [verified] names an exact v2 or hybrid job; without it only a v1 job is changed. */
     internal fun applyClientPriorities(

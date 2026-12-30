@@ -85,7 +85,7 @@ class LocalPreviewEngineTest {
         val files = requireNotNull(device.files(hash))
         val bigFile = files.single { it.path.endsWith("b.bin") }
         val smallFile = files.single { it.path.endsWith("a.bin") }
-        assertEquals(LocalCommandOutcome.VERIFIED, device.setFileWanted(hash, smallFile.index, false))
+        assertEquals(LocalCommandOutcome.VERIFIED, device.setFileWanted(hash, device.reviewFile(hash, smallFile.index), false))
         device.resume(hash)
         wait(20_000) { device.status(hash)?.state == LocalTransferState.DOWNLOADING }
         assertNull("a skipped file is never previewed", device.previewSource(hash, smallFile.index))

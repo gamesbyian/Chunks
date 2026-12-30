@@ -236,7 +236,7 @@ class LocalNativePostAddCollisionProbeTest {
         assertTrue(registered is LocalAddResult.AddedStopped)
         val skippedIndex = receiver.files(hash).orEmpty()
             .single { it.path.endsWith("/delayed.bin") }.index
-        assertTrue(receiver.setFileWanted(hash, skippedIndex, false) ==
+        assertTrue(receiver.setFileWanted(hash, receiver.reviewFile(hash, skippedIndex), false) ==
             LocalCommandOutcome.VERIFIED)
         val firstStart = receiver.resume(hash)
         assertTrue(firstStart.outcome == LocalCommandOutcome.VERIFIED)
@@ -263,7 +263,7 @@ class LocalNativePostAddCollisionProbeTest {
 
         // Toggling priorities is itself an independently observed mutation.
         // The fixture can record a write even before the second explicit Start.
-        val wanted = receiver.setFileWanted(hash, skippedIndex, true)
+        val wanted = receiver.setFileWanted(hash, receiver.reviewFile(hash, skippedIndex), true)
         assertTrue("Priority transition must be observed or uncertain, never absent",
             wanted in setOf(LocalCommandOutcome.VERIFIED, LocalCommandOutcome.UNCERTAIN))
         val afterPrioritySha = sha(foreign.readBytes())

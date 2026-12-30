@@ -12,6 +12,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
@@ -25,6 +26,9 @@ import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.torrent_flags_t
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
 
 /**
  * Dependency assurance #2662 / libtorrent#8012: libtorrent keeps every verified 16 KiB block hash of
@@ -32,6 +36,9 @@ import org.libtorrent4j.swig.torrent_flags_t
  * 8 GiB exceeds the 16 MiB resume snapshot limit and silently stopped being saved. The limit is
  * lowered here so small real payloads cross it; the native behaviour is the same at any size.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [ResumeHostOsShadow::class])
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
 class LocalLargeV2ResumeTest {
     @get:Rule val temp = TemporaryFolder()
     private val engines = NativeEngineFixtures()
@@ -188,9 +195,10 @@ class LocalLargeV2ResumeTest {
         val state = temp.newFolder()
         val destination = temp.newFolder()
         val leecher = engine(state)
-        val key = added(leecher.addStopped(fixture.torrent, destination, peer))
+        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(fixture.torrent).identity
+        val key = added(leecher.addStoppedChecked(fixture.torrent, destination, identity, peer))
         // Only a.bin first: a partially verified job with leaf hashes for one file.
-        assertEquals(LocalCommandOutcome.VERIFIED, leecher.setFileWanted(key, 1, false))
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.setFileWanted(key, leecher.reviewFile(key, 1), false))
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(key).outcome)
         waitFor(90_000) { leecher.files(key)?.firstOrNull()?.let { it.doneBytes == it.sizeBytes } == true }
         assertTrue(leecher.saveResumeData() >= 1)
@@ -201,7 +209,7 @@ class LocalLargeV2ResumeTest {
 
         val restarted = engine(state)
         assertTrue(restarted.restoreProblems.toString(), restarted.restoreProblems.isEmpty())
-        assertEquals(LocalCommandOutcome.VERIFIED, restarted.setFileWanted(key, 1, true))
+        assertEquals(LocalCommandOutcome.VERIFIED, restarted.setFileWanted(key, restarted.reviewFile(key, 1), true))
         assertEquals(LocalCommandOutcome.VERIFIED, restarted.resume(key).outcome)
         restarted.connectPeer(key, peer.single())
         waitFor(90_000) { restarted.status(key)?.progressPpm == 1_000_000 }

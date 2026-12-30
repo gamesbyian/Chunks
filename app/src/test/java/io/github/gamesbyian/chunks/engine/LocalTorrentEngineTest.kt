@@ -411,7 +411,7 @@ class LocalTorrentEngineTest {
         val skipped = requireNotNull(leecher.files(transfer.infoHash))
             .single { it.path.endsWith("/delayed.bin") }
         assertEquals(LocalCommandOutcome.VERIFIED,
-            leecher.setFileWanted(transfer.infoHash, skipped.index, false))
+            leecher.setFileWanted(transfer.infoHash, leecher.reviewFile(transfer.infoHash, skipped.index), false))
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(transfer.infoHash).outcome)
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.pause(transfer.infoHash).outcome)
 
@@ -420,7 +420,7 @@ class LocalTorrentEngineTest {
         payload.writeBytes(ByteArray(delayed.size).also { Random(9878L).nextBytes(it) })
         val unrelated = File(root, "do-not-touch.txt").apply { writeText("keep me") }
         assertEquals(LocalCommandOutcome.VERIFIED,
-            leecher.setFileWanted(transfer.infoHash, skipped.index, true))
+            leecher.setFileWanted(transfer.infoHash, leecher.reviewFile(transfer.infoHash, skipped.index), true))
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(transfer.infoHash).outcome)
         assertTrue(leecher.connectPeer(transfer.infoHash,
             InetSocketAddress("127.0.0.1", seeder.listenPort())))
@@ -2224,7 +2224,7 @@ class LocalTorrentEngineTest {
             it.index == original.index
         }
         assertEquals(LocalCommandOutcome.VERIFIED,
-            native.setFileWanted(transfer.infoHash, selected.index, false))
+            native.setFileWanted(transfer.infoHash, native.reviewFile(transfer.infoHash, selected.index), false))
         val skipped = requireNotNull(native.files(transfer.infoHash)).single {
             it.index == original.index
         }
@@ -2312,7 +2312,7 @@ class LocalTorrentEngineTest {
         val episode = original.single { it.path.endsWith("episode.bin") }
         val notes = original.single { it.path.endsWith("notes.txt") }
         assertEquals(LocalFileBatchOutcome.VERIFIED, source.setFilePriority(hash, episode, 7))
-        assertEquals(LocalCommandOutcome.VERIFIED, source.setFileWanted(hash, notes.index, false))
+        assertEquals(LocalCommandOutcome.VERIFIED, source.setFileWanted(hash, source.reviewFile(hash, notes.index), false))
         val sourceFiles = requireNotNull(source.readFilePriorities(hash, SnapshotFilePriorities.MAX_FILES))
         val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-11-23T00:00:00Z",
             SnapshotManifestV1.Source.LOCAL, listOf(SnapshotManifestV1.Item(hash, preview.name,
@@ -2403,7 +2403,7 @@ class LocalTorrentEngineTest {
     }
 
     @Test fun skippedFileIsNotDownloadedUntilSelected() {
-        val fixture = fixture()
+        val fixture = fixture(v1Only = true)
         val seeder = engine()
         val seed = added(seeder.addStopped(fixture.torrent, fixture.root.parentFile))
         seeder.resume(seed.infoHash)
@@ -2418,7 +2418,7 @@ class LocalTorrentEngineTest {
         assertTrue(files.all { it.wanted && it.doneBytes == 0L })
         val big = files.single { it.path.endsWith("episode.bin") }
         assertEquals(1_300_000L, big.sizeBytes)
-        assertEquals(LocalCommandOutcome.VERIFIED, leecher.setFileWanted(leech.infoHash, big.index, false))
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.setFileWanted(leech.infoHash, leecher.reviewFile(leech.infoHash, big.index), false))
         assertFalse(requireNotNull(leecher.files(leech.infoHash)).single { it.index == big.index }.wanted)
 
         leecher.resume(leech.infoHash)
@@ -2433,7 +2433,7 @@ class LocalTorrentEngineTest {
         val skipped = requireNotNull(leecher.files(leech.infoHash)).single { it.index == big.index }
         assertTrue("Skipped file must not be fully downloaded", skipped.doneBytes < skipped.sizeBytes)
 
-        assertEquals(LocalCommandOutcome.VERIFIED, leecher.setFileWanted(leech.infoHash, big.index, true))
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.setFileWanted(leech.infoHash, leecher.reviewFile(leech.infoHash, big.index), true))
         assertTrue(requireNotNull(leecher.files(leech.infoHash)).single { it.index == big.index }.wanted)
 
         // Kept partial data is completed by a later session (in-session resumption after
@@ -2446,7 +2446,7 @@ class LocalTorrentEngineTest {
         requireFlushed(resumed, leech.infoHash)
         assertArrayEquals(fixture.files.getValue("episode.bin"),
             File(destination, "Chunks public fixture/episode.bin").readBytes())
-        assertEquals(LocalCommandOutcome.NOT_FOUND, leecher.setFileWanted("c".repeat(40), 0, true))
+        assertEquals(LocalCommandOutcome.NOT_FOUND, leecher.setFileWanted("c".repeat(40), big, true))
     }
 
     /**

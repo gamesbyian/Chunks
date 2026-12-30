@@ -11,6 +11,7 @@ import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.ResumeHostOsShadow
+import io.github.gamesbyian.chunks.engine.reviewFile
 import io.github.gamesbyian.chunks.engine.seedingIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.storage.LocalOpenSsh
@@ -257,7 +258,8 @@ class LocalFolderDeliveryTest {
             seeder.resume(source.infoHash)
             val third = (engine!!.addStopped(set, temp.newFolder("third"),
                 listOf(java.net.InetSocketAddress("127.0.0.1", seeder.listenPort()))) as LocalAddResult.AddedStopped).status
-            assertEquals(LocalCommandOutcome.VERIFIED, engine!!.setFileWanted(third.infoHash, 1, false))
+            val skippedFile = engine!!.reviewFile(third.infoHash, 1)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine!!.setFileWanted(third.infoHash, skippedFile, false))
             engine!!.resume(third.infoHash)
             until("the first file") { phase(third) == LocalFolderDeliveries.Phase.DONE }
             val delivered = LocalFolderDeliveries.rules.getValue(third.seedingIdentity()!!)
@@ -272,7 +274,8 @@ class LocalFolderDeliveryTest {
                 assertEquals(LocalCommandOutcome.VERIFIED, fresh.recheckRegistration(again).outcome)
                 fresh.resume(again.infoHash)
                 until("a fresh port") { fresh.listenPort() > 0 }
-                assertEquals(LocalCommandOutcome.VERIFIED, engine!!.setFileWanted(third.infoHash, 1, true))
+                val reviewedFile = engine!!.reviewFile(third.infoHash, skippedFile.index)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine!!.setFileWanted(third.infoHash, reviewedFile, true))
                 engine!!.connectPeer(third.infoHash, java.net.InetSocketAddress("127.0.0.2", fresh.listenPort()))
                 until("the added file") { File(disk, "set/b.bin").isFile && phase(third) == LocalFolderDeliveries.Phase.DONE }
             }

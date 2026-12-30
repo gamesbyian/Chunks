@@ -245,7 +245,6 @@ class LocalFileRelinkEngineTest {
         assertEquals(LocalShareModeOutcome.CHANGED, device.enterShareMode(stopped))
         val file = device.files(hash)!!.single { it.index == index }
         assertEquals(LocalCommandOutcome.REFUSED, device.setFileWanted(hash, file, false))
-        assertEquals(LocalCommandOutcome.REFUSED, device.setFileWanted(hash, index, false))
         assertEquals(LocalFileBatchOutcome.STALE_REVIEW, device.setFilePriority(hash, file, 1))
         assertEquals(original, device.files(hash)!!.map { it.priority })
         assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
@@ -257,7 +256,7 @@ class LocalFileRelinkEngineTest {
         assertEquals(original, device.files(hash)!!.map { it.priority })
         swapForEqualBytes(f)
         assertEquals(LocalShareModeOutcome.CHANGED, device.enterShareMode(confirmed))
-        assertEquals(LocalCommandOutcome.REFUSED, device.setFileWanted(hash, index, false))
+        assertEquals(LocalCommandOutcome.REFUSED, device.setFileWanted(hash, device.reviewFile(hash, index), false))
         assertArrayEquals(f.episode, File(f.place, renamed).readBytes())
         assertArrayEquals(ByteArray(f.episode.size) { 0x5A }, File(f.place, declared).readBytes())
     }

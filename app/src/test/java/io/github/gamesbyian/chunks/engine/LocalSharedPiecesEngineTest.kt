@@ -56,7 +56,7 @@ class LocalSharedPiecesEngineTest {
         val (a, b, c) = listOf(index("a.bin"), index("b.bin"), index("c.bin"))
         val before = requireNotNull(device.readSharedPieces(hash))
         assertTrue("nothing downloaded yet: a.bin misses its own pieces too", before.values.all { it.waitingOnShared == 0 })
-        assertEquals(LocalCommandOutcome.VERIFIED, device.setFileWanted(hash, b, false))
+        assertEquals(LocalCommandOutcome.VERIFIED, device.setFileWanted(hash, files.single { it.index == b }, false))
         val priorities = requireNotNull(device.piecePriorityValues(hash))
         device.resume(hash)
         wait(60_000) {
