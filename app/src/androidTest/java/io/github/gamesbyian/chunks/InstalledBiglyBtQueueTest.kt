@@ -290,6 +290,8 @@ class InstalledBiglyBtQueueTest {
                 AddFormActions.place(rule)
                 press("Edit default path")
                 AddFormActions.awaitDestination(rule, "/fixture/default")
+                // A missing folder kept the controls open. A valid path can close that disclosure.
+                AddFormActions.place(rule)
                 press("Find folders used by transfers")
                 press("Use /fixture/payloads")
                 AddFormActions.awaitDestination(rule, "/fixture/payloads")
