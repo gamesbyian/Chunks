@@ -37,6 +37,7 @@ CASES = {
         "artwork-hidden": PKG + "AddArtworkChoiceInstrumentedTest#globallyHiddenArtworkDoesNotOfferAddChoice",
         "artwork-details": PKG + "AddArtworkChoiceInstrumentedTest#activeDetailsNeverOffersAddOnlyArtworkPreference",
         "artwork-disabled": PKG + "AddArtworkChoiceInstrumentedTest#globallyDisabledArtworkCollectionDoesNotOfferAddChoice",
+        "discovery-watch-run": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#optedInAndroidCheckPostsOnlyCountsAndLeavesTransfersUntouched",
         "discovery-open": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview",
         "discovery-comparison-viewport": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#comparedListingRemainsReadyAfterTheResultLeavesTheViewport",
         "watched-picker-revocation": PKG + "InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation",
