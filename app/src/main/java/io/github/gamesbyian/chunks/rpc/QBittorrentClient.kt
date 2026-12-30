@@ -26,7 +26,7 @@ internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire(credentials.username)
 ) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient,
-    FullIdentityJobPort, FullIdentitySeedPort {
+    FullIdentityJobPort, FullIdentitySeedPort, AssignedClientLabels {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, credentials) }
@@ -900,22 +900,37 @@ internal class QBittorrentClient(
 
     override val reportsLabels: Boolean get() = true
 
-    override suspend fun labels(hash: String): List<ClientLabelField>? {
+    private class AssignedLabels(val category: List<String>, val tags: List<String>, val managed: Boolean)
+
+    private suspend fun assignedLabels(hash: String): AssignedLabels? {
         val exact = ClientHashes.requireHash(hash)
-        suspend fun get(path: String) = request("GET", path, maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
-        val rows = ExactRpcJson.arrayBody(get("torrents/info?hashes=$exact"))
+        val body = request("GET", "torrents/info?hashes=$exact", maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
+        val rows = ExactRpcJson.arrayBody(body)
         if (rows.length() != 1) throw IOException("qBittorrent does not list this transfer once")
         val row = rows.getJSONObject(0)
         if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException("qBittorrent reported another transfer")
         val category = row.opt("category") as? String ?: return null
         val tags = row.opt("tags") as? String ?: return null
         val moves = row.opt("auto_tmm") as? Boolean ?: return null
+        return AssignedLabels(listOfNotNull(category.takeIf { it.isNotEmpty() }),
+            tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }, moves)
+    }
+
+    override suspend fun assignedLabelValues(hash: String, word: String): List<String>? = when (word) {
+        "category" -> assignedLabels(hash)?.category
+        "tag" -> assignedLabels(hash)?.tags
+        else -> null
+    }
+
+    override suspend fun labels(hash: String): List<ClientLabelField>? {
+        val assigned = assignedLabels(hash) ?: return null
+        suspend fun get(path: String) = request("GET", path, maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
         val categories = ExactRpcJson.objectBody(get("torrents/categories")).keys().asSequence().toList()
         return listOf(
-            ClientLabelField("category", single = true, listOfNotNull(category.takeIf { it.isNotEmpty() }), ClientLabelText.known(categories),
-                createdFirst = true, locked = if (moves) "Automatic torrent management is on for this transfer, so another category could " +
+            ClientLabelField("category", single = true, assigned.category, ClientLabelText.known(categories),
+                createdFirst = true, locked = if (assigned.managed) "Automatic torrent management is on for this transfer, so another category could " +
                     "move its files. Change it in qBittorrent." else null),
-            ClientLabelField("tag", single = false, tags.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+            ClientLabelField("tag", single = false, assigned.tags,
                 ClientLabelText.known(ClientLabelText.strings(ExactRpcJson.arrayBody(get("torrents/tags"))))))
     }
 

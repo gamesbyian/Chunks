@@ -11,6 +11,9 @@ import androidx.compose.ui.test.performTextReplacement
 import io.github.gamesbyian.chunks.rpc.ClientLabelField
 import io.github.gamesbyian.chunks.rpc.ClientLabelRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientLabelText
+import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
@@ -73,6 +76,42 @@ class RemoteLabelsTest {
         val raced = Client()
         raced.write = { raced.tags = listOf("new", "theirs") }
         assertTrue(change(raced, "tag", "new", true) is RemotePeerBans.Result.NotConfirmed)
+    }
+
+    @Test fun qBittorrentConfirmsTheExactTagWithoutReadingGlobalChoicesAgain() = runBlocking {
+        val calls = mutableListOf<String>()
+        var tags = "keep"
+        val wire = object : QBittorrentReadOnlyRpc.Wire {
+            override suspend fun exchange(
+                request: QBittorrentReadOnlyRpc.Request
+            ): QBittorrentReadOnlyRpc.Response {
+                val path = request.url.path.substringAfter("/api/v2/")
+                calls += path
+                val response = when (path) {
+                    "auth/login" -> return QBittorrentReadOnlyRpc.Response(
+                        204, "", mapOf("Set-Cookie" to listOf("QBT_SID_8080=disposable-label-session")))
+                    "torrents/info" -> {
+                        assertEquals("hashes=$hash", request.url.query)
+                        """[{"hash":"$hash","category":"","tags":"$tags","auto_tmm":false}]"""
+                    }
+                    "torrents/categories" -> "{}"
+                    "torrents/tags" -> """["keep","new"]"""
+                    "torrents/addTags" -> {
+                        assertEquals("POST", request.method)
+                        tags = "keep,new"
+                        ""
+                    }
+                    else -> error("Unexpected RPC path $path")
+                }
+                return QBittorrentReadOnlyRpc.Response(200, response)
+            }
+        }
+        val client = QBittorrentClient(
+            RemoteCredentials("https://example.invalid/", "fixture", "disposable"), wire)
+        val shown = requireNotNull(client.labels(hash)).single { it.word == "tag" }
+        calls.clear()
+        assertEquals(RemotePeerBans.Result.Verified, RemoteLabels.change(client, null, hash, shown, "new", true))
+        assertEquals(listOf("torrents/info", "torrents/categories", "torrents/tags", "torrents/addTags", "torrents/info"), calls)
     }
 
     @Test fun ruTorrentLabelsKeepTheirTextBothWays() {

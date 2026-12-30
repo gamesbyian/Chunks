@@ -26,7 +26,7 @@ import org.json.JSONObject
 internal class TransmissionClient(
     credentials: RemoteCredentials,
     private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient, AssignedClientLabels {
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION, credentials) }
@@ -710,9 +710,14 @@ internal class TransmissionClient(
     override val reportsLabels: Boolean get() = true
 
     /** `labels` exists since Transmission 3.00. */
-    override suspend fun labels(hash: String): List<ClientLabelField>? {
+    override suspend fun assignedLabelValues(hash: String, word: String): List<String>? {
+        if (word != "label") return null
         val row = readFileRow(ClientHashes.requireHash(hash), listOf("hashString", "labels"), searchBounded = false)
-        val values = ClientLabelText.strings(row.optJSONArray("labels") ?: return null)
+        return row.optJSONArray("labels")?.let(ClientLabelText::strings)
+    }
+
+    override suspend fun labels(hash: String): List<ClientLabelField>? {
+        val values = assignedLabelValues(hash, "label") ?: return null
         val rows = call("torrent-get", JSONObject().put("fields", JSONArray().put("labels")), mutating = false).getJSONArray("torrents")
         val known = (0 until rows.length()).flatMap { ClientLabelText.strings(rows.getJSONObject(it).getJSONArray("labels")) }
         return listOf(ClientLabelField("label", single = false, values, ClientLabelText.known(known)))
