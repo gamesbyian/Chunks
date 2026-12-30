@@ -44,7 +44,7 @@ class LocalSingleZipStreamedMemberTest {
         ZipFile(file).use { zip ->
             val entry = zip.getEntry("episode.mkv")
             val limit = LocalSingleZipMediaStoreExport.MAX_STREAMED_BYTES
-            assertEquals(sha(bytes), LocalSingleZipMediaStoreExport.sha256Checked(zip, entry, limit) { false })
+            assertEquals(sha(bytes), LocalSingleZipMediaStoreExport.sha256Checked(LocalSingleZipMediaStoreExport.checkedStream(zip, entry, limit) { false }))
             val read = LocalSingleZipMediaStoreExport.checkedStream(zip, entry, limit) { false }.use { it.readBytes() }
             assertArrayEquals(bytes, read)
         }
@@ -90,7 +90,7 @@ class LocalSingleZipStreamedMemberTest {
             val entry = zip.getEntry("notes.bin")
             val limit = LocalSingleZipMediaStoreExport.MAX_STREAMED_BYTES
             assertThrows(IOException::class.java) {
-                LocalSingleZipMediaStoreExport.sha256Checked(zip, entry, limit) { false }
+                LocalSingleZipMediaStoreExport.sha256Checked(LocalSingleZipMediaStoreExport.checkedStream(zip, entry, limit) { false })
             }
             assertThrows(IOException::class.java) {
                 LocalSingleZipMediaStoreExport.checkedStream(zip, entry, limit) { false }.use { it.readBytes() }
@@ -107,7 +107,7 @@ class LocalSingleZipStreamedMemberTest {
                 LocalSingleZipMediaStoreExport.checkedStream(zip, entry, bytes.size - 1L) { false }
             }
             assertThrows(IOException::class.java) {
-                LocalSingleZipMediaStoreExport.sha256Checked(zip, entry, Long.MAX_VALUE) { true }
+                LocalSingleZipMediaStoreExport.sha256Checked(LocalSingleZipMediaStoreExport.checkedStream(zip, entry, Long.MAX_VALUE) { true })
             }
         }
     }

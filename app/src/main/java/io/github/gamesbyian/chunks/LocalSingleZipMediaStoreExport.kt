@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.net.Uri
-import io.github.gamesbyian.chunks.model.ZipArchiveInventory
 import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.model.ZipPayloadVerifier
 import io.github.gamesbyian.chunks.model.ZipPreflightStatus
@@ -81,9 +80,6 @@ internal object LocalSingleZipMediaStoreExport {
     }
 
     /** SHA-256 of a member's verified bytes, streamed. */
-    fun sha256Checked(zip: ZipFile, entry: ZipEntry, limit: Long, cancelled: () -> Boolean): String =
-        sha256Checked(checkedStream(zip, entry, limit, cancelled))
-
     fun sha256Checked(checked: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(32 * 1024)
@@ -171,8 +167,10 @@ internal object LocalSingleZipMediaStoreExport {
                 ?: return@use Result(State.BLOCKED,
                     if (cancelled()) "Cancelled before destination creation." else owned.failure ?: "The ZIP could not be opened for extraction.")
             // Reinspect the actual newly staged bytes, not the earlier UI review.
-            val inventory = ZipArchiveInventory.inspect(file)
-            val verified = ZipPayloadVerifier.verify(file, maxExpandedBytes = MAX_STREAMED_BYTES, cancelled = cancelled)
+            val observation = ZipPayloadVerifier.observe(file, maxExpandedBytes = MAX_STREAMED_BYTES,
+                cancelled = cancelled, captureMemberDigests = true)
+            val inventory = observation.inventory
+            val verified = observation.payload
             if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
             if (inventory.status == ZipPreflightStatus.BLOCKED ||
                 verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY ||
@@ -191,16 +189,10 @@ internal object LocalSingleZipMediaStoreExport {
                     if (path !in inventory.names) throw IOException("Unexpected ZIP structure")
                     val name = RemoteFileSave.downloadsName(path.substringAfterLast('/'))
                     val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name))
-                    // First pass: size, CRC and digest of the private staged copy, before any
-                    // user-visible destination row is created.
-                    val sha256 = try { sha256Checked(zip, entry, MAX_STREAMED_BYTES, cancelled) }
-                        catch (_: Exception) {
-                            return@use Result(State.BLOCKED,
-                                "Extraction was cancelled or the verified ZIP changed. No destination was created.")
-                        }
+                    val sha256 = observation.memberDigests[entry.name] ?: throw IOException("Unverified ZIP member")
                     if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
-                    // Second pass streams the same checked bytes; the publisher independently
-                    // rereads the new row against the first pass's digest before publishing it.
+                    // Stream the member again through its checks. The publisher
+                    // independently rereads the new row against the verified digest.
                     val receipt = checkedStream(zip, entry, MAX_STREAMED_BYTES, cancelled).use { input ->
                         OwnedMediaStoreDocumentPublication.publishVerified(
                             context, name, mime, input, entry.size, sha256, cancelled = cancelled,

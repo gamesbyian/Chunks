@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.net.Uri
-import io.github.gamesbyian.chunks.model.ZipArchiveInventory
 import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.model.ZipPayloadVerifier
 import io.github.gamesbyian.chunks.model.ZipPreflightStatus
@@ -57,8 +56,10 @@ internal object LocalMultiZipMediaStoreExport {
         return staged.use { owned ->
             val file = owned.file ?: return@use Result(State.BLOCKED,
                 owned.failure ?: "The ZIP cannot be reopened safely.")
-            val inventory = ZipArchiveInventory.inspect(file)
-            val verified = ZipPayloadVerifier.verify(file, maxExpandedBytes = MAX_TOTAL_BYTES)
+            val observation = ZipPayloadVerifier.observe(file, maxExpandedBytes = MAX_TOTAL_BYTES,
+                cancelled = cancelled, captureMemberDigests = true)
+            val inventory = observation.inventory
+            val verified = observation.payload
             if (inventory.status == ZipPreflightStatus.BLOCKED ||
                 inventory.fileCount !in 2..MAX_FILES ||
                 verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY ||
@@ -70,14 +71,16 @@ internal object LocalMultiZipMediaStoreExport {
             val zip = try { ZipFile(file) } catch (_: Exception) {
                 return@use Result(State.BLOCKED, "The ZIP changed. No destination was created.")
             }
-            zip.use { extractChecked(context, it, inventory, verified, cancelled) }
+            zip.use { extractChecked(context, it, observation, cancelled) }
         }
     }
 
-    private fun extractChecked(context: Context, zip: ZipFile, inventory: io.github.gamesbyian.chunks.model.ZipPreflightResult,
-                               verified: io.github.gamesbyian.chunks.model.ZipPayloadVerification, cancelled: () -> Boolean): Result {
-        // Check EVERY decompressed member before inserting ANY provider row.
-        // A bad ZIP never generates a misleading partial publication.
+    private fun extractChecked(
+        context: Context, zip: ZipFile, observation: ZipPayloadVerifier.Observation, cancelled: () -> Boolean
+    ): Result {
+        val inventory = observation.inventory
+        val verified = observation.payload
+        // Admit the whole set of verified members before creating the first row.
         val members: List<Member> = try {
             val files = LocalSingleZipMediaStoreExport.files(zip)
             val names = names(files.map { it.first })
@@ -85,7 +88,7 @@ internal object LocalMultiZipMediaStoreExport {
                 files.sumOf { it.second.size } != verified.actualOutputBytes) throw IOException("ZIP inventory changed")
             files.map { (path, entry) ->
                 Member(path, entry, names.getValue(path),
-                    LocalSingleZipMediaStoreExport.sha256Checked(zip, entry, MAX_TOTAL_BYTES, cancelled))
+                    observation.memberDigests[entry.name] ?: throw IOException("Unverified ZIP member"))
             }
         } catch (_: Exception) {
             return Result(State.BLOCKED,

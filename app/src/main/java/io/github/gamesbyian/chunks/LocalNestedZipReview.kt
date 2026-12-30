@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import io.github.gamesbyian.chunks.model.ZipArchiveInventory
 import io.github.gamesbyian.chunks.model.ZipEntryPreflight
 import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.model.ZipPayloadVerifier
@@ -102,13 +101,15 @@ internal object LocalNestedZipReview {
                 return
             }
             val limits = ZipPreflightLimits(maxEntries = entries, maxDeclaredBytes = bytes, maxRatio = MAX_RATIO)
-            val preview = ZipArchiveInventory.inspect(file, limits, if (path.isEmpty()) MAX_ROOT_BYTES else MAX_MEMBER_INPUT)
+            val observation = ZipPayloadVerifier.observe(file, limits, bytes,
+                maxInputBytes = if (path.isEmpty()) MAX_ROOT_BYTES else MAX_MEMBER_INPUT, cancelled = stopped)
+            val preview = observation.inventory
             if (preview.status == ZipPreflightStatus.BLOCKED) {
                 levels += Level(path, problem = preview.reasons.firstOrNull() ?: "This ZIP could not be verified.")
                 return
             }
             entries -= preview.names.size
-            val verified = ZipPayloadVerifier.verify(file, limits, bytes, cancelled = stopped)
+            val verified = observation.payload
             val actual = verified.actualOutputBytes
             if (verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY || actual == null) {
                 levels += Level(path, preview.fileCount, preview.declaredOutputBytes,

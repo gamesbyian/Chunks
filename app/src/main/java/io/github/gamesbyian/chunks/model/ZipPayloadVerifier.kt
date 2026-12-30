@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
 
@@ -27,11 +28,46 @@ object ZipPayloadVerifier {
         limits: ZipPreflightLimits = ZipPreflightLimits(),
         maxExpandedBytes: Long = DEFAULT_MAX_EXPANDED_BYTES,
         cancelled: () -> Boolean = { false }
-    ): ZipPayloadVerification {
+    ): ZipPayloadVerification =
+        observe(stagedZip, limits, maxExpandedBytes, cancelled = cancelled).payload
+
+    internal data class Observation(
+        val inventory: ZipPreflightResult,
+        val payload: ZipPayloadVerification,
+        val memberDigests: Map<String, String>
+    )
+
+    /**
+     * Observe the staged file once for its inventory and expanded bytes.
+     * A publisher may capture digests from the same verified inflation to
+     * witness its later write and independent destination readback.
+     */
+    internal fun observe(
+        stagedZip: File,
+        limits: ZipPreflightLimits = ZipPreflightLimits(),
+        maxExpandedBytes: Long = DEFAULT_MAX_EXPANDED_BYTES,
+        maxInputBytes: Long = ZipArchiveInventory.DEFAULT_MAX_INPUT_BYTES,
+        cancelled: () -> Boolean = { false },
+        captureMemberDigests: Boolean = false
+    ): Observation {
         require(maxExpandedBytes in 1..MAX_ACCEPTED_EXPANDED_BYTES) {
             "Invalid streamed verification byte budget"
         }
-        val preview = ZipArchiveInventory.inspect(stagedZip, limits)
+        val inventory = ZipArchiveInventory.inspect(stagedZip, limits, maxInputBytes)
+        val digests = if (captureMemberDigests) mutableMapOf<String, String>() else null
+        val payload = verifyMembers(stagedZip, inventory, limits, maxExpandedBytes, cancelled, digests)
+        return Observation(inventory, payload,
+            if (payload.status == ZipPayloadStatus.VERIFIED_READ_ONLY) digests.orEmpty() else emptyMap())
+    }
+
+    private fun verifyMembers(
+        stagedZip: File,
+        preview: ZipPreflightResult,
+        limits: ZipPreflightLimits,
+        maxExpandedBytes: Long,
+        cancelled: () -> Boolean,
+        digests: MutableMap<String, String>?
+    ): ZipPayloadVerification {
         if (preview.status == ZipPreflightStatus.BLOCKED)
             return blocked(preview.reasons.firstOrNull() ?: "Archive metadata is unsafe")
         if (preview.declaredOutputBytes != null && preview.declaredOutputBytes > maxExpandedBytes)
@@ -40,6 +76,7 @@ object ZipPayloadVerifier {
         return try {
             ZipFile(stagedZip).use verification@ { zip ->
                 val buffer = ByteArray(32 * 1024)
+                val digest = if (digests != null) MessageDigest.getInstance("SHA-256") else null
                 var files = 0
                 var total = 0L
                 val entries = zip.entries()
@@ -69,6 +106,7 @@ object ZipPayloadVerifier {
                             total += count
                             actual += count
                             crc.update(buffer, 0, count)
+                            digest?.update(buffer, 0, count)
                             val compressed = entry.compressedSize
                             if (compressed == 0L && actual > 0L ||
                                 compressed > 0L && (actual / compressed > limits.maxRatio ||
@@ -81,6 +119,7 @@ object ZipPayloadVerifier {
                         return@verification blocked("ZIP member actual output size differs from its header")
                     if (crc.value != entry.crc)
                         return@verification blocked("ZIP member CRC mismatch")
+                    if (digest != null) digests?.put(entry.name, digest.digest().toHexString())
                 }
                 if (files != preview.fileCount)
                     return@verification blocked("ZIP file inventory changed during verification")
