@@ -492,6 +492,7 @@ class ProtocolClientInstalledJourneyTest {
             val details = hasContentDescription("Details for $name", substring = true)
             waitFor("exact queue fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
+            DetailsActions.section(rule, DetailsSection.PRIORITY)
             activate("Review queue order")
             activate("Move to front…")
             // Require the Chunks window itself, with the same one-shot system
@@ -568,9 +569,12 @@ class ProtocolClientInstalledJourneyTest {
             activate("Review Make room and start")
             assertTrue("No Stops before the final confirmation", matches(active))
             activate("Apply stops and start")
-            waitFor("two confirmed stops and admission") {
-                visible("Download admitted on qBittorrent after 2 confirmed stops") && matches(setOf(exact))
+            waitFor("daemon confirms two stopped bystanders and an active target") { matches(setOf(exact)) }
+            mappingStage("reviewed-queue-admission-daemon-verified")
+            waitFor("app confirms admission after both stops") {
+                visible("Download admitted on qBittorrent after 2 confirmed stops")
             }
+            assertTrue("The daemon admission still holds after the app reports confirmation", matches(setOf(exact)))
             mappingStage("reviewed-queue-admission-verified")
 
             // Restore the same pressure, then pick different actions on the two active jobs.
