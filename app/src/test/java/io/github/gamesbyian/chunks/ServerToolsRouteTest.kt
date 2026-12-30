@@ -1,9 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -23,15 +22,15 @@ class ServerToolsRouteTest {
         assertTrue(WebTraffic.LINKS.save("", config))
         try {
             rule.setContent { ChunksTheme { ServerToolsEntry("fixture", "Fixture") } }
-            rule.onNodeWithText("Server tools").performClick()
+            LazyComposeActions.activateOnce(rule, hasText("Server tools"))
             fun await(text: String) = rule.waitUntil(10_000) {
-                runCatching { rule.onNodeWithText(text).assertExists() }.isSuccess
+                rule.onAllNodes(hasText(text)).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
             }
             await("Direct HTTPS")
-            rule.onNodeWithText("Switch to Monit service status").performScrollTo().performClick()
+            LazyComposeActions.activateOnce(rule, hasText("Switch to Monit service status"))
             await("Required HTTP CONNECT proxy · 127.0.0.1:8081")
             rule.onNodeWithText("Direct HTTPS").assertDoesNotExist()
-            rule.onNodeWithText("Switch to WebDAV quota").performScrollTo().performClick()
+            LazyComposeActions.activateOnce(rule, hasText("Switch to WebDAV quota"))
             await("Direct HTTPS")
         } finally {
             assertTrue(WebTraffic.LINKS.save(config, ""))
