@@ -183,18 +183,17 @@ run_one() {
     tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' > "$stages" || true
   fi
   if [ "$outcome" = failed ]; then
-    if [[ "$lane" != deluge-positive ]]; then
-      PYTHONDONTWRITEBYTECODE=1 python3 - "$raw" <<'PY' || true
+    PYTHONDONTWRITEBYTECODE=1 python3 - "$raw" "$lane" <<'PY' || true
 from pathlib import Path
 import sys
 from tools.parse_instrumentation_stream import failure_locations, interrupted_stream_witness
 
 receipt = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE: " + interrupted_stream_witness(receipt))
+if sys.argv[2] != "deluge-positive":
+    print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE: " + interrupted_stream_witness(receipt))
 for location in failure_locations(receipt)[:4]:
     print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE_LOCATION: " + location)
 PY
-    fi
     abort_on_instrument_timeout "$status" "$kind-$mode"
     if [ "$kind" = DELUGE ]; then
       # Do not reconnect the selected daemon or change the failed receipt.
