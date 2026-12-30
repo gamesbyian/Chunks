@@ -85,8 +85,15 @@ class RTorrentDisposableMutationTest {
         assertEquals(fast.map { it.hash }, paged.map { it.hash })
         assertEquals(fast.map { Triple(it.name, it.directory, it.sizeBytes) },
             paged.map { Triple(it.name, it.directory, it.sizeBytes) })
-        assertNotNull("Real rTorrent should answer extended getters",
-            paged.single { it.hash.equals(hash, true) }.ratioThousandths)
+        val pagedRow = paged.single { it.hash.equals(hash, true) }
+        assertNotNull("Real rTorrent should answer extended getters", pagedRow.ratioThousandths)
+        // The same transport has now observed the complete exact getter set on this engine.
+        val exactRow = requireNotNull(rtorrent.readClientTransfer(hash))
+        assertEquals(pagedRow.hash, exactRow.hash)
+        assertEquals(pagedRow.name, exactRow.name)
+        assertEquals(pagedRow.directory, exactRow.directory)
+        assertEquals(pagedRow.sizeBytes, exactRow.sizeBytes)
+        assertEquals(pagedRow.started, exactRow.started)
 
         val second = rtorrent.loadStoppedTorrentBytes(bytes, target)
         assertEquals("Duplicate Add must be refused without mutation",
