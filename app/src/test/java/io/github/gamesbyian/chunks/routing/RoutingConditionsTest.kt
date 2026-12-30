@@ -21,6 +21,22 @@ class RoutingConditionsTest {
         assertEquals(RoutingRuleStatus.NOT_MATCHED, evaluate(video, NameContains("music"), files = null).status)
     }
 
+    @Test fun aDisprovedRuleDoesNotClassifyItsFileInventory() {
+        var reads = 0
+        val files = object : AbstractList<String>() {
+            override val size = 100
+            override fun get(index: Int): String {
+                reads++
+                return "Show S01E01 $index.mkv"
+            }
+        }
+        val rejected = evaluate(DisplayName("Unknown alias"), NameContains("other series"),
+            Kind(MediaKind.TV_EPISODE), files = files)
+        assertEquals(RoutingRuleStatus.NOT_MATCHED, rejected.status)
+        assertEquals(emptySet<RoutingEvidenceField>(), rejected.missing)
+        assertEquals(0, reads)
+    }
+
     @Test fun fileConditionsUseLeafSuffixesAndWholeFolderSegments() {
         assertEquals(RoutingRuleStatus.MATCHED, evaluate(Extension(".mkv"), Folder("movies")).status)
         assertEquals(RoutingRuleStatus.NOT_MATCHED, evaluate(Extension("mkv"), files = listOf("Movies/fake.mkv.exe")).status)
