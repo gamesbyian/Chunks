@@ -54,10 +54,12 @@ internal object PortableDiscovery {
     fun read(context: Context, feeds: FeedSubscriptionStore = DiscoveryRuntime.sources(context),
              filters: DiscoverySavedFilterStore = DiscoveryRuntime.filters(context),
              searches: DiscoverySavedFilterStore = DiscoveryRuntime.searches(context)): Saved {
-        val all = feeds.savedSubscriptions()
+        val (all, feedsIntact) = feeds.savedSubscriptions()
+        val (filterWords, filtersIntact) = filters.savedWords()
+        val (searchWords, searchesIntact) = searches.savedWords()
         val kept = all.filter(::portable).map { Feed(it.label.trim(), it.url) }
-        return Saved(Contents(kept, filters.confirmed(), searches.confirmed()), all.size - kept.size,
-            listOf(feeds.intact(), filters.intact(), searches.intact()).count { !it })
+        return Saved(Contents(kept, filterWords, searchWords), all.size - kept.size,
+            listOf(feedsIntact, filtersIntact, searchesIntact).count { !it })
     }
 
     fun encode(contents: Contents): JSONObject? = if (contents.empty) null else JSONObject().apply {

@@ -21,8 +21,9 @@ import org.robolectric.annotation.Config
 class PortableDiscoveryTest {
     private class Keys(seed: Int = 1) : SealingKeys {
         var available = true
+        var writable = true
         private val k = SecretKeySpec(ByteArray(32) { (it * seed).toByte() }, "AES")
-        override fun encryptionKey(): SecretKey = if (available) k else error("unavailable")
+        override fun encryptionKey(): SecretKey = if (available && writable) k else error("unavailable")
         override fun decryptionKey(): SecretKey? = k.takeIf { available }
         override fun erase() {}
     }
@@ -76,20 +77,40 @@ class PortableDiscoveryTest {
         val filters = filters()
         val searches = searches()
         feeds.add("Durable", "https://durable.example/rss")
+        filters.add("durable filter")
+        searches.add("durable search")
 
-        keys.available = false
+        keys.writable = false
         assertTrue(feeds.add("Temporary", "https://volatile.example/rss") is FeedSubscriptionStore.Saved.MemoryOnly)
         assertEquals(DiscoverySavedFilterStore.Saved.MemoryOnly, filters.add("temporary filter"))
         assertEquals(DiscoverySavedFilterStore.Saved.MemoryOnly, searches.add("temporary search"))
-        keys.available = true
+        keys.writable = true
 
-        assertEquals(listOf("https://volatile.example/rss"), feeds.list().map { it.url })
-        assertEquals(listOf("temporary filter"), filters.list())
-        assertEquals(listOf("temporary search"), searches.list())
+        assertEquals(listOf("https://durable.example/rss", "https://volatile.example/rss"), feeds.list().map { it.url })
+        assertEquals(listOf("durable filter", "temporary filter"), filters.list())
+        assertEquals(listOf("durable search", "temporary search"), searches.list())
+        assertTrue(filters.confirmed().isEmpty())
+        assertTrue(searches.confirmed().isEmpty())
         val export = PortableDiscovery.read(context, feeds, filters, searches)
         assertEquals(listOf("https://durable.example/rss"), export.contents.feeds.map { it.url })
-        assertTrue(export.contents.filters.isEmpty())
-        assertTrue(export.contents.searches.isEmpty())
+        assertEquals(listOf("durable filter"), export.contents.filters)
+        assertEquals(listOf("durable search"), export.contents.searches)
+    }
+
+    @Test fun unreadableSavedChoicesCannotBeReplacedByManualEdits() {
+        val feeds = feeds()
+        val filters = filters()
+        feeds.add("Saved", "https://saved.example/rss")
+        filters.add("saved filter")
+        val before = prefs.map { context.getSharedPreferences(it, Context.MODE_PRIVATE).all.toMap() }
+        keys.available = false
+        assertTrue(feeds.add("Changed", "https://new.example/rss") is FeedSubscriptionStore.Saved.Refused)
+        assertTrue(filters.add("changed filter") is DiscoverySavedFilterStore.Saved.Refused)
+        assertFalse(filters.remove("saved filter"))
+        assertEquals(before, prefs.map { context.getSharedPreferences(it, Context.MODE_PRIVATE).all.toMap() })
+        keys.available = true
+        assertEquals(listOf("https://saved.example/rss"), feeds.list().map { it.url })
+        assertEquals(listOf("saved filter"), filters.confirmed())
     }
 
     @Test fun aFileThatCarriesAPrivateAddressIsRefused() {
