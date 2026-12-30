@@ -24,7 +24,7 @@ object LocalCapInput {
     internal fun thresholdBytes(cap: Long, percent: Int): Long {
         require(cap > 0 && percent in 1..99)
         // Round upward to the first whole byte at or above the threshold.
-        return cap / 100 * percent + (cap % 100 * percent + 99) / 100
+        return StorageBudgetAdvisor.percentageCeiling(cap, percent)
     }
 
     fun parseGiB(text: String): Long? {

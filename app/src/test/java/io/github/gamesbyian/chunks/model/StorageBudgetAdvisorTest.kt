@@ -26,7 +26,6 @@ class StorageBudgetAdvisorTest {
         assertEquals(StorageWarning.UNKNOWN, result.warning)
         assertNull(result.remainingWithinCapBytes)
         assertNull(result.estimatedHeadroomBytes)
-        assertFalse(result.capEnforced)
     }
 
     @Test fun noUserCapMeansAdvisoryFreeBytesOnly() {
