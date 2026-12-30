@@ -90,6 +90,10 @@ class WebDavReceiptJournalTest {
         assertTrue(page[2].reason!!.contains("Several"))
         assertTrue(page[3].reason!!.contains("Pending"))
         assertTrue(page[4].reason!!.contains("No verified"))
+        val first = requireNotNull(page[0].receipt)
+        assertTrue(journal.isVerifiedWithoutPending(first, members[0].scope, place))
+        assertTrue(journal.hasDelivery(members[3].scope, place))
+        assertFalse(journal.hasDelivery(members[4].scope, place))
         val reads = mutableListOf<String>()
         val checked = requireNotNull(checker.compare(page, { true },
             { if (it == members[1]) "d".repeat(64) else digest }) {
@@ -124,6 +128,10 @@ class WebDavReceiptJournalTest {
         add(2, 7)
         assertNull(checker.compare(listOf(picked), { true }, { error("Local") }) { error("Remote") })
         add(0, 6, false)
+        val mixed = journal.review(members[0].scope, place)
+        assertEquals("clip-6.bin", mixed.pending?.name)
+        assertEquals(listOf(first), mixed.verified)
+        assertFalse(journal.isVerifiedWithoutPending(first, members[0].scope, place))
         assertNull(checker.compare(page, { true }, { error("Local") }) { error("Remote") })
     }
 
