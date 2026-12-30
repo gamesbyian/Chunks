@@ -68,7 +68,7 @@ PY
 }
 
 run_phase() {
-  local phase="$1" test="$2" marker="$3" result output log
+  local phase="$1" test="$2" marker="$3" output log
   adb shell am force-stop "$pkg"
   adb logcat -c
   output="$(mktemp)"
@@ -82,10 +82,7 @@ run_phase() {
     echo "CHUNKS_BATCH_COLD: instrumentation command failed phase=$phase" >&2
     return 1
   fi
-  result="$(cat "$output")"
-  if [[ "$(grep -Fxc 'OK (1 test)' <<<"$result" || true)" != 1 ]] ||
-     ! grep -Fqx 'INSTRUMENTATION_CODE: -1' <<<"$result" ||
-     grep -Eq 'AssumptionViolatedException|^FAILURES|^INSTRUMENTATION_STATUS_CODE: -[1-9]' <<<"$result"; then
+  if ! python3 "$tool_dir/parse_instrumentation_stream.py" --exact-recovery-case "$class" "$test" < "$output"; then
     report_phase_failure "$phase" "$output" || true
     rm -f "$output"
     echo "CHUNKS_BATCH_COLD: phase=$phase missing one executed passing test" >&2

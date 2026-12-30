@@ -657,6 +657,17 @@ def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
     return list(events.finished.values())
 
 
+def exact_recovery_case_passed(text: str, classname: str, method: str) -> bool:
+    """A unique exact executed case plus the existing runner summary control."""
+    if text.splitlines().count("OK (1 test)") != 1 or "AssumptionViolatedException" in text or any(
+            line.startswith("FAILURES") for line in text.splitlines()):
+        return False
+    try:
+        return parse_stream(text, strict=True) == [TestResult(classname, method, "passed")]
+    except ValueError:
+        return False
+
+
 def interrupted_case_sha256(text: str) -> str | None:
     """Identify one confirmed open callback without publishing a case name or fabricating JUnit."""
     if not text.endswith("\n"):
@@ -761,6 +772,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--exact-recovery-case":
+        sys.stdin.reconfigure(errors="replace")
+        raise SystemExit(0 if exact_recovery_case_passed(sys.stdin.read(), *sys.argv[2:]) else 1)
     if sys.argv[1:] == ["--safe-artwork-log"]:
         sys.stdin.reconfigure(errors="replace")
         for observation in safe_artwork_log(sys.stdin):

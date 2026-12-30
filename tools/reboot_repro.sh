@@ -75,27 +75,13 @@ valid_boot_id "$before_boot_id" || { echo "CHUNKS_REBOOT: no valid original kern
 # Require the exact named testcase from a complete instrumentation stream.
 # A summary and terminal code without the case never authorize reboot or
 # a successful post-reboot recovery claim.
-instrument_passed_once() {
-  local output="$1" method="$2"
-  [[ "$(grep -Fxc 'OK (1 test)' <<< "$output" || true)" == 1 ]] &&
-    ! grep -Eq '^INSTRUMENTATION_STATUS_CODE: -[1-9]|^FAILURES|AssumptionViolatedException' <<< "$output" &&
-    PYTHONPATH="$script_dir" python3 -c '
-import sys
-from parse_instrumentation_stream import TestResult, parse_stream
-
-try:
-    cases = parse_stream(sys.stdin.read())
-except ValueError:
-    raise SystemExit(1)
-raise SystemExit(cases != [TestResult(sys.argv[1], sys.argv[2], "passed")])
-' "$cls" "$method" <<< "$output"
-}
 run_probe() {
   local phase="$1" method="$2" output status=0
   milestone "phase $phase instrumentation started"
   output=$(adb_bounded shell am instrument -w -r -e class "$cls#$method" \
     -e chunksRebootPhase "${phase,,}" "$runner") || status=$?
-  if (( status != 0 )) || ! instrument_passed_once "$output" "$method"; then
+  if (( status != 0 )) ||
+      ! python3 "$script_dir/parse_instrumentation_stream.py" --exact-recovery-case "$cls" "$method" <<< "$output"; then
     printf '%s\n' "$output" | PYTHONPATH="$script_dir" python3 -c '
 import sys
 from parse_instrumentation_stream import failure_locations, interrupted_stream_witness
