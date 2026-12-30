@@ -87,7 +87,7 @@ import io.github.gamesbyian.chunks.organize.Classifier
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteSmartConnect
-import io.github.gamesbyian.chunks.rpc.requireRemoteConnectIdentityEvidence
+import io.github.gamesbyian.chunks.rpc.connectVerifiedRTorrent
 import io.github.gamesbyian.chunks.rpc.verifiedLiveProgress
 import io.github.gamesbyian.chunks.rpc.verifiedSavedProfileMainInventory
 import io.github.gamesbyian.chunks.rpc.RemoteProviderCatalog
@@ -1249,16 +1249,7 @@ internal fun ChunksApp(
                             if (remoteFence.current(ticket)) connectionUi.connectDiagnostics =
                                 ConnectionDiagnostics(ConnectionDiagnostics.progress(index, total, candidate))
                         }
-                    ) { credentials ->
-                        val connection = RTorrentRemote(credentials)
-                        val verifiedVersion = connection.version()
-                        val verifiedList = connection.listTransfersWithMetadata(ticket.view)
-                        // Public version/inventory must not verify a typed login or
-                        // authorize remembering it. Anonymous connections remain opt-in
-                        // by leaving both credential fields empty.
-                        requireRemoteConnectIdentityEvidence(credentials, connection)
-                        Triple(connection, verifiedVersion, verifiedList)
-                    }
+                    ) { credentials -> connectVerifiedRTorrent(credentials, ticket.view) }
                     val (candidate, v, list) = discovered.response
                     // The verified RPC endpoint may differ from
                     // the pasted browser URL or a hostname with a

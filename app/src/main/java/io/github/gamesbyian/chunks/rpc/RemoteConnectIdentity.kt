@@ -26,6 +26,28 @@ internal fun requireRemoteConnectIdentityEvidence(
 }
 
 
+/** The documented inventory and identity challenge belong to the same transport. */
+private suspend inline fun <T> RTorrentRemote.observeVerified(
+    credentials: RemoteCredentials, read: RTorrentRemote.(String) -> T
+): T {
+    val observed = read(version())
+    requireRemoteConnectIdentityEvidence(credentials, this)
+    return observed
+}
+
+internal data class VerifiedRTorrentInventory(
+    val connection: RTorrentRemote, val version: String, val transfers: List<RemoteTransfer>
+) {
+    override fun toString() = "Verified rTorrent inventory"
+}
+
+/** Foreground Connect includes live metadata state in the initial inventory. */
+internal suspend fun connectVerifiedRTorrent(credentials: RemoteCredentials, view: String): VerifiedRTorrentInventory =
+    RTorrentRemote(credentials).observeVerified(credentials) { version ->
+        VerifiedRTorrentInventory(this, version, listTransfersWithMetadata(view))
+    }
+
+
 /**
  * A saved account is not automatically signed in again after process death,
  * logout, password rotation or proxy reconfiguration. Reauthenticate its
@@ -37,16 +59,8 @@ internal fun requireRemoteConnectIdentityEvidence(
  */
 internal suspend fun verifiedSavedProfileMainInventory(
     credentials: RemoteCredentials
-): List<RemoteTransfer> {
-    val connection = RTorrentRemote(credentials)
-    val version = connection.version()
-    check(version.isNotBlank() && version.length <= 120) {
-        "Invalid rTorrent version response"
-    }
-    val transfers = connection.listTransfers("main")
-    requireRemoteConnectIdentityEvidence(credentials, connection)
-    return transfers
-}
+): List<RemoteTransfer> =
+    RTorrentRemote(credentials).observeVerified(credentials) { listTransfers("main") }
 
 /**
  * Progress reads for one saved account on a session of its own. The account is verified before the first
@@ -57,9 +71,7 @@ internal fun verifiedLiveProgress(credentials: RemoteCredentials): io.github.gam
     var verified = false
     return io.github.gamesbyian.chunks.LiveProgressRead { hashes ->
         if (!verified) {
-            val version = connection.version()
-            check(version.isNotBlank() && version.length <= 120) { "Invalid rTorrent version response" }
-            requireRemoteConnectIdentityEvidence(credentials, connection)
+            connection.observeVerified(credentials) { Unit }
             verified = true
         }
         connection.readLiveProgress(hashes)
