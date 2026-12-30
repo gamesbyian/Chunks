@@ -106,7 +106,7 @@ INSTALLED_GROUPS = {
     ),
     "former-saf-publication": (
         PKG + "IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentSurvivesSaveRefusalAndReadOnlyZipInspection",
-        PKG + "LocalZipExtractionInstrumentedTest#unsupportedAndTraversalMembersCannotPublish",
+        PKG + "LocalZipExtractionInstrumentedTest#chosenZipUsesPlainBinaryForOtherTypesAndRefusesTraversal",
         PKG + "LocalZipExtractionInstrumentedTest#interruptedJournalIsPreservedForReviewWithoutDestinationMutation",
         PKG + "LocalLibraryCopyInstrumentedTest#singleFileCopyRefusesAMultiFileTransferAndKeepsSeeding",
     ),

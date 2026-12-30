@@ -135,13 +135,29 @@ class LocalZipExtractionInstrumentedTest {
         assertEquals(previousJournals, journalNames())
     }
 
-    @Test fun unsupportedAndTraversalMembersCannotPublish() {
-        for (path in listOf("launcher.exe", "../escape.txt")) {
-            withDocument(zip(path to byteArrayOf(7, 29))) { source ->
-                val refused = LocalSingleZipMediaStoreExport.extractNew(context, source)
-                assertEquals(LocalSingleZipMediaStoreExport.State.BLOCKED, refused.state)
-                assertNull(refused.publishedName)
+    @Test fun chosenZipUsesPlainBinaryForOtherTypesAndRefusesTraversal() {
+        val bytes = byteArrayOf(7, 29)
+        val stem = base.name + "-launcher"
+        val sourceBytes = zip("$stem.exe" to bytes)
+        val resolver = context.contentResolver
+        withDocument(sourceBytes) { source ->
+            val result = LocalSingleZipMediaStoreExport.extractNew(context, source)
+            val published = result.publishedUri
+            try {
+                assertEquals(result.message, LocalSingleZipMediaStoreExport.State.EXPORTED, result.state)
+                assertEquals("$stem.bin", result.publishedName)
+                val saved = requireNotNull(published)
+                assertEquals("application/octet-stream", resolver.getType(saved))
+                assertArrayEquals(bytes, requireNotNull(resolver.openInputStream(saved)).use { it.readBytes() })
+                assertArrayEquals(sourceBytes, requireNotNull(resolver.openInputStream(source)).use { it.readBytes() })
+            } finally {
+                if (published != null) resolver.delete(published, null, null)
             }
+        }
+        withDocument(zip("../escape.txt" to bytes)) { source ->
+            val refused = LocalSingleZipMediaStoreExport.extractNew(context, source)
+            assertEquals(refused.message, LocalSingleZipMediaStoreExport.State.BLOCKED, refused.state)
+            assertNull(refused.publishedUri)
         }
         assertTrue(base.list().orEmpty().isEmpty())
         assertFalse(File(base.parentFile, "escape.txt").exists())
