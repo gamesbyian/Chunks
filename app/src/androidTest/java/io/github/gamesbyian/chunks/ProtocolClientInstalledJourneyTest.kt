@@ -1759,9 +1759,14 @@ class ProtocolClientInstalledJourneyTest {
             assertTrue("Exact custom folder independently verified",
                 io.github.gamesbyian.chunks.rpc.ClientHashes.sameDirectory(customJob?.downloadDirectory, customFolder))
             stage("choices-skip-and-high-verified-independently")
-            LazyComposeActions.activateOnce(rule, hasText("Use the default folder") and hasClickAction())
-            LazyComposeActions.activateOnce(rule, hasText("Choose a recent or pinned folder") and hasClickAction())
-            LazyComposeActions.activateOnce(rule, hasContentDescription("Use recent remote folder: $customFolder"))
+            scrollToNode(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
+            val useDefault = hasText("Use default") and hasClickAction()
+            if (rule.onAllNodes(useDefault).fetchSemanticsNodes().isEmpty()) addJourney.activate(ADD_CHANGE_PLACE)
+            LazyComposeActions.activateOnce(rule, useDefault)
+            val recentFolder = hasContentDescription("Use recent remote folder: $customFolder")
+            if (rule.onAllNodes(recentFolder).fetchSemanticsNodes().isEmpty())
+                LazyComposeActions.activateOnce(rule, hasText("Recent and pinned folders") and hasClickAction())
+            LazyComposeActions.activateOnce(rule, recentFolder)
             LazyComposeActions.activateOnce(rule, hasText("Pin selected folder") and hasClickAction())
             val pinnedFolder = hasContentDescription("Use pinned remote folder: $customFolder")
             waitFor("verified custom folder is pinned") { rule.onAllNodes(pinnedFolder).fetchSemanticsNodes().isNotEmpty() }
