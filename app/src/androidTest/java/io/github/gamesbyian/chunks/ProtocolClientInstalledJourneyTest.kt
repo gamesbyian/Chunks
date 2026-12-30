@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -129,6 +130,8 @@ class ProtocolClientInstalledJourneyTest {
                 "move-from-device-dispatched-once",
                 "move-back-copy-verified-on-remote",
                 "move-back-local-retired-independently",
+                "choices-source-review-applied",
+                "choices-source-review-preserved-with-blank-draft",
                 "move-timeout-device-read-present",
                 "move-timeout-device-read-not-observed",
                 "move-timeout-device-read-unavailable",
@@ -1671,27 +1674,33 @@ class ProtocolClientInstalledJourneyTest {
             // The accepted provider result is read asynchronously. A text edit while
             // that read still owns the previous draft can legitimately supersede it.
             // Prove the exact review exists before exercising blank-field preservation.
-            val reviewedSource = "Using $choicesName · 2 file(s)"
-            waitFor("shared .torrent applied to this protocol draft", 30_000) { visible(reviewedSource) }
+            val chosenSource = hasTestTag(ADD_CHOSEN_SOURCE) and
+                hasAnyDescendant(hasText(choicesName)) and hasAnyDescendant(hasText(" · 2 files", substring = true))
+            fun chosenDocumentIsShown() = rule.onAllNodes(chosenSource).fetchSemanticsNodes().size == 1
+            waitFor("shared .torrent applied to this protocol draft", 30_000) { chosenDocumentIsShown() }
             stage("choices-source-review-applied")
+            clickOnce(ADD_CHANGE_SOURCE, "Change reviewed .torrent source")
             waitFor("protocol Add source") {
                 runCatching { scrollToNode(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)); true }.getOrDefault(false)
             }
             val sourceField = rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
-            // A complete magnet intentionally replaces the review. Incomplete text
-            // masks it and gives the clear action a nonempty draft to remove.
+            // Incomplete text masks the retained review without replacing it.
             val incompleteSource = "magnet:?"
             sourceField.assertIsEnabled().performTextReplacement(incompleteSource)
             waitFor("incomplete draft masks the document without replacing it") {
                 sourceField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == incompleteSource &&
-                    !visible(reviewedSource)
+                    !chosenDocumentIsShown() &&
+                    rule.onAllNodes(hasTestTag(ADD_KEEP_SOURCE)).fetchSemanticsNodes().isEmpty()
             }
             sourceField.performTextReplacement("")
-            rule.waitForIdle()
-            waitFor("reviewed .torrent in protocol Add", 30_000) {
-                sourceField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty() &&
-                    visible(reviewedSource)
+            val keepSource = hasTestTag(ADD_KEEP_SOURCE)
+            waitFor("reviewed .torrent available after clearing the incomplete draft", 30_000) {
+                chosenDocumentIsShown() ||
+                    (rule.onAllNodes(keepSource).fetchSemanticsNodes().size == 1 &&
+                        sourceField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty())
             }
+            if (!chosenDocumentIsShown()) clickOnce(ADD_KEEP_SOURCE, "Keep the exact reviewed .torrent")
+            waitFor("reviewed .torrent in protocol Add", 30_000) { chosenDocumentIsShown() }
             stage("choices-source-review-preserved-with-blank-draft")
             clickOnce(ChunksSemantics.ADD_FILE_CHOICE, "Files to download", 30_000)
             waitFor("both reviewed files listed") {
