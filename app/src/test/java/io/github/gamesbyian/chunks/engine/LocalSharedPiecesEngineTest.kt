@@ -66,8 +66,8 @@ class LocalSharedPiecesEngineTest {
 
         val notes = requireNotNull(device.readSharedPieces(hash))
         assertEquals("both of b.bin's edge pieces also hold selected bytes", 2, notes.getValue(b).withSelected)
-        assertEquals(listOf(b), notes.getValue(a).skippedNeighbours)
-        assertEquals(listOf(b), notes.getValue(c).skippedNeighbours)
+        assertEquals(listOf(b), notes.getValue(a).skippedNeighbours.toList())
+        assertEquals(listOf(b), notes.getValue(c).skippedNeighbours.toList())
         assertTrue(notes.values.all { it.waitingOnShared == 0 })
         val skippedDone = requireNotNull(device.files(hash)).single { it.index == b }.doneBytes
         assertTrue("the skipped file shows the shared bytes as progress: $skippedDone", skippedDone in 1 until payload.getValue("b.bin").size)

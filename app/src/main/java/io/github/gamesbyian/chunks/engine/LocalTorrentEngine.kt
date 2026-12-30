@@ -8722,17 +8722,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
                 val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
                 if (identity(info) != key) return null
-                val storage = info.files()
-                val count = storage.numFiles()
                 val pieces = info.numPieces()
-                if (count !in 1..20_000 || pieces !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
+                if (pieces !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
+                val layout = LocalNativePieceEvidence.fileLayout(info, pieces) ?: return null
                 val priorities = handle.filePriorities()
-                if (priorities.size != count) return null
+                if (priorities.size != layout.fileSizes.size) return null
                 val bits = handle.status(TorrentHandle.QUERY_PIECES).pieces()
                 if (bits.size() != pieces) return null
-                val layout = LocalSharedPieces.Layout(storage.pieceLength().toLong(), pieces,
-                    LongArray(count) { storage.fileOffset(it) }, LongArray(count) { storage.fileSize(it) },
-                    BooleanArray(count) { storage.padFileAt(it) })
                 val notes = LocalSharedPieces.notes(layout, { priorities[it] != org.libtorrent4j.Priority.IGNORE }, bits::getBit)
                 if (handles[key] !== handle) null else notes
             }

@@ -20,10 +20,10 @@ class LocalSharedPiecesTest {
         assertEquals(2, b.withSelected)
         assertEquals("Shares 2 pieces with a selected file, so that part of it is downloaded too.",
             LocalSharedPieces.describe(b, selected = false, name = names::getValue))
-        assertEquals(listOf(1), notes.getValue(0).skippedNeighbours)
+        assertEquals(listOf(1), notes.getValue(0).skippedNeighbours.toList())
         assertEquals("Shares a piece with skipped b.bin, so a little of it is downloaded too.",
             LocalSharedPieces.describe(notes.getValue(0), selected = true, name = names::getValue))
-        assertEquals(listOf(1), notes.getValue(2).skippedNeighbours)
+        assertEquals(listOf(1), notes.getValue(2).skippedNeighbours.toList())
         assertTrue(notes.values.all { it.waitingOnShared == 0 })
     }
 
@@ -42,12 +42,31 @@ class LocalSharedPiecesTest {
             LocalSharedPieces.describe(LocalSharedPieces.notes(layout(), { true }, { true }).getValue(0), true, names::getValue))
     }
 
+    @Test fun tinyFilesShareOneMembershipAndOneVerifiedBitObservation() {
+        val count = 20_000
+        val layout = LocalSharedPieces.Layout(count.toLong(), 1, LongArray(count) { it.toLong() },
+            LongArray(count) { 1 }, BooleanArray(count))
+        var bitReads = 0
+        val notes = LocalSharedPieces.notes(layout, wanted = { it % 2 == 0 }, have = {
+            bitReads++
+            assertEquals(0, it)
+            false
+        })
+        assertEquals(count, notes.size)
+        assertEquals(1, bitReads)
+        assertEquals(count - 1, notes.getValue(0).neighbours.count())
+        assertEquals(listOf(1, 3, 5), notes.getValue(0).skippedNeighbours.take(3).toList())
+        assertEquals(1, notes.getValue(0).waitingOnShared)
+        assertEquals(0, notes.getValue(1).waitingOnShared)
+        assertTrue(notes.values.all { it.withSelected == 1 })
+    }
+
     @Test fun aFileAlignedTorrentAndEmptyFilesShareNothing() {
         assertEquals(emptyMap<Int, LocalSharedPieces.Note>(), LocalSharedPieces.notes(layout(pad = true), { it != 2 }, { false }))
         val empty = LocalSharedPieces.Layout(100, 3, longArrayOf(0, 150, 150), longArrayOf(150, 0, 150), booleanArrayOf(false, false, false))
         val notes = LocalSharedPieces.notes(empty, { true }, { true })
         assertTrue("an empty file holds no piece", 1 !in notes)
-        assertEquals(listOf(2), notes.getValue(0).neighbours)
+        assertEquals(listOf(2), notes.getValue(0).neighbours.toList())
         assertEquals(emptyMap<Int, LocalSharedPieces.Note>(),
             LocalSharedPieces.notes(LocalSharedPieces.Layout(0, 3, longArrayOf(0), longArrayOf(1), booleanArrayOf(false)), { true }, { true }))
     }
