@@ -742,16 +742,16 @@ class InstalledSftpDeliveryTest {
             assertEquals(saved, requireNotNull(cache.review { true }).size)
             val stage = java.io.File(context.cacheDir,
                 "sftp-${RetrievalCheckpoint.sftpId(verified, requireNotNull(LocalSftpDelivery.owner(verified)))}.part")
-            val held = java.io.File(context.cacheDir, stage.name + ".held-fixture")
-            android.system.Os.rename(stage.path, held.path)
+            val heldCheckpoint = java.io.File(context.cacheDir, stage.name + ".held-fixture")
+            android.system.Os.rename(stage.path, heldCheckpoint.path)
             try {
-                android.system.Os.symlink(held.path, stage.path)
+                android.system.Os.symlink(heldCheckpoint.path, stage.path)
                 assertNull(cache.review { true })
                 assertFalse(cache.discard(offered) { true })
-                assertEquals(saved, held.length())
+                assertEquals(saved, heldCheckpoint.length())
             } finally {
                 stage.delete()
-                android.system.Os.rename(held.path, stage.path)
+                android.system.Os.rename(heldCheckpoint.path, stage.path)
             }
             java.io.RandomAccessFile(stage, "rw").use { val changed = it.read() xor 255; it.seek(0); it.write(changed) }
             assertFalse(cache.discard(offered) { true })
