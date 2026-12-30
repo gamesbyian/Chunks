@@ -104,10 +104,17 @@ internal object AddFileChoices {
      * Pure-Kotlin layout for a remote (rTorrent) Add: no native engine is needed
      * to review files sent to a server. Index = metainfo order, as rTorrent uses.
      */
-    fun declared(preview: io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview): List<DeclaredAddFile>? =
-        preview.files.withIndex().filterNot { it.value.padding }
-            .map { DeclaredAddFile(it.index, it.value.path, it.value.sizeBytes) }
-            .takeIf { it.size >= 2 }
+    fun declared(
+        preview: io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview,
+        maxPayloadFiles: Int = Int.MAX_VALUE
+    ): List<DeclaredAddFile>? = buildList {
+        preview.files.forEachIndexed { index, file ->
+            if (!file.padding) {
+                if (size == maxPayloadFiles) return null
+                add(DeclaredAddFile(index, file.path, file.sizeBytes))
+            }
+        }
+    }.takeIf { it.size >= 2 }
 
     /**
      * The registered job's own files that the person chose to skip, matched by native

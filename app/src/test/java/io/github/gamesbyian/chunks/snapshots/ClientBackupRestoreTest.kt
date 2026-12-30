@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.AddFileChoices
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import android.net.Uri
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -83,6 +86,18 @@ class ClientBackupRestoreTest {
             restoreBackupTo(receipts, ClientOperations(client, 2, 1), me, plan, chosen, directory,
                 { hash, alias -> names += hash to alias; true }, current) { lines += it }
         } }
+
+    @Test fun restoreProjectionBoundsOnlyPayloadAndKeepsOriginalFileIndices() {
+        val padded = listOf(
+            TorrentMetainfoFile("pack/a", 8, false),
+            TorrentMetainfoFile("pack/.pad/16", 16, true),
+            TorrentMetainfoFile("pack/b", 4, false)
+        )
+        val preview = TorrentMetainfoPreview("pack", "a".repeat(40), padded.size, 28, 16_384, files = padded)
+        assertEquals(listOf(0, 2), AddFileChoices.declared(preview, maxPayloadFiles = 2)?.map { it.index })
+        assertEquals(null, AddFileChoices.declared(preview, maxPayloadFiles = 1))
+        assertEquals(listOf("pack/a", "pack/b"), AddFileChoices.declared(preview)?.map { it.path })
+    }
 
     @Test fun onlyMissingDefinitionsAreAddedStoppedWithTheirChoicesAndName() {
         val there = hashes.getValue("two")

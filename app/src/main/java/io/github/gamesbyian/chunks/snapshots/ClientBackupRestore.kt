@@ -123,10 +123,9 @@ internal class ClientBackupPlan(
 
     /** Null when the snapshot has no file choices for this job. */
     fun choices(source: ClientAddSource.TorrentFile): SnapshotAddChoices.Choice? {
-        val files = source.preview.files.withIndex().filterNot { it.value.padding }
-            .map { DeclaredAddFile(it.index, it.value.path, it.value.sizeBytes) }
-        if (files.size > AddFileChoices.MAX_LISTED) return null
-        return SnapshotAddChoices.from(archive, source.infoHash, null, source.bytes)?.matchingLayout(files)
+        val saved = SnapshotAddChoices.from(archive, source.infoHash, null, source.bytes) ?: return null
+        val files = AddFileChoices.declared(source.preview, AddFileChoices.MAX_LISTED) ?: return null
+        return saved.matchingLayout(files)
             ?.takeIf { it.skipped.isNotEmpty() || it.priorities.isNotEmpty() }
     }
 
@@ -196,10 +195,10 @@ internal suspend fun restoreBackupTo(
         val definition = source as? ClientAddSource.TorrentFile
         val saved = definition?.let(plan::choices)
         val choices = saved?.takeIf(plan::stores)
-        val paths = definition?.preview?.files.orEmpty().map { it.path }
+        val files = definition?.preview?.files.orEmpty()
         val request = ClientAddRequest(source, directory.takeUnless { ClientHashes.sameDirectory(it, plan.defaultDirectory) }, startNow = false,
-            skippedFiles = choices?.skipped.orEmpty().associateWith { paths[it] },
-            filePriorities = choices?.priorities.orEmpty().mapValues { (file, level) -> ReviewedFilePriority(paths[file], level) })
+            skippedFiles = choices?.skipped.orEmpty().associateWith { files[it].path },
+            filePriorities = choices?.priorities.orEmpty().mapValues { (file, level) -> ReviewedFilePriority(files[file].path, level) })
         val ticket = if (!ownerCurrent()) null else receipts.begin(ProtocolOperationReceiptOwner.Key(clientId, hash),
             RemoteCredentialLock.capture().toString(), ProtocolOperationKind.COPY_TARGET)
         if (ticket == null) {
