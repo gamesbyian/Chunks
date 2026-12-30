@@ -284,46 +284,36 @@ internal object LocalSevenZipAndroidWorker {
             archiveBytes !in budget..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) return null
         // The worker sizes its own deadline from the declared output; this is the outer backstop.
         val allowance = LocalArchiveDecodeTime.parentMs(volumes.sumOf { it.size }, archiveBytes)
-        return LocalArchiveWorkerSession(context, LocalSevenZipWorkerService::class.java,
-            LocalSevenZipWorkerService.DESCRIPTOR, LocalSevenZipWorkerService.RETIRE, cancelled, allowance).attempt { endpoint ->
-            val input = Parcel.obtain()
-            val reply = Parcel.obtain()
-            try {
-                input.writeInterfaceToken(LocalSevenZipWorkerService.DESCRIPTOR)
-                input.writeCharArray(password)
-                input.writeInt(volumes.size)
-                volumes.forEach { it.descriptor.writeToParcel(input, 0) }
-                // Whole-archive output limit; a save also names the one member's exact size below.
-                input.writeLong(archiveBytes)
-                val code = when {
-                    output == null -> LocalSevenZipWorkerService.VERIFY
-                    selected == null -> {
-                        output.writeToParcel(input, 0)
-                        LocalSevenZipWorkerService.DECODE_ALL
-                    }
-                    else -> {
-                        input.writeString(selected.path)
-                        input.writeLong(selected.size)
-                        output.writeToParcel(input, 0)
-                        LocalSevenZipWorkerService.DECODE_OUTPUT
-                    }
-                }
-                if (!endpoint.transact(code, input, reply, 0)) return@attempt null
-                reply.readException()
-                val uid = reply.readInt()
-                val pid = reply.readInt()
-                if (uid <= 0 || uid == Process.myUid() || pid <= 0 || pid == Process.myPid()) return@attempt null
-                val manifest = reply.readString() ?: return@attempt null
-                val whole = if (code != LocalSevenZipWorkerService.DECODE_OUTPUT) manifest
-                    else reply.readString() ?: return@attempt null
-                if (reply.dataAvail() != 0 || manifest.length !in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES ||
-                    whole.length !in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES) return@attempt null
-                if (code == LocalSevenZipWorkerService.DECODE_OUTPUT) wholeManifest(whole)
-                manifest
-            } finally {
-                reply.recycle()
-                input.recycle()
-            }
+        val session = LocalArchiveWorkerSession(context, LocalSevenZipWorkerService::class.java,
+            LocalSevenZipWorkerService.DESCRIPTOR, LocalSevenZipWorkerService.RETIRE, cancelled, allowance)
+        val code = when {
+            output == null -> LocalSevenZipWorkerService.VERIFY
+            selected == null -> LocalSevenZipWorkerService.DECODE_ALL
+            else -> LocalSevenZipWorkerService.DECODE_OUTPUT
         }
+        val reply = session.transact(code, { request ->
+            request.writeCharArray(password)
+            request.writeInt(volumes.size)
+            volumes.forEach { it.descriptor.writeToParcel(request, 0) }
+            request.writeLong(archiveBytes)
+            if (output != null) {
+                if (selected != null) {
+                    request.writeString(selected.path)
+                    request.writeLong(selected.size)
+                }
+                output.writeToParcel(request, 0)
+            }
+        }) { response ->
+            val manifest = response.readString()
+                ?.takeIf { it.length in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES } ?: return@transact null
+            if (code != LocalSevenZipWorkerService.DECODE_OUTPUT) return@transact DecodeReply(manifest, null)
+            val whole = response.readString()
+                ?.takeIf { it.length in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES } ?: return@transact null
+            DecodeReply(manifest, whole)
+        } ?: return null
+        reply.whole?.let(wholeManifest)
+        return reply.manifest
     }
+
+    private data class DecodeReply(val manifest: String, val whole: String?)
 }

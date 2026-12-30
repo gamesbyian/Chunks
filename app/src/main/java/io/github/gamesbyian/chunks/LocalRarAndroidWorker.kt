@@ -77,7 +77,7 @@ class LocalRarWorkerService : Service() {
 internal class LocalRarAndroidWorker(
     private val context: Context, private val password: ByteArray? = null, private val cancelled: () -> Boolean
 ) : LocalRarDownloadsExtraction.Worker {
-    data class Reply internal constructor(val accepted: Boolean, val manifest: String? = null)
+    data class Reply internal constructor(val manifest: String?)
 
     companion object {
         /** Only a build with the app-worker overlay can offer extraction controls. */
@@ -100,37 +100,15 @@ internal class LocalRarAndroidWorker(
             input.size !in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES ||
             outputBudget !in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) return null
         val allowance = LocalArchiveDecodeTime.parentMs(input.sumOf { it.size }, outputBudget)
-        return LocalArchiveWorkerSession(context, LocalRarWorkerService::class.java,
-            LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled, allowance, onDispatch).attempt { endpoint ->
-            send(endpoint, legacyNumbering, input, output, outputBudget)
-        }?.takeIf { it.accepted }
+        val session = LocalArchiveWorkerSession(context, LocalRarWorkerService::class.java,
+            LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled, allowance, onDispatch)
+        return session.transact(LocalRarWorkerService.DECODE, { request ->
+            request.writeInt(if (legacyNumbering) 1 else 0)
+            request.writeLong(outputBudget)
+            request.writeInt(input.size)
+            input.forEach { it.descriptor.writeToParcel(request, 0) }
+            output.writeToParcel(request, 0)
+            request.writeByteArray(password)
+        }) { reply -> Reply(reply.readString()) }
     }
-
-    private fun send(
-        endpoint: IBinder, legacy: Boolean, volumes: List<ArchiveReadOnlyVolume>,
-        output: ParcelFileDescriptor, budget: Long
-    ): Reply {
-        val input = Parcel.obtain()
-        val reply = Parcel.obtain()
-        try {
-            input.writeInterfaceToken(LocalRarWorkerService.INTERFACE)
-            input.writeInt(if (legacy) 1 else 0)
-            input.writeLong(budget)
-            input.writeInt(volumes.size)
-            volumes.forEach { it.descriptor.writeToParcel(input, 0) }
-            output.writeToParcel(input, 0)
-            input.writeByteArray(password)
-            if (!endpoint.transact(LocalRarWorkerService.DECODE, input, reply, 0)) return Reply(false)
-            reply.readException()
-            val uid = reply.readInt()
-            val pid = reply.readInt()
-            if (uid <= 0 || uid == Process.myUid() || pid <= 0 || pid == Process.myPid()) return Reply(false)
-            val manifest = reply.readString()
-            return if (reply.dataAvail() == 0) Reply(true, manifest) else Reply(false)
-        } finally {
-            reply.recycle()
-            input.recycle()
-        }
-    }
-
 }
