@@ -105,6 +105,28 @@ class LocalResumeDatabaseTest {
         open(root).use { assertArrayEquals(payload, it.current(hash)) }
     }
 
+    @Test fun payloadReadsAreOwnedAndMustMatchTheOpenStoresVerifiedRecord() {
+        val root = root()
+        val payload = "durable".toByteArray()
+        open(root).use { store ->
+            store.save(hash, payload)
+            checkNotNull(store.current(hash)).fill(0)
+            assertArrayEquals(payload, store.current(hash))
+            store.save(hash, payload)
+            sql(root).use { database ->
+                database.rawQuery("SELECT revision FROM resumes WHERE hash=?", arrayOf(hash)).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(1L, cursor.getLong(0))
+                }
+                database.execSQL("UPDATE resumes SET payload=? WHERE hash=?",
+                    arrayOf("changed".toByteArray(), hash))
+            }
+            refused { store.current(hash) }
+            refused { store.removeIntent(hash) }
+        }
+        refused { open(root).close() }
+    }
+
     @Test fun migrationPreservesLatestStateTombstonesAndTornHistoryRefusalWithoutDeletingInputs() {
         val root = root()
         val old = LocalResumeEventStore.open(root, emptyList())

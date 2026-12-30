@@ -9084,8 +9084,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun restore(store: LocalResumeStore) {
         val problems = ArrayList<String>(store.problems())
         if (store is LocalResumeDatabase) unresolvedVerifiedRestores.addAll(store.savedV2Keys())
-        // The engine owns the store while starting. A resume's defensive copy
-        // can be released after this admission instead of retaining a second roster of BLOBs.
+        // The engine owns the store while starting. Each owned payload can
+        // be released after its admission.
         for (key in store.restorableKeys()) {
             val bytes = store.current(key)
             val problem = if (bytes == null) store.savedSourceName(key) else admitStoredRecord(store, key, bytes)
