@@ -182,5 +182,55 @@ class UniversalAddAttemptControllerTest {
         writer.release.complete(Unit)
         scope.cancel()
     }
+
+    @Test fun aQueuedReadCannotFollowTheNextRetainedTicket() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        try {
+            val environment = EnvironmentId("deluge")
+            val controller = UniversalAddAttemptController { scope }
+            val coordinator = unresolved(controller, environment.value)
+            val original = requireNotNull(coordinator.retainedTicket)
+            val release = CompletableDeferred<Unit>()
+            controller.followUp(coordinator, { release.await(); null }, schedule = listOf(0L))
+            var personReads = 0
+            assertTrue(controller.recheck(coordinator, { personReads++; null }))
+
+            val evidence = UniversalAddCoordinator.ExactSessionObservation(environment, hash, 2L,
+                registered = true, reviewedPlaceVerified = true, started = false, newRegistrationVerified = false)
+            assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
+                coordinator.reconcileExactSession(original, evidence))
+            assertTrue(coordinator.acknowledgeExactSession())
+            val replacement = requireNotNull(UniversalAddAdmission.authorize(coordinator, original.intent,
+                EnvironmentCapabilities.unprobed(environment), EnvironmentAvailability.LIVE, { true }, 3L).ticket)
+            controller.run(coordinator, replacement, Gated(CompletableDeferred(Unit)))
+            assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED, coordinator.phase)
+
+            release.complete(Unit)
+            while (controller.isChecking(environment)) yield()
+            assertEquals(0, personReads)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun aCancelledOwnerCannotLeaveTheReadOnlyGateReserved() = runBlocking {
+        var scope = CoroutineScope(coroutineContext + Job())
+        val environment = EnvironmentId("deluge")
+        val controller = UniversalAddAttemptController { scope }
+        val coordinator = unresolved(controller, environment.value)
+        scope.cancel()
+        assertTrue(controller.recheck(coordinator, { error("A cancelled owner must not read") }))
+        assertFalse(controller.isChecking(environment))
+
+        scope = CoroutineScope(coroutineContext + Job())
+        try {
+            var checked = false
+            assertTrue(controller.recheck(coordinator, { checked = true; null }))
+            assertTrue(checked)
+            assertFalse(controller.isChecking(environment))
+        } finally {
+            scope.cancel()
+        }
+    }
 }
 
