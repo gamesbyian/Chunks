@@ -85,12 +85,23 @@ internal object RemoteBackgroundMonitor {
     class Store(context: Context) {
         private val prefs = context.applicationContext.getSharedPreferences("chunks_remote_background_monitor_v1", Context.MODE_PRIVATE)
         private val traffic = RemoteTrafficHistory.Store(context)
+        private data class Observation(val encoded: String, val entries: List<Entry>?)
+        private var previous: Observation? = null
 
         fun entriesOrNull(): List<Entry>? = synchronized(LOCK) {
-            try {
-                val json = JSONArray(prefs.getString(K_ENTRIES, "[]") ?: "[]")
+            val encoded = try {
+                prefs.getString(K_ENTRIES, "[]") ?: "[]"
+            } catch (_: ClassCastException) {
+                return@synchronized null
+            }
+            // Each write fence still observes the current value, including edits by a different Store.
+            previous?.let { if (it.encoded == encoded) return@synchronized it.entries }
+            val entries = try {
+                val json = JSONArray(encoded)
                 (0 until json.length()).map { decode(json.getJSONObject(it)) }
             } catch (_: Exception) { null }
+            previous = Observation(encoded, entries)
+            entries
         }
 
         fun entries(): List<Entry> = entriesOrNull().orEmpty()
@@ -216,8 +227,10 @@ internal object RemoteBackgroundMonitor {
         }
 
     /** A typed command client for every background command. The [reader] of aria2, rTorrent and BiglyBT cannot write. */
-    fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(
-        RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE)
+    fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = when (p.backend) {
+        RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE -> true
+        else -> false
+    }
 
     /** Clients that a feed rule can add to. */
     fun takesFeeds(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT ||
@@ -367,8 +380,14 @@ internal object RemoteBackgroundMonitor {
                 continue
             }
             if (cancelled()) break
-            val complete = listed.filter { CompletionHandoff.finished(it, client.kind) }.map { it.hash }.distinct()
-            val errors = listed.filter { it.runState == ClientRunState.ERROR }.map { it.hash }.distinct()
+            val completeHashes = linkedSetOf<String>()
+            val errorHashes = linkedSetOf<String>()
+            for (transfer in listed) {
+                if (CompletionHandoff.finished(transfer, client.kind)) completeHashes.add(transfer.hash)
+                if (transfer.runState == ClientRunState.ERROR) errorHashes.add(transfer.hash)
+            }
+            val complete = completeHashes.toList()
+            val errors = errorHashes.toList()
             val newComplete = entry.complete?.toHashSet()?.let { seen -> complete.count { it !in seen } } ?: 0
             val newErrors = entry.errors?.toHashSet()?.let { seen -> errors.count { it !in seen } } ?: 0
             val summary = "${listed.size} transfers, ${complete.size} complete" +

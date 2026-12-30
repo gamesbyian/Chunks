@@ -67,6 +67,26 @@ class RemoteBackgroundMonitorTest {
 
     private fun entry() = RemoteBackgroundMonitor.Store(context).entries().single()
 
+    @Test fun repeatedObservationsReuseDecodingAndSeeExternalEdits() {
+        val reader = RemoteBackgroundMonitor.Store(context)
+        val writer = RemoteBackgroundMonitor.Store(context)
+        assertTrue(writer.set(profile.id, CompletionHandoff.clientBinding(profile)))
+        val before = reader.entries()
+        assertTrue(before === reader.entries())
+        assertTrue(writer.setAutomation(profile.id, true))
+        val after = reader.entries()
+        assertTrue(after.single().automation)
+        assertTrue(after === reader.entries())
+
+        val prefs = context.getSharedPreferences("chunks_remote_background_monitor_v1", 0)
+        assertTrue(prefs.edit().putString("entries", "[").commit())
+        assertNull(reader.entriesOrNull())
+        assertFalse(reader.setAutomation(profile.id, false))
+        assertEquals("[", prefs.getString("entries", null))
+        assertTrue(writer.reset())
+        assertTrue(reader.entries().isEmpty())
+    }
+
     @Test fun onlyEnabledClientsAreReadAndOnlyNewCompletionsAndErrorsNotify() {
         val client = Client()
         client.put(1)
