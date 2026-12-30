@@ -13,7 +13,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import io.github.gamesbyian.chunks.rpc.lifecycleState
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
@@ -29,7 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
@@ -186,7 +185,6 @@ internal fun AdditionalClientInspectionDialog(
     close: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var client by remember { mutableStateOf(if (queueMode) InspectableRemoteClient.ARIA2 else InspectableRemoteClient.BIGLYBT) }
     var endpoint by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -236,11 +234,7 @@ internal fun AdditionalClientInspectionDialog(
         request.start()
     }
 
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) dismiss() }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dismiss() }
     ReviewableAlertDialog(
         onDismissRequest = ::dismiss,
         title = { Text(if (queueMode) "Review aria2 queue" else "Read-only client inspection") },

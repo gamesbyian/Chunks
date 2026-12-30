@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 
@@ -40,11 +40,7 @@ internal fun BrowserReceiver(plan: BrowserSeederExport, current: () -> Boolean) 
     var approved by remember(plan, page) { mutableStateOf(false) }
     var error by remember(plan, page) { mutableStateOf(false) }
     // The address is often copied from a browser: leaving keeps the typed page but needs a new approval.
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) approved = false }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { approved = false }
     Text("Use only your trusted copy of the Chunks browser peer. Enter its lowercase HTTPS address, ending in / without a path or port.")
     OutlinedTextField(page, { approved = false; page = it.take(263) }, singleLine = true,
         label = { Text("Browser peer address") })

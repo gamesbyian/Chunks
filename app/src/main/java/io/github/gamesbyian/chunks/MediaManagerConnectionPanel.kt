@@ -10,7 +10,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -26,8 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.gamesbyian.chunks.media.MediaManagerCheckResult
 import io.github.gamesbyian.chunks.media.MediaManagerConnectionCheck
 import io.github.gamesbyian.chunks.media.MediaManagerImport
@@ -132,7 +130,6 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
     var other by remember { mutableStateOf(false) }
     val saved = setup?.address?.takeIf { !other }
     val scope = rememberCoroutineScope()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val adapter = remember(kind) {
         MediaManagerImport(kind, receipts = MediaManagerImport.Receipts.forApp(appContext))
@@ -172,11 +169,7 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
         close()
     }
 
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) dismiss() }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dismiss() }
     ReviewableAlertDialog(
         onDismissRequest = ::dismiss,
         title = { Text("Ask $name to import") },
@@ -266,7 +259,6 @@ internal fun mediaManagerImportReport(name: String, outcome: MediaManagerImport.
 @Composable
 private fun MediaManagerCheckDialog(kind: MediaManagerKind, close: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val adapter = remember(kind) { MediaManagerConnectionCheck(kind) }
     val name = kind.title
     var address by remember { mutableStateOf("") }
@@ -298,11 +290,7 @@ private fun MediaManagerCheckDialog(kind: MediaManagerKind, close: () -> Unit) {
         close()
     }
 
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) dismiss() }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dismiss() }
     ReviewableAlertDialog(
         onDismissRequest = ::dismiss,
         title = { Text("Check $name connection") },
