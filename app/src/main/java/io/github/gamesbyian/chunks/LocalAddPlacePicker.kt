@@ -30,20 +30,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun LocalPlaceList(resolution: LocalPlaceResolution, enabled: Boolean, pinned: String? = null, recent: List<String> = emptyList(),
+private fun LocalPlaceList(rows: List<LocalPlaceShortcuts.Row>, selected: LocalDownloadPlace?, enabled: Boolean,
     onChoose: (LocalPlaceChoice) -> Unit) {
-    // A pinned place comes first, then the ones used most recently.
-    fun rank(choice: LocalPlaceChoice) = LocalPlaceShortcuts.key(choice.place).let { key ->
-        if (key == pinned) -1 else recent.indexOf(key).let { if (it < 0) Int.MAX_VALUE else it } }
     Column(Modifier.fillMaxWidth().selectableGroup()) {
-        resolution.choices.sortedBy(::rank).forEach { choice ->
-            val isSelected = choice.place == resolution.selected
+        rows.forEach { (choice, pinned) ->
+            val isSelected = choice.place == selected
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = isSelected, enabled = enabled && choice.verified,
                 role = Role.RadioButton, onClick = { onChoose(choice) }).padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 RadioButton("LocalDownloadPlacePicker.1", selected = isSelected, onClick = null, enabled = enabled && choice.verified)
                 Column(Modifier.padding(start = 8.dp)) {
-                    Text(choice.place.title + if (rank(choice) == -1) " · pinned" else "")
+                    Text(choice.place.title + if (pinned) " · pinned" else "")
                     Text(choice.failure?.let { "Unavailable: $it" } ?: choice.place.detail, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -65,10 +62,12 @@ internal fun LocalAddPlaceChoices(
     if (resolution == null) return
     val small = MaterialTheme.typography.bodySmall
     val oneTime = resolution.provenance == LocalPlaceResolution.Provenance.CURRENT_ADD
-    val chosen = resolution.choices.singleOrNull { it.place == resolution.selected && it.verified }
+    val rows = remember(resolution.choices, shortcuts) { shortcuts.rows(resolution.choices) }
+    val selectedRow = rows.singleOrNull { it.choice.place == resolution.selected && it.choice.verified }
+    val chosen = selectedRow?.choice
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LocalPlaceList(resolution, enabled, shortcuts.pinned, shortcuts.recent, onChoose)
-        if (shortcuts.pinned != null && shortcuts.available(shortcuts.pinned, resolution.choices) == null)
+        LocalPlaceList(rows, resolution.selected, enabled, onChoose)
+        if (shortcuts.pinned != null && rows.singleOrNull { it.pinned && it.choice.verified } == null)
             Text("Pinned download location is unavailable.", style = small)
         resolution.notice?.let {
             SelectableMessage(it, style = small, color = MaterialTheme.colorScheme.error,
@@ -87,7 +86,7 @@ internal fun LocalAddPlaceChoices(
             if (resolution.provenance == LocalPlaceResolution.Provenance.SAVED_CHOICE ||
                 resolution.provenance == LocalPlaceResolution.Provenance.FALLBACK)
                 OutlinedButton(onUseAutomatic, cell, enabled = enabled) { Text("Forget default") }
-            if (onPin != null && chosen != null && LocalPlaceShortcuts.key(chosen.place) != shortcuts.pinned)
+            if (onPin != null && chosen != null && selectedRow?.pinned == false)
                 OutlinedButton({ onPin(chosen) }, cell, enabled = enabled) { Text(if (shortcuts.pinned == null) "Pin" else "Pin instead") }
             else if (onPin != null && shortcuts.pinned != null)
                 OutlinedButton({ onPin(null) }, cell, enabled = enabled) { Text("Unpin") }

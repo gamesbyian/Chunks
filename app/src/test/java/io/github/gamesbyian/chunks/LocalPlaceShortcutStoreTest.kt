@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,8 +31,12 @@ class LocalPlaceShortcutStoreTest {
             keys.asReversed().filter { it != keys[4] }.take(7))
         val read = restored.read()
         assertEquals(expected, read)
-        assertNull(read.available(keys.first(), listOf(places[1], places.first().copy(failure = "removed"))))
-        assertEquals(places.first(), read.available(keys.first(), places))
+        val missing = read.rows(listOf(places[1], places.first().copy(failure = "removed")))
+        assertTrue(missing.first().pinned)
+        assertFalse(missing.first().choice.verified)
+        val rows = read.rows(places)
+        assertEquals(places.first(), rows.single { it.pinned && it.choice.verified }.choice)
+        assertEquals(listOf(keys.first()) + expected.recent + keys[1], rows.map { LocalPlaceShortcuts.key(it.choice.place) })
         assertFalse(restored.pin(places.last().copy(failure = "not writable")))
         assertTrue(restored.clearRecent())
         assertEquals(LocalPlaceShortcuts(keys.first()), restored.read())
