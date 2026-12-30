@@ -91,8 +91,10 @@ internal class RemoteMovedFileRecovery(
         if (plans.isNotEmpty() || exhausted)
             return@withContext Search(plans, limitNotice.takeIf { exhausted || scan.limitReached })
 
-        val choices = RecoveryMemberChoices(layout, scan.members())
         if (scan.limitReached) return@withContext Search(emptyList(), limitNotice)
+        val members = scan.members()
+        if (scan.limitReached) return@withContext Search(emptyList(), limitNotice)
+        val choices = RecoveryMemberChoices(layout, members)
         val sftp = tree as? SftpReadTree
         if (sftp?.supportsRecoveryCopy() != true) {
             val missingNotice = if (choices.missing.isEmpty()) "" else " No size match for ${choices.missing.size} files."
@@ -140,9 +142,9 @@ internal class RemoteMovedFileRecovery(
         if (checked.matches.size > 1) return@withContext Search(emptyList(),
             "More than one complete layout passed verification. Narrow the search folder before restoring.")
         if (checked.exhausted) return@withContext Search(emptyList(), limitNotice)
-        val members = checked.matches.singleOrNull() ?: return@withContext Search(emptyList(),
+        val matched = checked.matches.singleOrNull() ?: return@withContext Search(emptyList(),
             "No complete file combination matched the torrent. The size matches could not prove a restore.")
-        copyPlan(stopped, definition, members, verifiedPieces)
+        copyPlan(stopped, definition, matched, verifiedPieces)
     }
 
     private fun copyPlan(stopped: RecoveryRegistration, definition: ByteArray, members: List<RecoveryMember>, pieces: Int,

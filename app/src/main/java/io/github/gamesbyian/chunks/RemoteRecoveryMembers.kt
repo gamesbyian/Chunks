@@ -17,16 +17,21 @@ internal class RecoveryMemberTree(
     private val files = members.associate { member ->
         (listOfNotNull(name) + member.relative).joinToString("/") to member.source
     }
-    private val directories = files.keys.flatMap { path ->
-        val parts = path.split('/')
-        (1 until parts.size).map { parts.take(it).joinToString("/") }
-    }.toSet()
+    private val directories = buildSet {
+        for (file in files.keys) {
+            var end = file.lastIndexOf('/')
+            while (end >= 0) {
+                add(file.substring(0, end))
+                end = file.lastIndexOf('/', end - 1)
+            }
+        }
+    }
 
     override val listed get() = false
     override fun root() = MappedTree.Node("", root.substringAfterLast('/'), true, null, root, null)
 
     override fun exact(folder: MappedTree.Node, name: String, leaf: Boolean): MappedTree.Node? {
-        val path = listOf(folder.id, name).filter(String::isNotEmpty).joinToString("/")
+        val path = if (folder.id.isEmpty()) name else if (name.isEmpty()) folder.id else "${folder.id}/$name"
         if (leaf) return files[path]?.copy(id = path, name = name)
         return if (path in directories) MappedTree.Node(path, name, true, null, root, null) else null
     }
@@ -40,16 +45,25 @@ internal class RecoveryMemberTree(
 
 /** Only full assemblies can be certified for v1, which may share pieces across adjacent files. */
 internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nodes: List<MappedTree.Node>) {
-    private val bySize = nodes.distinctBy { it.id }.groupBy { it.size }
-    private val choices = layout.map { (path, size) ->
-        path to bySize[size].orEmpty().sortedWith(compareByDescending<MappedTree.Node> {
-            it.id.endsWith("/" + path.joinToString("/"))
-        }.thenByDescending { it.name == path.last() }.thenBy { it.id })
+    private class Choice(val path: List<String>, val candidates: List<MappedTree.Node>) {
+        val ranked by lazy(LazyThreadSafetyMode.NONE) {
+            if (candidates.size < 2) candidates else {
+                val suffix = "/" + path.joinToString("/")
+                val name = path.last()
+                candidates.sortedWith(compareByDescending<MappedTree.Node> { it.id.endsWith(suffix) }
+                    .thenByDescending { it.name == name }.thenBy { it.id })
+            }
+        }
     }
-    val missing = choices.filter { it.second.isEmpty() }.map { it.first.joinToString("/") }
+
+    private val bySize = nodes.distinctBy { it.id }.groupBy { it.size }
+    private val choices = layout.map { (path, size) -> Choice(path, bySize[size].orEmpty()) }
+    val missing = choices.mapNotNull { if (it.candidates.isEmpty()) it.path.joinToString("/") else null }
 
     fun unambiguousMembers(): List<RecoveryMember> {
-        val single = choices.mapNotNull { (path, candidates) -> candidates.singleOrNull()?.let { RecoveryMember(path, it) } }
+        val single = choices.mapNotNull { choice ->
+            choice.candidates.singleOrNull()?.let { RecoveryMember(choice.path, it) }
+        }
         val counts = single.groupingBy { it.source.id }.eachCount()
         return single.filter { counts[it.source.id] == 1 }
     }
@@ -58,7 +72,7 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
 
     /** Search distinct assignments in the most constrained order while bounding work even if none exist. */
     suspend fun search(verify: suspend (List<RecoveryMember>) -> Boolean?): Search {
-        val ordered = choices.sortedBy { it.second.size }
+        val ordered = choices.sortedBy { it.candidates.size }
         val matches = mutableListOf<List<RecoveryMember>>()
         val picked = mutableListOf<RecoveryMember>()
         val used = hashSetOf<String>()
@@ -74,14 +88,14 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
                 if (result == true) matches += picked.toList()
                 return
             }
-            val (path, candidates) = ordered[index]
-            for (candidate in candidates) {
+            val choice = ordered[index]
+            for (candidate in choice.ranked) {
                 if (++steps > 20_000) {
                     exhausted = true
                     break
                 }
                 if (!used.add(candidate.id)) continue
-                picked += RecoveryMember(path, candidate)
+                picked += RecoveryMember(choice.path, candidate)
                 visit(index + 1)
                 picked.removeAt(picked.lastIndex)
                 used.remove(candidate.id)
