@@ -14,6 +14,10 @@ on:
         description: Run only the Deluge positive case without preceding installed client cases
         type: boolean
         default: false
+      diagnostic_transmission_fault:
+        description: Run only the installed Transmission Add response-loss case
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       artifact_name:
@@ -26,7 +30,7 @@ permissions:
 
 env:
   CHUNKS_SOURCE_SHA: ${{ github.sha }}
-  PROTOCOL_APK_ARTIFACT: ${{ inputs.artifact_name || (inputs.diagnostic_local_document && 'chunks-local-document-diagnostic-apks' || inputs.diagnostic_deluge_positive && 'chunks-deluge-positive-diagnostic-apks' || 'chunks-protocol-apks') }}
+  PROTOCOL_APK_ARTIFACT: ${{ inputs.artifact_name || (inputs.diagnostic_transmission_fault && 'chunks-transmission-fault-diagnostic-apks' || inputs.diagnostic_local_document && 'chunks-local-document-diagnostic-apks' || inputs.diagnostic_deluge_positive && 'chunks-deluge-positive-diagnostic-apks' || 'chunks-protocol-apks') }}
 
 concurrency:
   group: chunks-installed-protocol-${{ github.event.pull_request.number || github.run_id }}
@@ -43,8 +47,13 @@ jobs:
         env:
           LOCAL_ONLY: ${{ inputs.diagnostic_local_document }}
           DELUGE_ONLY: ${{ inputs.diagnostic_deluge_positive }}
+          TRANSMISSION_ONLY: ${{ inputs.diagnostic_transmission_fault }}
         run: |
-          if [[ "$LOCAL_ONLY" == true && "$DELUGE_ONLY" == true ]]; then
+          selected=0
+          for diagnostic in "$LOCAL_ONLY" "$DELUGE_ONLY" "$TRANSMISSION_ONLY"; do
+            if [[ "$diagnostic" == true ]]; then selected=$((selected+1)); fi
+          done
+          if (( selected > 1 )); then
             echo '::error::Select only one installed protocol diagnostic'
             exit 1
           fi
@@ -90,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(inputs.diagnostic_local_document && '["local-document"]' || inputs.diagnostic_deluge_positive && '["deluge-positive"]' || '["transmission-rtorrent","qbittorrent-deluge","local-document"]') }}
+        lane: ${{ fromJSON(inputs.diagnostic_transmission_fault && '["transmission-fault"]' || inputs.diagnostic_local_document && '["local-document"]' || inputs.diagnostic_deluge_positive && '["deluge-positive"]' || '["transmission-rtorrent","qbittorrent-deluge","local-document"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify shared producer artifact identity
@@ -145,14 +154,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ (inputs.diagnostic_local_document || inputs.diagnostic_deluge_positive) && 'chunks-protocol-diagnostic' || 'chunks-protocol-lane' }}-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
+          name: ${{ (inputs.diagnostic_local_document || inputs.diagnostic_deluge_positive || inputs.diagnostic_transmission_fault) && 'chunks-protocol-diagnostic' || 'chunks-protocol-lane' }}-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/interop/evidence/
           retention-days: 14
           if-no-files-found: warn
 
   installed-protocol-client:
     needs: protocol-lane
-    if: always() && !inputs.diagnostic_local_document && !inputs.diagnostic_deluge_positive && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: always() && !inputs.diagnostic_local_document && !inputs.diagnostic_deluge_positive && !inputs.diagnostic_transmission_fault && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
