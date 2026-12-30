@@ -81,61 +81,73 @@ internal class SmartRoutingEvaluator(
         MediaRecognizer.recognize(name, files.orEmpty().map { MediaFileHint(it) })
     }
 
-    data class Result(val status: RoutingRuleStatus, val missing: Set<RoutingEvidenceField>)
+    data class Result(val status: RoutingRuleStatus, val missing: Set<RoutingEvidenceField> = emptySet())
 
     fun evaluate(conditions: List<RoutingCondition>, minimumConfidence: MediaConfidence): Result {
-        fun match(condition: RoutingCondition): Match = when (condition) {
-            is RoutingCondition.AnyOf -> condition.options.map(::match).let { options ->
-                options.filter { it.matched == true }.maxByOrNull { it.confidence }
-                    // An option that could not be checked may still have matched.
-                    ?: options.firstOrNull { it.matched == null } ?: options.first()
-            }
-            is RoutingCondition.Extension -> extensions?.let { Match(condition.value.removePrefix(".") in it, MediaConfidence.HIGH) }
-                ?: Match(null, missing = RoutingEvidenceField.FILES)
-            is RoutingCondition.EveryExtension -> extensions?.takeIf { it.isNotEmpty() }?.let {
-                Match(it.size == 1 && condition.value.removePrefix(".") in it, MediaConfidence.HIGH)
-            } ?: Match(null, missing = RoutingEvidenceField.FILES)
-            is RoutingCondition.FileCount -> files?.takeIf { it.isNotEmpty() }?.let { files ->
-                Match(files.size == condition.value, MediaConfidence.HIGH)
-            } ?: Match(null, missing = RoutingEvidenceField.FILES)
-            is RoutingCondition.MinimumFiles -> files?.takeIf { it.isNotEmpty() }?.let { files ->
-                Match(files.size >= condition.value, MediaConfidence.HIGH)
-            } ?: Match(null, missing = RoutingEvidenceField.FILES)
-            is RoutingCondition.MaximumFiles -> files?.takeIf { it.isNotEmpty() }?.let { files ->
-                Match(files.size <= condition.value, MediaConfidence.HIGH)
-            } ?: Match(null, missing = RoutingEvidenceField.FILES)
-            is RoutingCondition.Folder -> folders?.let { Match(condition.value in it, MediaConfidence.HIGH) }
-                ?: Match(null, missing = RoutingEvidenceField.FILES)
-            is RoutingCondition.DisplayName -> displayName?.let {
-                Match(it == condition.value, MediaConfidence.HIGH)
-            } ?: Match(null, missing = RoutingEvidenceField.ALIAS)
-            is RoutingCondition.NameContains -> Match(normalizedName
-                .contains(condition.value.lowercase(Locale.ROOT)), MediaConfidence.MEDIUM)
-            // An unknown name has not been shown to leave anything out.
-            is RoutingCondition.NameExcludes -> if (name.isBlank()) Match(null, missing = RoutingEvidenceField.NAME)
-                else Match(!normalizedName.contains(condition.value.lowercase(Locale.ROOT)), MediaConfidence.MEDIUM)
-            is RoutingCondition.PrivateTorrent -> privateTorrent?.let { Match(it == condition.value, MediaConfidence.HIGH) }
-                ?: Match(null, missing = RoutingEvidenceField.PRIVACY)
-            is RoutingCondition.TrackerHost -> hosts?.let { Match(condition.canonical in it, MediaConfidence.HIGH) }
-                ?: Match(null, missing = RoutingEvidenceField.TRACKERS)
-            is RoutingCondition.Kind -> when {
-                classification.kind == MediaKind.UNKNOWN -> Match(null, missing = RoutingEvidenceField.CLASSIFICATION)
-                else -> Match(classification.kind == condition.value, classification.confidence)
-            }
-            is RoutingCondition.MinimumBytes -> sizeBytes?.let { Match(it >= condition.value, MediaConfidence.HIGH) }
-                ?: Match(null, missing = RoutingEvidenceField.SIZE)
-            is RoutingCondition.MaximumBytes -> sizeBytes?.let { Match(it <= condition.value, MediaConfidence.HIGH) }
-                ?: Match(null, missing = RoutingEvidenceField.SIZE)
+        val missing = linkedSetOf<RoutingEvidenceField>()
+        var confidence = MediaConfidence.HIGH
+        for (condition in conditions) {
+            val fact = match(condition)
+            if (fact.matched == false) return Result(RoutingRuleStatus.NOT_MATCHED)
+            fact.missing?.let(missing::add)
+            confidence = minOf(confidence, fact.confidence)
         }
-        val matches = conditions.map(::match)
-        val confidence = matches.minOfOrNull { it.confidence } ?: MediaConfidence.HIGH
-        val status = when {
-            matches.any { it.matched == false } -> RoutingRuleStatus.NOT_MATCHED
-            matches.any { it.matched == null } -> RoutingRuleStatus.MISSING_EVIDENCE
-            confidence < minimumConfidence -> RoutingRuleStatus.LOW_CONFIDENCE
-            else -> RoutingRuleStatus.MATCHED
+        return when {
+            missing.isNotEmpty() -> Result(RoutingRuleStatus.MISSING_EVIDENCE, missing)
+            confidence < minimumConfidence -> Result(RoutingRuleStatus.LOW_CONFIDENCE)
+            else -> Result(RoutingRuleStatus.MATCHED)
         }
-        return Result(status, matches.mapNotNullTo(linkedSetOf()) { it.missing })
+    }
+
+    private fun matchAny(options: List<RoutingCondition>): Match {
+        var unknown: Match? = null
+        for (option in options) {
+            val result = match(option)
+            // All options in a group use the same condition type and confidence.
+            if (result.matched == true) return result
+            if (result.matched == null && unknown == null) unknown = result
+        }
+        return unknown ?: Match(false)
+    }
+
+    private fun match(condition: RoutingCondition): Match = when (condition) {
+        is RoutingCondition.AnyOf -> matchAny(condition.options)
+        is RoutingCondition.Extension -> extensions?.let { Match(condition.value.removePrefix(".") in it, MediaConfidence.HIGH) }
+            ?: Match(null, missing = RoutingEvidenceField.FILES)
+        is RoutingCondition.EveryExtension -> extensions?.takeIf { it.isNotEmpty() }?.let {
+            Match(it.size == 1 && condition.value.removePrefix(".") in it, MediaConfidence.HIGH)
+        } ?: Match(null, missing = RoutingEvidenceField.FILES)
+        is RoutingCondition.FileCount -> files?.takeIf { it.isNotEmpty() }?.let { files ->
+            Match(files.size == condition.value, MediaConfidence.HIGH)
+        } ?: Match(null, missing = RoutingEvidenceField.FILES)
+        is RoutingCondition.MinimumFiles -> files?.takeIf { it.isNotEmpty() }?.let { files ->
+            Match(files.size >= condition.value, MediaConfidence.HIGH)
+        } ?: Match(null, missing = RoutingEvidenceField.FILES)
+        is RoutingCondition.MaximumFiles -> files?.takeIf { it.isNotEmpty() }?.let { files ->
+            Match(files.size <= condition.value, MediaConfidence.HIGH)
+        } ?: Match(null, missing = RoutingEvidenceField.FILES)
+        is RoutingCondition.Folder -> folders?.let { Match(condition.value in it, MediaConfidence.HIGH) }
+            ?: Match(null, missing = RoutingEvidenceField.FILES)
+        is RoutingCondition.DisplayName -> displayName?.let {
+            Match(it == condition.value, MediaConfidence.HIGH)
+        } ?: Match(null, missing = RoutingEvidenceField.ALIAS)
+        is RoutingCondition.NameContains -> Match(normalizedName
+            .contains(condition.value.lowercase(Locale.ROOT)), MediaConfidence.MEDIUM)
+        // An unknown name has not been shown to leave anything out.
+        is RoutingCondition.NameExcludes -> if (name.isBlank()) Match(null, missing = RoutingEvidenceField.NAME)
+            else Match(!normalizedName.contains(condition.value.lowercase(Locale.ROOT)), MediaConfidence.MEDIUM)
+        is RoutingCondition.PrivateTorrent -> privateTorrent?.let { Match(it == condition.value, MediaConfidence.HIGH) }
+            ?: Match(null, missing = RoutingEvidenceField.PRIVACY)
+        is RoutingCondition.TrackerHost -> hosts?.let { Match(condition.canonical in it, MediaConfidence.HIGH) }
+            ?: Match(null, missing = RoutingEvidenceField.TRACKERS)
+        is RoutingCondition.Kind -> when {
+            classification.kind == MediaKind.UNKNOWN -> Match(null, missing = RoutingEvidenceField.CLASSIFICATION)
+            else -> Match(classification.kind == condition.value, classification.confidence)
+        }
+        is RoutingCondition.MinimumBytes -> sizeBytes?.let { Match(it >= condition.value, MediaConfidence.HIGH) }
+            ?: Match(null, missing = RoutingEvidenceField.SIZE)
+        is RoutingCondition.MaximumBytes -> sizeBytes?.let { Match(it <= condition.value, MediaConfidence.HIGH) }
+            ?: Match(null, missing = RoutingEvidenceField.SIZE)
     }
 
     private data class Match(val matched: Boolean?, val confidence: MediaConfidence = MediaConfidence.NONE,
