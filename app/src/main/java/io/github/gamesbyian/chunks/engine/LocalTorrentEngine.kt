@@ -6800,7 +6800,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val handle = handles[key]?.takeIf { it.isValid }
                 ?: return LocalFileBatchOutcome.NOT_FOUND
             if (registration != null && (registration.infoHash != key || !registrationStillStopped(registration))) return LocalFileBatchOutcome.STALE_REVIEW
-            val actual = files(key)?.singleOrNull { it.index == reviewed.index }
+            val actual = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES)
+                ?.files?.singleOrNull { it.index == reviewed.index }
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
             if (owner != actual.registration ||
                 !reviewed.wanted || !actual.wanted ||
@@ -6847,7 +6848,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         synchronized(this) {
             val handle = handles[key]?.takeIf { it.isValid } ?: return null
-            val current = files(key) ?: return null
+            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES)?.files ?: return null
             val info = handle.torrentFile() ?: return null
             val storage = info.files()
             val verified = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
@@ -6934,7 +6935,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return LocalFileBatchOutcome.STALE_REVIEW
             val handle = handles[key]?.takeIf { it.isValid }
                 ?: return LocalFileBatchOutcome.NOT_FOUND
-            val current = files(key) ?: return LocalFileBatchOutcome.STALE_REVIEW
+            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES)?.files
+                ?: return LocalFileBatchOutcome.STALE_REVIEW
             val byIndex = current.associateBy { it.index }
             if (!matches(current) || changes.size > FinishInOrderPlanner.MAX_FILES ||
                 changes.map { it.index }.toSet().size != changes.size ||
@@ -6973,9 +6975,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 synchronized(this) {
                     if (handles[key] !== submitted || !submitted.isValid ||
                         registration != null && !registrationCurrent(registration)) return LocalFileBatchOutcome.UNCERTAIN
-                    val observed = files(key)?.takeIf(::matches) ?: return LocalFileBatchOutcome.UNCERTAIN
-                    submitted.filePriorities().takeIf { vector ->
-                        vector.size == desired.size && observed.all { vector[it.index] == desired[it.index] }
+                    val observed = readNativeFilePriorities(key, submitted, TorrentMetainfoReader.MAX_FILES)
+                        ?.takeIf { matches(it.files) } ?: return LocalFileBatchOutcome.UNCERTAIN
+                    observed.values.takeIf { priorities ->
+                        priorities.size == desired.size &&
+                            observed.files.all { priorities[it.index] == desired[it.index] }
                     }
                 }
             } catch (_: Exception) { null }
@@ -7550,7 +7554,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(this) {
             val handle = handles[key] ?: return LocalFileBatchOutcome.NOT_FOUND
             if (registration != null && (registration.infoHash != key || !registrationStillStopped(registration))) return LocalFileBatchOutcome.STALE_REVIEW
-            val current = files(key) ?: return LocalFileBatchOutcome.NOT_FOUND
+            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES)?.files
+                ?: return LocalFileBatchOutcome.NOT_FOUND
             owner = current.firstOrNull()?.registration ?: return LocalFileBatchOutcome.STALE_REVIEW
             val plan = LocalFileBatchPlanner.prepare(current, reviewed, wanted)
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
