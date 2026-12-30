@@ -7,14 +7,6 @@ import io.github.gamesbyian.chunks.rpc.NativeDownloads
 
 /** Only switches have portable semantics. Neither folder belongs in a settings report. */
 internal object PortableDownloadSettings {
-    fun client(kind: String) = when (kind) {
-        "Transmission" -> Client.TRANSMISSION_DOWNLOADS
-        "qBittorrent" -> Client.QBITTORRENT_DOWNLOADS
-        "Deluge" -> Client.DELUGE_DOWNLOADS
-        "rTorrent" -> Client.RTORRENT_DOWNLOADS
-        else -> null
-    }
-
     fun fields(client: Client): List<DownloadsField> = when (client) {
         Client.TRANSMISSION_DOWNLOADS -> listOf(DownloadsField.ADD_PAUSED, DownloadsField.PARTIAL_SUFFIX)
         Client.QBITTORRENT_DOWNLOADS -> listOf(DownloadsField.ADD_PAUSED, DownloadsField.PARTIAL_SUFFIX,

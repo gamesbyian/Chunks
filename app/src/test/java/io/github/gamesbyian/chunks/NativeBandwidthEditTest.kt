@@ -203,7 +203,7 @@ class NativeBandwidthEditTest {
         }
         waitForText("Upload limit off")
         rule.onNodeWithText("Transfer native settings").performScrollTo().performClick()
-        val kind = requireNotNull(PortableBandwidthSettings.client("qBittorrent"))
+        val kind = requireNotNull(NativeSettingsGroup.section("qBittorrent", NativeSettingsGroup.Category.BANDWIDTH))
         val saved = PortableNativeSettings.export(kind,
             PortableBandwidthSettings.capture(initial) + ("alternate-active" to 1L))
         rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextReplacement(saved)
@@ -230,7 +230,7 @@ class NativeBandwidthEditTest {
         }
         waitForText("Upload limit off")
         rule.onNodeWithText("Transfer native settings").performScrollTo().performClick()
-        val kind = requireNotNull(PortableBandwidthSettings.client("qBittorrent"))
+        val kind = requireNotNull(NativeSettingsGroup.section("qBittorrent", NativeSettingsGroup.Category.BANDWIDTH))
         val saved = PortableNativeSettings.export(kind, mapOf("upload-policy" to 65_536L))
         rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextReplacement(saved)
         rule.onNodeWithText("Compare native settings").performScrollTo().performClick()

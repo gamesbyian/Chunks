@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import io.github.gamesbyian.chunks.PortableNativeSettings.Client
 import io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor
 import io.github.gamesbyian.chunks.rpc.NativeSeedingLimits
 import io.github.gamesbyian.chunks.rpc.SeedingLimitField
@@ -9,13 +8,6 @@ import java.math.BigDecimal
 
 /** A stored value has its own review and cannot switch on a limit. Never import an action. */
 internal object PortableSeedingLimits {
-    fun client(kind: String) = when (kind) {
-        "Transmission" -> Client.TRANSMISSION_SEEDING
-        "qBittorrent" -> Client.QBITTORRENT_SEEDING
-        "Deluge" -> Client.DELUGE_SEEDING
-        else -> null
-    }
-
     const val RATIO = "ratio-hundredths"
     const val TIME = "seeding-minutes"
     const val IDLE = "idle-minutes"

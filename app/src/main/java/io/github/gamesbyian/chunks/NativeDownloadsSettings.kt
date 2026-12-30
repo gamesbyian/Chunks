@@ -137,7 +137,7 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                     result = null
                     editing = DownloadReview(field)
                 }
-                PortableDownloadSettings.client(kind)?.let { client ->
+                NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.DOWNLOADS)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableDownloadSettings.capture(client, current),
                         transferLabel = "Transfer download defaults",
                         comparison = comparisonReport,

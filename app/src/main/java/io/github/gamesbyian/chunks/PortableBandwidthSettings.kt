@@ -7,14 +7,6 @@ import io.github.gamesbyian.chunks.rpc.NativeBandwidth
 
 /** Exact configured rates and dormant values; mode changes require matching destination rates. */
 internal object PortableBandwidthSettings {
-    fun client(kind: String) = when (kind) {
-        "rTorrent" -> PortableNativeSettings.Client.RTORRENT_BANDWIDTH
-        "Transmission" -> PortableNativeSettings.Client.TRANSMISSION_BANDWIDTH
-        "qBittorrent" -> PortableNativeSettings.Client.QBITTORRENT_BANDWIDTH
-        "Deluge" -> PortableNativeSettings.Client.DELUGE_BANDWIDTH
-        else -> null
-    }
-
     fun capture(value: NativeBandwidth): Map<String, Long> = buildMap {
         fun normal(key: String, limit: NativeBandwidth.Limit) {
             if (limit.bytesPerSecond >= 0) {

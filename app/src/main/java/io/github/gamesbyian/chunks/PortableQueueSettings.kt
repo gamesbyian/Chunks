@@ -7,14 +7,6 @@ import io.github.gamesbyian.chunks.rpc.QueueTarget
 
 /** Only configured limits cross clients. Never serialize the roster or a session witness. */
 internal object PortableQueueSettings {
-    fun client(kind: String) = when (kind) {
-        "Transmission" -> PortableNativeSettings.Client.TRANSMISSION_QUEUE
-        "qBittorrent" -> PortableNativeSettings.Client.QBITTORRENT_QUEUE
-        "Deluge" -> PortableNativeSettings.Client.DELUGE_QUEUE
-        "This device" -> PortableNativeSettings.Client.LOCAL_QUEUE
-        else -> null
-    }
-
     fun fields(client: PortableNativeSettings.Client) = when (client) {
         PortableNativeSettings.Client.TRANSMISSION_QUEUE -> listOf(QueueField.DOWNLOADS, QueueField.SEEDS, QueueField.EXEMPT_SLOW, QueueField.STALLED_MINUTES)
         PortableNativeSettings.Client.QBITTORRENT_QUEUE -> QueueField.entries - QueueField.STALLED_MINUTES

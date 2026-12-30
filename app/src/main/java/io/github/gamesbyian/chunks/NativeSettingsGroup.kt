@@ -22,12 +22,54 @@ import kotlinx.coroutines.launch
 /** Every section is still a standalone, allowlisted numeric report. No profiles or transfer overrides. */
 internal object NativeSettingsGroup {
     private const val HEADER = "CHUNKS-NATIVE-GROUP-V1\n"
-    fun sections(kind: String) = listOfNotNull(
-        PortableBandwidthSettings.client(kind), PortableQueueSettings.client(kind),
-        PortableSeedingLimits.client(kind), PortableNetworkSettings.client(kind),
-        PortableScheduleSettings.client(kind), PortableDownloadSettings.client(kind), PortableDiskSettings.client(kind),
-        PortableNativeSettings.advancedSection(kind)
+    enum class Category { BANDWIDTH, QUEUE, SEEDING, NETWORK, SCHEDULE, DOWNLOADS, DISK, ADVANCED }
+
+    private val catalog = mapOf(
+        "rTorrent" to mapOf(
+            Category.BANDWIDTH to Client.RTORRENT_BANDWIDTH,
+            Category.NETWORK to Client.RTORRENT_NETWORK,
+            Category.DOWNLOADS to Client.RTORRENT_DOWNLOADS,
+            Category.DISK to Client.RTORRENT_DISK,
+            Category.ADVANCED to Client.RTORRENT_ADVANCED
+        ),
+        "Transmission" to mapOf(
+            Category.BANDWIDTH to Client.TRANSMISSION_BANDWIDTH,
+            Category.QUEUE to Client.TRANSMISSION_QUEUE,
+            Category.SEEDING to Client.TRANSMISSION_SEEDING,
+            Category.NETWORK to Client.TRANSMISSION_NETWORK,
+            Category.SCHEDULE to Client.TRANSMISSION_SCHEDULE,
+            Category.DOWNLOADS to Client.TRANSMISSION_DOWNLOADS,
+            Category.DISK to Client.TRANSMISSION_DISK,
+            Category.ADVANCED to Client.TRANSMISSION_ADVANCED
+        ),
+        "qBittorrent" to mapOf(
+            Category.BANDWIDTH to Client.QBITTORRENT_BANDWIDTH,
+            Category.QUEUE to Client.QBITTORRENT_QUEUE,
+            Category.SEEDING to Client.QBITTORRENT_SEEDING,
+            Category.NETWORK to Client.QBITTORRENT_NETWORK,
+            Category.SCHEDULE to Client.QBITTORRENT_SCHEDULE,
+            Category.DOWNLOADS to Client.QBITTORRENT_DOWNLOADS,
+            Category.DISK to Client.QBITTORRENT_DISK,
+            Category.ADVANCED to Client.QBITTORRENT_ADVANCED
+        ),
+        "Deluge" to mapOf(
+            Category.BANDWIDTH to Client.DELUGE_BANDWIDTH,
+            Category.QUEUE to Client.DELUGE_QUEUE,
+            Category.SEEDING to Client.DELUGE_SEEDING,
+            Category.NETWORK to Client.DELUGE_NETWORK,
+            Category.DOWNLOADS to Client.DELUGE_DOWNLOADS,
+            Category.DISK to Client.DELUGE_DISK,
+            Category.ADVANCED to Client.DELUGE_ADVANCED
+        ),
+        "This device" to mapOf(
+            Category.QUEUE to Client.LOCAL_QUEUE
+        )
     )
+    private val orderedSections = catalog.mapValues { (_, sections) -> sections.values.toList() }
+
+    fun section(kind: String, category: Category): Client? = catalog[kind]?.get(category)
+
+    fun sections(kind: String): List<Client> = orderedSections[kind].orEmpty()
 
     fun encode(kind: String, reports: Map<Client, Map<String, Long>>): String {
         val order = sections(kind)

@@ -8,12 +8,6 @@ import io.github.gamesbyian.chunks.rpc.ScheduleTarget
 
 /** Minutes in the destination client's time zone. The day code belongs to the named client family. */
 internal object PortableScheduleSettings {
-    fun client(kind: String) = when (kind) {
-        "Transmission" -> Client.TRANSMISSION_SCHEDULE
-        "qBittorrent" -> Client.QBITTORRENT_SCHEDULE
-        else -> null
-    }
-
     fun days(client: Client, value: Long) = when (client) {
         Client.TRANSMISSION_SCHEDULE -> NativeSchedule.transmissionDays(value)
         Client.QBITTORRENT_SCHEDULE -> NativeSchedule.qbittorrentDays(value)
