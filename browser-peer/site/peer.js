@@ -14,6 +14,12 @@ let session
 const ownsSession = (s) =>
   session === s && !document.hidden && (s.expires === undefined || performance.now() < s.expires)
 
+function keepSession(s) {
+  if (ownsSession(s)) return true
+  if (session === s) stop(document.hidden ? 'Session cleared when the page became hidden.' : 'Session expired.')
+  return false
+}
+
 function stop(message) {
   const old = session
   session = null
@@ -420,8 +426,11 @@ function directCandidate(s) {
     try {
       peer.createDataChannel('check')
       peer.createOffer()
-        .then((offer) => peer.setLocalDescription(offer))
-        .catch(s.cancelCheck)
+        .then((offer) => {
+          if (s.cancelCheck && ownsSession(s)) return peer.setLocalDescription(offer)
+          finish(null)
+        })
+        .catch(() => finish(null))
     } catch {
       finish(null)
     }
@@ -461,9 +470,9 @@ ui.pause.onclick = async () => {
       }))
     }
     const captured = await Promise.all(reads)
-    if (s !== session) return
+    if (!keepSession(s)) return
     await s.disconnect()
-    if (s !== session) return
+    if (!keepSession(s)) return
     const pieces = new Map()
     let reused = 0
     for (const [index, data] of captured) {
@@ -472,12 +481,12 @@ ui.pause.onclick = async () => {
       pieces.set(index, checked)
       reused += checked.length
     }
-    if (s !== session) return
+    if (!keepSession(s)) return
     if (reused >= s.plan.length) return stop('Transfer finished during disconnection. Check again before saving.')
     const next = new PeerSession({ tracker: s.tracker, plan: s.plan, expected: s.expected, expires: s.expires,
       partial: reused ? { pieces, reused } : null })
     await s.dispose()
-    if (session !== s) return
+    if (!keepSession(s)) return
     session = next
     next.expire(() => {
       if (session === next) stop('Session expired.')
@@ -561,7 +570,7 @@ ui.start.onclick = async () => {
   try {
     report('Checking direct WebRTC support before contacting the tracker…')
     const available = await directCandidate(s).catch(() => null)
-    if (session !== s) return
+    if (!keepSession(s)) return
     if (!available) return stop(available === false
       ? 'No direct WebRTC address was available. Try another browser or network. No tracker contacted.'
       : 'Could not check direct WebRTC support. No tracker contacted.')
@@ -569,7 +578,7 @@ ui.start.onclick = async () => {
     const store = new MemoryStore(chunk, { length })
     if (s.data || s.partial) {
       for (let i = 0; i < length; i += chunk) {
-        if (session !== s) return
+        if (!keepSession(s)) return
         const piece = s.data ? s.data.subarray(i, i + chunk) : s.partial.pieces.get(i / chunk)
         if (!piece) continue
         await new Promise((resolve, reject) =>
@@ -579,7 +588,7 @@ ui.start.onclick = async () => {
         )
       }
     }
-    if (session !== s) return
+    if (!keepSession(s)) return
     const client = (s.client = new WebTorrent({
       dht: false,
       lsd: false,
@@ -588,14 +597,14 @@ ui.start.onclick = async () => {
       tracker: { rtcConfig: { iceServers: servers } },
     }))
     client.on('error', fail)
+    if (!keepSession(s)) return
     const torrent = client.add(bytes, {
       announce: [s.tracker],
       preloadedStore: store,
       storeCacheSlots: 0,
     })
     function update() {
-      if (session !== s) return
-      if (performance.now() >= s.expires) return stop('Session expired.')
+      if (!keepSession(s)) return
       if (s.pausing || (!s.data && s.hasDownload('payload'))) return
       const progress = s.data
         ? torrent.uploaded + ' bytes uploaded. Receipt unknown.'
@@ -617,6 +626,7 @@ ui.start.onclick = async () => {
       else s.connected = true
     })
     torrent.once('ready', () => {
+      if (!keepSession(s)) return
       if (
         torrent.infoHash !== hash ||
         torrent.length !== length ||
@@ -631,13 +641,14 @@ ui.start.onclick = async () => {
     })
     if (!s.data)
       torrent.once('done', async () => {
-        if (session !== s || s.pausing) return
+        if (!keepSession(s) || s.pausing) return
         s.receiving = null
         ui.pause.hidden = true
         try {
           const data = new Uint8Array(await torrent.files[0].arrayBuffer())
+          if (!keepSession(s)) return
           s.digest = await verify(s.plan, data, () => ownsSession(s))
-          if (session !== s) return
+          if (!keepSession(s)) return
           if (s.expected && s.expected !== s.digest)
             return stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
           showDigest(s.digest)
@@ -660,9 +671,7 @@ ui.start.onclick = async () => {
           ui.save.href = s.offerDownload('payload', new Blob([data], { type: 'application/octet-stream' }))
           ui.saveDefinition.href = s.offerDownload('definition', new Blob([bytes], { type: 'application/x-bittorrent' }))
           ui.save.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = false
-          s.expire(() => {
-            if (session === s) stop('Session expired.')
-          })
+          s.stopReporting()
           report('Verified ' + length + ' bytes. ' +
             (s.partial ? 'Reused ' + byteCount(s.partial.reused, 'local') + '. ' : '') +
             (s.expected ? 'Expected SHA-256 matched. ' : '') + 'Still sharing until stopped.')
