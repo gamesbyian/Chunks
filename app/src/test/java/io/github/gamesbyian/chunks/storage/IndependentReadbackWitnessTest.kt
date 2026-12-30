@@ -27,4 +27,14 @@ class IndependentReadbackWitnessTest {
         }
         assertNull(IndependentReadbackWitness.read(1, { stalled }))
     }
+    @Test fun revocationDuringEofCannotSettleACompleteRead() {
+        var cancelled = false
+        val input = object : ByteArrayInputStream(byteArrayOf(1)) {
+            override fun read(): Int {
+                cancelled = true
+                return super.read()
+            }
+        }
+        assertNull(IndependentReadbackWitness.read(1, { input }) { cancelled })
+    }
 }

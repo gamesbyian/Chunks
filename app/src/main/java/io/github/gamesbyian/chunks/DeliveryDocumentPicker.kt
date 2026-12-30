@@ -9,22 +9,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.io.InputStream
-import java.security.MessageDigest
+import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 
 internal fun deliveryDocumentDigest(input: InputStream, expectedSize: Long, current: () -> Boolean): String? {
     if (expectedSize !in 1L..MAX_DAV_UPLOAD_BYTES.toLong()) return null
-    val digest = MessageDigest.getInstance("SHA-256")
-    val buffer = ByteArray(64 * 1024)
-    var remaining = expectedSize
-    while (remaining > 0) {
-        if (!current()) return null
-        val count = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
-        if (count <= 0 || count > remaining) return null
-        digest.update(buffer, 0, count)
-        remaining -= count
-    }
-    if (!current() || input.read() != -1 || !current()) return null
-    return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    return IndependentReadbackWitness.checkedDigest(input, expectedSize) { !current() }?.sha256
 }
 
 /** Selecting a document alone never reads it or contacts the reviewed WebDAV Place. */

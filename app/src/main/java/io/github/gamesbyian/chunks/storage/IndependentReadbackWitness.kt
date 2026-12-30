@@ -13,29 +13,36 @@ internal object IndependentReadbackWitness {
      */
     fun read(size: Long, openByIdentity: () -> InputStream?,
              cancelled: () -> Boolean = { false }): OwnedPublicationRecovery.Digest? {
-        if (size < 0 || cancelled()) return null
+        if (size < 0 || stopped(cancelled)) return null
         return try {
-            val input = openByIdentity() ?: return null
-            val digest = MessageDigest.getInstance("SHA-256")
-            val bytes = ByteArray(32 * 1024)
-            var count = 0L
-            input.use { stream ->
-                while (true) {
-                    if (cancelled() || Thread.currentThread().isInterrupted) return@use null
-                    val n = stream.read(bytes)
-                    if (n < 0) break
-                    if (n == 0 || n.toLong() > size - count) return@use null
-                    count += n
-                    digest.update(bytes, 0, n)
-                }
-                if (count != size) return@use null
-                val sha256 = digest.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
-                OwnedPublicationRecovery.Digest(count, sha256)
-            }
+            openByIdentity()?.use { input -> checkedDigest(input, size, cancelled) }
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {
             null
         }
     }
+
+    /** Read exactly [size] bytes and EOF from a borrowed, already identified stream. */
+    fun checkedDigest(
+        input: InputStream, size: Long, cancelled: () -> Boolean
+    ): OwnedPublicationRecovery.Digest? {
+        if (size < 0 || stopped(cancelled)) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(size.coerceIn(1L, 64L * 1024).toInt())
+        var remaining = size
+        while (remaining > 0) {
+            if (stopped(cancelled)) return null
+            val requested = minOf(remaining, buffer.size.toLong()).toInt()
+            val count = input.read(buffer, 0, requested)
+            if (count !in 1..requested) return null
+            digest.update(buffer, 0, count)
+            remaining -= count
+        }
+        if (stopped(cancelled) || input.read() != -1 || stopped(cancelled)) return null
+        return OwnedPublicationRecovery.Digest(size, digest.digest().toHexString())
+    }
+
+    private fun stopped(cancelled: () -> Boolean): Boolean =
+        Thread.currentThread().isInterrupted || cancelled()
 }
