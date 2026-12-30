@@ -1,0 +1,41 @@
+package io.github.gamesbyian.chunks.engine
+
+import java.lang.ref.Reference
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentStatus
+import org.libtorrent4j.swig.status_flags_t
+
+/** The explicit query overload creates a new, owned torrent_status, unlike the cached status() overload. */
+internal inline fun <T> TorrentHandle.withOwnedStatus(fields: status_flags_t, copy: (TorrentStatus) -> T): T {
+    val status = status(fields)
+    try {
+        return copy(status)
+    } finally {
+        status.swig().delete()
+    }
+}
+
+/** A scalar copy of the current run flags. Tests verify these four masks fit libtorrent4j's integer view. */
+@JvmInline
+internal value class NativeObservedRunFlags(private val bits: Int) {
+    val paused get() = bits and pausedMask != 0
+    val automaticallyManaged get() = bits and managedMask != 0
+    val stopped get() = paused && !automaticallyManaged
+    val uploadOnly get() = bits and uploadOnlyMask != 0
+    val stopWhenReady get() = bits and stopWhenReadyMask != 0
+
+    private companion object {
+        val pausedMask = TorrentFlags.PAUSED.to_int()
+        val managedMask = TorrentFlags.AUTO_MANAGED.to_int()
+        val uploadOnlyMask = TorrentFlags.UPLOAD_MODE.to_int()
+        val stopWhenReadyMask = TorrentFlags.STOP_WHEN_READY.to_int()
+    }
+}
+
+/** The native flag view is borrowed from the status. It must be read while that status remains reachable. */
+internal fun TorrentStatus.runFlags(): NativeObservedRunFlags = try {
+    NativeObservedRunFlags(flags().to_int())
+} finally {
+    Reference.reachabilityFence(this)
+}
