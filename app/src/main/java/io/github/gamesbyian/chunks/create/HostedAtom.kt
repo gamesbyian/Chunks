@@ -6,8 +6,8 @@ import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import io.github.gamesbyian.chunks.readCompleteBody
 import io.github.gamesbyian.chunks.storage.sha256
-import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 
 /** Anonymous readback only. Never send the local feed, its digest or saved sign-ins. */
@@ -91,25 +91,11 @@ internal class HostedAtom(
         val headers = mapOf("Accept" to PublicShareAtom.MIME, "Accept-Encoding" to "identity",
             "Cache-Control" to "no-cache")
         transport.getSigned(uri, pins, 10_000, headers, current).use { response ->
-            if (response.status != 200 || !current() || response.contentLength > limit) return null
-            response.body().use { input ->
-                val buffer = ByteArray(8192)
-                val out = ByteArrayOutputStream()
-                while (current()) {
-                    val count = input.read(buffer)
-                    if (count == -1) {
-                        if (response.contentLength >= 0 && response.contentLength != out.size().toLong()) return null
-                        val bytes = out.toByteArray()
-                        // A different, well-formed export still cannot replace this immutable snapshot.
-                        val digest = snapshotDigest(address)
-                        if (digest != null && sha256(bytes) != digest) return null
-                        return bytes
-                    }
-                    if (count <= 0 || count > limit - out.size()) return null
-                    out.write(buffer, 0, count)
-                }
-                return null
-            }
+            if (response.status != 200) return null
+            val bytes = response.readCompleteBody(limit, current) ?: return null
+            // A different, well-formed export still cannot replace this immutable snapshot.
+            val digest = snapshotDigest(address)
+            return bytes.takeIf { (digest == null || sha256(it) == digest) && current() }
         }
     }
 }

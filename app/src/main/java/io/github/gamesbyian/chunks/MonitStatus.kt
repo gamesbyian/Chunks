@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.rpc.HttpRpcAuthorization
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
-import io.github.gamesbyian.chunks.rpc.readAtMost
 import java.net.InetAddress
 import java.net.URI
 
@@ -33,10 +32,9 @@ internal class MonitStatus(
         }
         check(current())
         return transport.getSigned(uri, pins, 8000, headers + ("Authorization" to auth), current).use {
-            check(it.status == 200 && it.contentLength <= 32768 && current() &&
+            check(it.status == 200 && current() &&
                 it.header("Content-Type")?.substringBefore(';')?.trim() == "text/plain")
-            val bytes = it.body().use { input -> input.readAtMost(32769) }
-            check(bytes.size <= 32768 && current())
+            val bytes = checkNotNull(it.readCompleteBody(32_768, current))
             val report = parse(service, bytes.decodeToString(throwOnInvalidSequence = true), kind)
             check(current())
             "$root · $service\n$report"

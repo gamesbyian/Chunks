@@ -11,6 +11,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
@@ -29,6 +30,27 @@ internal interface TorrentLinkHop : AutoCloseable {
     val contentLength: Long
     fun header(name: String): String?
     fun body(): InputStream
+}
+
+/** One complete bounded body for an identified response. Status and representation belong to the caller. */
+internal fun TorrentLinkHop.readCompleteBody(maxBytes: Int, current: () -> Boolean): ByteArray? {
+    val declared = contentLength
+    if (declared > maxBytes || !current()) return null
+    val limit = if (declared < 0) maxBytes else declared.toInt()
+    val buffer = ByteArray(minOf(limit, 8191) + 1)
+    val output = ByteArrayOutputStream(minOf(limit, buffer.size))
+    body().use { input ->
+        while (current()) {
+            val remaining = limit - output.size()
+            val count = input.read(buffer, 0, minOf(buffer.size - 1, remaining) + 1)
+            if (count < 0) {
+                return if (current() && (declared < 0 || remaining == 0)) output.toByteArray() else null
+            }
+            if (count == 0 || count > remaining) return null
+            output.write(buffer, 0, count)
+        }
+    }
+    return null
 }
 
 internal fun interface TorrentLinkTransport {

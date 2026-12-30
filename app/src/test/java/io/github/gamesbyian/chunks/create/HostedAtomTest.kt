@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.create
 
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
+import java.io.ByteArrayInputStream
 import java.net.InetAddress
 import java.net.URI
 import org.junit.Assert.*
@@ -12,6 +13,8 @@ class HostedAtomTest {
     private val expected = "feed".encodeToByteArray()
     private var payload = expected
     private var code = 200
+    private var declaredLength = -1L
+    private var onEof = {}
     private var calls = 0
     private val transport = object : TorrentLinkTransport {
         override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop = error("unexpected")
@@ -22,9 +25,12 @@ class HostedAtomTest {
             assertEquals(setOf("Accept", "Accept-Encoding", "Cache-Control"), headers.keys)
             return object : TorrentLinkHop {
                 override val status = code
-                override val contentLength = -1L
+                override val contentLength = declaredLength
                 override fun header(name: String): String? = null
-                override fun body() = payload.inputStream()
+                override fun body() = object : ByteArrayInputStream(payload) {
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                        super.read(buffer, offset, length).also { if (it == -1) onEof() }
+                }
                 override fun close() = Unit
             }
         }
@@ -56,6 +62,20 @@ class HostedAtomTest {
         code = 302
         assertFalse(reader.inspect(url, expected) { true } == HostedAtom.Check.Exact)
         assertEquals(5, calls)
+    }
+
+    @Test fun declaredLengthAndConsentMustStillMatchAtEndOfInput() {
+        declaredLength = expected.size.toLong()
+        assertEquals(HostedAtom.Check.Exact, reader.inspect(url, expected) { true })
+        declaredLength++
+        assertEquals(HostedAtom.Check.Unconfirmed, reader.inspect(url, expected) { true })
+        declaredLength -= 2
+        assertEquals(HostedAtom.Check.Unconfirmed, reader.inspect(url, expected) { true })
+
+        var allowed = true
+        declaredLength = -1L
+        onEof = { allowed = false }
+        assertEquals(HostedAtom.Check.Unconfirmed, reader.inspect(url, expected) { allowed })
     }
 
     @Test fun unsafeOrExpiredReviewNeverConnects() {

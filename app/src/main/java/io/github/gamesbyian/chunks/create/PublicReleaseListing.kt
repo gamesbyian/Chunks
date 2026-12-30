@@ -6,10 +6,10 @@ import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import io.github.gamesbyian.chunks.readCompleteBody
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
-import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.URI
 import org.json.JSONObject
@@ -88,21 +88,8 @@ internal class PublicReleaseListing(
         val headers = mapOf("Accept" to "application/json", "Cache-Control" to "no-cache") + signIn
         transport.getSigned(URI("$base$suffix"), pins, 10000, headers, current).use { response ->
             if (response.status == 404) onMissing()
-            if (response.status != 200 || response.contentLength > LIMIT) return null
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            response.body().use { input ->
-                while (current()) {
-                    val count = input.read(buffer)
-                    if (count == -1) {
-                        if (response.contentLength >= 0 && response.contentLength != out.size().toLong()) return null
-                        return out.toByteArray().decodeToString(throwOnInvalidSequence = true)
-                    }
-                    if (count <= 0 || count > LIMIT - out.size()) return null
-                    out.write(buffer, 0, count)
-                }
-            }
-            return null
+            if (response.status != 200) return null
+            return response.readCompleteBody(LIMIT, current)?.decodeToString(throwOnInvalidSequence = true)
         }
     }
 
