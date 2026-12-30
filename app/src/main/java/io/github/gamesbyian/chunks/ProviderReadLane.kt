@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ContentResolver
+import android.net.Uri
 import android.os.CancellationSignal
+import java.io.InputStream
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
 import kotlin.coroutines.EmptyCoroutineContext
@@ -64,5 +67,36 @@ internal class ProviderReadLane(capacity: Int) {
                 caller.resume(null)
             }
         }
+    }
+}
+
+/** One read-only descriptor lifetime for small documents explicitly chosen for review. */
+internal object ProviderDocumentRead {
+    private val reads = ProviderReadLane(2)
+
+    suspend fun <T> read(
+        resolver: ContentResolver, uri: Uri, unavailable: () -> T, busy: () -> T,
+        inspect: (InputStream, ProviderReadLane.Read) -> T
+    ): T {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) return unavailable()
+        val result = reads.execute { read ->
+            val signal = read.documentSignal()
+            val value = try {
+                val provider = resolver.acquireUnstableContentProviderClient(uri)
+                    ?: return@execute Result.success(unavailable())
+                provider.use {
+                    val asset = it.openAssetFile(uri, "r", signal) ?: return@execute Result.success(unavailable())
+                    asset.use { descriptor ->
+                        descriptor.createInputStream().use { input -> inspect(input, read) }
+                    }
+                }
+            } catch (_: java.io.IOException) { unavailable() }
+            catch (_: android.os.RemoteException) { unavailable() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: RuntimeException) { unavailable() }
+            // A completed nullable inspection must not look like a rejected worker slot.
+            Result.success(value)
+        }
+        return if (result == null) busy() else result.getOrThrow()
     }
 }

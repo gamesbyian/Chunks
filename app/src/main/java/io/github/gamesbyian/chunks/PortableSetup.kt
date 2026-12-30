@@ -40,8 +40,6 @@ import java.net.URI
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -174,17 +172,13 @@ internal object PortableSetup {
     /** Explicit temporary document grant only. No filename/MIME trust, no
      *  persistable grant, no profile storage, no raw document retention.
      */
-    fun readDocument(resolver: ContentResolver, uri: Uri, cancelled: () -> Boolean): Parsed {
+    suspend fun readDocument(resolver: ContentResolver, uri: Uri): Parsed {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT)
             return Parsed.Refused("Only Android content documents are accepted")
-        return try {
-            val input = resolver.openInputStream(uri)
-                ?: return Parsed.Refused("The selected setup file could not be opened")
-            readStream(input, cancelled)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            Parsed.Refused("The selected setup file could not be read")
+        return ProviderDocumentRead.read<Parsed>(resolver, uri,
+            { Parsed.Refused("The selected setup file could not be opened") },
+            { Parsed.Refused("Earlier document reads are still waiting for their providers.") }) { input, read ->
+            readStream(input) { !read.active }
         }
     }
 
@@ -253,10 +247,7 @@ internal fun PortableSetupPanel(
                 reading = false
             } else scope.launch {
                 try {
-                    parsed = withContext(Dispatchers.IO) {
-                        val request = currentCoroutineContext()
-                        PortableSetup.readDocument(context.contentResolver, uri) { !request.isActive }
-                    }
+                    parsed = PortableSetup.readDocument(context.contentResolver, uri)
                 } finally {
                     reading = false
                 }
