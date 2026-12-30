@@ -20,11 +20,14 @@ import io.github.gamesbyian.chunks.PortableSetupPanel
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -45,10 +48,12 @@ class SaveFileTest {
     private val bytes = byteArrayOf(1, 2, 3)
 
     class Documents : ContentProvider() {
+        var beforeWrite: () -> Unit = {}
         override fun onCreate() = true
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
             val file = File(requireNotNull(uri.path))
             if (!file.exists() || file.name == "refuses" && mode != "r") throw FileNotFoundException()
+            if (mode != "r") beforeWrite()
             return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
         }
         override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
@@ -59,7 +64,8 @@ class SaveFileTest {
     }
 
     private fun uri(file: File) = Uri.parse("content://save.test${file.path}")
-    @Before fun provider() { Robolectric.setupContentProvider(Documents::class.java, "save.test") }
+    private lateinit var provider: Documents
+    @Before fun setUpProvider() { provider = Robolectric.setupContentProvider(Documents::class.java, "save.test") }
 
     @Test fun onlyAnEmptyFileIsWrittenToAndEveryProblemIsTold() {
         val fresh = temp.newFile("fresh")
@@ -136,6 +142,38 @@ class SaveFileTest {
         rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(uri(file))) }
         settle()
         assertEquals("a.bin", SaveFile.outcome?.name)
+        assertArrayEquals(bytes, file.readBytes())
+    }
+
+    @Test fun oneRequestOwnsTheSaveUntilProviderWriteAndReadbackFinish() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        provider.beforeWrite = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        val file = temp.newFile("first.bin")
+        rule.runOnUiThread { SaveFile.start(rule.activity, "first.bin", "text/plain", bytes) }
+        val asked = shadowOf(rule.activity).nextStartedActivityForResult
+        rule.runOnUiThread {
+            shadowOf(rule.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(uri(file)))
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            rule.runOnUiThread { SaveFile.start(rule.activity, "second.bin", "text/plain", byteArrayOf(9)) }
+            assertNull(shadowOf(rule.activity).nextStartedActivityForResult)
+            assertEquals("second.bin", SaveFile.outcome?.name)
+            assertEquals(false, SaveFile.outcome?.saved)
+        } finally {
+            release.countDown()
+        }
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (SaveFile.outcome?.name != "first.bin" && System.nanoTime() < deadline) {
+            rule.waitForIdle()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals("first.bin", SaveFile.outcome?.name)
+        assertEquals(true, SaveFile.outcome?.saved)
         assertArrayEquals(bytes, file.readBytes())
     }
 }
