@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -240,20 +241,16 @@ class InstalledBiglyBtQueueTest {
                 val action = if (start) "Start" else "Stop"
                 val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)
                 LazyComposeActions.activateOnce(rule, toggle, 45_000)
-                reportContains("$action: confirmed")
-                if (start) {
-                    rule.waitUntil(30_000) {
-                        rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Stop"))
-                            .fetchSemanticsNodes().size == 1
-                    }
-                    assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)).fetchSemanticsNodes().size)
+                val nextAction = if (start) "Stop" else "Start"
+                rule.waitUntil(45_000) {
+                    rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(nextAction))
+                        .fetchSemanticsNodes().size == 1
                 }
                 val latest = runBlocking { profile.inspect() }.snapshot.transfers
                 assertEquals(start, latest.single { it.key == row.key }.started)
                 assertEquals(2, latest.count { it.key != row.key && it.started == false })
             }
-            // A stopped job now permits a registration-only review. A running job never does.
-            assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM)).fetchSemanticsNodes().size)
+            assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_REMOVE_KEEP)).fetchSemanticsNodes().size)
             val app = context
             val bytes = ByteArray(30720) { it.toByte() }
             fun sha1(from: Int, to: Int) = java.security.MessageDigest.getInstance("SHA-1")
@@ -313,17 +310,15 @@ class InstalledBiglyBtQueueTest {
                 })
                 LazyComposeActions.activateOnce(rule, hasTestTag(
                     "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.${preview.infoHashV1}"), 45_000)
-                press("Review BiglyBT controls")
-                val remove = hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)
+                val remove = hasTestTag(ChunksSemantics.TRANSFER_REMOVE)
+                val keepFiles = hasTestTag(ChunksSemantics.TRANSFER_REMOVE_KEEP)
                 LazyComposeActions.activateOnce(rule, remove)
-                reportContains("Remove only this stopped BiglyBT registration.")
-                assertEquals(0, rule.onAllNodes(hasText("Also delete its downloaded files on the remote client"))
-                    .fetchSemanticsNodes().size)
-                press("Cancel remove")
+                rule.waitUntil(30_000) { rule.onAllNodes(keepFiles).fetchSemanticsNodes().size == 1 }
+                LazyComposeActions.activateOnce(rule, hasContentDescription("Cancel removing ${preview.name}"))
                 assertEquals(updated.map { it.key }.toSet(),
                     runBlocking { profile.inspect() }.snapshot.transfers.map { it.key }.toSet())
                 LazyComposeActions.activateOnce(rule, remove)
-                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM))
+                LazyComposeActions.activateOnce(rule, keepFiles)
                 val key = ProtocolOperationReceiptOwner.Key(saved.id, preview.infoHashV1)
                 rule.waitUntil(45_000) {
                     ProtocolOperationReceipts.owner.receipt(key) == null &&
