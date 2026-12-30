@@ -4805,8 +4805,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun registrationCurrent(reviewed: LocalTransferStatus): Boolean {
         val key = reviewed.infoHash
         if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores) return false
-        val handle = handles[key] ?: return false
-        if (!reviewed.matchesRegistration(snapshot(key, handle, readTrackers = false, readAvailability = false))) return false
+        val handle = handles[key]?.takeIf { it.isValid } ?: return false
+        if (reviewed.nativeReviewToken.isBlank() || nativeReviewTokens[key] != reviewed.nativeReviewToken) return false
+        val v2 = basicNativeStatus(handle) { observedStatusIdentity(key, it)?.takeIf { identity -> identity.v2 != null } }
+        if (v2 != reviewed.verifiedV2Identity || handle.savePath() != reviewed.savePath) return false
         return try {
             val bound = resumeEvents?.boundIdentity(key)
             bound?.takeIf { it.v2 != null } == reviewed.verifiedV2Identity
@@ -7328,13 +7330,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         synchronized(this) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
-            val row = snapshot(key, handle) ?: return null
-            val owner = row.uploadOwner()
-            val chosen = if (owner == null) {
-                if (row.metadataKnown || uploadOnlyIntents.present(key)) return null
-                false
-            } else uploadOnlyIntents.chosen(owner) ?: return null
-            handle.status(true).flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero() to chosen
+            basicNativeStatus(handle) { status ->
+                val owner = if (nativeReviewTokens[key].isNullOrBlank()) null else observedStatusIdentity(key, status)
+                val chosen = if (owner == null) {
+                    if (status.hasMetadata() || uploadOnlyIntents.present(key)) return null
+                    false
+                } else uploadOnlyIntents.chosen(owner) ?: return null
+                status.flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero() to chosen
+            }
         }
     } catch (_: Exception) { null }
 
@@ -7371,10 +7374,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(this) {
                 if (!started) return LocalUploadOnlyOutcome.NOT_FOUND
                 val handle = handles[key]?.takeIf { it.isValid } ?: return LocalUploadOnlyOutcome.NOT_FOUND
-                val status = handle.status(true)
+                val status = basicNativeStatus(handle) { it }
                 if (!status.hasMetadata()) return LocalUploadOnlyOutcome.NO_METADATA
                 expected = handle
-                original = snapshot(key, handle) ?: return LocalUploadOnlyOutcome.NOT_FOUND
+                original = projectTransferStatus(key, handle, status, readTrackers = false, readAvailability = false)
                 if (reviewed != null && (!reviewed.matchesRegistration(original) ||
                         reviewed.uploadOwner() != original.uploadOwner() || reviewed.uploadOnlyChosen != original.uploadOnlyChosen))
                     return LocalUploadOnlyOutcome.NOT_SAVED
@@ -9559,6 +9562,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     } catch (_: Exception) { null }
 
+    private fun observedStatusIdentity(hash: String, status: TorrentStatus): TorrentIdentity? =
+        if (status.hasMetadata()) observedIdentity(hash, status.infoHashes) else null
+
+    private inline fun <T> basicNativeStatus(handle: TorrentHandle, read: (TorrentStatus) -> T): T {
+        val fields = org.libtorrent4j.swig.status_flags_t()
+        try {
+            return read(handle.status(fields))
+        } finally {
+            fields.delete()
+        }
+    }
+
     private fun snapshot(
         hash: String,
         handle: TorrentHandle,
@@ -9586,7 +9601,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val error = status.errorCode()?.takeIf { it.isError }?.message
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
-        val observed = if (status.hasMetadata()) observedIdentity(hash, status.infoHashes) else null
+        val observed = observedStatusIdentity(hash, status)
         val completionHold = LocalCompletionEvidence.hold(status) ?: if (shareRecoveryPending(hash, status))
             "Share mode recovery is pending. Check the recorded file choices before starting." else null
         return LocalTransferStatus(
