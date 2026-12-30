@@ -99,15 +99,17 @@ internal data class WebFolder(val base: String, val user: String, val keyed: Boo
 
 /** What the web server said about one file. */
 internal class WebFolderReader(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY, HomeServices.Use.WEBDAV)
+    resolve: ((String) -> List<InetAddress>)? = null,
+    transport: TorrentLinkTransport? = null
 ) {
+    private val route = defaultTorrentLinkRoute(WebTraffic.DELIVERY, HomeServices.Use.WEBDAV, resolve = resolve, transport = transport)
+
     private fun request(folder: WebFolder, secret: String, path: List<String>, first: Long, last: Long, current: () -> Boolean): TorrentLinkHop {
         val plain = folder.address(path)
         // The access key is added only here, to a request for this folder's own server.
         val uri = if (folder.keyed) URI("$plain?$secret") else plain
         if (!current()) throw IOException("The sign-in ended")
-        val pinned = resolve(uri.host)
+        val pinned = route.resolve(uri.host)
         if (!current() || pinned.isEmpty() || !HomeServices.admits(uri, pinned, HomeServices.Use.WEBDAV))
             throw MappedTree.Refused("The web server's address could not be used from here.")
         val headers = buildMap {
@@ -116,7 +118,7 @@ internal class WebFolderReader(
             put("Accept-Encoding", "identity")
             put("Range", "bytes=$first-$last")
         }
-        val response = transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
+        val response = route.transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
         try {
             when (response.status) {
                 401 -> throw WebDavDelivery.SignInRefused()
@@ -169,7 +171,7 @@ internal class WebFolderReader(
     /** Whether another app would reach the same public server directly, as this reader does. */
     fun reachesDirectly(folder: WebFolder): Boolean = try {
         WebTraffic.DELIVERY.raw().isEmpty() && (WebTraffic.DELIVERY.parent?.raw().orEmpty().isEmpty()) &&
-            resolve(URI(folder.base).host).let { it.isNotEmpty() && it.all(TorrentLinkAddressPolicy::allowed) }
+            route.resolve(URI(folder.base).host).let { it.isNotEmpty() && it.all(TorrentLinkAddressPolicy::allowed) }
     } catch (_: Exception) { false }
 
     private companion object { const val TIMEOUT = 20_000 }

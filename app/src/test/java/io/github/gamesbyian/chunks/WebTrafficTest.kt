@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavPlace
 import io.github.gamesbyian.chunks.discovery.*
 import java.io.File
+import java.net.URI
 import java.net.UnknownHostException
 import org.junit.Assert.*
 import org.junit.Test
@@ -43,6 +44,29 @@ class WebTrafficTest {
         } finally {
             record.writeText(changed)
             assertTrue(route.save(changed, before))
+        }
+    }
+
+    @Test fun routeChangeRevokesBothTheCapturedResolverAndTheTransport() {
+        WebTraffic.initialize(RuntimeEnvironment.getApplication())
+        val traffic = WebTraffic.DISCOVERY
+        val before = traffic.raw()
+        val route = "127.0.0.1:1081\nfeeds.example=93.184.216.34"
+        val updated = route.replace("1081", "1082")
+        assertTrue(traffic.save(before, route))
+        try {
+            val paired = defaultTorrentLinkRoute(traffic, HomeServices.Use.SOURCES)
+            val uri = URI("https://feeds.example/read")
+            val pins = paired.resolve(uri.host)
+            assertEquals("93.184.216.34", pins.single().hostAddress)
+            assertTrue(traffic.save(route, updated))
+            assertThrows(UnknownHostException::class.java) { paired.resolve(uri.host) }
+            val refused = assertThrows(TorrentLinkTransportRefusal::class.java) {
+                paired.transport.get(uri, pins, 1_000)
+            }
+            assertEquals(SOURCE_AUTHORITY_CHANGED, refused.message)
+        } finally {
+            assertTrue(traffic.save(traffic.raw(), before))
         }
     }
 

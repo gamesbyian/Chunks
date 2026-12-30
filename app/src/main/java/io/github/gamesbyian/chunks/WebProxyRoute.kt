@@ -271,4 +271,4 @@ internal fun managerHttp(kind: io.github.gamesbyian.chunks.media.MediaManagerKin
 })
 
 internal fun managerHttp(traffic: WebTraffic) = io.github.gamesbyian.chunks.discovery.PinnedServiceHttp(
-    defaultTorrentLinkResolver(traffic), use = HomeServices.Use.MEDIA, traffic = traffic)
+    use = HomeServices.Use.MEDIA, traffic = traffic)

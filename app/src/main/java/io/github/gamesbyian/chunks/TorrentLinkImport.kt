@@ -212,14 +212,17 @@ internal sealed class TorrentLinkResult {
  * confirmation. Messages never contain the link or its query.
  */
 internal class TorrentLinkFetcher(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(homeUse = HomeServices.Use.SOURCES),
+    resolve: ((String) -> List<InetAddress>)? = null,
+    transport: TorrentLinkTransport? = null,
     private val maxBytes: Int = MAX_BYTES,
     private val maxRedirects: Int = 5,
     private val timeoutMs: Int = 15_000,
     private val signIns: DownloadSignInSource = DownloadSignInSource.current,
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    traffic: WebTraffic = WebTraffic.LINKS
 ) {
+    private val route = defaultTorrentLinkRoute(traffic, HomeServices.Use.SOURCES, resolve = resolve, transport = transport)
+
     fun fetch(start: TorrentLinkCheck.Fetchable, local: Boolean = false,
               qBittorrentDocument: Boolean = false, sameSiteOnly: Boolean = false, proceed: () -> Boolean = { true }): TorrentLinkResult {
         if ((!local && start.expectedV2 != null) || start.expectedV1 != null && (!local || start.expectedV2 == null)) return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
@@ -255,7 +258,7 @@ internal class TorrentLinkFetcher(
                 return TorrentLinkResult.Refused(TorrentLinkResult.FEED_REDIRECT)
             secured = secured || encrypted
             val host = hop.uri.host ?: return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
-            val addresses = try { resolve(host).toList() } catch (_: UnknownHostException) {
+            val addresses = try { route.resolve(host).toList() } catch (_: UnknownHostException) {
                 return TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST)
             } catch (_: SecurityException) {
                 return TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE)
@@ -276,7 +279,7 @@ internal class TorrentLinkFetcher(
                     return signIns.lookup(signIn.origin, clock()) == DownloadSignInLookup.Usable(signIn) && proceed()
                 }
                 if (!current()) return TorrentLinkResult.Refused(TorrentLinkResult.STOPPED)
-                transport.getSigned(uri, addresses, timeoutMs, headers, ::current).use { response ->
+                route.transport.getSigned(uri, addresses, timeoutMs, headers, ::current).use { response ->
                     when (response.status) {
                         in 300..399 -> {
                             val location = response.header("Location")

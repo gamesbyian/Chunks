@@ -18,9 +18,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal class CompletionWebhook(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.WEBHOOKS),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.WEBHOOKS, HomeServices.Use.WEBHOOK)
+    resolve: ((String) -> List<InetAddress>)? = null,
+    transport: TorrentLinkTransport? = null
 ) {
+    private val route = defaultTorrentLinkRoute(WebTraffic.WEBHOOKS, HomeServices.Use.WEBHOOK, resolve = resolve, transport = transport)
+
     class Review internal constructor(val label: String, val uri: URI, internal val pins: Set<InetAddress>,
                                       val omitTime: Boolean = false) {
         override fun toString() = "Completion webhook review"
@@ -59,7 +61,7 @@ internal class CompletionWebhook(
             }
         }
         return try {
-            transport.postJsonSigned(review.uri, review.pins.toList(), 8_000, headers, body, current).use { response ->
+            route.transport.postJsonSigned(review.uri, review.pins.toList(), 8_000, headers, body, current).use { response ->
                 if (response.status in 200..299) Outcome.WEBHOOK_ACKNOWLEDGED else Outcome.WEBHOOK_UNACKNOWLEDGED
             }
         } catch (_: TorrentLinkTransportRefusal) {
@@ -71,7 +73,7 @@ internal class CompletionWebhook(
 
     /** Fresh resolution of [review]'s host: true = the reviewed answer, false = changed or not public, null = no answer. */
     fun recheck(review: Review): Boolean? = try {
-        val answer = resolve(review.uri.host)
+        val answer = route.resolve(review.uri.host)
         when {
             answer.isEmpty() -> null
             else -> admittedAddresses(review.uri, answer) == review.pins
@@ -83,7 +85,7 @@ internal class CompletionWebhook(
     }
 
     private fun addresses(uri: URI): Set<InetAddress>? = try {
-        admittedAddresses(uri, resolve(uri.host))
+        admittedAddresses(uri, route.resolve(uri.host))
     } catch (_: UnknownHostException) {
         null
     } catch (_: SecurityException) {

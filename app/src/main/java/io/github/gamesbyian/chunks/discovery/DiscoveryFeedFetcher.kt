@@ -6,12 +6,12 @@ import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkResult
+import io.github.gamesbyian.chunks.TorrentLinkRoute
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
 import io.github.gamesbyian.chunks.WebTraffic
-import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
-import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import io.github.gamesbyian.chunks.create.snapshotDigest
+import io.github.gamesbyian.chunks.defaultTorrentLinkRoute
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.IOException
 import java.net.InetAddress
@@ -45,10 +45,11 @@ class DiscoveryFeedFetcher internal constructor(
     private val timeoutMs: Int = 15_000,
     private val indexers: DiscoveryFeedFetcher? = null
 ) {
-    constructor(gate: DiscoveryGate) : this(gate, defaultTorrentLinkResolver(WebTraffic.DISCOVERY),
-        defaultTorrentLinkTransport(WebTraffic.DISCOVERY, HomeServices.Use.SOURCES), System::currentTimeMillis,
-        indexers = DiscoveryFeedFetcher(gate, defaultTorrentLinkResolver(WebTraffic.INDEXERS),
-            defaultTorrentLinkTransport(WebTraffic.INDEXERS, HomeServices.Use.SOURCES), System::currentTimeMillis))
+    private constructor(gate: DiscoveryGate, route: TorrentLinkRoute, indexers: DiscoveryFeedFetcher? = null) :
+        this(gate, route.resolve, route.transport, System::currentTimeMillis, indexers = indexers)
+
+    constructor(gate: DiscoveryGate) : this(gate, feedRoute(WebTraffic.DISCOVERY),
+        DiscoveryFeedFetcher(gate, feedRoute(WebTraffic.INDEXERS)))
 
     fun refresh(feedUrl: String): FeedFetch {
         val ticket = gate.begin() ?: return FeedFetch.Stopped
@@ -182,18 +183,12 @@ class DiscoveryFeedFetcher internal constructor(
     }
 
     companion object {
-        internal fun watch(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate,
-            defaultTorrentLinkResolver(WebTraffic.WATCH_FEEDS),
-            defaultTorrentLinkTransport(WebTraffic.WATCH_FEEDS, HomeServices.Use.SOURCES),
-            System::currentTimeMillis, indexers = DiscoveryFeedFetcher(gate,
-                defaultTorrentLinkResolver(WebTraffic.WATCH_INDEXERS),
-                defaultTorrentLinkTransport(WebTraffic.WATCH_INDEXERS, HomeServices.Use.SOURCES),
-                System::currentTimeMillis))
+        private fun feedRoute(traffic: WebTraffic) = defaultTorrentLinkRoute(traffic, HomeServices.Use.SOURCES)
 
-        internal fun intake(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate,
-            defaultTorrentLinkResolver(WebTraffic.INTAKE_FEEDS),
-            defaultTorrentLinkTransport(WebTraffic.INTAKE_FEEDS, HomeServices.Use.SOURCES),
-            System::currentTimeMillis)
+        internal fun watch(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate, feedRoute(WebTraffic.WATCH_FEEDS),
+            DiscoveryFeedFetcher(gate, feedRoute(WebTraffic.WATCH_INDEXERS)))
+
+        internal fun intake(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate, feedRoute(WebTraffic.INTAKE_FEEDS))
 
         const val SNAPSHOT_CHANGED = "The feed does not match the Chunks snapshot link. Ask the publisher for a current link."
         const val NOT_HTTPS = "Chunks reads feeds over HTTPS only. Use the feed's https:// address."
