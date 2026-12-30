@@ -330,7 +330,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientRpcHttp.kt",
   "kind": "runCatching",
-  "fingerprint": "bd372b8fec5bdf82f0a9c472",
+  "fingerprint": "453d01f515d5bbd7358c05b0",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "The dispatched worker has no suspension points. It forwards its result or exception through the continuation and records worker retirement in finally. Cancellation closes the call socket and the routing bracket awaits retirement before rethrowing cancellation."
