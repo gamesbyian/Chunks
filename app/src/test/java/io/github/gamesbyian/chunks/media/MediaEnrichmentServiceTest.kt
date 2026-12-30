@@ -34,6 +34,21 @@ class MediaEnrichmentServiceTest {
         assertNull(MediaQuerySanitizer.movieAlternative(query("Ocean's 8 2018 m1080p")))
     }
 
+    @Test fun exactFallbackDiscardsNonexactTitleBeforeDeduplicatingProviderReferences() {
+        val original = (MediaQuerySanitizer.fromRecognition(rec("Star Trek 8 - First Contact 1996 m1080p"))
+            as MediaQueryDecision.Allowed).query
+        val fallback = requireNotNull(MediaQuerySanitizer.movieAlternative(original))
+        val exact = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "1996"), MediaKind.MOVIE,
+            "Star Trek: First Contact", 1996, attribution = MediaAttribution("TMDB", "test", null))
+        val candidates = listOf(exact.copy(title = "Star Trek: Generations"), exact,
+            exact.copy(ref = MediaMetadataCacheKey("tmdb", "movie", "1997"), year = 1997))
+
+        val result = MediaCandidateMatcher.match(fallback, candidates, exactTitleOnly = true)
+            as MediaMatchDecision.Confident
+        assertEquals(exact, result.best.candidate)
+        assertEquals(listOf(true, false), result.ranked.map { it.eligible })
+    }
+
     @Test fun explicitlyDisabledOnlineLookupNeverSendsRequests() {
         val http = FakeMediaHttp()
         val r = service(http, TvMazeProvider()).lookup(rec("Babylon.5.S02E07.mkv"),

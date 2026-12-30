@@ -128,21 +128,23 @@ class MediaEnrichmentService(
             return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
 
         // Keep contenders from both searches, including results the original wording did not score highly.
-        val combined = candidates.mapNotNull { candidate ->
-            val first = MediaCandidateMatcher.score(query, candidate)
-            val second = MediaCandidateMatcher.score(alternative, candidate)
-            candidate.takeIf { (first.eligible && first.titleSimilarity >= MediaCandidateMatcher.CONFIDENT_TITLE_SIMILARITY) ||
-                (second.eligible && second.titleSimilarity == 1.0) }
-        }
-        val exactAlternative = combined.any { candidate ->
-            val scored = MediaCandidateMatcher.score(alternative, candidate)
-            scored.eligible && scored.titleSimilarity == 1.0
+        var exactAlternative = false
+        val combined = buildList {
+            for (candidate in candidates) {
+                val second = MediaCandidateMatcher.score(alternative, candidate)
+                if (second.eligible && second.titleSimilarity == 1.0) {
+                    exactAlternative = true
+                    add(candidate)
+                } else {
+                    val first = MediaCandidateMatcher.score(query, candidate)
+                    if (first.eligible && first.titleSimilarity >= MediaCandidateMatcher.CONFIDENT_TITLE_SIMILARITY)
+                        add(candidate)
+                }
+            }
         }
         if (!exactAlternative) return (if (original.status == MediaLookupStatus.NOT_FOUND) alternate else original)
             .copy(attempts = original.attempts + alternate.attempts)
-        val plausible = combined.fold(emptyList<MediaCandidate>()) { kept, candidate ->
-            if (kept.any { MediaCandidateMatcher.sameRecord(it, candidate) }) kept else kept + candidate
-        }
+        val plausible = MediaCandidateMatcher.distinctWorks(combined.asSequence())
         val attempts = original.attempts + alternate.attempts
         if (plausible.size > 1) return MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW,
             alternates = plausible.take(12), attempts = attempts, message = "Several works fit this release name")
@@ -225,10 +227,7 @@ class MediaEnrichmentService(
             }
             if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
             observe(candidates)
-            val applicable = if (exactAlternative) candidates.filter {
-                MediaCandidateMatcher.score(query, it).titleSimilarity == 1.0
-            } else candidates
-            when (val m = MediaCandidateMatcher.match(query, applicable, episodeTitle)) {
+            when (val m = MediaCandidateMatcher.match(query, candidates, episodeTitle, exactTitleOnly = exactAlternative)) {
                 is MediaMatchDecision.Confident -> {
                     val refined = refine(provider, m.best.candidate, query, requestHttp)
                     if (confident == null) {
@@ -262,11 +261,11 @@ class MediaEnrichmentService(
             // alternatives remained unresolved, an automatic poster would risk
             // assigning the wrong series/release. Keep the later result as an
             // explicit candidate rather than silently elevating it to verified.
-            val competingWorks = review.filter { it.eligible &&
-                it.titleSimilarity >= MediaCandidateMatcher.CONFIDENT_TITLE_SIMILARITY }
-                .map { it.candidate }.fold(emptyList<MediaCandidate>()) { kept, next ->
-                    if (kept.any { MediaCandidateMatcher.sameRecord(it, next) }) kept else kept + next
-                }
+            val competingWorks = MediaCandidateMatcher.distinctWorks(
+                review.asSequence().filter {
+                    it.eligible && it.titleSimilarity >= MediaCandidateMatcher.CONFIDENT_TITLE_SIMILARITY
+                }.map { it.candidate }
+            )
             if (competingWorks.size >= 2) {
                 return MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW, null,
                     (listOf(found) + competingWorks).distinctBy { it.ref }.take(12),
