@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferState
-import java.util.LinkedHashMap
 
 /**
  * Observed (not inferred) growth of a torrent's libtorrent counters.
@@ -44,7 +43,7 @@ internal class LocalProgressHistory(
     }
 
     private data class Scope(val identity: TorrentIdentity?, val registration: String, val place: String,
-        val wanted: Long, val phase: LocalTransferState, val waiting: String?)
+        val wanted: Long, val phase: LocalTransferState, val waiting: PayloadWaitReason?)
 
     private class Window(
         var first: Point,
@@ -52,7 +51,7 @@ internal class LocalProgressHistory(
         val scope: Scope
     )
 
-    private val history = LinkedHashMap<String, Window>(16, 0.75f, true)
+    private val history = HashMap<String, Window>()
 
     fun clear() = history.clear()
 
@@ -61,17 +60,16 @@ internal class LocalProgressHistory(
      * hashes present in this specific fresh frame, never stale prior records.
      */
     fun observe(items: List<LocalTransferStatus>, elapsedMs: Long): Map<String, ObservedDelta> {
-        if (elapsedMs < 0 || items.size > maxTracked ||
-            items.map { it.infoHash }.toSet().size != items.size) {
+        val seen = HashSet<String>()
+        if (elapsedMs < 0 || items.size > maxTracked || items.any { !seen.add(it.infoHash) }) {
             clear()
             return emptyMap()
         }
-        val seen = items.mapTo(HashSet()) { it.infoHash }
         history.keys.retainAll(seen)
         val result = LinkedHashMap<String, ObservedDelta>()
         for (item in items) {
             val hash = item.infoHash
-            if (!Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})").matches(hash) ||
+            if (!validLocator(hash) ||
                 item.identityUnresolved || item.verifiedV2Identity?.let { it.v2 == null || it.legacyLocator() != hash } == true ||
                 item.wantedBytes < 0 || item.doneBytes < 0 || item.payloadDownloadedBytes < 0 ||
                 item.payloadUploadedBytes < 0) {
@@ -82,7 +80,7 @@ internal class LocalProgressHistory(
                 item.payloadDownloadedBytes, item.payloadUploadedBytes)
             val existing = history[hash]
             val scope = Scope(item.verifiedV2Identity, item.nativeReviewToken, item.savePath,
-                item.wantedBytes, item.state, item.payloadWait())
+                item.wantedBytes, item.state, item.payloadWaitReason())
             if (existing == null || existing.scope != scope || !existing.last.precedes(next)) {
                 history[hash] = Window(next, next, scope)
                 continue
@@ -110,24 +108,40 @@ internal class LocalProgressHistory(
                 metadataKnown = item.metadataKnown
             )
         }
-        // Bound age and memory even when native inventory churns.
-        while (history.size > maxTracked) history.remove(history.keys.first())
         return result
     }
+
+    private fun validLocator(hash: String) = (hash.length == 40 || hash.length == 64) &&
+        hash.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+}
+
+private enum class PayloadWaitReason(val message: String) {
+    ERROR("Check the transfer error in Details."),
+    FILE_SELECTION("Waiting for file selection."),
+    QUEUE_SLOT("Waiting for an automatic queue slot."),
+    STOPPED("The transfer is stopped."),
+    CHECKING("Checking local files."),
+    METADATA("Waiting for torrent metadata."),
+    UPLOAD_ONLY("Upload-only mode prevents new download requests."),
+    NO_PAYLOAD("No payload bytes selected."),
+    COMPLETE("Selected files are complete."),
+    UNKNOWN("Download activity is unknown.")
 }
 
 /** Describe current native evidence only. A flat counter alone does not identify a fault. */
-internal fun LocalTransferStatus.payloadWait(): String? = when {
-    error != null -> "Check the transfer error in Details."
-    selectionHeld -> "Waiting for file selection."
-    waitingForSlot -> "Waiting for an automatic queue slot."
-    stopped -> "The transfer is stopped."
-    stopsAfterCheck || state == LocalTransferState.CHECKING -> "Checking local files."
-    !metadataKnown || state == LocalTransferState.DOWNLOADING_METADATA -> "Waiting for torrent metadata."
-    uploadOnly -> "Upload-only mode prevents new download requests."
-    wantedBytes == 0L -> "No payload bytes selected."
+internal fun LocalTransferStatus.payloadWait(): String? = payloadWaitReason()?.message
+
+private fun LocalTransferStatus.payloadWaitReason(): PayloadWaitReason? = when {
+    error != null -> PayloadWaitReason.ERROR
+    selectionHeld -> PayloadWaitReason.FILE_SELECTION
+    waitingForSlot -> PayloadWaitReason.QUEUE_SLOT
+    stopped -> PayloadWaitReason.STOPPED
+    stopsAfterCheck || state == LocalTransferState.CHECKING -> PayloadWaitReason.CHECKING
+    !metadataKnown || state == LocalTransferState.DOWNLOADING_METADATA -> PayloadWaitReason.METADATA
+    uploadOnly -> PayloadWaitReason.UPLOAD_ONLY
+    wantedBytes == 0L -> PayloadWaitReason.NO_PAYLOAD
     state == LocalTransferState.FINISHED || state == LocalTransferState.SEEDING ||
-        doneBytes == wantedBytes -> "Selected files are complete."
-    state != LocalTransferState.DOWNLOADING -> "Download activity is unknown."
+        doneBytes == wantedBytes -> PayloadWaitReason.COMPLETE
+    state != LocalTransferState.DOWNLOADING -> PayloadWaitReason.UNKNOWN
     else -> null
 }

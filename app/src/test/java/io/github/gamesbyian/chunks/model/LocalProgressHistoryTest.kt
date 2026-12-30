@@ -106,6 +106,15 @@ class LocalProgressHistoryTest {
         assertTrue(row.copy(metadataKnown = false).payloadWait()!!.contains("metadata"))
     }
 
+    @Test fun acceptsExactAsciiLocatorsWithoutNormalizingOrTrimmingThem() {
+        val history = LocalProgressHistory()
+        val valid = listOf("A".repeat(40), "a".repeat(40), "F".repeat(64))
+        val rejected = listOf("a".repeat(39) + "\n", "Ａ".repeat(40), "a".repeat(41))
+        val hashes = valid + rejected
+        assertTrue(history.observe(hashes.map { item(it) }, 1000).isEmpty())
+        assertEquals(valid, history.observe(hashes.map { item(it, verified = 1) }, 5000).keys.toList())
+    }
+
     @Test fun horizonAndInputCapacityAreBounded() {
         val h = LocalProgressHistory(maxTracked = 1, horizonMs = 6_000, minWindowMs = 3_000)
         h.observe(listOf(item(verified = 1)), 1000)
