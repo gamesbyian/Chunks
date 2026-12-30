@@ -513,8 +513,9 @@ internal object LocalEngineHolder {
         val limits = LocalNetworkSpeedLimitStore(context).read()
         val networks = if (showNetwork || (calendar != null && limits?.caps?.isNotEmpty() == true))
             LocalNetworkKind.observe(context) else null
-        val expected = if (calendar != null && limits != null)
-            limits.cap(calendar.effective(rateLimitsPreferred(context), now)) { networks } else null
+        val expected = calendar?.let {
+            effectiveSpeed(context, it, rateLimitsPreferred(context), now, limits) { networks }
+        }
         val live = engine
         return LocalSpeedStatus(calendar, limits, networks, now, expected, live != null,
             live?.let { runCatching { it.rateLimits() }.getOrNull() })
@@ -539,8 +540,9 @@ internal object LocalEngineHolder {
 
     /** The one limit the engine should have now: normal or calendar, lowered for the current network. */
     private fun effectiveSpeed(context: Context, calendar: LocalSpeedCalendarState, normal: LocalRateLimits, now: Instant,
-        network: LocalNetworkSpeedLimits? = LocalNetworkSpeedLimitStore(context).read()): LocalRateLimits? =
-        network?.cap(calendar.effective(normal, now)) { LocalNetworkKind.observe(context) }
+        network: LocalNetworkSpeedLimits? = LocalNetworkSpeedLimitStore(context).read(),
+        observeNetwork: () -> Set<LocalNetworkKind>? = { LocalNetworkKind.observe(context) }): LocalRateLimits? =
+        network?.cap(calendar.effective(normal, now), observeNetwork)
 
     /** As with the calendar: a running engine confirms the new effective limit before anything is saved. */
     @Synchronized
