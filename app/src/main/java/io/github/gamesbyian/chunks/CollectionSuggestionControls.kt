@@ -116,8 +116,7 @@ internal fun collectionNameSuggestions(originalName: String, rules: List<Collect
         if (rule.collection in registeredNames && rule.matches(originalName))
             add(CollectionNameSuggestion(rule.collection, "Saved original-name rule matched “${rule.phrase}”."))
     }
-    val inferred = Classifier.suggest(originalName)
-    inferred.collection?.let { collection ->
+    Classifier.collectionHint(originalName)?.let { collection ->
         add(CollectionNameSuggestion(collection, "Offline classification recognized the franchise in the original name."))
     }
 }.distinctBy { it.collection.lowercase(java.util.Locale.ROOT) }

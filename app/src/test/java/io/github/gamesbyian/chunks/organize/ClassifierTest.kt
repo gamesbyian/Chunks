@@ -33,4 +33,16 @@ class ClassifierTest {
         assertEquals(0, unknown.confidence)
         assertNull(unknown.collection)
     }
+
+    @Test fun categoryAndCollectionQueriesPreserveTheirPartsOfTheFullHint() {
+        val names = listOf(
+            "Star Trek/folder-only.xyz", "library\\Star.Trek.episode.S03E04.xyz",
+            "Spider-Man.no-extension", "books\\Name.EPUB", "part.mkv.exe", ""
+        )
+        for (name in names) {
+            val full = Classifier.suggest(name)
+            assertEquals(name, full.category == "Unsorted", Classifier.needsSorting(name))
+            assertEquals(name, full.collection, Classifier.collectionHint(name))
+        }
+    }
 }

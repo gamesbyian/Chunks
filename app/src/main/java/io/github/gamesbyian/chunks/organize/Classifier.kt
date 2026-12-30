@@ -21,25 +21,40 @@ object Classifier {
     private val music = setOf("flac", "mp3", "ogg", "m4a", "opus")
     private val video = setOf("mkv", "mp4", "avi", "mov", "webm")
 
+    private fun basename(path: String) = path.substringAfterLast('/').substringAfterLast('\\')
+
+    private fun readableName(base: String) = base.replace(normalizedSeparators, " ")
+
+    private fun extension(base: String) = base.lowercase().substringAfterLast('.', "")
+
+    private fun extensionCategory(ext: String): String? = when (ext) {
+        in comics -> "Comics"
+        in books -> "Books"
+        in music -> "Music"
+        in video -> "Video"
+        else -> null
+    }
+
+    private fun franchise(readable: String): String? = when {
+        starTrek.containsMatchIn(readable) -> "Star Trek"
+        spiderMan.containsMatchIn(readable) -> "Spider-Man"
+        else -> null
+    }
+
+    internal fun collectionHint(filename: String): String? = franchise(readableName(basename(filename)))
+
+    internal fun needsSorting(filename: String): Boolean {
+        val base = basename(filename)
+        return extensionCategory(extension(base)) == null && !episode.containsMatchIn(readableName(base))
+    }
+
     fun suggest(filename: String): Suggestion {
-        val base = filename.substringAfterLast('/').substringAfterLast('\\')
-        val lower = base.lowercase()
-        val readable = base.replace(normalizedSeparators, " ")
-        val collection = when {
-            starTrek.containsMatchIn(readable) -> "Star Trek"
-            spiderMan.containsMatchIn(readable) -> "Spider-Man"
-            else -> null
-        }
-        val ext = lower.substringAfterLast('.', "")
+        val base = basename(filename)
+        val readable = readableName(base)
+        val collection = franchise(readable)
+        val ext = extension(base)
         val hasEpisode = episode.containsMatchIn(readable)
-        val category = when {
-            hasEpisode -> "TV"
-            ext in comics -> "Comics"
-            ext in books -> "Books"
-            ext in music -> "Music"
-            ext in video -> "Video"
-            else -> "Unsorted"
-        }
+        val category = if (hasEpisode) "TV" else extensionCategory(ext) ?: "Unsorted"
         val reasons = buildList {
             if (hasEpisode) add("Recognized season/episode pattern")
             if (ext.isNotEmpty()) add("File extension: $ext")
