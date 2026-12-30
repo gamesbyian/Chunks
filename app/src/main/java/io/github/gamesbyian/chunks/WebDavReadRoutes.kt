@@ -8,7 +8,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,8 +59,7 @@ internal class WebDavReadTree(
  */
 internal object WebDavReadRoutes {
     private class SignIn { @Volatile var open = true; lateinit var tree: MappedTree; lateinit var place: WebDavPlace }
-    private val signIns = HashMap<String, SignIn>()
-    private val changes = mutableIntStateOf(0)
+    private val signIns = ReadRouteSignIns<SignIn> { it.open = false }
 
     @androidx.annotation.VisibleForTesting
     internal var server: () -> WebDavDelivery = { WebDavDelivery() }
@@ -76,36 +74,29 @@ internal object WebDavReadRoutes {
 
     fun label(value: String): String? = LocalFolderDeliveries.DavRoute.of(value)?.let { "${it.user} · ${it.folder}" }
 
-    fun signedIn(value: String): Boolean {
-        changes.intValue
-        return synchronized(signIns) { value in signIns }
-    }
+    fun signedIn(value: String): Boolean = signIns.contains(value)
 
     fun signIn(value: String, password: String): Boolean {
         if (password.length !in 1..512) return false
         val place = LocalFolderDeliveries.DavRoute.of(value)?.place(password) as? WebDavPlace ?: return false
-        signOut(value)
         val entry = SignIn()
         entry.place = place
         entry.tree = WebDavReadTree(place, server()) { entry.open }
-        synchronized(signIns) { signIns[value] = entry }
-        changes.intValue++
+        signIns.replace(value, entry)
         return true
     }
 
     fun signOut(value: String) {
-        val old = synchronized(signIns) { signIns.remove(value) } ?: return
-        old.open = false
-        changes.intValue++
+        signIns.replace(value, null)
     }
 
     /** Separately confirmed: one new folder under this route's folder. The read tree never writes. */
     fun upload(value: String, name: String, current: () -> Boolean): WebDavSeedUpload {
-        val entry = synchronized(signIns) { signIns[value] } ?: throw IOException("Sign in first")
+        val entry = signIns[value] ?: throw IOException("Sign in first")
         return WebDavSeedUpload(server(), entry.place, name, signedIn = { entry.open }) { entry.open && current() }
     }
 
-    fun tree(value: String): MappedTree = synchronized(signIns) { signIns[value]?.tree } ?: SignedOut
+    fun tree(value: String): MappedTree = signIns[value]?.tree ?: SignedOut
 
     private object SignedOut : MappedTree {
         override fun root(): MappedTree.Node? = null

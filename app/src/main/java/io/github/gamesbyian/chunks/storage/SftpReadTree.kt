@@ -6,6 +6,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.util.EnumSet
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import net.schmizz.sshj.SSHClient
@@ -52,10 +53,14 @@ internal class SftpReadTree(
     private var session: Session? = null
     private var active = 0
     private var use = 0L
+    private var idleClose: ScheduledFuture<*>? = null
     private var closed = false
 
     @Synchronized private fun begin(): Session {
         if (closed || !current()) throw IOException("SFTP sign-in ended")
+        idleClose?.cancel(false)
+        idleClose = null
+        use++
         val live = session?.takeIf { it.ssh.isConnected && it.ssh.isAuthenticated } ?: run {
             drop()
             val ssh = SftpDelivery.connect(place.host, place.port, place.user, place.pin, route, login, { current() }, false)
@@ -66,14 +71,20 @@ internal class SftpReadTree(
             catch (failure: Exception) { ssh.close(); throw failure }
         }
         active++
-        use++
         return live
     }
 
     @Synchronized private fun end() {
         active--
         val seen = ++use
-        if (active == 0) idle.schedule({ synchronized(this) { if (active == 0 && use == seen) drop() } }, IDLE_SECONDS, TimeUnit.SECONDS)
+        if (active == 0 && !closed) idleClose = idle.schedule({
+            synchronized(this) {
+                if (active == 0 && use == seen) {
+                    idleClose = null
+                    drop()
+                }
+            }
+        }, IDLE_SECONDS, TimeUnit.SECONDS)
     }
 
     private fun drop() {
@@ -85,6 +96,9 @@ internal class SftpReadTree(
 
     @Synchronized override fun close() {
         closed = true
+        use++
+        idleClose?.cancel(false)
+        idleClose = null
         drop()
     }
 

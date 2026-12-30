@@ -9,7 +9,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,8 +61,7 @@ internal class SftpSession(
  */
 internal object SftpReadRoutes {
     private class SignIn(val tree: SftpReadTree, val session: SftpSession)
-    private val signIns = HashMap<String, SignIn>()
-    private val changes = mutableIntStateOf(0)
+    private val signIns = ReadRouteSignIns<SignIn> { it.session.close() }
 
     fun isSftp(value: String) = value.startsWith("sftp:")
 
@@ -77,59 +75,48 @@ internal object SftpReadRoutes {
         return place?.takeIf { encode(it) == value }
     }
 
-    fun signedIn(value: String): Boolean {
-        changes.intValue
-        return synchronized(signIns) { value in signIns }
-    }
+    fun signedIn(value: String): Boolean = signIns.contains(value)
 
     /** Every route with a sign-in held now. */
-    fun signedIn(): List<String> {
-        changes.intValue
-        return synchronized(signIns) { signIns.keys.sorted() }
-    }
+    fun signedIn(): List<String> = signIns.routes()
 
     /** A separate connection as this sign-in. It ends with the sign-in. */
     fun connect(value: String, current: () -> Boolean): SSHClient {
-        val entry = synchronized(signIns) { signIns[value] } ?: throw IOException("Sign in first")
+        val entry = signIns[value] ?: throw IOException("Sign in first")
         return entry.session.connect(current)
     }
 
     fun signIn(value: String, password: String): Boolean {
         val place = place(value) ?: return false
         if (password.length !in 1..512) return false
-        signOut(value)
         val session = SftpSession(place, password)
         val entry = SignIn(SftpReadTree(place, session.route, session::live, session.login), session)
-        synchronized(signIns) { signIns[value] = entry }
-        changes.intValue++
+        signIns.replace(value, entry)?.tree?.close()
         return true
     }
 
     /** Off main when a connection may be open. Every reader using it stops. */
     fun signOut(value: String) {
-        val old = synchronized(signIns) { signIns.remove(value) } ?: return
-        old.session.close()
-        changes.intValue++
-        old.tree.close()
+        signIns.replace(value, null)?.tree?.close()
     }
 
-    fun tree(value: String): MappedTree = synchronized(signIns) { signIns[value]?.tree } ?: SignedOut
+    fun tree(value: String): MappedTree = signIns[value]?.tree ?: SignedOut
 
     /** A recovery review stays bound to the exact pinned sign-in used for discovery. */
     class RecoveryAccess(val tree: SftpReadTree, val current: () -> Boolean)
 
     fun recoveryAccess(value: String): RecoveryAccess? {
         val place = place(value) ?: return null
-        val session = synchronized(signIns) { signIns[value]?.session } ?: return null
-        fun current() = synchronized(signIns) { signIns[value]?.session === session && session.live() }
+        val session = signIns[value]?.session ?: return null
+        fun current() = signIns[value]?.session === session && session.live()
         return RecoveryAccess(SftpReadTree(place, session.route, ::current, session.login, strict = true), ::current)
     }
 
     /** Separately confirmed: one new folder under this route's root, on its own connection. The read tree never writes. */
     fun upload(value: String, name: String, current: () -> Boolean): SftpSeedUpload {
         val place = place(value) ?: throw IOException("Not an SFTP folder")
-        val entry = synchronized(signIns) { signIns[value] } ?: throw IOException("Sign in first")
-        return SftpSeedUpload({ entry.session.connect(current) }, place.root, name) { entry.session.open && current() }
+        val entry = signIns[value] ?: throw IOException("Sign in first")
+        return SftpSeedUpload({ entry.session.connect(current) }, place.root, name) { entry.session.live() && current() }
     }
 
     private object SignedOut : MappedTree {

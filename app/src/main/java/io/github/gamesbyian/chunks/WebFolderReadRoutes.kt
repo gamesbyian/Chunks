@@ -13,7 +13,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -202,38 +201,30 @@ internal class WebFolderTree(private val folder: WebFolder, private val secret: 
  */
 internal object WebFolderReadRoutes {
     private class SignIn { @Volatile var open = true; lateinit var tree: MappedTree }
-    private val signIns = HashMap<String, SignIn>()
-    private val changes = mutableIntStateOf(0)
+    private val signIns = ReadRouteSignIns<SignIn> { it.open = false }
 
     @androidx.annotation.VisibleForTesting
     internal var server: () -> WebFolderReader = { WebFolderReader() }
 
     fun isWebFolder(route: String) = route.startsWith(WebFolder.PREFIX)
 
-    fun signedIn(route: String): Boolean {
-        changes.intValue
-        return WebFolder.of(route)?.needsSecret == false || synchronized(signIns) { route in signIns }
-    }
+    fun signedIn(route: String): Boolean = WebFolder.of(route)?.needsSecret == false || signIns.contains(route)
 
     fun signIn(route: String, secret: String): Boolean {
         val folder = WebFolder.of(route) ?: return false
         if (folder.needsSecret && secret.length !in 1..512) return false
-        signOut(route)
         val entry = SignIn()
         entry.tree = WebFolderTree(folder, secret, server()) { entry.open }
-        synchronized(signIns) { signIns[route] = entry }
-        changes.intValue++
+        signIns.replace(route, entry)
         return true
     }
 
     fun signOut(route: String) {
-        val old = synchronized(signIns) { signIns.remove(route) } ?: return
-        old.open = false
-        changes.intValue++
+        signIns.replace(route, null)
     }
 
     fun tree(route: String): MappedTree {
-        synchronized(signIns) { signIns[route]?.tree }?.let { return it }
+        signIns[route]?.tree?.let { return it }
         val folder = WebFolder.of(route)
         return if (folder != null && !folder.needsSecret) WebFolderTree(folder, "", server()) { true } else SignedOut
     }

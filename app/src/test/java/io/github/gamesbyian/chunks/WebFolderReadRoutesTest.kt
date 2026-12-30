@@ -15,6 +15,10 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.URI
 import java.util.Random
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -71,6 +75,35 @@ class WebFolderReadRoutesTest {
 
     private fun folder(address: String, user: String = "") = WebFolder.review(address, user) as WebFolder.Review.Folder
     private fun refused(address: String, user: String = "") = (WebFolder.review(address, user) as WebFolder.Review.Refused).why
+
+    @Test fun replacingAnOverlappingSignInRetiresTheExposedReader() {
+        val route = folder("https://example.test/downloads/", "account").folder.encode()
+        val firstEntered = CountDownLatch(1)
+        val finishFirst = CountDownLatch(1)
+        val calls = AtomicInteger()
+        WebFolderReadRoutes.server = {
+            if (calls.incrementAndGet() == 1) {
+                firstEntered.countDown()
+                check(finishFirst.await(5, TimeUnit.SECONDS))
+            }
+            FakeWebServer().reader()
+        }
+        val first = FutureTask { WebFolderReadRoutes.signIn(route, "first-fixture") }
+        Thread(first, "first folder sign-in").start()
+        try {
+            assertTrue(firstEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(WebFolderReadRoutes.signIn(route, "second-fixture"))
+            val exposed = WebFolderReadRoutes.tree(route)
+            assertNotNull(exposed.root())
+            finishFirst.countDown()
+            assertTrue(first.get(5, TimeUnit.SECONDS))
+            assertNull(exposed.root())
+            assertNotNull(WebFolderReadRoutes.tree(route).root())
+        } finally {
+            finishFirst.countDown()
+            try { first.get(5, TimeUnit.SECONDS) } finally { WebFolderReadRoutes.signOut(route) }
+        }
+    }
 
     @Test fun seedhostDiscoveryBindsTheSavedAccountRootAndVerifiedRangeReader() = runBlocking {
         val login = io.github.gamesbyian.chunks.rpc.RemoteCredentials(
