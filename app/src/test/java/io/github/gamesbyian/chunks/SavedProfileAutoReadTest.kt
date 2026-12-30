@@ -30,6 +30,12 @@ class SavedProfileAutoReadTest {
         assertEquals("3 failed reads in a row. Next retry in 4 minutes.", mode.retryText(3, 1_000L, 1_000L))
     }
 
+    @Test fun activeClientBacksOffAfterAFirstReadFailsBeforeAnyListing() {
+        val mode = RemoteInventoryRefresh.THIRTY_SECONDS
+        assertFalse(mode.due(false, 1, false, 1_000L, 60_999L))
+        assertTrue(mode.due(false, 1, false, 1_000L, 61_000L))
+    }
+
     @Test fun activeClientReadsCountFailuresFromEveryCaller() {
         val reads = ActiveRemoteReads()
         reads.observe(loading = false, failed = false, now = 1)
