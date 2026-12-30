@@ -65,6 +65,28 @@ class LocalCompletionNoticePrivacyTest {
         manager.cancel(741)
     }
 
+    @Test fun retiredLocalEngineCannotPostACompletionAfterItsFinalRead() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val watches = LocalCompletionNotices.watches
+        val row = LocalTransferStatus(
+            infoHash = "c".repeat(40), name = "Fixture", state = LocalTransferState.DOWNLOADING,
+            stopped = false, progressPpm = 100_000, wantedBytes = 100, doneBytes = 10,
+            payloadDownloadedBytes = 10, payloadUploadedBytes = 0, peers = 1, savePath = "/fixture",
+            error = null, nativeReviewToken = "retiring-registration"
+        )
+        val done = row.copy(state = LocalTransferState.SEEDING, doneBytes = 100, progressPpm = 1_000_000)
+        assertTrue(watches.watch(row, listOf(0)))
+        var current = true
+        LocalCompletionNotices.observe(context, listOf(done), engineCurrent = { current }) {
+            current = false
+            LocalCompletionObservation(done, listOf(0), verifiedFilesComplete = true)
+        }
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(LocalCompletionWatches.Outcome.DELIVERY_BLOCKED,
+            watches.outcomes.value[LocalCompletionWatches.key(done)])
+    }
+
     @Test fun membershipRequiresJournalThenFreshExactHybridAndLeavesBothAliasesUntouched() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val owner = LocalCompletionNotices
