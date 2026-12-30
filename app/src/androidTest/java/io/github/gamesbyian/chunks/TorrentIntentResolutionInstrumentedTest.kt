@@ -69,7 +69,7 @@ class TorrentIntentResolutionInstrumentedTest {
             .addCategory(Intent.CATEGORY_BROWSABLE)
         assertTrue("Android did not register Chunks for uppercase magnet VIEW",
             chunksCanHandle(intent))
-        val normalized = ExternalMagnetInput.fromIntent(intent)
+        val normalized = (ExternalAddSource.fromIntent(intent) as? ExternalAddSource.Magnet)?.value
         assertTrue("Expected only lower-case URI scheme normalization",
             normalized == "magnet:?" + mixed.substring("MAGNET:?".length))
         assertTrue("The resolved source must retain normal explicit Add review",

@@ -63,6 +63,16 @@ class SharedCreateDocumentTest {
         assertTrue(SharedCreateDocument.fromIntent(multiple) is SharedCreateDocument.Request.Unusable)
     }
 
+    @Test fun aMalformedStreamIsRefusedEvenWhenTheClipContainsAReadableDocument() {
+        val malformed = share(alias = true, stream = null).apply {
+            putExtra(Intent.EXTRA_STREAM, "not a Uri")
+            clipData = ClipData.newRawUri("same", doc)
+        }
+        assertTrue(SharedCreateDocument.fromIntent(malformed) is SharedCreateDocument.Request.Unusable)
+        malformed.removeExtra(Intent.EXTRA_STREAM)
+        assertEquals(SharedCreateDocument.Request.File(doc), SharedCreateDocument.fromIntent(malformed))
+    }
+
     @Test fun aSharedFileOpensTheCreateReviewListedButNotYetBuilt() {
         Robolectric.setupContentProvider(CreateTorrentSourceTest.FakeProvider::class.java, CreateTorrentSourceTest.AUTHORITY)
         val tree = DocumentsContract.buildTreeDocumentUri(CreateTorrentSourceTest.AUTHORITY, "root")

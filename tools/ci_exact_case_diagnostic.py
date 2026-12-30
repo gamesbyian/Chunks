@@ -86,6 +86,11 @@ INSTALLED_GROUPS = {
         PKG + "InstalledCreateShareHandoffInstrumentedTest#installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo",
         CASES["installed"]["create-share-review"],
     ),
+    "android-source-handoff": (
+        CASES["installed"]["external-source-refusal"],
+        CASES["installed"]["create-share-review"],
+        PKG + "ExternalClipMagnetUriInstrumentedTest#contradictionsMultipleItemsAndDocumentUrisStayFailClosed",
+    ),
     # Actual same-class prefix in native shard 49080305512/1. The receipt
     # records whether AndroidJUnitRunner executes that order again.
     "discovery-viewport-predecessors": (

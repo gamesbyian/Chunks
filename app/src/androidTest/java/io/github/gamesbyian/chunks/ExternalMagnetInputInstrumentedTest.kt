@@ -12,6 +12,9 @@ import org.junit.runner.RunWith
 /** Android Parcelable contract, not a mock text-only magnet decoder. */
 @RunWith(AndroidJUnit4::class)
 class ExternalMagnetInputInstrumentedTest {
+    private fun admittedMagnet(intent: Intent?) =
+        (ExternalAddSource.fromIntent(intent) as? ExternalAddSource.Magnet)?.value
+
     private val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40) +
         "&dn=Public%20test"
 
@@ -20,13 +23,13 @@ class ExternalMagnetInputInstrumentedTest {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, SpannableString("  $magnet  "))
         }
-        assertEquals(magnet, ExternalMagnetInput.fromIntent(styled))
-        assertEquals(magnet, ExternalMagnetInput.fromIntent(
+        assertEquals(magnet, admittedMagnet(styled))
+        assertEquals(magnet, admittedMagnet(
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, magnet)
             }))
-        assertEquals(magnet, ExternalMagnetInput.fromIntent(
+        assertEquals(magnet, admittedMagnet(
             Intent(Intent.ACTION_VIEW, Uri.parse(magnet))))
     }
 
@@ -38,8 +41,8 @@ class ExternalMagnetInputInstrumentedTest {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, SpannableString(" $mixed "))
         }
-        assertEquals(expected, ExternalMagnetInput.fromIntent(send))
-        assertEquals(expected, ExternalMagnetInput.fromIntent(
+        assertEquals(expected, admittedMagnet(send))
+        assertEquals(expected, admittedMagnet(
             Intent(Intent.ACTION_VIEW, Uri.parse(mixed))))
         assertEquals(ExternalAddSource.Magnet(expected),
             ExternalAddSource.fromIntent(send))
@@ -53,7 +56,7 @@ class ExternalMagnetInputInstrumentedTest {
         // instead of being silently dropped by intake.
         val incomplete = "MAGNET:?xt=urn:btih:abc"
         assertEquals("magnet:?xt=urn:btih:abc",
-            ExternalMagnetInput.fromIntent(Intent(Intent.ACTION_SEND).apply {
+            admittedMagnet(Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, incomplete)
             }))
@@ -67,17 +70,15 @@ class ExternalMagnetInputInstrumentedTest {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, Uri.parse(magnet))
         }
-        assertNull(ExternalMagnetInput.fromIntent(wrongParcelable))
         assertNull(ExternalAddSource.fromIntent(wrongParcelable))
         val wrongNumber = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, 42)
         }
-        assertNull(ExternalMagnetInput.fromIntent(wrongNumber))
         assertNull(ExternalAddSource.fromIntent(wrongNumber))
         // The exact same input as a genuine CharSequence still reaches the
         // regular visible review, never triggering a mutation in this test.
-        assertEquals(magnet, ExternalMagnetInput.fromIntent(
+        assertEquals(magnet, admittedMagnet(
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, SpannableString(magnet))
@@ -85,13 +86,13 @@ class ExternalMagnetInputInstrumentedTest {
     }
 
     @Test fun unrelatedOrOversizedSharesNeverBecomeMagnetDrafts() {
-        assertNull(ExternalMagnetInput.fromIntent(
+        assertNull(admittedMagnet(
             Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "https://example.test")))
-        assertNull(ExternalMagnetInput.fromIntent(
+        assertNull(admittedMagnet(
             Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT,
                 SpannableString("magnet:?" + "x".repeat(8192)))))
-        assertNull(ExternalMagnetInput.fromIntent(
+        assertNull(admittedMagnet(
             Intent(Intent.ACTION_SEND_MULTIPLE).putExtra(Intent.EXTRA_TEXT, magnet)))
-        assertNull(ExternalMagnetInput.fromIntent(null))
+        assertNull(admittedMagnet(null))
     }
 }

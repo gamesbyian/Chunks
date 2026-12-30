@@ -22,48 +22,25 @@ internal object SharedTorrentDocument {
     )
 
     fun fromIntent(intent: Intent?): Uri? {
-        if (intent == null) return null
-        val clip = when (intent.action) {
-            Intent.ACTION_VIEW, Intent.ACTION_SEND -> try {
-                intent.clipData
-            } catch (_: RuntimeException) {
-                return null
-            }
-            else -> return null
-        }
-        if (clip != null && clip.itemCount != 1) return null
-        val clipUri = clip?.getItemAt(0)?.uri
-        val uri = when (intent.action) {
-            Intent.ACTION_VIEW -> {
-                val viewed = intent.data ?: return null
-                if (clipUri != null && clipUri != viewed) return null
-                viewed
-            }
-            Intent.ACTION_SEND -> {
-                // Android may supply EXTRA_STREAM and ClipData together to grant
-                // access to the same document. Never silently choose one of
-                // multiple or conflicting URIs: this screen reviews one torrent.
-                // An external sender may put a String, integer or a broken
-                // Parcelable into EXTRA_STREAM. Android's typed retrieval can
-                // throw while unparcelling/casting it; do not crash Add or
-                // treat incidental EXTRA_TEXT as the chosen replacement.
-                @Suppress("DEPRECATION")
-                val streamUri = try {
-                    intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-                } catch (_: RuntimeException) {
-                    return null
+        return try {
+            when (intent?.action) {
+                Intent.ACTION_VIEW -> {
+                    val viewed = intent.data ?: return null
+                    val clip = intent.clipData
+                    if (clip != null && clip.itemCount != 1) return null
+                    val grantUri = clip?.getItemAt(0)?.uri
+                    viewed.takeIf { (grantUri == null || grantUri == it) && accepts(it, intent) }
                 }
-                // A present-but-invalid EXTRA_STREAM must not quietly fall
-                // back to a different ClipData URI, even when Android's
-                // getParcelableExtra returns null instead of throwing.
-                if (intent.hasExtra(Intent.EXTRA_STREAM) && streamUri == null) return null
-                if (streamUri != null && clipUri != null && streamUri != clipUri) return null
-                streamUri ?: clipUri
+                Intent.ACTION_SEND -> (SharedAndroidItem.read(intent) as? SharedAndroidItem.One)?.uri
+                    ?.takeIf { accepts(it, intent) }
+                else -> null
             }
-            else -> null
-        } ?: return null
+        } catch (_: RuntimeException) { null }
+    }
+
+    fun accepts(uri: Uri, intent: Intent): Boolean {
         // No file:// or HTTP(S) source, even when a caller lies about its type.
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return null
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
         val mime = intent.type?.trim()?.lowercase(java.util.Locale.ROOT)
         // A provider's content URI may end in an opaque row ID. The Android
         // chooser cannot inspect DISPLAY_NAME, and synchronous provider queries
@@ -74,9 +51,7 @@ internal object SharedTorrentDocument {
         // without filling in Intent.type. Admit that handoff provisionally,
         // as for generic binary, and require the same bounded metainfo read.
         val androidResolvedViewType = mime == null && intent.action == Intent.ACTION_VIEW
-        if (!androidResolvedViewType && mime !in acceptedTypes && mime != "application/octet-stream") return null
-        // Neither a filename, declared type nor URI is proof of metainfo.
-        return uri
+        return androidResolvedViewType || mime in acceptedTypes || mime == "application/octet-stream"
     }
 
     interface ComparisonInput {

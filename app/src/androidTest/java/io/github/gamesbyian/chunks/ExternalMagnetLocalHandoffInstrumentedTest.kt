@@ -16,6 +16,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -206,6 +207,7 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
         var primaryFailure: Throwable? = null
         var scenario: ActivityScenario<MainActivity>? = null
         val launchIntent = sourceIntent(first).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertEquals(ExternalAddSource.TorrentDocument(first), ExternalAddSource.fromIntent(launchIntent))
         val selectedSource = hasText("Selected .torrent: $name")
         fun captureFailure(failure: Throwable) {
             // A disposable fixture-only display, with a fixed stage and error
@@ -227,7 +229,7 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
             val opened = ActivityScenario.launch<MainActivity>(launchIntent).also { scenario = it }
             stage = "first-review"
             rule.waitUntil(20_000) {
-                rule.onAllNodes(selectedSource).fetchSemanticsNodes().size == 1
+                rule.onAllNodes(selectedSource).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
             }
             stage = "replacement-intent"
             opened.onActivity { it.startActivity(sourceIntent(refused)) }

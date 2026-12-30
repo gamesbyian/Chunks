@@ -45,6 +45,7 @@ on:
           - discovery-comparison-viewport
           - discovery-viewport-predecessors
           - external-source-refusal
+          - android-source-handoff
           - foreign-partial-rebind
           - clipboard-prose
           - clipboard-ownership

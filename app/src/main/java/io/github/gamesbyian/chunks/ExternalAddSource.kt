@@ -42,68 +42,38 @@ internal sealed interface ExternalAddSource {
     }
 
     companion object {
-        fun fromIntent(intent: Intent?): ExternalAddSource? {
-            return try {
-            // Intent extras and ClipData are untrusted Parcelable input. Even
-            // after document admission refuses a malformed parcel, source
-            // selection can encounter it again. Fail closed for the *whole*
-            // source decision; never fall back to incidental magnet text.
-            SharedTorrentDocument.fromIntent(intent)?.let { return TorrentDocument(it) }
-
-            if (intent?.action == Intent.ACTION_SEND) {
-                // An explicit EXTRA_STREAM is a document handoff even when its
-                // grant/MIME is malformed. Never reinterpret it as a magnet.
-                if (intent.hasExtra(Intent.EXTRA_STREAM)) return null
-                val clip = intent.clipData
-                // Multiple sources are ambiguous even when their URI entries
-                // are accompanied by a plausible EXTRA_TEXT magnet.
-                if (clip != null && clip.itemCount != 1) return null
-                val item = clip?.getItemAt(0)
-                val sharedUri = item?.uri
-                if (sharedUri != null) {
-                    // Browsers may send a single magnet or HTTPS .torrent link
-                    // as a URI-list item, not EXTRA_TEXT. This admits only a
-                    // draft: no remote URL, content URI or local file is read.
-                    val source = sharedTextSource(sharedUri.toString()) ?: return null
-                    // A single item may supply parallel text representations.
-                    // They must identify the *same exact source*: comparing
-                    // only btih would lose tracker/passkey and source intent.
-                    val embeddedText = item.text?.toString()?.trim()
-                    if (!embeddedText.isNullOrEmpty() &&
-                        sharedTextSource(embeddedText) != source) return null
-                    if (intent.hasExtra(Intent.EXTRA_TEXT)) {
-                        val explicitText = runCatching {
-                            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-                        }.getOrNull() ?: return null
-                        if (sharedTextSource(explicitText) != source) return null
-                    }
-                    return source
-                }
-                // ACTION_SEND may carry a single plain-text ClipData item as
-                // well as EXTRA_TEXT. Both are independent source assertions,
-                // not a priority order: a conflicting tracker/passkey or hash
-                // must not be silently replaced by either representation.
-                if (item?.text != null) {
-                    val clipSource = sharedTextSource(item.text.toString()) ?: return null
-                    if (intent.hasExtra(Intent.EXTRA_TEXT)) {
-                        val explicitText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
-                            ?.toString() ?: return null
-                        if (sharedTextSource(explicitText) != clipSource) return null
-                    }
-                    return clipSource
-                }
+        fun fromIntent(intent: Intent?): ExternalAddSource? = try {
+            when (intent?.action) {
+                Intent.ACTION_VIEW -> SharedTorrentDocument.fromIntent(intent)?.let { TorrentDocument(it) }
+                    ?: intent.dataString?.let(::schemeNormalizedMagnet)?.let(::Magnet)
+                Intent.ACTION_SEND -> fromShare(intent)
+                else -> null
             }
+        } catch (_: RuntimeException) {
+            // A malformed parcel refuses the whole source selection.
+            null
+        }
 
-            ExternalMagnetInput.fromIntent(intent)?.let { return Magnet(it) }
-            // Android ACTION_SEND with a pure download link enters the
-            // same editable Add source as a pasted link. Generic HTTPS VIEW
-            // intents remain the browser's, not an app-wide Chunks handler.
-            if (intent?.action == Intent.ACTION_SEND) {
-                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-                text?.let(::sharedTextSource)
-            } else null
-            } catch (_: RuntimeException) {
-                null
+        private fun fromShare(intent: Intent): ExternalAddSource? {
+            val shared = SharedAndroidItem.read(intent) as? SharedAndroidItem.One ?: return null
+            shared.uri?.takeIf { SharedTorrentDocument.accepts(it, intent) }?.let { return TorrentDocument(it) }
+            // An explicit document handoff never turns into a text draft when its type is wrong.
+            if (shared.stream != null) return null
+            val uri = shared.clip?.uri
+            val text = shared.clip?.text?.toString()
+            val source = when {
+                uri != null -> {
+                    val named = sharedTextSource(uri.toString()) ?: return null
+                    if (!text.isNullOrBlank() && sharedTextSource(text) != named) return null
+                    named
+                }
+                text != null -> sharedTextSource(text) ?: return null
+                else -> return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(::sharedTextSource)
+            }
+            // All parallel representations must describe the exact draft, including its query.
+            return source.takeIf {
+                !intent.hasExtra(Intent.EXTRA_TEXT) ||
+                    intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(::sharedTextSource) == source
             }
         }
 
