@@ -1,10 +1,12 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.rpc.withDirectPeerSocket
+import java.io.BufferedInputStream
 import java.io.DataInputStream
+import java.io.EOFException
 import java.io.IOException
 import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.nio.channels.Channels
 
 /**
  * Asks one BitTorrent client, at its own peer port, whether it serves one exact torrent, as any peer would (BEP 3).
@@ -13,21 +15,23 @@ import java.net.Socket
 internal object SeedHandshake {
     enum class Answer { WHOLE, PARTIAL, SERVES, OTHER, NONE }
 
-    fun ask(address: InetAddress, port: Int, infoHash: String, pieces: Int, timeoutMillis: Int = 8_000): Answer {
+    suspend fun ask(address: InetAddress, port: Int, infoHash: String, pieces: Int, timeoutMillis: Int = 8_000): Answer {
         require(port in 1..65535 && pieces > 0 && infoHash.matches(Regex("[0-9a-f]{40}")))
-        val hash = ByteArray(20) { infoHash.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-        return try {
-            Socket(java.net.Proxy.NO_PROXY).use { socket ->
-                socket.connect(InetSocketAddress(address, port), timeoutMillis)
-                socket.soTimeout = timeoutMillis
+        val hash = infoHash.hexToByteArray()
+        var matched = false
+        val answer = try {
+            withDirectPeerSocket(address, port, timeoutMillis) { channel ->
                 val id = "-CK0001-".toByteArray(Charsets.US_ASCII) + ByteArray(12).also(java.security.SecureRandom()::nextBytes)
-                socket.getOutputStream().apply { write(PROTOCOL + ByteArray(8) + hash + id); flush() }
-                val input = DataInputStream(socket.getInputStream())
+                Channels.newOutputStream(channel).write(PROTOCOL + ByteArray(8) + hash + id)
+                val input = DataInputStream(BufferedInputStream(Channels.newInputStream(channel)))
                 val reply = ByteArray(68).also(input::readFully)
-                if (!reply.copyOf(20).contentEquals(PROTOCOL) || !reply.copyOfRange(28, 48).contentEquals(hash)) return Answer.OTHER
-                try { pieceList(input, pieces) } catch (_: IOException) { Answer.SERVES }
+                if (!reply.copyOf(20).contentEquals(PROTOCOL) || !reply.copyOfRange(28, 48).contentEquals(hash))
+                    return@withDirectPeerSocket Answer.OTHER
+                matched = true
+                pieceList(input, pieces)
             }
-        } catch (_: IOException) { Answer.NONE }
+        } catch (_: IOException) { null }
+        return answer ?: if (matched) Answer.SERVES else Answer.NONE
     }
 
     /** The piece list comes first when a client sends one; a few keep-alives or choices may surround it. */
@@ -36,12 +40,22 @@ internal object SeedHandshake {
             val length = input.readInt()
             if (length == 0) return@repeat
             if (length !in 1..MAX_MESSAGE) return Answer.SERVES
-            val body = ByteArray(length).also(input::readFully)
-            if (body[0].toInt() == BITFIELD) {
-                if (length != 1 + (pieces + 7) / 8) return Answer.OTHER
-                val whole = (0 until pieces).all { body[1 + it / 8].toInt() and (0x80 shr it % 8) != 0 }
-                return if (whole) Answer.WHOLE else Answer.PARTIAL
+            if (input.readUnsignedByte() != BITFIELD) {
+                if (input.skipBytes(length - 1) != length - 1) throw EOFException()
+                return@repeat
             }
+            val width = (pieces - 1) / 8 + 1
+            if (length != 1 + width) {
+                if (input.skipBytes(length - 1) != length - 1) throw EOFException()
+                return Answer.OTHER
+            }
+            var whole = true
+            repeat(width) { index ->
+                val required = if (index < width - 1) 0xff else (0xff shl (7 - (pieces - 1) % 8)) and 0xff
+                val current = input.readUnsignedByte()
+                if (current and required != required) whole = false
+            }
+            return if (whole) Answer.WHOLE else Answer.PARTIAL
         }
         return Answer.SERVES
     }
