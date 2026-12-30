@@ -28,7 +28,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalRequiredRoute
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,8 +123,15 @@ internal object LocalVpnRequiredSettings {
  * Follows this app's default network. Each change re-reads the VPN route off the main thread and hands it to
  * [apply]; a lost or non-VPN network becomes a hold.
  */
-internal class LocalVpnRouteMonitor(private val context: Context, private val apply: (LocalRequiredRoute) -> Unit) {
-    private val executor = Executors.newSingleThreadExecutor { task -> Thread(task, "chunks-vpn-route").apply { isDaemon = true } }
+internal class LocalVpnRouteMonitor(
+    private val context: Context,
+    readRoute: () -> LocalRequiredRoute = { LocalVpnRouteSource.read(context) },
+    apply: (LocalRequiredRoute) -> Unit
+) {
+    // Callbacks carry no route data. One queued read will see the latest network after the active apply returns.
+    private val executor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1),
+        { task -> Thread(task, "chunks-vpn-route").apply { isDaemon = true } }, ThreadPoolExecutor.DiscardPolicy())
+    private val sample = Runnable { runCatching { apply(readRoute()) } }
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = refresh()
         override fun onLost(network: Network) = refresh()
@@ -134,7 +143,7 @@ internal class LocalVpnRouteMonitor(private val context: Context, private val ap
         context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(callback) != null
     } catch (_: RuntimeException) { false }
 
-    fun refresh() = executor.execute { runCatching { apply(LocalVpnRouteSource.read(context)) } }
+    fun refresh() = executor.execute(sample)
 }
 
 internal interface LocalVpnRequiredPort {
