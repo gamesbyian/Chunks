@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheReceipt
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -33,18 +34,22 @@ object MediaQueryKeys {
     }
 }
 
-/** Bounded LRU (by observation time) cache; optionally persisted to one app-private JSON file. */
+/** Keeps the most recently observed answers. Cache hits do not change their order. */
 open class InMemoryMediaQueryCache(private val maxEntries: Int = 600) : MediaQueryCache {
     protected val entries = LinkedHashMap<MediaMetadataCacheKey, CachedLookup>()
     @Synchronized override fun get(key: MediaMetadataCacheKey) = entries[key]
     @Synchronized override fun putAll(batch: List<CachedLookup>) {
         if (batch.isEmpty()) return
+        remember(batch)
+        persist()
+    }
+
+    protected fun remember(batch: Iterable<CachedLookup>) {
         for (entry in batch) {
             entries.remove(entry.receipt.key)
             entries[entry.receipt.key] = entry
         }
         while (entries.size > maxEntries) entries.remove(entries.keys.first())
-        persist()
     }
     @Synchronized override fun clear() { entries.clear(); persist() }
     override val size: Int @Synchronized get() = entries.size
@@ -54,20 +59,47 @@ open class InMemoryMediaQueryCache(private val maxEntries: Int = 600) : MediaQue
 class FileMediaQueryCache(private val file: File, maxEntries: Int = 600) : InMemoryMediaQueryCache(maxEntries) {
     init {
         runCatching {
-            if (file.isFile && file.length() < 4_000_000) {
-                Json.parse(file.readText())["entries"]?.array?.forEach { e ->
-                    val r = MediaCodec.receipt(e["r"]) ?: return@forEach
-                    entries[r.key] = CachedLookup(r, e["c"]?.array?.mapNotNull { MediaCodec.candidate(it) } ?: emptyList())
-                }
+            if (file.isFile && file.length() <= MAX_FILE_BYTES) {
+                // The private snapshot is bounded by encoded bytes. Provider-response limits
+                // would reject valid snapshots with long strings or many small typed answers.
+                val snapshot = Json.parseUnique(file.readText(), MAX_FILE_BYTES, MAX_FILE_BYTES / 2)
+                remember(snapshot["entries"]?.array.orEmpty().mapNotNull { entry ->
+                    val receipt = MediaCodec.receipt(entry["r"]) ?: return@mapNotNull null
+                    val candidates = entry["c"]?.array.orEmpty().mapNotNull(MediaCodec::candidate)
+                    CachedLookup(receipt, candidates)
+                })
             }
         }
     }
 
     override fun persist() {
-        val json = Json.obj("v" to Json.num(1), "entries" to Json.arr(entries.values.map {
-            Json.obj("r" to MediaCodec.receipt(it.receipt), "c" to Json.arr(it.candidates.map(MediaCodec::candidate)))
-        }))
-        MediaFiles.atomicWrite(file, json.encode())
+        val newestFirst = ArrayList<ByteArray>(entries.size)
+        var remaining = MAX_FILE_BYTES - HEADER.size - FOOTER.size
+        for (entry in entries.values.toList().asReversed()) {
+            val encoded = Json.obj(
+                "r" to MediaCodec.receipt(entry.receipt),
+                "c" to Json.arr(entry.candidates.map(MediaCodec::candidate)),
+            ).encode().toByteArray(Charsets.UTF_8)
+            val separator = if (newestFirst.isEmpty()) 0 else 1
+            if (encoded.size > MAX_FILE_BYTES - HEADER.size - FOOTER.size) continue
+            if (encoded.size > remaining - separator) break
+            newestFirst.add(encoded)
+            remaining -= encoded.size + separator
+        }
+        val snapshot = ByteArrayOutputStream(MAX_FILE_BYTES - remaining)
+        snapshot.write(HEADER)
+        for ((index, bytes) in newestFirst.asReversed().withIndex()) {
+            if (index > 0) snapshot.write(','.code)
+            snapshot.write(bytes)
+        }
+        snapshot.write(FOOTER)
+        MediaFiles.atomicWrite(file, snapshot.toByteArray())
+    }
+
+    private companion object {
+        const val MAX_FILE_BYTES = 4_000_000
+        val HEADER = """{"v":1,"entries":[""".toByteArray(Charsets.UTF_8)
+        val FOOTER = "]}".toByteArray(Charsets.UTF_8)
     }
 }
 
