@@ -235,11 +235,11 @@ internal object LocalCompletionNotices {
         try {
             webhookLane.execute {
                 try {
-                    val byHash = rows.associateBy { it.infoHash }
-                    CompletionHandoff.runner(context).tickDevice(rows.map {
+                    val byHash by lazy(LazyThreadSafetyMode.NONE) { rows.associateBy { it.infoHash } }
+                    CompletionHandoff.runner(context).tickDevice({ rows.map {
                         CompletionHandoff.Runner.DeviceTransfer(it.infoHash, LocalCompletionWatches.completed(it), LocalCompletionWatches.canWatch(it), it.wantedBytes,
                             LocalCompletionWatches.nativeFailure(it), it.name, localTransferKey(it)?.storedIdentity() ?: it.infoHash)
-                    }, { engineCurrent() && activityVisible(context) }, failed = { row ->
+                    } }, { engineCurrent() && activityVisible(context) }, failed = { row ->
                         val key = LocalCompletionWatches.key(byHash.getValue(row.hash))
                         key.generation.isNotBlank() && readFailure(key)?.let {
                             LocalCompletionWatches.key(it.status) == key && LocalCompletionWatches.nativeFailure(it.status)

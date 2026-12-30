@@ -253,32 +253,57 @@ internal object CompletionHandoff {
 
         private val prefs = context.applicationContext.getSharedPreferences("chunks_completion_handoff_v1", Context.MODE_PRIVATE)
 
-        fun rulesOrNull(): List<Rule>? = synchronized(LOCK) {
-            try {
-                val json = JSONArray(prefs.getString(K_RULES, "[]") ?: "[]")
-                (0 until json.length()).map { decodeRule(json.getJSONObject(it)) }
+        // SharedPreferences remains the authority. Reuse a decode only after reading the exact
+        // current preference value, including during checks against changes from another Store.
+        private val savedRules = SavedJson(K_RULES, "[]") { source ->
+            val json = JSONArray(source)
+            (0 until json.length()).map { decodeRule(json.getJSONObject(it)) }
+        }
+        private val savedJournal = SavedJson(K_JOURNAL, "[]") { source ->
+            val json = JSONArray(source)
+            (0 until json.length()).map { decodeRecord(json.getJSONObject(it)) }
+        }
+        private val savedDispatches = SavedJson(K_SENT, "{}") { source ->
+            val json = JSONObject(source)
+            json.keys().asSequence().associateWith { id ->
+                json.getJSONArray(id).let { a ->
+                    (0 until a.length()).map { a.getString(it).also { hash -> require(validRecordId(hash)) } }
+                }
+            }
+        }
+
+        private inner class SavedJson<T : Any>(
+            private val key: String, private val empty: String, private val decode: (String) -> T
+        ) {
+            private var source: String? = null
+            private var value: T? = null
+
+            fun read(): T? = try {
+                val latest = prefs.getString(key, empty) ?: empty
+                if (latest != source) {
+                    val decoded = decode(latest)
+                    source = latest
+                    value = decoded
+                }
+                value
             } catch (_: Exception) { null }
         }
 
+        fun rulesOrNull(): List<Rule>? = synchronized(LOCK) { savedRules.read() }
         fun rules(): List<Rule> = rulesOrNull().orEmpty()
 
-        fun journalOrNull(): List<Record>? = synchronized(LOCK) {
-            try {
-                val json = JSONArray(prefs.getString(K_JOURNAL, "[]") ?: "[]")
-                (0 until json.length()).map { decodeRecord(json.getJSONObject(it)) }
-            } catch (_: Exception) { null }
-        }
-
+        fun journalOrNull(): List<Record>? = synchronized(LOCK) { savedJournal.read() }
         fun journal(): List<Record> = journalOrNull().orEmpty()
 
-        private fun sentOrNull(): Map<String, List<String>>? = try {
-            val json = JSONObject(prefs.getString(K_SENT, "{}") ?: "{}")
-            json.keys().asSequence().toList().associateWith { id ->
-                json.getJSONArray(id).let { a -> (0 until a.length()).map { a.getString(it).also { h -> require(validRecordId(h)) } } }
-            }
-        } catch (_: Exception) { null }
+        private fun sentOrNull(): Map<String, List<String>>? = savedDispatches.read()
 
-        fun readable(): Boolean = synchronized(LOCK) { rulesOrNull() != null && journalOrNull() != null && sentOrNull() != null }
+        fun readable(): Boolean = synchronized(LOCK) {
+            rulesOrNull() != null && dispatchHistoryReadable()
+        }
+
+        internal fun dispatchHistoryReadable(): Boolean = synchronized(LOCK) {
+            journalOrNull() != null && sentOrNull() != null
+        }
 
         /** The rule's API key, or null when it cannot be opened (the person signs in again by replacing the rule). */
         fun apiKey(ruleId: String): String? = synchronized(LOCK) {
@@ -530,9 +555,10 @@ internal object CompletionHandoff {
          * number of scan requests attempted.
          */
         suspend fun tick(profileId: String, binding: String, ownerCurrent: () -> Boolean, client: () -> TorrentClient): Int {
-            if (!ownerCurrent() || !store.readable()) return 0
-            val due = store.rules().filter { it.profileId == profileId && clock() >= it.nextDueMillis }
-            if (due.isEmpty()) return 0
+            if (!ownerCurrent()) return 0
+            val now = clock()
+            val due = store.rules().filter { it.profileId == profileId && now >= it.nextDueMillis }
+            if (due.isEmpty() || !store.dispatchHistoryReadable()) return 0
             store.settleStale()
             for (rule in due.filter { it.clientBinding != binding }) {
                 // A different server or account under the same saved name: nothing is sent until set up again.
@@ -710,25 +736,37 @@ internal object CompletionHandoff {
         }
 
         /**
-         * One pass over the rules for this device. [verified] freshly proves one transfer's selected files. A transfer
-         * missing from [rows] stays known, because the engine may still be loading: only running again makes it new.
+         * One pass over the rules for this device. [inventory] is read only for eligible rules.
+         * [verified] freshly proves one transfer's selected files; missing rows stay known.
          */
-        fun tickDevice(rows: List<DeviceTransfer>, ownerCurrent: () -> Boolean, failed: (DeviceTransfer) -> Boolean = { false },
-                       verified: (DeviceTransfer) -> Boolean): Int {
-            if (!ownerCurrent() || !store.readable()) return 0
-            val due = store.rules().filter { it.device && (it.webhook || it.here != null) && clock() >= it.nextDueMillis }
-            if (due.isEmpty()) return 0
+        fun tickDevice(inventory: () -> List<DeviceTransfer>, ownerCurrent: () -> Boolean,
+                       failed: (DeviceTransfer) -> Boolean = { false }, verified: (DeviceTransfer) -> Boolean): Int {
+            if (!ownerCurrent()) return 0
+            val now = clock()
+            val due = store.rules().filter { it.device && (it.webhook || it.here != null) && now >= it.nextDueMillis }
+            if (due.isEmpty() || !store.dispatchHistoryReadable()) return 0
             store.settleStale()
             val full = store.fullHistories()
-            val finished = rows.filter { it.finished && it.hash.matches(HASH) }
-            val running = rows.filter { it.running }.flatMap { listOf(it.hash, it.identity) }.toSet()
+            val eligible = due.filter { it.id !in full }
+            if (eligible.isEmpty() || !ownerCurrent()) return 0
+            val rows = inventory()
+            val finished by lazy(LazyThreadSafetyMode.NONE) { rows.filter { it.finished && it.hash.matches(HASH) } }
+            val validErrorRows by lazy(LazyThreadSafetyMode.NONE) { rows.filter { it.hash.matches(HASH) } }
+            val running by lazy(LazyThreadSafetyMode.NONE) {
+                buildSet {
+                    for (row in rows) if (row.running) {
+                        add(row.hash)
+                        add(row.identity)
+                    }
+                }
+            }
             var attempted = 0
-            for (rule in due.filter { it.id !in full }) {
+            for (rule in eligible) {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
                 if (!current()) return attempted
                 if (rule.onError) {
-                    attempted += failures(rule, rows.filter { it.hash.matches(HASH) &&
-                        (!it.failing || rule.known == null || it.hash in rule.known || rule.match?.name(it.name) != false) }, ownerCurrent, failed)
+                    attempted += failures(rule, validErrorRows.filter {
+                        !it.failing || rule.known == null || it.hash in rule.known || rule.match?.name(it.name) != false }, ownerCurrent, failed)
                     continue
                 }
                 if (rule.known == null) {
