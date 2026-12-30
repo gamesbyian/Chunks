@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,13 +17,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import io.github.gamesbyian.chunks.model.LocalNetworkIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -53,10 +50,14 @@ internal data class LocalNetworkSpeedLimits(val caps: Map<LocalNetworkKind, Loca
     fun cap(base: LocalRateLimits, observe: () -> Set<LocalNetworkKind>?): LocalRateLimits {
         if (caps.isEmpty()) return base
         val now = observe()
-        return caps.filterKeys { now == null || it in now }.values.fold(base) { limit, next ->
-            LocalRateLimits(tighter(limit.downloadBytesPerSecond, next.downloadBytesPerSecond),
-                tighter(limit.uploadBytesPerSecond, next.uploadBytesPerSecond))
+        var download = base.downloadBytesPerSecond
+        var upload = base.uploadBytesPerSecond
+        for ((kind, limit) in caps) if (now == null || kind in now) {
+            download = tighter(download, limit.downloadBytesPerSecond)
+            upload = tighter(upload, limit.uploadBytesPerSecond)
         }
+        return if (download == base.downloadBytesPerSecond && upload == base.uploadBytesPerSecond) base
+        else LocalRateLimits(download, upload)
     }
 
     /** Zero is unlimited. */
@@ -85,47 +86,24 @@ internal class LocalNetworkSpeedLimitStore(context: Context) {
     } catch (_: RuntimeException) { false }
 }
 
-internal data class LocalNetworkSpeedStatus(
-    val saved: LocalNetworkSpeedLimits?,
-    val networks: Set<LocalNetworkKind>?,
-    val expected: LocalRateLimits?,
-    val hasLiveEngine: Boolean,
-    val live: LocalRateLimits?
-)
-
 @Composable
-internal fun LocalNetworkSpeedSettings() {
-    var expanded by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp).semantics {
-        stateDescription = if (expanded) "Expanded" else "Collapsed"
-    }) { Text(if (expanded) "Hide limits by network" else "Limits by network…") }
-    if (expanded) LocalNetworkSpeedEditor()
-}
-
-@Composable
-private fun LocalNetworkSpeedEditor() {
+internal fun LocalNetworkSpeedEditor(current: LocalSpeedStatus?, read: () -> LocalSpeedStatus,
+                                     observed: (LocalSpeedStatus) -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf<LocalNetworkSpeedStatus?>(null) }
     var saving by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(context) {
-        while (true) {
-            status = withContext(Dispatchers.IO) { LocalEngineHolder.readNetworkSpeed(context) }
-            delay(2000)
-        }
-    }
-    val current = status ?: return Text("Reading limits by network…")
+    if (current == null) return Text("Reading limits by network…")
     fun save(proposed: LocalNetworkSpeedLimits) {
         if (saving) return
         saving = true
         feedback = null
         scope.launch {
             try {
-                val (confirmed, read) = withContext(Dispatchers.IO) {
-                    LocalEngineHolder.saveNetworkSpeed(context, current.saved, proposed) to LocalEngineHolder.readNetworkSpeed(context)
+                val (confirmed, sample) = withContext(Dispatchers.IO) {
+                    LocalEngineHolder.saveNetworkSpeed(context, current.networkLimits, proposed) to read()
                 }
-                status = read
+                observed(sample)
                 feedback = if (confirmed) "Limits by network saved." else
                     "The limits could not be confirmed. Review the current settings before trying again."
             } catch (cancel: CancellationException) {
@@ -139,7 +117,7 @@ private fun LocalNetworkSpeedEditor() {
         Text("Lower limits for transfers on this device, by the kind of network Android reports. They only lower the " +
             "normal or calendar limits. If more than one kind fits, or Android reports no network, the lowest limits " +
             "apply. Remote clients are not affected.", style = MaterialTheme.typography.bodySmall)
-        val saved = current.saved
+        val saved = current.networkLimits
         if (saved == null) {
             Text("The stored limits by network are unreadable.")
             OutlinedButton(onClick = { save(LocalNetworkSpeedLimits()) }, enabled = !saving,
@@ -149,9 +127,9 @@ private fun LocalNetworkSpeedEditor() {
                 style = MaterialTheme.typography.bodySmall)
             Text(when {
                 !current.hasLiveEngine -> "Limits take effect when the Local engine starts."
-                current.live == null -> "The Local engine's current speed limits could not be read."
-                current.live != current.expected -> "The engine has not confirmed these limits yet. ${speedLimitSummary(current.live)}"
-                else -> speedLimitSummary(current.live)
+                current.liveLimits == null -> "The Local engine's current speed limits could not be read."
+                current.liveLimits != current.expectedLimits -> "The engine has not confirmed these limits yet. ${speedLimitSummary(current.liveLimits)}"
+                else -> speedLimitSummary(current.liveLimits)
             }, style = MaterialTheme.typography.bodySmall)
             LocalNetworkSpeedFields(saved, saving, ::save)
         }

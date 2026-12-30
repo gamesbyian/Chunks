@@ -1045,8 +1045,7 @@ internal fun LocalSpeedLimits() {
         Text("Reset to unlimited (default)")
     }
     result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-    LocalSpeedCalendarSettings()
-    LocalNetworkSpeedSettings()
+    LocalSpeedPolicySettings()
 }
 
 /**

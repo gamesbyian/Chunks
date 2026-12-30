@@ -71,8 +71,10 @@ internal data class LocalSpeedCalendarState(
     }
 }
 
-internal data class LocalSpeedCalendarStatus(
-    val state: LocalSpeedCalendarState?,
+internal data class LocalSpeedStatus(
+    val calendar: LocalSpeedCalendarState?,
+    val networkLimits: LocalNetworkSpeedLimits?,
+    val networks: Set<LocalNetworkKind>?,
     val now: Instant,
     val expectedLimits: LocalRateLimits?,
     val hasLiveEngine: Boolean,
