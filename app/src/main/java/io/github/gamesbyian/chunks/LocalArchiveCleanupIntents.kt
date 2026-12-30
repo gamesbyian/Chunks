@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.engine.LocalVerifiedFileInventory
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
 import java.io.File
@@ -83,19 +85,51 @@ internal object LocalArchiveCleanupIntents {
     fun interrupted(root: Path, engine: LocalTorrentEngine, infoHash: String): List<LocalArchiveSourceCleanup.Origin.Interrupted> {
         val records = records(root)
         if (records.isEmpty()) return emptyList()
-        val inventory = engine.readVerifiedFileInventory(infoHash) ?: return emptyList()
-        val status = inventory.status
-        val identity = status.verifiedV2Identity ?: TorrentIdentity(status.infoHash, null)
-        val place = canonical(status.savePath) ?: return emptyList()
-        val files = inventory.files.associateBy { it.index }
-        return records.filter { record ->
-            record.identity == identity && record.place == place && record.volumes.all { volume ->
-                files[volume.index]?.let { it.path == volume.path && it.sizeBytes == volume.size && !it.wanted && it.priority == 0 } == true
-            } && record.volumes.any { !LocalExclusiveRename.absent(File(status.savePath).toPath().resolve(it.path)) }
-        }.map {
-            LocalArchiveSourceCleanup.Origin.Interrupted(it, status.verifiedV2Identity, status.infoHash,
-                status.nativeReviewToken, status.savePath)
+        val observed = observe(engine, infoHash) ?: return emptyList()
+        return records.mapNotNull { record ->
+            val files = observed.skippedFiles(record) ?: return@mapNotNull null
+            observed.origin(record).takeIf { files.any(observed::present) }
         }
+    }
+
+    data class Recovery(val stopped: Boolean, val remaining: List<LocalTransferFile>)
+
+    /** Re-admit just the selected durable intent under one fresh registration and file observation. */
+    fun recover(root: Path, engine: LocalTorrentEngine, origin: LocalArchiveSourceCleanup.Origin.Interrupted): Recovery? {
+        val record = (try { read(root, origin.record.id) } catch (_: IOException) { null }) ?: return null
+        if (record != origin.record) return null
+        val observed = observe(engine, origin.infoHash) ?: return null
+        if (observed.origin(record) != origin) return null
+        val remaining = observed.skippedFiles(record)?.filter(observed::present)?.takeIf { it.isNotEmpty() } ?: return null
+        return Recovery(observed.status.stopped, remaining)
+    }
+
+    private fun observe(engine: LocalTorrentEngine, infoHash: String): Observation? {
+        val native = engine.readVerifiedFileInventory(infoHash) ?: return null
+        val place = canonical(native.status.savePath) ?: return null
+        return Observation(native, place)
+    }
+
+    private class Observation(inventory: LocalVerifiedFileInventory, private val place: String) {
+        val status = inventory.status
+        private val identity = status.verifiedV2Identity ?: TorrentIdentity(status.infoHash, null)
+        private val root = File(status.savePath).toPath()
+        private val files = inventory.files.associateBy { it.index }
+
+        fun origin(record: Record) =
+            LocalArchiveSourceCleanup.Origin.Interrupted(record, status.verifiedV2Identity, status.infoHash,
+                status.nativeReviewToken, status.savePath)
+
+        fun skippedFiles(record: Record): List<LocalTransferFile>? {
+            if (record.identity != identity || record.place != place) return null
+            return record.volumes.map { volume ->
+                files[volume.index]?.takeIf {
+                    it.path == volume.path && it.sizeBytes == volume.size && !it.wanted && it.priority == 0
+                } ?: return null
+            }
+        }
+
+        fun present(file: LocalTransferFile) = !LocalExclusiveRename.absent(root.resolve(file.path))
     }
 
     private fun records(root: Path): List<Record> = try {

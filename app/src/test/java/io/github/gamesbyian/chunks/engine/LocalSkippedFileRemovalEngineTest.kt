@@ -213,6 +213,15 @@ class LocalSkippedFileRemovalEngineTest {
         val eligible = check { assertEquals(operation, it); "video.mkv" to 9L } as LocalArchiveSourceCleanup.Check.Eligible
         assertEquals(listOf("Release/release.part2.rar"), eligible.volumes.map { it.path })
 
+        assertTrue(check {
+            part1.writeBytes(ByteArray(1))
+            "video.mkv" to 9L
+        } is LocalArchiveSourceCleanup.Check.NotEligible)
+        assertTrue(part1.delete())
+        LocalArchiveCleanupIntents.settle(intents, record.id)
+        assertTrue(check { error("A missing intent must be refused before reading output") } is LocalArchiveSourceCleanup.Check.NotEligible)
+        assertTrue(LocalArchiveCleanupIntents.write(intents, record))
+
         // The same size with other bytes is not the file that was extracted.
         val original = part2.readBytes()
         part2.writeBytes(ByteArray(original.size))
