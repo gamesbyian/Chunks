@@ -4,13 +4,9 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
-import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import android.provider.OpenableColumns
-import android.system.ErrnoException
-import android.system.Os
-import android.system.OsConstants
+import io.github.gamesbyian.chunks.storage.PinnedReadOnlyShare
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.ByteBuffer
@@ -95,66 +91,19 @@ class CreatedTorrentProvider : ContentProvider() {
             file.parentFile != dir || !file.name.endsWith(".torrent") ||
             !Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS))
             throw FileNotFoundException()
-        // Deliberately do NOT preflight the leaf's type by pathname.
-        // The pinned nonblocking descriptor is the only authority below.
+        // The shared reader validates the actual opened descriptor.
         return file
-    }
-
-    private data class PinnedShare(
-        val name: String,
-        val descriptor: ParcelFileDescriptor,
-        val size: Long
-    )
-
-    /**
-     * Pin before inspecting. A foreign FIFO substituted after any earlier
-     * pathname survey would block O_RDONLY forever unless O_NONBLOCK is set.
-     * Reject symbolic links, pipes, multiply linked objects and wrong types
-     * on the ACTUAL open FD. A share URI never authorizes writing or cleanup.
-     *
-     * This is a read-only type/identity gate, not durable per-share inode
-     * ownership evidence against a malicious same-UID regular-file swap.
-     */
-    private fun pinShare(uri: Uri): PinnedShare {
-        val candidate = file(uri)
-        val fd = try {
-            Os.open(candidate.absolutePath,
-                OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or
-                    OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)
-        } catch (e: ErrnoException) {
-            throw FileNotFoundException("Share is unavailable").apply { initCause(e) }
-        }
-        try {
-            val stat = Os.fstat(fd)
-            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L ||
-                stat.st_size < 0L) throw FileNotFoundException("Share is not a unique regular file")
-            return PinnedShare(candidate.name, ParcelFileDescriptor.dup(fd), stat.st_size)
-        } catch (e: ErrnoException) {
-            throw FileNotFoundException("Share identity could not be verified").apply { initCause(e) }
-        } finally {
-            Os.close(fd)
-        }
     }
 
     override fun onCreate() = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Read-only")
-        return pinShare(uri).descriptor
+        return PinnedReadOnlyShare.open(file(uri)).descriptor
     }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor {
-        val pinned = pinShare(uri)
-        return pinned.descriptor.use {
-            val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-            MatrixCursor(columns).apply {
-                addRow(columns.map { when (it) {
-                    OpenableColumns.DISPLAY_NAME -> pinned.name
-                    OpenableColumns.SIZE -> pinned.size
-                    else -> null
-                } }.toTypedArray())
-            }
-        }
+        return PinnedReadOnlyShare.open(file(uri)).query(projection)
     }
 
     override fun getType(uri: Uri) = "application/x-bittorrent"
