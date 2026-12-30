@@ -17,6 +17,7 @@ on:
       - "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/RemoteScreens.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/ChunksBrandHeader.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/CompactRemoteInventoryHeader.kt"
       - "app/src/main/res/font/chunks_extrabold.otf"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/ChunksBrandHeaderInstrumentedTest.kt"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/PersistentRootNavigationInstrumentedTest.kt"
@@ -119,7 +120,7 @@ jobs:
               ("io.github.gamesbyian.chunks.ChunksBrandHeaderInstrumentedTest",
                "largeAccessibilityTypeStillExposesTheWholeHeader"),
               ("io.github.gamesbyian.chunks.ChunksBrandHeaderInstrumentedTest",
-               "brandAndTaglineAreOneAccessibleHeading"),
+               "compactBrandIsOneAccessibleHeading"),
               ("io.github.gamesbyian.chunks.PersistentRootNavigationInstrumentedTest",
                "fourDestinationsRemainDirectlyReachableWithoutBackHistory"),
           }

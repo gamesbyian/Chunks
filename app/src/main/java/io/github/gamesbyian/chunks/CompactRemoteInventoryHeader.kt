@@ -110,7 +110,7 @@ internal fun observedAgeText(ageMillis: Long): String {
     }
 }
 
-/** Small in-app identity; the full illustrated branding belongs to onboarding. */
+/** Shared compact identity for everyday Local and remote navigation. */
 @Composable
 internal fun CompactChunksHeader() {
     DisplayTextScale { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
