@@ -1102,9 +1102,6 @@ internal fun CombinedTransfersScreen(
     val result = searched ?: remember(sources, query.scope) {
         UnifiedTransferCatalog.pending(sources, query.scope)
     }
-    val fileRows = remember(sources, query.scope) {
-        sources.filter { environmentVisible(query.scope, it.environment) }.flatMap { it.transfers }
-    }
     val fileInventory = remember(batchIdentity, policyRevision, privacyVisibilityRevision) { TransferFileInventory() }
     val sourcesByEnvironment = result.sources.associateBy { it.environment }
     // ONE eligibility rule for Details' Start/Stop review and a row's quick Start/Stop.
@@ -2242,6 +2239,9 @@ internal fun CombinedTransfersScreen(
         }
         if (fileMode) {
             item(key = "unified-files") {
+                val fileRows = remember(sources, query.scope) {
+                    sources.filter { environmentVisible(query.scope, it.environment) }.flatMap { it.transfers }
+                }
                 CombinedSelectedFileSearch(emptySet(), fileRows, sourcesByEnvironment, rowLabels, server, serverId,
                     localPrivacy.mayShow, serverPrivacy?.mayShow == true, protocolProfiles, protocolAllowed,
                     protocolOwnerCurrent, protocolSources.listings,
