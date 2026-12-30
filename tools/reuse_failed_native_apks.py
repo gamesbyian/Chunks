@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify a successful debug producer from a failed same-repository native run."""
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -76,7 +77,7 @@ def select(run, jobs, artifacts, repo_id, run_id, attempt):
             artifact(f"chunks-native-add-receipt-shard-{shard}-attempt-{attempt}"), shard)
 
 
-def read_archive(path, limits):
+def read_archive(path, limits, staging):
     with ZipFile(path) as archive:
         members = archive.infolist()
         require(len(members) == len(limits) and {m.filename for m in members} == set(limits),
@@ -85,20 +86,30 @@ def read_archive(path, limits):
             mode = stat.S_IFMT(member.external_attr >> 16)
             require(mode in {0, stat.S_IFREG} and 0 < member.file_size <= limits[member.filename],
                     "unsafe ZIP member")
-        return {m.filename: archive.read(m) for m in members}
+        staging.mkdir()
+        sums = {}
+        for member in members:
+            digest = hashlib.sha256()
+            with archive.open(member) as source, (staging / member.filename).open("xb") as output:
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(block)
+                    output.write(block)
+                require(output.tell() == member.file_size, "incomplete ZIP member")
+            sums[member.filename] = digest.hexdigest()
+        return sums
 
 
-def download(repo, artifact, limits):
+def download(repo, artifact, limits, staging):
     with tempfile.TemporaryFile() as archive:
         subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"],
                        stdout=archive, check=True)
         archive.seek(0)
         require("sha256:" + hashlib.file_digest(archive, "sha256").hexdigest() == artifact["digest"],
                 "downloaded ZIP digest mismatch")
-        return read_archive(archive, limits)
+        return read_archive(archive, limits, staging)
 
 
-def verify_pair(pair, shard, commit, run, run_id, attempt, source, shard_suite):
+def verify_pair(pair, sums, shard, commit, run, run_id, attempt, source, shard_suite):
     tree = commit["tree"]["sha"]
     require(commit["sha"] == source and SHA.fullmatch(tree), "wrong Git commit or tree")
     parents = [p["sha"] for p in commit["parents"]]
@@ -108,10 +119,10 @@ def verify_pair(pair, shard, commit, run, run_id, attempt, source, shard_suite):
     require(shard["source_sha"] == source and str(shard["run_id"]) == str(run_id)
             and str(shard["run_attempt"]) == str(attempt) and shard["suite"] == shard_suite
             and shard["reported_job_status"] == "failure", "wrong failed shard receipt")
-    require(pair["source-sha"] == (source + "\n").encode()
-            and pair["source-tree"] == (tree + "\n").encode(), "wrong APK source or tree")
-    sums = {name: hashlib.sha256(pair[name]).hexdigest() for name in OUTPUTS}
-    require(pair["SHA256SUMS"] == "".join(f"{value}  {name}\n" for name, value in sums.items()).encode(),
+    require((pair / "source-sha").read_bytes() == (source + "\n").encode()
+            and (pair / "source-tree").read_bytes() == (tree + "\n").encode(), "wrong APK source or tree")
+    sums = {name: sums[name] for name in OUTPUTS}
+    require((pair / "SHA256SUMS").read_bytes() == "".join(f"{value}  {name}\n" for name, value in sums.items()).encode(),
             "APK member digest mismatch")
     return tree, sums
 
@@ -129,22 +140,34 @@ def main(run_text, attempt_text, source):
         run, complete(api(f"{root}/attempts/{attempt}/jobs?per_page=100"), "jobs"),
                                  complete(api(f"{root}/artifacts?per_page=100"), "artifacts"),
                                  repo_id, run_id, attempt)
-    shard = json.loads(download(repo, receipt, {"digest.json": 2 * 1024 * 1024})["digest.json"])
-    pair = download(repo, apk, LIMITS)
-    shard_suite = f"api35-native-add-shard-{shard_number}"
-    tree, sums = verify_pair(pair, shard, api(f"repos/{repo}/git/commits/{source}"), run,
-                             run_id, attempt, source, shard_suite)
-    for name, destination in OUTPUTS.items():
-        output = Path(destination)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with output.open("xb") as file:
-            file.write(pair[name])
-    proof = {"run": run_id, "attempt": attempt, "job": build, "artifact": apk["id"],
-             "archive_sha256": apk["digest"], "shard_artifact": receipt["id"],
-             "producer_conclusion": "success", "qualification_conclusion": "failure",
-             "variant": "debug", "source": source, "tree": tree, "apk_sha256": sums}
-    (Path(os.environ["RUNNER_TEMP"]) / "failed-native-producer.json").write_text(
-        json.dumps(proof, sort_keys=True) + "\n")
+    # Keep the staged APKs on the same filesystem as their final debug paths.
+    build_dir = Path("app/build")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=build_dir, prefix="diagnostic-restore-") as directory:
+        staging = Path(directory)
+        shard_path = staging / "shard"
+        download(repo, receipt, {"digest.json": 2 * 1024 * 1024}, shard_path)
+        shard = json.loads((shard_path / "digest.json").read_bytes())
+        pair = staging / "apks"
+        sums = download(repo, apk, LIMITS, pair)
+        shard_suite = f"api35-native-add-shard-{shard_number}"
+        tree, sums = verify_pair(pair, sums, shard, api(f"repos/{repo}/git/commits/{source}"), run,
+                                 run_id, attempt, source, shard_suite)
+        with ExitStack() as rollback:
+            for name, destination in OUTPUTS.items():
+                output = Path(destination)
+                output.parent.mkdir(parents=True, exist_ok=True)
+                # The on-disk proof must precede publication. A hard link
+                # publishes without a second copy or replacing an existing APK.
+                os.link(pair / name, output)
+                rollback.callback(output.unlink)
+            proof = {"run": run_id, "attempt": attempt, "job": build, "artifact": apk["id"],
+                     "archive_sha256": apk["digest"], "shard_artifact": receipt["id"],
+                     "producer_conclusion": "success", "qualification_conclusion": "failure",
+                     "variant": "debug", "source": source, "tree": tree, "apk_sha256": sums}
+            (Path(os.environ["RUNNER_TEMP"]) / "failed-native-producer.json").write_text(
+                json.dumps(proof, sort_keys=True) + "\n")
+            rollback.pop_all()
     print(f"CHUNKS_DIAGNOSTIC_PRODUCER: run={run_id} attempt={attempt} job={build} source={source} build_skipped=true")
 
 
