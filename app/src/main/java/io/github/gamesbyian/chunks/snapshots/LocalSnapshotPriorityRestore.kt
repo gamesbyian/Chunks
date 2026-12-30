@@ -7,14 +7,14 @@ internal class LocalSnapshotPriorityRestore private constructor(
     val target: LocalStoppedFilePriorityReview,
     val files: List<SnapshotFilePriorities.Mapping>
 ) {
-    val changeCount: Int get() = files.zip(target.files).count { (saved, actual) ->
-        saved.level.local != actual.priority
+    val changeCount: Int = files.indices.count { files[it].level.local != target.files[it].priority }
+
+    val desiredByIndex: Map<Int, Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        files.associate { it.file.index to it.level.local }
     }
 
-    val desiredByIndex: Map<Int, Int> get() = files.associate { it.file.index to it.level.local }
-
-    val wouldReselectSkippedFile: Boolean get() = files.zip(target.files).any { (saved, actual) ->
-        actual.priority == 0 && saved.level != SnapshotFilePriorities.Level.SKIP
+    val wouldReselectSkippedFile: Boolean = files.indices.any {
+        target.files[it].priority == 0 && files[it].level != SnapshotFilePriorities.Level.SKIP
     }
 
     companion object {

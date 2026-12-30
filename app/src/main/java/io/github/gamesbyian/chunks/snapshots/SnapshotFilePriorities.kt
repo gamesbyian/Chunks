@@ -65,15 +65,17 @@ internal object SnapshotFilePriorities {
         val expected = layout(preview)
         if (observed == null || expected.size !in 1..MAX_FILES ||
             observed.size != expected.size) return null
-        val rows = expected.zip(observed)
-        // rTorrent's standard f.path is relative to the torrent root, while
-        // native Local paths include it. Require a consistent layout convention.
-        val full = rows.all { (file, row) -> row.file == file }
-        val relative = source == SnapshotManifestV1.Source.RTORRENT && rows.all { (file, row) ->
-            val relativePath = relativeToTorrentRoot(file, preview.name)
-            relativePath != null && row.file == file.copy(path = relativePath)
+        // rTorrent's standard f.path is relative to the torrent root. Layouts must use a consistent convention.
+        val full = expected.indices.all { observed[it].file == expected[it] }
+        if (!full) {
+            if (source != SnapshotManifestV1.Source.RTORRENT) return null
+            if (!expected.indices.all {
+                    val file = expected[it]
+                    val actual = observed[it].file
+                    val path = relativeToTorrentRoot(file, preview.name)
+                    path != null && actual.path == path && actual.index == file.index && actual.sizeBytes == file.sizeBytes
+                }) return null
         }
-        if (!full && !relative) return null
         return observed.map { row ->
             if (source == SnapshotManifestV1.Source.QBITTORRENT) qBittorrentLevel(row.priority) ?: return null
             else Level.entries.singleOrNull {
