@@ -13,10 +13,6 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
-private fun opens(keys: SealingKeys, packed: String): Boolean = runCatching {
-    JSONArray(String(SealedBlob.open(checkNotNull(keys.decryptionKey()), Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8))
-}.isSuccess
-
 /**
  * One user-added source: an RSS/Atom feed, or a Torznab-compatible indexer (Prowlarr, Jackett
  * and similar) searched on request. [url] may hold a private passkey and [apiKey] is a
@@ -87,9 +83,11 @@ internal class FeedSubscriptionStore(
     }
 
     /** Unreadable or tampered records read as no subscriptions; they are never guessed at. */
-    @Synchronized fun list(): List<FeedSubscription> {
+    @Synchronized fun list(): List<FeedSubscription> = observeSubscriptions().orEmpty()
+
+    private fun observeSubscriptions(): List<FeedSubscription>? {
         val result = volatileOnly ?: readPersisted()
-        val next = result.associate { sub ->
+        val next = result.orEmpty().associate { sub ->
             val active = sources[sub.id]
             sub.id to if (active?.source == sub && active.current) active else SourceTicket(sub)
         }
@@ -102,7 +100,10 @@ internal class FeedSubscriptionStore(
     }
 
     /** A portable export reads only the durable roster, without publishing new runtime tickets. */
-    @Synchronized internal fun savedSubscriptions(): List<FeedSubscription> = readPersisted()
+    @Synchronized internal fun savedSubscriptions(): Pair<List<FeedSubscription>, Boolean> {
+        val saved = readPersisted()
+        return saved.orEmpty() to (saved != null && volatileOnly == null)
+    }
 
     internal fun ticket(sub: FeedSubscription): SourceTicket? =
         sources[sub.id]?.takeIf { it.current && it.source == sub }
@@ -146,13 +147,11 @@ internal class FeedSubscriptionStore(
     }
 
     /** False when a saved roster exists that cannot be opened, or changes would live only in this process. */
-    @Synchronized fun intact(): Boolean = volatileOnly == null && prefs.getString(K_RECORD, null).let { packed ->
-        packed == null || opens(keys, packed)
-    }
+    @Synchronized fun intact(): Boolean = volatileOnly == null && readPersisted() != null
 
-    private fun readPersisted(): List<FeedSubscription> {
-        val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
+    private fun readPersisted(): List<FeedSubscription>? {
         return runCatching {
+            val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
             val key = checkNotNull(keys.decryptionKey())
             val json = JSONArray(String(SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8))
             (0 until minOf(json.length(), MAX)).map { i ->
@@ -173,7 +172,7 @@ internal class FeedSubscriptionStore(
                     requiresSignIn = o.optBoolean("requiresSignIn") || o.has("sealedSignIn") || o.has("signIn"),
                     signIn = signInRecord?.let { openSignIn(id, url, it) }, prowlarrBase = base)
             }
-        }.getOrDefault(emptyList())
+        }.getOrNull()
     }
 
     private fun openSignIn(id: String, url: String, packed: String): DownloadSignIn? = runCatching {
@@ -237,7 +236,7 @@ internal class FeedSubscriptionStore(
                 else DiscoveryFeedFetcher.NOT_HTTPS
             else -> DiscoveryFeedFetcher.NOT_HTTPS
         })
-        val current = list()
+        val current = observeSubscriptions() ?: return Saved.Refused("Saved sources could not be read. Nothing was changed.")
         val exact = url.trim()
         if (prowlarrBase != null && FeedSubscription.prowlarrBaseFor(prowlarrBase, exact, kind) == null)
             return Saved.Refused("The indexer is outside the reviewed Prowlarr address.")
@@ -469,11 +468,11 @@ class DiscoverySavedFilterStore internal constructor(
     @Volatile private var volatileOnly: List<String>? = null
 
     /** Unreadable or tampered records read as no saved filters. */
-    @Synchronized fun list(): List<String> = readable().orEmpty()
+    @Synchronized fun list(): List<String> = (volatileOnly ?: readPersisted()).orEmpty()
 
-    /** False when a saved list exists that cannot be opened, or changes would live only in this process. */
-    @Synchronized fun intact(): Boolean = volatileOnly == null && prefs.getString(K_RECORD, null).let { packed ->
-        packed == null || opens(keys, packed)
+    @Synchronized internal fun savedWords(): Pair<List<String>, Boolean> {
+        val saved = readPersisted()
+        return saved.orEmpty() to (saved != null && volatileOnly == null)
     }
 
     /** Background access requires a saved value that can be reopened securely. */
@@ -487,17 +486,15 @@ class DiscoverySavedFilterStore internal constructor(
 
     @Synchronized fun add(text: String): Saved {
         val filter = normalize(text) ?: return Saved.Refused("Type the words to save first.")
-        val current = list()
+        val current = volatileOnly ?: readPersisted() ?: return Saved.Refused("Saved ${noun}s could not be read. Nothing was changed.")
         if (filter in current) return Saved.Refused("This $noun is already saved.")
         if (current.size >= MAX) return Saved.Refused("Chunks keeps up to $MAX saved ${noun}s. Remove one to save another.")
         return if (persist(current + filter)) Saved.Persisted else Saved.MemoryOnly
     }
 
-    /** The saved list, or null when a record exists that cannot be opened. */
-    @Synchronized internal fun readable(): List<String>? {
-        volatileOnly?.let { return it }
-        val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
+    private fun readPersisted(): List<String>? {
         return try {
+            val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
             val rows = JSONArray(String(SealedBlob.open(checkNotNull(keys.decryptionKey()), Base64.decode(packed, Base64.NO_WRAP)),
                 Charsets.UTF_8))
             (0 until minOf(rows.length(), MAX)).map { rows.getString(it) }.mapNotNull(::normalize).distinct()
@@ -508,37 +505,39 @@ class DiscoverySavedFilterStore internal constructor(
 
     /**
      * Adds the ones not yet saved, up to the limit. Null means nothing changed: the saved list could not be opened or the
-     * longer one could not be sealed. Unlike [add], a failure never drops what is already saved.
+     * longer one could not be sealed. Portable imports never become memory-only drafts.
      */
     @Synchronized internal fun addAll(texts: List<String>): Added? {
         if (volatileOnly != null) return null
-        val current = readable() ?: return null
+        val current = readPersisted() ?: return null
         val fresh = texts.mapNotNull(::normalize).distinct() - current.toSet()
         val fits = fresh.take(MAX - current.size)
         if (fits.isEmpty()) return Added(0, fresh.size)
-        return try {
-            val sealed = SealedBlob.seal(keys.encryptionKey(), JSONArray(current + fits).toString().toByteArray(Charsets.UTF_8))
-            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())
-            Added(fits.size, fresh.size - fits.size)
-        } catch (_: Exception) { null }
+        return if (saveWords(current + fits)) Added(fits.size, fresh.size - fits.size) else null
     }
 
     @Synchronized fun remove(text: String): Boolean {
-        persist(list().filterNot { it == text })
-        return text !in list()
+        val current = volatileOnly ?: readPersisted() ?: return false
+        if (text !in current) return volatileOnly == null
+        return persist(current.filterNot { it == text })
     }
 
     private fun persist(all: List<String>): Boolean {
-        if (volatileOnly != null) { volatileOnly = all; return false }
-        return runCatching {
+        if (volatileOnly == null && saveWords(all)) return true
+        volatileOnly = all
+        return false
+    }
+
+    private fun saveWords(all: List<String>): Boolean {
+        val before = try { prefs.getString(K_RECORD, null) } catch (_: ClassCastException) { return false }
+        val packed = runCatching {
             val sealed = SealedBlob.seal(keys.encryptionKey(), JSONArray(all).toString().toByteArray(Charsets.UTF_8))
-            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())
-            true
-        }.getOrElse {
-            prefs.edit().remove(K_RECORD).commit()
-            volatileOnly = all
-            false
-        }
+            Base64.encodeToString(sealed, Base64.NO_WRAP)
+        }.getOrNull() ?: return false
+        if (runCatching { prefs.edit().putString(K_RECORD, packed).commit() }.getOrDefault(false)) return true
+        // A failed Android commit can replace the in-memory preference value.
+        runCatching { prefs.edit().putString(K_RECORD, before).commit() }
+        return false
     }
 
     internal companion object {
