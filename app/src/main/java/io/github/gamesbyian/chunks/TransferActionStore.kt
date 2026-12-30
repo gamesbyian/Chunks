@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 
 /** One row: when, a private digest of the exact client and transfer, and fixed words for what happened. */
@@ -28,6 +29,7 @@ internal class TransferActionStore(
 ) : TransferActionLog.Sink {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var rows: List<TransferAction>? = null
+    private var writeTicket: Any? = null
     /** Never reused while this process runs: a command may settle after its row was cleared, dropped or trimmed. */
     private var lastId = 0L
 
@@ -76,16 +78,17 @@ internal class TransferActionStore(
     /** False when Android did not confirm the change. */
     fun setEnabled(on: Boolean): Boolean = synchronized(this) {
         val saved = prefs.edit().putBoolean(K_ENABLED, on).commit()
-        revision.value++
+        revision.update { it + 1 }
         saved
     }
 
     fun clear(): Boolean = synchronized(this) {
         // A write queued earlier must not restore cleared rows.
+        writeTicket = null
         rows = emptyList()
         val saved = prefs.edit().remove(K_ROWS).commit()
         if (!saved) rows = null
-        revision.value++
+        revision.update { it + 1 }
         saved
     }
 
@@ -97,11 +100,16 @@ internal class TransferActionStore(
     /** The caller is about to send a command, so neither the encoding nor the disk write is awaited. */
     private fun save(next: List<TransferAction>) {
         rows = next
+        if (writeTicket != null) return
+        val ticket = Any()
+        writeTicket = ticket
         writer.execute {
             synchronized(this) {
-                if (rows === next) prefs.edit().putString(K_ROWS, encode(next)).apply()
+                if (writeTicket !== ticket) return@execute
+                writeTicket = null
+                prefs.edit().putString(K_ROWS, encode(requireNotNull(rows))).apply()
             }
-            revision.value++
+            revision.update { it + 1 }
         }
     }
 
@@ -125,7 +133,7 @@ internal class TransferActionStore(
 
         fun environmentKey(environment: String): String = java.security.MessageDigest.getInstance("SHA-256")
             .digest(("chunks-action-environment\u0000$environment").toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .toHexString()
 
         internal fun encode(rows: List<TransferAction>): String = JSONArray().apply {
             rows.forEach { put(JSONArray().put(it.id).put(it.at).put(it.transfer).put(it.environment)

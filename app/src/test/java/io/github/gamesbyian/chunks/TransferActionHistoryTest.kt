@@ -91,6 +91,21 @@ class TransferActionHistoryTest {
         assertNotNull(store.requested(local, hash, TransferActionKind.START, person))
     }
 
+    @Test fun commandBurstQueuesOneWriteOfTheLatestRows() {
+        val queued = ArrayDeque<Runnable>()
+        val recording = store { queued += it }
+        repeat(16) {
+            val id = requireNotNull(recording.requested(local, hash, TransferActionKind.START, person))
+            recording.settled(id, TransferActionResult.VERIFIED)
+        }
+
+        assertEquals(1, queued.size)
+        assertNull(packed())
+        queued.removeFirst().run()
+        assertEquals(recording.read(), store().read())
+        assertEquals(List(16) { TransferActionResult.VERIFIED }, store().read().map { it.result })
+    }
+
     @Test fun aLateResultNeverLandsOnACommandSentAfterClearing() {
         val store = store()
         val removed = requireNotNull(store.requested(local, hash, TransferActionKind.REMOVE_DATA, person))
