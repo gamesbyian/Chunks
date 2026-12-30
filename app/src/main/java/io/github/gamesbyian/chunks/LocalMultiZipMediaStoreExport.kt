@@ -53,7 +53,7 @@ internal object LocalMultiZipMediaStoreExport {
     ): Result {
         if (source.scheme != "content" || cancelled())
             return Result(State.BLOCKED, "No ZIP publication was started.")
-        val staged = LocalZipDocumentInspector.stage(context, source)
+        val staged = LocalZipDocumentInspector.stage(context, source, cancelled = cancelled)
         return staged.use { owned ->
             val file = owned.file ?: return@use Result(State.BLOCKED,
                 owned.failure ?: "The ZIP cannot be reopened safely.")

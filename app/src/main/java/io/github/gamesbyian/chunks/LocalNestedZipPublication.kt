@@ -49,7 +49,7 @@ internal object LocalNestedZipPublication {
         val journal = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$operation.log")
         if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) return previousOutcome(context, operation)
 
-        val payload = LocalZipDocumentInspector.stage(context, source, LocalNestedZipReview.MAX_ROOT_BYTES).use { stage ->
+        val payload = LocalZipDocumentInspector.stage(context, source, LocalNestedZipReview.MAX_ROOT_BYTES, cancelled, captureDigest = true).use { stage ->
             val file = stage.file ?: return@use null
             if (stage.sha256 != reviewedSha256 || cancelled()) return@use null
             LocalNestedZipReview.readSelected(file, context.cacheDir, selected, cancelled)
@@ -83,7 +83,7 @@ internal object LocalNestedZipPublication {
         if (operations.any { !Files.notExists(root.resolve("$it.log"), LinkOption.NOFOLLOW_LINKS) }) {
             return BatchResult("A selected file has an earlier Downloads operation. Review its receipt before choosing a new set.")
         }
-        val payloads = LocalZipDocumentInspector.stage(context, source, LocalNestedZipReview.MAX_ROOT_BYTES, cancelled).use { stage ->
+        val payloads = LocalZipDocumentInspector.stage(context, source, LocalNestedZipReview.MAX_ROOT_BYTES, cancelled, captureDigest = true).use { stage ->
             val file = stage.file ?: return@use null
             if (stage.sha256 != reviewedSha256 || cancelled()) return@use null
             LocalNestedZipReview.readSelection(file, context.cacheDir, selection.map { it.source }, cancelled)

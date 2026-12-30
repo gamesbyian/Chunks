@@ -15,6 +15,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,6 +64,7 @@ class AnonymousZipReviewStageInstrumentedTest {
                 ctx.cacheDir, source.size.toLong() + 1024)
             result.use { owned ->
                 assertEquals(source.size.toLong(), owned.copiedBytes)
+                assertNull(owned.sha256)
                 ZipFile(owned.file).use { archive ->
                     val entry = requireNotNull(archive.getEntry("Season 1/episode.txt"))
                     assertArrayEquals("original ZIP contents".toByteArray(),
@@ -73,6 +75,18 @@ class AnonymousZipReviewStageInstrumentedTest {
                 assertEquals(before, ctx.cacheDir.list().orEmpty().toSet())
             }
             assertEquals(before, ctx.cacheDir.list().orEmpty().toSet())
+        }
+    }
+
+    @Test fun aRequestedDigestBindsTheActualAnonymousArchiveBytes() {
+        val source = zip()
+        val expected = java.security.MessageDigest.getInstance("SHA-256").digest(source).toHexString()
+        withSource(source) { uri ->
+            AnonymousZipReviewStage.stage(ctx.contentResolver, uri, ctx.cacheDir,
+                source.size.toLong(), captureDigest = true).use { owned ->
+                assertEquals(expected, owned.sha256)
+                assertArrayEquals(source, owned.file.readBytes())
+            }
         }
     }
 
