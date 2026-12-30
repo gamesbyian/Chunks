@@ -57,14 +57,16 @@ internal object SnapshotFilePriorities {
         else -> null
     }
 
-    fun capture(
+    suspend fun capture(
         preview: TorrentMetainfoPreview,
-        observed: List<Observation>?,
-        source: SnapshotManifestV1.Source
+        source: SnapshotManifestV1.Source,
+        filesLeft: Int = MAX_FILES,
+        readFiles: suspend () -> List<Observation>?
     ): List<Level>? {
         val expected = layout(preview)
-        if (observed == null || expected.size !in 1..MAX_FILES ||
-            observed.size != expected.size) return null
+        if (expected.size !in 1..minOf(MAX_FILES, filesLeft)) return null
+        val observed = readFiles() ?: return null
+        if (observed.size != expected.size) return null
         // rTorrent's standard f.path is relative to the torrent root. Layouts must use a consistent convention.
         val full = expected.indices.all { observed[it].file == expected[it] }
         if (!full) {

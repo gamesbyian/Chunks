@@ -187,14 +187,15 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                 val result = if (!withOriginals) null else SnapshotRemoteMetainfoCaptureV1.collect(capture,
                     readOriginal = { v1 -> withContext(Dispatchers.IO) { client.metainfo(v1) } },
                     stillCurrent = ::stillChosen,
-                    settingsCapture = if (!withPriorities && !withAliases) null else SnapshotSettingsCapture({ hash ->
-                        if (withAliases) store.get(profile.aliasScope, hash) else null
-                    }) { hash ->
-                        if (!withPriorities) null else client.snapshotFiles(hash, SnapshotFilePriorities.MAX_FILES).map { file ->
-                            SnapshotFilePriorities.Observation(
-                                SnapshotFilePriorities.File(file.index, file.path, file.size), file.priority)
-                        }
-                    },
+                    settingsCapture = if (!withPriorities && !withAliases) null else SnapshotSettingsCapture(
+                        readAlias = if (withAliases) { hash -> store.get(profile.aliasScope, hash) } else null,
+                        readFiles = if (withPriorities) { hash ->
+                            client.snapshotFiles(hash, SnapshotFilePriorities.MAX_FILES).map { file ->
+                                SnapshotFilePriorities.Observation(
+                                    SnapshotFilePriorities.File(file.index, file.path, file.size), file.priority)
+                            }
+                        } else null
+                    ),
                     onProgress = { done, total -> progress = "Checking definitions $done of $total…" })
                 val bytes = result?.archive ?: withContext(Dispatchers.Default) { capture.toArchive() }
                 val verified = withContext(Dispatchers.Default) { SnapshotManifestV1.decode(bytes) }

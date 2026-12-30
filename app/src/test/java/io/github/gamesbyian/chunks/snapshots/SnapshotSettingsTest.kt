@@ -56,19 +56,32 @@ class SnapshotSettingsTest {
         val remote = SnapshotManifestV1.Source.RTORRENT
         val relativeRows = listOf(row(0, "a", 2), row(2, "b", 0))
         assertEquals(listOf(SnapshotFilePriorities.Level.HIGH, SnapshotFilePriorities.Level.SKIP),
-            SnapshotFilePriorities.capture(preview, relativeRows, remote))
-        assertNull(SnapshotFilePriorities.capture(preview,
-            listOf(relativeRows.first(), row(2, "root/b", 0)), remote))
+            SnapshotFilePriorities.capture(preview, remote) { relativeRows })
+        assertNull(SnapshotFilePriorities.capture(preview, remote) {
+            listOf(relativeRows.first(), row(2, "root/b", 0))
+        })
         // Refuse unrelated root components even when every filename and size
         // under that component happens to match the connected server.
         val foreignRoot = preview.copy(files = preview.files.map {
             it.copy(path = it.path.replace("root/", "foreign/"))
         })
-        assertNull(SnapshotFilePriorities.capture(foreignRoot, relativeRows, remote))
+        assertNull(SnapshotFilePriorities.capture(foreignRoot, remote) { relativeRows })
         assertEquals("a", SnapshotFilePriorities.relativeToTorrentRoot(
             SnapshotFilePriorities.File(0, "root/a", 2), "root"))
         assertNull(SnapshotFilePriorities.relativeToTorrentRoot(
             SnapshotFilePriorities.File(0, "foreign/a", 2), "root"))
+    }
+
+    @Test fun captureReadsOnlyRequestedSettingsAndSkipsFileRequestsThatCannotFit() = runBlocking {
+        val named = SnapshotSettingsCapture(readAlias = { "Only an alias" }).collect(manifest, definitions)
+        assertEquals("Only an alias", named.items.single().settings?.displayAlias)
+        assertNull(named.items.single().settings?.filePriorities)
+        val priorities = SnapshotSettingsCapture(readFiles = { localRows }).collect(manifest, definitions)
+        assertNull(priorities.items.single().settings?.displayAlias)
+        assertEquals(localRows.size, priorities.items.single().settings?.filePriorities?.size)
+        assertNull(SnapshotFilePriorities.capture(preview, SnapshotManifestV1.Source.LOCAL, filesLeft = 1) {
+            error("The complete file layout would exceed the remaining budget")
+        })
     }
 
     @Test fun rejectsUnknownUnsafeOrUnboundSettingsEvenWithValidArchiveChecksums() {
