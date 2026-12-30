@@ -40,7 +40,7 @@ internal suspend fun shareReviewedTransferNote(
     },
     handoff: (Uri) -> Unit
 ): Boolean = shareReviewedPrivateDocument(context, "transfer-note.txt",
-    { store.reviewedShareBytes(scope, hash, saved) }, prepare, handoff)
+    { store.reviewedShareBytes(scope, hash, saved) }, prepare, handoff = handoff)
 
 /** The caller displays only a confirmed saved note under the exact unlocked owner. */
 @Composable

@@ -20,17 +20,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.shareReviewedPrivateDocument
 import io.github.gamesbyian.chunks.model.ObservedChange
 import io.github.gamesbyian.chunks.model.TransferChangeRecord
-import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Only fixed state labels and timestamps can enter either the copied text or the document. */
 internal fun reviewedChangeReport(changes: List<ObservedChange>, saved: Boolean, dropped: Int): String? {
@@ -91,29 +87,18 @@ internal fun ReviewedTransferChangeReport(
                 pending = true
                 notice = null
                 scope.launch {
-                    var prepared: OwnedDiagnosticExportProvider.PreparedExport? = null
                     try {
-                        withContext(Dispatchers.IO) {
-                            prepared = OwnedDiagnosticExportProvider.prepare(context, "transfer-changes.txt",
-                                report.toByteArray(Charsets.UTF_8))
-                        }
-                        if (!reviewing || reviewVersion != reviewedVersion || !allowed()) return@launch
-                        val export = requireNotNull(prepared)
-                        OwnedDiagnosticShare.openChooser(context, export.uri, "text/plain", "observed changes")
-                        export.handoff()
+                        val bytes by lazy(LazyThreadSafetyMode.NONE) { report.toByteArray(Charsets.UTF_8) }
+                        shareReviewedPrivateDocument(
+                            context, "transfer-changes.txt", { bytes },
+                            mayHandoff = { reviewing && reviewVersion == reviewedVersion && allowed() }
+                        ) { uri -> OwnedDiagnosticShare.openChooser(context, uri, "text/plain", "observed changes") }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
                         if (reviewing && reviewVersion == reviewedVersion)
                             notice = "The change report could not be shared."
                     } finally {
-                        prepared?.let { export ->
-                            withContext(NonCancellable + Dispatchers.IO) {
-                                try { export.close() } catch (_: IOException) {
-                                    android.util.Log.w("ChunksChangeReport", "Pending export cleanup could not be confirmed")
-                                }
-                            }
-                        }
                         pending = false
                     }
                 }
