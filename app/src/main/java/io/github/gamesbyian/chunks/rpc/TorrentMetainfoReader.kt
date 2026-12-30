@@ -136,7 +136,10 @@ object TorrentMetainfoReader {
 
     /** Folder timers admit one literal layout. No alternate encodings, links, attributes or hidden members. */
     internal fun checkScheduledV1Folder(bytes: ByteArray) {
-        val info = Reader(bytes).readRoot()["info"] as Map<*, *>
+        checkScheduledV1Folder(Reader(bytes).readRoot()["info"] as Map<*, *>)
+    }
+
+    private fun checkScheduledV1Folder(info: Map<*, *>) {
         require(info.keys == setOf("files", "name", "piece length", "pieces"))
         for (file in info["files"] as List<*>) {
             val fields = file as Map<*, *>
@@ -146,15 +149,15 @@ object TorrentMetainfoReader {
 
     /** Scheduled intake submits the original, so even ignored discovery fields must be absent. */
     internal fun checkScheduledV2(bytes: ByteArray, expected: TorrentIdentity) {
-        checkedV2Copy(bytes, expected, forRegistration = true, scheduled = true)
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        checkV2CopySource(reader, reader.readRoot(), expected, forRegistration = true, scheduled = true)
     }
 
-    private fun checkedV2Copy(bytes: ByteArray, expected: TorrentIdentity, forRegistration: Boolean,
-                              scheduled: Boolean = false, addresses: Boolean = false): ByteArray {
-        val definition = inspectV2(bytes)
+    private fun checkV2CopySource(reader: Reader, root: Map<String, Any>, expected: TorrentIdentity,
+                                  forRegistration: Boolean, scheduled: Boolean = false) {
+        val definition = inspectV2(reader, root)
         require(expected.v2 != null && definition.identity == expected)
-        val reader = Reader(bytes, canonicalBinaryKeys = true)
-        val info = reader.readRoot()["info"] as Map<*, *>
+        val info = root["info"] as Map<*, *>
         // An extension inside info cannot be stripped without changing the identity.
         // Decline unreviewed extensions, including private source labels and collections.
         require(info.keys.all { it in setOf("file tree", "files", "length", "meta version", "name",
@@ -191,8 +194,14 @@ object TorrentMetainfoReader {
                 "creation date", "comment", "encoding", "info", "piece layers") })
             require(definition.files.size in 1..256 && definition.files.all { it.length > 0L })
             require(definition.files.sumOf { 1L + (it.length - 1) / definition.pieceLength } <= ReportedPieceMap.MAX_PIECES)
-            return bytes.copyOf()
         }
+    }
+
+    private fun checkedV2Copy(bytes: ByteArray, expected: TorrentIdentity, forRegistration: Boolean,
+                              addresses: Boolean = false): ByteArray {
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        checkV2CopySource(reader, reader.readRoot(), expected, forRegistration)
+        if (forRegistration) return bytes.copyOf()
         val copy = java.io.ByteArrayOutputStream(bytes.size).apply {
             write('d'.code)
             // Bencoded dictionary order.
@@ -250,9 +259,11 @@ object TorrentMetainfoReader {
 
     /** The v1 SHA-1 piece digests (20 bytes each) of metainfo that [preview] accepts. */
     internal fun v1PieceHashes(bytes: ByteArray): ByteArray {
-        preview(bytes)
-        val info = Reader(bytes).readRoot()["info"] as Map<*, *>
-        return (info["pieces"] as ByteArray).copyOf()
+        val reader = Reader(bytes)
+        val root = reader.readRoot()
+        reader.previewV1(root)
+        val info = root["info"] as Map<*, *>
+        return info["pieces"] as ByteArray
     }
 
     /** Piece signatures for an exact reviewed definition. Hybrid payloads also require BEP 52 verification. */
@@ -285,7 +296,7 @@ object TorrentMetainfoReader {
         val root = reader.readRoot()
         require(root.keys == setOf("info"))
         val info = root["info"] as Map<*, *>
-        checkScheduledV1Folder(bytes)
+        checkScheduledV1Folder(info)
         val plan = v1Preview(root, info, reader.identity(v1 = true, v2 = false))
         require(plan.files.size in 2..32 && plan.sizeBytes in 1L..67_108_864L &&
             plan.pieceLength in 16_384L..16_777_216L && (plan.pieceLength and (plan.pieceLength - 1)) == 0L)
@@ -481,9 +492,11 @@ object TorrentMetainfoReader {
 
     /** Independently inspect BEP 52 before enabling any adapter or storage operation. */
     internal fun inspectV2(bytes: ByteArray): TorrentV2Definition {
-        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { TOO_LARGE }
         val reader = Reader(bytes, canonicalBinaryKeys = true)
-        val root = reader.readRoot()
+        return inspectV2(reader, reader.readRoot())
+    }
+
+    private fun inspectV2(reader: Reader, root: Map<String, Any>): TorrentV2Definition {
         val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
         require(info["meta version"] == 2L) { "Expected BitTorrent metainfo version 2" }
         val name = cleanPart(info["name"])
