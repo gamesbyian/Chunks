@@ -1,12 +1,22 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.compose.ui.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.EnvironmentHue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -119,5 +129,47 @@ class ColourChoicesTest {
         assertTrue(entry.accepts(ColourChoices.write(hues)))
         assertTrue(!entry.accepts("ACCENT=BLUE,STATUS_ERROR=ORANGE")) // not the one written form
         assertEquals("Theme colours", entry.describe(""))
+    }
+
+    @Test fun cancelledEditorPublishesAnAdmittedCommitAndAQueuedStaleEditIsRefused() = runBlocking {
+        val reviewed = AppThemePreference.current
+        val next = if (reviewed == AppTheme.LIGHT) AppTheme.DARK else AppTheme.LIGHT
+        val entered = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val prefs = AppearancePreferences.preferences(context)
+        val held = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                object : SharedPreferences by prefs {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = prefs.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun commit(): Boolean {
+                                entered.complete(Unit)
+                                check(release.await(10, TimeUnit.SECONDS))
+                                return editor.commit()
+                            }
+                        }
+                    }
+                }
+        }
+        val picker = launch { AppThemePreference.choose(held, next, reviewed) }
+        try {
+            withTimeout(10_000) { entered.await() }
+            assertEquals(reviewed, AppThemePreference.current)
+            val stale = async(start = CoroutineStart.UNDISPATCHED) {
+                AppThemePreference.choose(context, AppTheme.SYSTEM, reviewed)
+            }
+            picker.cancel()
+            release.countDown()
+            picker.join()
+            assertFalse(stale.await())
+            assertEquals(next, AppThemePreference.current)
+            assertEquals(next.name, prefs.getString("theme", null))
+        } finally {
+            release.countDown()
+            picker.join()
+            AppThemePreference.choose(context, reviewed)
+        }
     }
 }
