@@ -326,7 +326,9 @@ class LocalEngineService : Service() {
             try { liveEngine?.takeIf { observationCurrent() }?.let { TransferActionLog.by(TransferActionOrigin.SEEDING) {
                 // The native service poll is a synchronous executor. The shared policy port also serves
                 // coroutine-owned remote clients, so bridge only at this local executor boundary.
-                kotlinx.coroutines.runBlocking { io.github.gamesbyian.chunks.seeding.LocalSeeding.tick(this@LocalEngineService, it) } } } }
+                kotlinx.coroutines.runBlocking {
+                    io.github.gamesbyian.chunks.seeding.LocalSeeding.tick(this@LocalEngineService, it, observed, ::observationCurrent)
+                } } } }
             catch (_: Exception) {}
             // Low-storage hold (opt-in): one journaled Pause per incomplete download, never a resume.
             try {
