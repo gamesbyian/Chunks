@@ -75,6 +75,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.rpc.TransportFailure
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
 import java.io.File
@@ -84,6 +85,7 @@ import java.nio.file.Files
 import java.security.SecureRandom
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -534,8 +536,17 @@ class ProtocolClientInstalledJourneyTest {
                 assertEquals(2L, requireNotNull(queue.nativeQueue()).downloads.slots)
                 active.forEach { queue.setStarted(it, true) }
             }
+            var lastReadFailure: TransportFailure.Stage? = null
             fun matches(downloading: Set<String>): Boolean = runBlocking {
-                val states = queue.torrents().associate { it.hash to it.runState }
+                val states = try {
+                    withTimeout(4_000L) { queue.torrents().associate { it.hash to it.runState } }
+                } catch (_: TimeoutCancellationException) {
+                    lastReadFailure = TransportFailure.Stage.TIMEOUT
+                    return@runBlocking false
+                } catch (failure: TransportFailure) {
+                    lastReadFailure = failure.stage
+                    return@runBlocking false
+                }
                 states == fixtures.associate { it.infoHashV1 to
                     if (it.infoHashV1 in downloading) ClientRunState.DOWNLOADING else ClientRunState.STOPPED }
             }
@@ -599,7 +610,8 @@ class ProtocolClientInstalledJourneyTest {
                     }
                 }.getOrDefault("unobserved")
                 android.util.Log.i("ChunksQueueWitness", "CHUNKS_SAFE_DIAG qbit-admission " +
-                    "bystandersStopped=${stopped ?: "unavailable"} target=$target receipt=$receipt")
+                    "bystandersStopped=${stopped ?: "unavailable"} target=$target receipt=$receipt " +
+                    "read=${lastReadFailure?.name ?: "NONE"}")
                 throw failure
             }
             assertTrue("The daemon admission still holds after the app reports confirmation", matches(setOf(exact)))

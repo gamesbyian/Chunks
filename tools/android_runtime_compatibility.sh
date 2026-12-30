@@ -459,7 +459,7 @@ for name in "${cases[@]}"; do
         record_platform_failure | tee "$out/$method-failure.txt"
         if [[ "$scope" == reviewed-qbit-queue ]]; then
             timeout 10s adb logcat -d -v raw -s ChunksQueueWitness:I '*:S' |
-                grep -Ex 'CHUNKS_SAFE_DIAG qbit-admission bystandersStopped=([0-2]|unavailable) target=[A-Z_]+ receipt=(confirmed|cancelled|stop-unconfirmed|receipt-blocked|target-files-unverified|roster-changed|review-retired|refused|pending|uncertain|interrupted|approval-visible|unobserved)' |
+                grep -Ex 'CHUNKS_SAFE_DIAG qbit-admission bystandersStopped=([0-2]|unavailable) target=[A-Z_]+ receipt=(confirmed|cancelled|stop-unconfirmed|receipt-blocked|target-files-unverified|roster-changed|review-retired|refused|pending|uncertain|interrupted|approval-visible|unobserved) read=(DNS|REFUSED|TIMEOUT|NO_ROUTE|TLS_CERTIFICATE|TLS_CHANGED|TLS|CONNECTION_LOST|UNKNOWN|NONE)' |
                 tail -n 1 | tee -a "$out/$method-failure.txt" || true
         fi
         if (( aligned_create_marked )); then
