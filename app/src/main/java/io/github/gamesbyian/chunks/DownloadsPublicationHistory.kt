@@ -117,7 +117,7 @@ internal object DownloadsPublicationHistory {
 
     /** Removal reviews need every Local transfer's save folder from one complete inventory. */
     fun localSavePaths(): List<String>? =
-        LocalEngineHolder.current()?.completePolicyInventory()?.map { it.savePath }
+        LocalEngineHolder.current()?.completeSavePathInventory()
 
     fun checkedText(row: Row, checked: OwnedMediaStorePublicationJournal.Assessment,
                     replacement: OwnedReplacement.Result? = null): String? {

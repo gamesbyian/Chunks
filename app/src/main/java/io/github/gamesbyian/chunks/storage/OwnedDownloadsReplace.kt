@@ -110,7 +110,7 @@ internal object OwnedDownloadsReplace {
     }
 
     fun review(context: Context, engine: LocalTorrentEngine, from: String, into: String, grow: Boolean = false): Review? = try {
-        engine.completePolicyInventory()?.map { it.savePath }?.let { saves ->
+        engine.completeSavePathInventory()?.let { saves ->
             val pair = Review(item(context, from, saves), item(context, into, saves), grow)
             pair.takeIf { it.valid() && synchronized(engine) { free(engine, it) } }
         }

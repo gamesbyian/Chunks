@@ -1434,6 +1434,7 @@ class LocalTorrentEngineTest {
         val restarted = persistentEngine(state)
         assertEquals(listOf(ordinary.infoHash), restarted.completeIdentityInventory())
         assertEquals(listOf(ordinary.savePath), restarted.completePolicyInventory()?.map { it.savePath })
+        assertEquals(listOf(ordinary.savePath), restarted.completeSavePathInventory())
         assertTrue(requireNotNull(restarted.status(ordinary.infoHash)).stopped)
         assertEquals(listOf("${mapped.infoHash}.resume-event (native file layout is unsupported)"),
             restarted.restoreProblems)

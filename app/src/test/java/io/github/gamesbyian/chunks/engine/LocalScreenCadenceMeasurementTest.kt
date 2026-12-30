@@ -87,6 +87,23 @@ class LocalScreenCadenceMeasurementTest {
                 assertTrue(policyInventory.all { it.trackers == null })
                 assertEquals(fullInventory.map { it.copy(trackers = null, swarm = null) },
                     policyInventory.map { it.copy(swarm = null) })
+                val complete = requireNotNull(engine.completePolicyInventory())
+                assertEquals(complete.map { it.infoHash }, engine.completeIdentityInventory())
+                assertEquals(complete.map { it.savePath }, engine.completeSavePathInventory())
+                val completeSamples = List(25) {
+                    val start = System.nanoTime()
+                    assertEquals(hashes.size, engine.completePolicyInventory()?.size)
+                    val projected = System.nanoTime()
+                    assertEquals(hashes.size, engine.completeIdentityInventory()?.size)
+                    val identities = System.nanoTime()
+                    assertEquals(hashes.size, engine.completeSavePathInventory()?.size)
+                    val paths = System.nanoTime()
+                    Triple(projected - start, identities - projected, paths - identities)
+                }
+                val fullUs = completeSamples.map { it.first }.sorted()[completeSamples.size / 2] / 1_000
+                val identityUs = completeSamples.map { it.second }.sorted()[completeSamples.size / 2] / 1_000
+                val pathUs = completeSamples.map { it.third }.sorted()[completeSamples.size / 2] / 1_000
+                println("CHUNKS_LOCAL_COMPLETE_REGISTRY jobs=${hashes.size} full_us=$fullUs identity_us=$identityUs paths_us=$pathUs")
                 fun sameAnswer(expected: Boolean) {
                     assertEquals(expected, engine.list().any { !it.stopped })
                     assertEquals(expected, engine.hasRunningOrQueuedTransfers())
