@@ -20,6 +20,8 @@ import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.ChunksTheme
 import androidx.compose.material3.Surface
 import java.io.ByteArrayInputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -59,6 +61,34 @@ class CreateTorrentScreenTest {
     private fun createAndWait() {
         rule.onNodeWithText("Create torrent").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Torrent created").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun cancellingAHeldBuildRetiresItsProgressAndCannotPublishAnExport() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val bytes = ByteArray(64 * 1024)
+        val slow = TorrentMetainfoBuilder.Entry(listOf("Reviewed.bin"), bytes.size.toLong()) {
+            object : ByteArrayInputStream(bytes) {
+                override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+                    if (entered.count > 0) {
+                        entered.countDown()
+                        check(release.await(10, TimeUnit.SECONDS))
+                    }
+                    return super.read(buffer, offset, count)
+                }
+            }
+        }
+        screen(CreateTorrentSource("Reviewed.bin", listOf(slow)))
+        try {
+            rule.onNodeWithText("Create torrent").performScrollTo().performClick()
+            rule.waitUntil(5_000) { entered.count == 0L }
+            rule.onNodeWithText("Cancel").performScrollTo().performClick()
+        } finally {
+            release.countDown()
+        }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Cancelled. Nothing was created.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Torrent created").assertDoesNotExist()
+        rule.onNodeWithText("Create torrent").assertExists()
     }
 
     @Test fun publicBootstrapNodesStayVisibleInReviewAndEditingInvalidatesTheExport() {
