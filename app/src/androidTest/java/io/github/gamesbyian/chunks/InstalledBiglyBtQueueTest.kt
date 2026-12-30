@@ -6,7 +6,7 @@ import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -47,6 +47,7 @@ class InstalledBiglyBtQueueTest {
             return rule.onNode(queue).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
         }
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
+        LazyComposeActions.activateOnce(rule, hasTestTag(ConnectionTool.OTHER_CLIENTS.tag) and hasClickAction())
         press("Review BiglyBT queue")
         LazyComposeActions.replaceText(rule, hasText("HTTPS RPC address"), "http://127.0.0.1:19096/transmission/rpc")
         LazyComposeActions.replaceText(rule, hasText("WebUI username"), "chunks-fixture")
@@ -84,6 +85,8 @@ class InstalledBiglyBtQueueTest {
         press("Close BiglyBT queue")
         assertEquals(before, profiles.list().map { it.id })
 
+        LazyComposeActions.activateOnce(rule, hasText("Connections") and hasClickAction() and
+            !hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_ADD))
         LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-biglybt"))
         LazyComposeActions.replaceText(rule, hasText("BiglyBT XMWebUI RPC URL"), "http://127.0.0.1:19096")
@@ -238,22 +241,16 @@ class InstalledBiglyBtQueueTest {
                 val action = if (start) "Start" else "Stop"
                 val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)
                 LazyComposeActions.activateOnce(rule, toggle, 45_000)
-                val status = hasTestTag(ChunksSemantics.PROTOCOL_OPERATION_STATUS) and
-                    hasText("$action: confirmed", substring = true)
-                rule.waitUntil(60_000) { rule.onAllNodes(status).fetchSemanticsNodes().size == 1 }
-                if (start) {
-                    rule.waitUntil(30_000) {
-                        rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Stop"))
-                            .fetchSemanticsNodes().size == 1
-                    }
-                    assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)).fetchSemanticsNodes().size)
+                val nextAction = if (start) "Stop" else "Start"
+                rule.waitUntil(45_000) {
+                    rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(nextAction))
+                        .fetchSemanticsNodes().size == 1
                 }
                 val latest = runBlocking { profile.inspect() }.snapshot.transfers
                 assertEquals(start, latest.single { it.key == row.key }.started)
                 assertEquals(2, latest.count { it.key != row.key && it.started == false })
             }
-            // A stopped job now permits a registration-only review. A running job never does.
-            assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM)).fetchSemanticsNodes().size)
+            assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_REMOVE_KEEP)).fetchSemanticsNodes().size)
             val app = context
             val bytes = ByteArray(30720) { it.toByte() }
             fun sha1(from: Int, to: Int) = java.security.MessageDigest.getInstance("SHA-1")
@@ -287,15 +284,15 @@ class InstalledBiglyBtQueueTest {
                     add.activate(ChunksSemantics.FOOTER_ADD)
                 add.activate(target)
                 // The real client reports its default folder, and the folder its jobs were added to.
-                rule.waitUntil(45_000) { count("Fill from the default folder") == 1 }
+                AddFormActions.place(rule)
+                press("Edit default path")
+                AddFormActions.awaitDestination(rule, "/fixture/default")
+                // A missing folder kept the controls open. A valid path can close that disclosure.
+                AddFormActions.place(rule)
                 press("Find folders used by transfers")
-                rule.waitUntil(45_000) { count("Use /fixture/payloads") == 1 }
                 press("Use /fixture/payloads")
-                rule.waitUntil(5_000) {
-                    rule.onAllNodes(hasText("/fixture/payloads") and hasSetTextAction()).fetchSemanticsNodes().size == 1
-                }
-                add.chooseStartPreference(androidx.compose.ui.state.ToggleableState.On)
-                add.requireSubmitBlocked()
+                AddFormActions.awaitDestination(rule, "/fixture/payloads")
+                // BiglyBT can now Start after the stopped registration is verified. This journey exercises stopped Add.
                 add.chooseStopped()
                 add.submit()
                 add.awaitAddReceipt("Verified")
@@ -313,17 +310,15 @@ class InstalledBiglyBtQueueTest {
                 })
                 LazyComposeActions.activateOnce(rule, hasTestTag(
                     "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.${preview.infoHashV1}"), 45_000)
-                press("Review BiglyBT controls")
-                val remove = hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)
+                val remove = hasTestTag(ChunksSemantics.TRANSFER_REMOVE)
+                val keepFiles = hasTestTag(ChunksSemantics.TRANSFER_REMOVE_KEEP)
                 LazyComposeActions.activateOnce(rule, remove)
-                reportContains("Remove only this stopped BiglyBT registration.")
-                assertEquals(0, rule.onAllNodes(hasText("Also delete its downloaded files on the remote client"))
-                    .fetchSemanticsNodes().size)
-                press("Cancel remove")
+                rule.waitUntil(30_000) { rule.onAllNodes(keepFiles).fetchSemanticsNodes().size == 1 }
+                LazyComposeActions.activateOnce(rule, hasContentDescription("Cancel removing ${preview.name}"))
                 assertEquals(updated.map { it.key }.toSet(),
                     runBlocking { profile.inspect() }.snapshot.transfers.map { it.key }.toSet())
                 LazyComposeActions.activateOnce(rule, remove)
-                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM))
+                LazyComposeActions.activateOnce(rule, keepFiles)
                 val key = ProtocolOperationReceiptOwner.Key(saved.id, preview.infoHashV1)
                 rule.waitUntil(45_000) {
                     ProtocolOperationReceipts.owner.receipt(key) == null &&

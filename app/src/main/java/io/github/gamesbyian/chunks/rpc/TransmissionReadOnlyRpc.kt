@@ -1,10 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -279,7 +277,7 @@ internal class TransmissionReadOnlyRpc(
         !value.contains('\\')
 
     internal companion object {
-        const val MAX_BODY = 4_194_304
+        const val MAX_BODY = ClientJsonPost.FILE_SEARCH_REPLY_MAX
         val HASH = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
         val ESCAPED_SEPARATOR = Regex("(?i)%(?:25)*(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)")
         val DOT_SEGMENT = Regex("(?i)(?:^|/)(?:\\.|%(?:25)*2e){1,2}(?:/|$)")
@@ -306,56 +304,14 @@ internal class TransmissionReadOnlyRpc(
         }
     }
 
-    /** Keep response parsing and credentials isolated from redirect-capable stacks. */
     internal open class HttpWire(private val account: String) : Wire {
         companion object : HttpWire("")
 
         override suspend fun exchange(request: Request): Response {
-            val connection = ClientTrusts.open(request.endpoint.toURL(), account)
-            connection.connectTimeout = 8_000
-            connection.readTimeout = clientReplyTimeoutMs(request.body.size)
-            connection.instanceFollowRedirects = false
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("Accept", "application/json")
-            request.authorization?.let { connection.setRequestProperty("Authorization", it) }
-            request.csrfSession?.let { connection.setRequestProperty("X-Transmission-Session-Id", it) }
-            connection.setFixedLengthStreamingMode(request.body.size)
-            try {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                connection.outputStream.use { it.write(request.body) }
-                val status = connection.responseCode
-                val headers = connection.headerFields.entries
-                    .filter { it.key?.equals("WWW-Authenticate", true) == true ||
-                        it.key?.equals("X-Transmission-Session-Id", true) == true }
-                    .associate { it.key!! to it.value.orEmpty() }
-                val stream = if (status in 200..299) connection.inputStream else null
-                val body = if (stream == null) "" else if (request.searchBounded) stream.use { input ->
-                    val bytes = input.readAtMost(MAX_BODY + 1)
-                    if (bytes.size > MAX_BODY) throw FileSearchLimitReached()
-                    String(bytes, Charsets.UTF_8)
-                } else stream.bufferedReader(Charsets.UTF_8).use { reader ->
-                    val builder = StringBuilder()
-                    val buffer = CharArray(4096)
-                    while (true) {
-                        val count = reader.read(buffer)
-                        if (count == -1) break
-                        builder.append(buffer, 0, count)
-                        if (builder.length > CLIENT_REPLY_MAX) throw IOException("Transmission reply too large")
-                    }
-                    builder.toString()
-                }
-                return Response(status, headers, body)
-            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                throw cancel
-            } catch (limit: FileSearchLimitReached) {
-                throw limit
-            } catch (failure: IOException) {
-                throw TransportFailure.wrap("Transmission RPC transport failed", failure)
-            } finally {
-                connection.disconnect()
-            }
+            val reply = ClientJsonPost.exchange(request.endpoint, account, request.body, request.searchBounded,
+                mapOf("Authorization" to request.authorization, "X-Transmission-Session-Id" to request.csrfSession),
+                listOf("WWW-Authenticate", "X-Transmission-Session-Id"), "Transmission")
+            return Response(reply.status, reply.headers, reply.body)
         }
     }
 }

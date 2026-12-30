@@ -19,6 +19,6 @@
     "model/LocalReachability.kt": "REMOTE_CLIENTS",
     "rpc/ClientConnectionSteps.kt": "REMOTE_CLIENTS",
     "rpc/ClientTrust.kt": "REMOTE_CLIENTS",
-    "rpc/DelugeReadOnlyRpc.kt": "REMOTE_CLIENTS"
+    "rpc/ClientJsonPost.kt": "REMOTE_CLIENTS"
   }
 }
