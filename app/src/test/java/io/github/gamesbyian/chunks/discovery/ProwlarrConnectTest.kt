@@ -78,6 +78,37 @@ class ProwlarrConnectTest {
     private fun prowlarr(base: String = "https://prowlarr.example/base") = Http(mapOf(
         "$base/api/v1/system/status" to (200 to status), "$base/api/v1/indexer" to (200 to indexers)))
 
+    @Test fun retiredResponseBodyDoesNotClaimAnAuthenticatedRequestWasNeverSent() {
+        val uri = URI("https://prowlarr.example/api/v1/command")
+        var current = true
+        var sent = 0
+        var closed = false
+        val transport = TorrentLinkTransport { target, _, _ ->
+            assertEquals(uri, target)
+            sent++
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = 2L
+                override fun header(name: String): String? = null
+                override fun body() = object : java.io.ByteArrayInputStream(byteArrayOf(1, 2)) {
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        current = false
+                        return super.read(buffer, offset, minOf(length, 1))
+                    }
+                }
+                override fun close() { closed = true }
+            }
+        }
+        val http = PinnedServiceHttp(resolve = { listOf(InetAddress.getByName("207.241.224.2")) },
+            transport = transport)
+        val error = org.junit.Assert.assertThrows(IOException::class.java) {
+            http.sendGet(uri, emptyMap()) { current }
+        }
+        assertFalse(error is ServiceRequestNotSent)
+        assertEquals(1, sent)
+        assertTrue(closed)
+    }
+
     @Test fun reviewReportsOnlyBoundedNumericCategoriesAndGeneralSearchCapability() {
         val base = "https://prowlarr.example/base"
         val json = """[{"id":1,"name":"Music","protocol":"torrent","enable":true,

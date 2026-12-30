@@ -9,9 +9,9 @@ import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import io.github.gamesbyian.chunks.readCompleteBody
 import java.io.RandomAccessFile
 import java.io.File
-import java.io.ByteArrayOutputStream
 import io.github.gamesbyian.chunks.MappedTree
 import io.github.gamesbyian.chunks.RemotePaths
 import java.io.IOException
@@ -107,18 +107,9 @@ internal class WebDavDelivery(
             else transport.inspectDavCollection(place.collection, pinned, TIMEOUT, place.authorization, current)
         hop.use {
             if (it.status != 207 || it.contentLength > MAX_PROPFIND) throw IOException("WebDAV collection inspection was refused")
-            val bytes = ByteArrayOutputStream()
-            val buffer = ByteArray(4 * 1024)
-            it.body().use { body ->
-                while (true) {
-                    val count = body.read(buffer)
-                    if (count == -1) break
-                    if (!current() || count <= 0 || count > MAX_PROPFIND - bytes.size())
-                        throw IOException("WebDAV collection inspection exceeded its bounds")
-                    bytes.write(buffer, 0, count)
-                }
-            }
-            return collectionProperties(place.collection, bytes.toByteArray())?.takeIf { current() }
+            val bytes = it.readCompleteBody(MAX_PROPFIND, current)
+                ?: throw IOException("WebDAV collection inspection did not return a complete reply")
+            return collectionProperties(place.collection, bytes)?.takeIf { current() }
                 ?: throw IOException("The reviewed WebDAV collection could not be confirmed")
         }
     }
@@ -171,7 +162,7 @@ internal class WebDavDelivery(
                 404 -> null
                 // Some servers answer a folder named without its slash with a redirect to the folder.
                 301 -> Described(Entry.FOLDER, null)
-                207 -> described(uri, response.body().use { body -> body.readNBytesBounded(MAX_PROPFIND) })
+                207 -> response.readCompleteBody(MAX_PROPFIND, current)?.let { described(uri, it) }
                     ?: throw IOException("The server's description of what is there could not be read.")
                 else -> throw IOException("The server did not say what is there (${response.status}).")
             }
@@ -188,7 +179,9 @@ internal class WebDavDelivery(
         val uri = below(place, path, true)
         return command(place, uri, "PROPFIND", mapOf("Depth" to "1"), current).use { response ->
             if (response.status != 207) throw Unlisted(response.status)
-            children(uri, response.body().use { it.readNBytesBounded(MAX_LISTING) }, rowLimit)
+            val bytes = response.readCompleteBody(MAX_LISTING, current)
+                ?: throw IOException("The server did not return a complete folder listing.")
+            children(uri, bytes, rowLimit)
         }
     }
 
@@ -474,17 +467,6 @@ internal class WebDavDelivery(
         if (responses != 1 || !typed || plain(actual.path) != plain(uri.path)) null
         else if (collection) Described(Entry.FOLDER, null) else Described(Entry.FILE, size)
     }.getOrNull()
-
-    private fun InputStream.readNBytesBounded(limit: Int): ByteArray {
-        val bytes = ByteArrayOutputStream()
-        val buffer = ByteArray(4 * 1024)
-        while (true) {
-            val count = read(buffer)
-            if (count < 0) return bytes.toByteArray()
-            if (count == 0 || count > limit - bytes.size()) throw IOException("The server's answer is too large.")
-            bytes.write(buffer, 0, count)
-        }
-    }
 
     // A restored intent can be inspected after a lost PUT response. It still needs a strong
     // validator and a complete content match at the exact preallocated object name.
