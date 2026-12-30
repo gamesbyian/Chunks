@@ -41,7 +41,7 @@ class InstalledLocalSpeedCalendarTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("chunksLocalObservations") == "authorized")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue(Build.HARDWARE in setOf("ranchu", "goldfish"))
-        val store = LocalSpeedCalendarStore(context)
+        val store = LocalSpeedCalendarStore.shared(context)
         val previous = requireNotNull(store.read())
         val previousRates = LocalEngineHolder.rateLimitsPreferred(context)
         assertEquals(LocalSpeedCalendarState(), previous)

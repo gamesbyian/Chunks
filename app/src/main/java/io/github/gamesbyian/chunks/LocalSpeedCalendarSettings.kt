@@ -133,7 +133,7 @@ private fun ReviewedLocalSpeedCalendar(state: LocalSpeedCalendarState, saving: B
     }
     if (open) {
         val clipboard = rememberInformationClipboard(state, sensitive = true) {
-            open && !saving && LocalSpeedCalendarStore(context).read() == state
+            open && !saving && LocalSpeedCalendarStore.shared(context).read() == state
         }
         ReviewableAlertDialog(
             onDismissRequest = { open = false },
