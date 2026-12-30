@@ -100,7 +100,8 @@ internal object RemotePaths {
 internal interface MappedTree {
     /** The chosen folder itself, or null when it can no longer be read (access removed, share gone). */
     fun root(): Node?
-    fun forDirectoryRead(read: ProviderReadLane.Read): MappedTree = this
+    /** A provider may bind a platform cancellation signal to this directory operation. */
+    fun forDirectoryRead(read: ProviderReadLane.Read): MappedTree? = null
     fun children(folder: Node, rowLimit: Int, checkActive: () -> Unit = {}): Listing
     /**
      * For a place whose folders cannot be [listed]: what one exact [name] in [folder] is, or null when nothing is there.
@@ -176,7 +177,7 @@ internal object RemotePathMapper {
         val result = withTimeoutOrNull(remaining) {
             directoryCalls.execute { control ->
                 // Wrap nullable results so a missing folder is distinct from timeout.
-                Result.success(read(tree.forDirectoryRead(control), control.checkActive))
+                Result.success(read(tree.forDirectoryRead(control) ?: tree, control.checkActive))
             } ?: throw DirectoryFailure(MappingCheck.Reason.DIRECTORY_BUSY)
         } ?: throw DirectoryFailure(MappingCheck.Reason.DIRECTORY_TIMEOUT)
         return result.getOrThrow()
