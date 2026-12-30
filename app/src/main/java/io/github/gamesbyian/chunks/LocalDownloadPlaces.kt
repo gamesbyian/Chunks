@@ -53,49 +53,55 @@ internal object LocalDownloadPlaces {
     )
 
     /** Probe every candidate. Performs small file I/O: call off the main thread. */
-    fun choices(context: Context): List<LocalPlaceChoice> {
-        val result = ArrayList<LocalPlaceChoice>()
-        val parent = publicParent()
-        if (parent != null) {
-            val place = publicPlace(parent)
-            val access = LocalPublicDownloadsAccess.refusal(Build.VERSION.SDK_INT,
-                legacyStorage = Build.VERSION.SDK_INT > Build.VERSION_CODES.Q || legacyStorage(),
-                storagePermissionGranted = Build.VERSION.SDK_INT > Build.VERSION_CODES.Q ||
-                    ANDROID_10_STORAGE_PERMISSIONS.all {
-                        context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
-                    })
-            val failure = when {
-                access != null -> access
-                Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED ->
-                    "Shared storage is not mounted"
-                // Lazy creation: probe the existing folder, else its parent,
-                // so viewing the local device screen never creates Chunks Downloads.
-                place.root.exists() -> LocalPlaceWriteProbe.verify(place.root)
-                else -> LocalPlaceWriteProbe.verify(parent)
-            }
-            result += LocalPlaceChoice(place, failure,
-                needsStoragePermission = failure == LocalPublicDownloadsAccess.NEEDS_PERMISSION)
-        }
-        appDownloads(context)?.let { root ->
-            result += LocalPlaceChoice(LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, root,
+    fun choices(context: Context): List<LocalPlaceChoice> =
+        LocalPlaceKind.entries.mapNotNull { choice(context, it) }
+
+    /** Probe only the requested place when the caller already knows its kind. */
+    fun choice(context: Context, kind: LocalPlaceKind): LocalPlaceChoice? = when (kind) {
+        LocalPlaceKind.PUBLIC_DOWNLOADS -> publicChoice(context)
+        LocalPlaceKind.APP_STORAGE -> appDownloads(context)?.let { root ->
+            LocalPlaceChoice(LocalDownloadPlace(kind, root,
                 "Chunks app folder",
                 "Private to Chunks on this device storage. Removed if Chunks is uninstalled."),
                 LocalPlaceWriteProbe.verify(root))
         }
+        LocalPlaceKind.REMOVABLE_APP_STORAGE -> removableChoice(context)
+    }
+
+    private fun publicChoice(context: Context): LocalPlaceChoice? {
+        val parent = publicParent() ?: return null
+        val place = publicPlace(parent)
+        val access = LocalPublicDownloadsAccess.refusal(Build.VERSION.SDK_INT,
+            legacyStorage = Build.VERSION.SDK_INT > Build.VERSION_CODES.Q || legacyStorage(),
+            storagePermissionGranted = Build.VERSION.SDK_INT > Build.VERSION_CODES.Q ||
+                ANDROID_10_STORAGE_PERMISSIONS.all {
+                    context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+                })
+        val failure = when {
+            access != null -> access
+            Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED ->
+                "Shared storage is not mounted"
+            // Probe the parent when the public folder has not yet been created.
+            place.root.exists() -> LocalPlaceWriteProbe.verify(place.root)
+            else -> LocalPlaceWriteProbe.verify(parent)
+        }
+        return LocalPlaceChoice(place, failure,
+            needsStoragePermission = failure == LocalPublicDownloadsAccess.NEEDS_PERMISSION)
+    }
+
+    private fun removableChoice(context: Context): LocalPlaceChoice? {
         val removable = try {
             context.getExternalFilesDirs("Downloads").drop(1).filterNotNull().firstOrNull { dir ->
                 try { Environment.isExternalStorageRemovable(dir) } catch (_: Exception) { false }
             }
         } catch (_: Exception) { null }
-        if (removable != null) {
-            val ready = removable.isDirectory || removable.mkdirs()
-            result += LocalPlaceChoice(LocalDownloadPlace(LocalPlaceKind.REMOVABLE_APP_STORAGE, removable,
-                "SD card (Chunks app folder)",
-                "Chunks' folder on removable storage. Transfers fail while the card is " +
-                    "removed, and the folder is deleted if Chunks is uninstalled."),
-                if (ready) LocalPlaceWriteProbe.verify(removable) else "SD card folder could not be created")
-        }
-        return result
+        val root = removable ?: return null
+        val ready = root.isDirectory || root.mkdirs()
+        return LocalPlaceChoice(LocalDownloadPlace(LocalPlaceKind.REMOVABLE_APP_STORAGE, root,
+            "SD card (Chunks app folder)",
+            "Chunks' folder on removable storage. Transfers fail while the card is " +
+                "removed, and the folder is deleted if Chunks is uninstalled."),
+            if (ready) LocalPlaceWriteProbe.verify(root) else "SD card folder could not be created")
     }
 
     /**
