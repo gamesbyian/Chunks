@@ -94,6 +94,7 @@ class UrlConnectionMediaHttp(
         val route = try { lease.route() } catch (_: IOException) {
             throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route unavailable")
         }
+        val proxyClient = if (route == null) null else PinnedTorrentLinkTransport(routeLease = lease)
         fun checkRequestCurrent() {
             if (!hosts.currentlyAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Media request is no longer authorized")
             if (!lease.current()) throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route changed")
@@ -106,16 +107,15 @@ class UrlConnectionMediaHttp(
             if (mediaRoute(host, artwork) != group || !hosts.allows(host)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host not permitted for this provider")
             if (uri.userInfo != null || (uri.port != -1 && uri.port != 443)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Unexpected port or credentials")
             checkRequestCurrent()
-            if (route != null) {
+            if (route != null && proxyClient != null) {
                 val response = try {
                     val pins = route.resolve(host)
                     if (!pins.all(hosts::allowsPeer)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host blocked")
-                    val client = PinnedTorrentLinkTransport(routeLease = lease)
                     val requestHeaders = mapOf("User-Agent" to userAgent, "Accept" to "*/*", "Accept-Encoding" to "identity") + headers
                     val timeout = maxOf(connectTimeoutMs, readTimeoutMs)
                     fun authorized() = lease.current() && hosts.currentlyAllowed() && pins.all(hosts::allowsPeer)
-                    val hop = if (post == null) client.getSigned(uri, pins, timeout, requestHeaders, ::authorized)
-                        else client.postJsonSigned(uri, pins, timeout, requestHeaders, post, ::authorized)
+                    val hop = if (post == null) proxyClient.getSigned(uri, pins, timeout, requestHeaders, ::authorized)
+                        else proxyClient.postJsonSigned(uri, pins, timeout, requestHeaders, post, ::authorized)
                     hop.use {
                         checkRequestCurrent()
                         if (it.status in 300..399) {
@@ -124,13 +124,8 @@ class UrlConnectionMediaHttp(
                             current = uri.resolve(next).toString()
                             return@repeat
                         }
-                        val length = it.contentLength
-                        checkMediaBodyLength(length, maxBytes)
-                        val data = readMediaBody(it.body(), length, maxBytes, checkCurrent = ::checkRequestCurrent)
-                        val fields = listOf("content-type", "retry-after").mapNotNull { name ->
-                            it.header(name)?.let { value -> name to value }
-                        }.toMap()
-                        MediaHttpResponse(it.status, fields, data, current)
+                        completeMediaResponse(it.status, current, it.contentLength, maxBytes,
+                            it::header, it::body, ::checkRequestCurrent)
                     }
                 } catch (failure: MediaHttpException) { throw failure }
                   catch (_: Exception) { throw MediaHttpException(MediaHttpFailure.IO, "Media proxy unavailable") }
@@ -169,14 +164,8 @@ class UrlConnectionMediaHttp(
                     current = uri.resolve(location).toString()
                     return@repeat
                 }
-                val length = conn.contentLengthLong
-                checkMediaBodyLength(length, maxBytes)
-                val stream = if (status >= 400) conn.errorStream else conn.inputStream
-                val body = stream?.use { readMediaBody(it, length, maxBytes, checkCurrent = ::checkRequestCurrent) } ?: ByteArray(0)
-                checkRequestCurrent()
-                val hdrs = conn.headerFields.filterKeys { it != null }.mapKeys { it.key.lowercase(Locale.ROOT) }
-                    .mapValues { it.value.firstOrNull() ?: "" }
-                return MediaHttpResponse(status, hdrs, body, current)
+                return completeMediaResponse(status, current, conn.contentLengthLong, maxBytes,
+                    conn::getHeaderField, conn::getInputStream, ::checkRequestCurrent)
             } catch (e: MediaHttpException) { throw e
             } catch (e: SocketTimeoutException) { throw MediaHttpException(MediaHttpFailure.TIMEOUT, "Timed out")
             } catch (e: UnknownHostException) { throw MediaHttpException(MediaHttpFailure.OFFLINE, "Network unavailable")
@@ -185,6 +174,25 @@ class UrlConnectionMediaHttp(
         }
         throw MediaHttpException(MediaHttpFailure.TOO_MANY_REDIRECTS, "Too many redirects")
     }
+}
+
+/** Only successful media responses have a body that can affect the caller. */
+internal fun completeMediaResponse(
+    status: Int, url: String, length: Long, maxBytes: Int,
+    header: (String) -> String?, openBody: () -> InputStream?, checkCurrent: () -> Unit
+): MediaHttpResponse {
+    val bytes = if (status == 200) {
+        checkMediaBodyLength(length, maxBytes)
+        openBody()?.use { readMediaBody(it, length, maxBytes, checkCurrent = checkCurrent) } ?: ByteArray(0)
+    } else ByteArray(0)
+    val field = when (status) {
+        200 -> "content-type"
+        429, 503 -> "retry-after"
+        else -> null
+    }
+    val fields = field?.let { name -> header(name)?.let { value -> mapOf(name to value) } }.orEmpty()
+    checkCurrent()
+    return MediaHttpResponse(status, fields, bytes, url)
 }
 
 internal fun checkMediaBodyLength(length: Long, maxBytes: Int) {

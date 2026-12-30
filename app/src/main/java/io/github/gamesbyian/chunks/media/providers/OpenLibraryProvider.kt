@@ -33,8 +33,10 @@ class OpenLibraryProvider : MediaMetadataProvider {
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
         // An exact edition identifier first; the title search remains the fallback.
         query.isbn?.let { isbn ->
-            val exact = searchUrl(http, "q=isbn:$isbn&limit=3")
-            if (exact is MediaProviderOutcome.Found) return exact
+            when (val exact = searchUrl(http, "q=isbn:$isbn&limit=3")) {
+                is MediaProviderOutcome.Found, is MediaProviderOutcome.RateLimited, MediaProviderOutcome.Unauthorized -> return exact
+                else -> Unit
+            }
         }
         val author = query.creator?.let { "&author=${ProviderHttp.enc(it)}" } ?: ""
         return searchUrl(http, "title=${ProviderHttp.enc(query.title)}$author&limit=6")

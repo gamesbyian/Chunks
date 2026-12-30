@@ -25,8 +25,8 @@ data class MediaProviderInfo(
     val enabledByDefault: Boolean = true
 ) {
     init { require(id.matches(Regex("[a-z][a-z0-9-]*"))) }
-    val apiHostPolicy: MediaHostPolicy get() = mediaHostPolicy(apiHosts)
-    val artworkHostPolicy: MediaHostPolicy get() = mediaHostPolicy(artworkHosts)
+    val apiHostPolicy: MediaHostPolicy = mediaHostPolicy(apiHosts)
+    val artworkHostPolicy: MediaHostPolicy = mediaHostPolicy(artworkHosts)
 }
 
 sealed class MediaProviderOutcome {
@@ -102,7 +102,7 @@ internal object ProviderHttp {
     /** Retry-After is delta-seconds or an HTTP-date; clamp to [1s, 1h]. */
     fun retryAfterMs(value: String?, nowMs: Long): Long? {
         val v = value?.trim() ?: return null
-        v.toLongOrNull()?.let { return (it * 1000).coerceIn(1_000, 3_600_000) }
+        v.toLongOrNull()?.let { return it.coerceIn(1, 3_600) * 1_000 }
         return try {
             val t = java.time.ZonedDateTime.parse(v, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
             (t - nowMs).coerceIn(1_000, 3_600_000)
@@ -113,8 +113,11 @@ internal object ProviderHttp {
 
     fun year(date: String?): Int? = date?.takeIf { it.length >= 4 }?.substring(0, 4)?.toIntOrNull()?.takeIf { it in 1870..2100 }
 
+    private val tags = Regex("<[^>]{0,200}>")
+    private val whitespace = Regex("\\s+")
+
     /** Provider overviews may contain HTML; display only plain text. */
-    fun plain(html: String?): String? = html?.replace(Regex("<[^>]{0,200}>"), "")?.replace("&amp;", "&")
+    fun plain(html: String?): String? = html?.replace(tags, "")?.replace("&amp;", "&")
         ?.replace("&quot;", "\"")?.replace("&#39;", "'")?.replace("&lt;", "<")?.replace("&gt;", ">")
-        ?.replace(Regex("\\s+"), " ")?.trim()?.take(1200)?.ifEmpty { null }
+        ?.replace(whitespace, " ")?.trim()?.take(1200)?.ifEmpty { null }
 }
