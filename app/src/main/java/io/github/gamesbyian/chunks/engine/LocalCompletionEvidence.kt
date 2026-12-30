@@ -4,8 +4,9 @@ import org.libtorrent4j.TorrentStatus
 
 /** Snapshot presentation only. The current selection cannot recover a pre-share selection. */
 internal object LocalCompletionEvidence {
-    fun hold(status: TorrentStatus, flags: NativeObservedRunFlags): String? = when {
-        flags.shareMode ->
+    @JvmOverloads
+    fun hold(status: TorrentStatus, shareMode: Boolean = status.runFlags().shareMode): String? = when {
+        shareMode ->
             "Native share mode is active. Ordinary download completion is unavailable. Review saved file priorities."
         status.hasMetadata() && status.isFinished && !status.isSeeding &&
             status.totalWanted() == 0L && status.total() > 0L ->

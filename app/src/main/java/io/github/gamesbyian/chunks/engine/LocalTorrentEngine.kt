@@ -9650,7 +9650,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun transferCompletionHold(
         hash: String, status: TorrentStatus, flags: NativeObservedRunFlags = status.runFlags()
     ): String? =
-        LocalCompletionEvidence.hold(status, flags) ?: if (shareRecoveryPending(hash, status))
+        LocalCompletionEvidence.hold(status, flags.shareMode) ?: if (shareRecoveryPending(hash, status))
             "Share mode recovery is pending. Check the recorded file choices before starting." else null
 
     private fun transferError(
