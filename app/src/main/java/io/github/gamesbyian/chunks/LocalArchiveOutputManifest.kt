@@ -111,9 +111,10 @@ internal object LocalArchiveOutputManifest {
     /** A single ordered stream: verify each independently declared member and exact final EOF. */
     fun verify(manifest: Manifest, input: InputStream, cancelled: () -> Boolean): Boolean {
         val buffer = ByteArray(32 * 1024)
+        val digest = MessageDigest.getInstance("SHA-256")
         for (member in manifest.members) {
             if (cancelled() || Thread.currentThread().isInterrupted) return false
-            val digest = MessageDigest.getInstance("SHA-256")
+            digest.reset()
             var left = member.size
             while (left > 0) {
                 if (cancelled() || Thread.currentThread().isInterrupted) return false
@@ -122,9 +123,10 @@ internal object LocalArchiveOutputManifest {
                 digest.update(buffer, 0, count)
                 left -= count
             }
-            val observed = digest.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+            val observed = digest.digest().toHexString()
             if (observed != member.sha256) return false
         }
-        return !cancelled() && !Thread.currentThread().isInterrupted && input.read() == -1
+        if (cancelled() || Thread.currentThread().isInterrupted || input.read() != -1) return false
+        return !cancelled() && !Thread.currentThread().isInterrupted
     }
 }
