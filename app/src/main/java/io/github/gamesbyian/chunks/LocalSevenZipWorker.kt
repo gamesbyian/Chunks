@@ -168,23 +168,28 @@ class LocalSevenZipWorkerService : Service() {
             .setMaxMemoryLimitKiB(memoryLimitKiB()).setTryToRecoverBrokenArchives(false)
         if (password.isNotEmpty()) builder.setPassword(password)
         return builder.get().use { archive ->
-            // Directory entries carry no bytes and create nothing; every other entry is a member.
-            val all = archive.entries.toList()
-            if (all.size > MAX_ENTRIES) return null
-            val members = all.filterNot { it.isDirectory && !it.hasStream() }
-            if (members.size !in 1..LocalArchiveOutputManifest.MAX_MEMBERS) return null
-            val declared = members.fold(0L) { sum, member ->
-                if (member.size !in 0..budget || member.size > budget - sum) return null
-                sum + member.size
+            val members = ArrayList<SevenZArchiveEntry>()
+            var selected: SevenZArchiveEntry? = null
+            var declared = 0L
+            for ((index, entry) in archive.entries.withIndex()) {
+                if (index >= MAX_ENTRIES) return null
+                // Directory entries carry no bytes and create nothing.
+                if (entry.isDirectory && !entry.hasStream()) continue
+                if (members.size == LocalArchiveOutputManifest.MAX_MEMBERS || entry.size !in 0..(budget - declared))
+                    return null
+                declared += entry.size
+                members += entry
+                if (selection != null && entry.name == selection.path && entry.size == selection.bytes) {
+                    if (selected != null) return null
+                    selected = entry
+                }
             }
+            if (members.isEmpty() || selection != null && selected == null) return null
             // Each encrypted folder repeats the AES key derivation.
             extend(inputBytes, declared, if (password.isNotEmpty()) members.size else 0)
-            val selected = selection?.let { target ->
-                members.singleOrNull { it.name == target.path && it.size == target.bytes } ?: return null
-            }
+            val reader = MemberReader(archive)
             val wire = StringBuilder()
             var selectedRow: String? = null
-            var remaining = budget
             // One forward pass: opening members by entry would unpack a solid block again for each of them.
             for (member in members) {
                 var entry = archive.nextEntry
@@ -193,11 +198,10 @@ class LocalSevenZipWorkerService : Service() {
                     entry = archive.nextEntry
                 }
                 if (entry == null) return null
-                val row = verifyMember(archive, member, remaining,
+                val row = reader.verify(member,
                     output.takeIf { selection == null || member === selected }) ?: return null
                 wire.append(row)
                 if (member === selected) selectedRow = row
-                remaining -= member.size
             }
             if (channel.size() != inputBytes) return null
             val fullManifest = wire.toString()
@@ -207,33 +211,38 @@ class LocalSevenZipWorkerService : Service() {
         }
     }
 
-    private fun verifyMember(archive: SevenZFile, member: SevenZArchiveEntry, budget: Long, output: OutputStream?): String? {
-        val attributes = member.windowsAttributes
-        val unixType = (attributes ushr 16) and 0xf000
-        val name = member.name ?: return null
-        val size = member.size
-        // Archives made on Windows carry no Unix type; reparse points (links) and directories are refused,
-        // and a Unix type, when present, must be a regular file.
-        if (member.isDirectory || member.isAntiItem || member.hasStream() != (size > 0) || member.hasStream() && !member.hasCrc ||
-            member.hasWindowsAttributes && (attributes and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-                attributes and UNIX_EXTENSION != 0 && unixType != 0x8000) ||
-            size !in 0..budget || !memberName(name)) return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        val crc = CRC32()
-        val buffer = ByteArray(64 * 1024)
-        var read = 0L
-        while (size > 0) {
-            val count = archive.read(buffer)
-            if (count == -1) break
-            if (count <= 0 || count > size - read) return null
-            digest.update(buffer, 0, count)
-            crc.update(buffer, 0, count)
-            output?.write(buffer, 0, count)
-            read += count
+    private class MemberReader(private val archive: SevenZFile) {
+        private val digest = MessageDigest.getInstance("SHA-256")
+        private val crc = CRC32()
+        private val buffer = ByteArray(64 * 1024)
+
+        fun verify(member: SevenZArchiveEntry, output: OutputStream?): String? {
+            val attributes = member.windowsAttributes
+            val unixType = (attributes ushr 16) and 0xf000
+            val name = member.name ?: return null
+            val size = member.size
+            // Archives made on Windows carry no Unix type; reparse points (links) and directories are refused,
+            // and a Unix type, when present, must be a regular file.
+            if (member.isDirectory || member.isAntiItem || member.hasStream() != (size > 0) || member.hasStream() && !member.hasCrc ||
+                member.hasWindowsAttributes && (attributes and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+                    attributes and UNIX_EXTENSION != 0 && unixType != 0x8000) ||
+                !memberName(name)) return null
+            digest.reset()
+            crc.reset()
+            var read = 0L
+            while (size > 0) {
+                val count = archive.read(buffer)
+                if (count == -1) break
+                if (count <= 0 || count > size - read) return null
+                digest.update(buffer, 0, count)
+                crc.update(buffer, 0, count)
+                output?.write(buffer, 0, count)
+                read += count
+            }
+            if (read != size || size > 0 && crc.value != member.crcValue) return null
+            val hex = digest.digest().toHexString()
+            return "$size:${LocalArchiveOutputManifest.encodePath(name)}:$hex\n"
         }
-        if (read != size || size > 0 && crc.value != member.crcValue) return null
-        val hex = digest.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
-        return "$size:${LocalArchiveOutputManifest.encodePath(name)}:$hex\n"
     }
 
     internal companion object {
