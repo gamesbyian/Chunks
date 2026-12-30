@@ -114,7 +114,15 @@ class ProtocolClientInstalledJourneyTest {
 
     private fun stage(name: String) {
         val diagnostic = args.getString("chunks_protocol_diagnostic_stages")
-        if (diagnostic == "quiet") return
+        if (diagnostic == "transmission") {
+            when (name) {
+                "add-fault-drop-one-write-present-origin-unverified",
+                "add-fault-timeout-one-write-present-origin-unverified",
+                "add-delayed-valid-ack-then-exact-verified-readback",
+                "changed-default-refused-without-write" -> android.util.Log.i("ChunksTransmissionStages", name)
+            }
+            return
+        }
         if (diagnostic == "authorized") {
             // Keep diagnostic milestones outside the strict AndroidJUnitRunner stream.
             when (name) {

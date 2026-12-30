@@ -117,7 +117,7 @@ run_one() {
     stage_arguments=(-e chunks_protocol_diagnostic_stages authorized)
   elif [[ "$lane" == transmission-fault ]]; then
     # Custom status=0 milestones otherwise look like anonymous passes to the exact runner parser.
-    stage_arguments=(-e chunks_protocol_diagnostic_stages quiet)
+    stage_arguments=(-e chunks_protocol_diagnostic_stages transmission)
   fi
   local phase_started=$SECONDS
   echo "CHUNKS_INSTALLED_PROTOCOL: $kind $mode started (12m instrumentation deadline)"
@@ -132,7 +132,7 @@ run_one() {
   # Android shell sometimes resolves 'current' to USER_CURRENT (-2) after prior instrumentation.
   # This disposable emulator has a known primary user; clear exactly user 0.
   adb shell pm clear --user 0 "$pkg" >/dev/null || return 1
-  if [[ "$lane" == deluge-positive ]]; then
+  if [[ "$lane" == deluge-positive || "$lane" == transmission-fault ]]; then
     timeout 10s adb logcat -c || return 1
   fi
   set +e
@@ -185,6 +185,13 @@ run_one() {
     timeout 10s adb logcat -d -v epoch -s 'ChunksDelugeStages:I' '*:S' |
       python3 -m tools.ci_deluge_lifetime installed-stage-log \
         --timeline "$out/deluge-positive-stage-epoch.txt" > "$stages" || stage_status=$?
+  elif [[ "$lane" == transmission-fault ]]; then
+    timeout 10s adb logcat -d -v raw -s 'ChunksTransmissionStages:I' '*:S' |
+      sed -n -E 's/^(add-fault-(drop|timeout)-one-write-present-origin-unverified|add-delayed-valid-ack-then-exact-verified-readback|changed-default-refused-without-write)$/INSTRUMENTATION_STATUS: chunks_stage=\1/p' > "$stages" || stage_status=$?
+    if [ "$stage_status" -ne 0 ]; then
+      echo '::error::Could not read fixed Transmission fault witnesses'
+      return 1
+    fi
   else
     tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' > "$stages" || true
   fi
