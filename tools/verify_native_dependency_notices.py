@@ -3,27 +3,15 @@
 import argparse
 import hashlib
 import sys
-from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 
-NATIVE_LOCK = Path(__file__).resolve().parents[1] / "app/native/libtorrent4j-native.properties"
+if __package__:
+    from .native_engine_lock import APK_DIGEST_KEYS as ENGINE_PINS, read_native_lock
+else:
+    from native_engine_lock import APK_DIGEST_KEYS as ENGINE_PINS, read_native_lock
+
 ENGINE_NAME = "libtorrent4j.so"
-ENGINE_PINS = {
-    "lib/arm64-v8a/libtorrent4j.so": "android_arm64_v8a_sha256",
-    "lib/x86_64/libtorrent4j.so": "android_x86_64_sha256",
-}
-
-
-def read_native_lock(path=NATIVE_LOCK):
-    pins = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            if key in pins:
-                raise ValueError(f"duplicate native lock key {key}")
-            pins[key] = value
-    return pins
 
 
 def apk_native_engine_digests(archive, pins):

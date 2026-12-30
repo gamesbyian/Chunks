@@ -24,6 +24,7 @@ on:
       - "gradle.properties"
       - "app/native/**"
       - "tools/dependency_sbom.py"
+      - "tools/native_engine_lock.py"
       - "tools/verify_native_dependency_notices.py"
       - "tools/dependency_advisory_triage.json"
       - "tests/test_dependency_sbom.py"

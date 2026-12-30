@@ -14,6 +14,7 @@ on:
       - "tools/retry_gradle_maven_central_429.sh"
       - "tools/verify_archive_qa_linkage.py"
       - "tests/test_rar_unrar_witness.py"
+      - "tools/native_engine_lock.py"
       - "tools/verify_native_dependency_notices.py"
       - "experiments/unrar-app-probe/**"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/IsolatedArchiveDecodeWitness.kt"

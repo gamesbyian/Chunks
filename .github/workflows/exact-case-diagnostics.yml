@@ -12,6 +12,7 @@ on:
       - "tests/test_instrumentation_stream.py"
       - "tools/ci_exact_jvm_order.init.gradle"
       - "tools/ci_exact_jvm_prepare.init.gradle"
+      - "tools/native_engine_lock.py"
       - "tools/ci_pinned_native_assets.py"
       - "tools/build_installed_debug_apks.sh"
       - "tests/test_ci_pinned_native_assets.py"

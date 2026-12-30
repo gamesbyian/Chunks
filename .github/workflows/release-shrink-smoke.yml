@@ -20,6 +20,7 @@ on:
       - "tools/verify_installed_apk_bytes.sh"
       - "tests/test_release_shrink_smoke.py"
       - "tools/release_jni_witness.py"
+      - "tools/native_engine_lock.py"
       - "tools/verify_native_dependency_notices.py"
       - "app/native/libtorrent4j-native.properties"
     types: [opened, reopened, synchronize, ready_for_review]

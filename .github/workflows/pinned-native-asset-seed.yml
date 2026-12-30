@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - app/native/libtorrent4j-native.properties
+      - tools/native_engine_lock.py
       - tools/ci_pinned_native_assets.py
       - tools/ci_dependency_seed.py
       - .github/actions/prepare-pinned-native-assets/action.yml

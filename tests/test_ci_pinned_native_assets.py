@@ -62,7 +62,14 @@ class PinnedNativeAssetTests(unittest.TestCase):
 
     def test_invalid_release_tag_refused_before_network(self):
         self.lock.write_text(self.lock.read_text() + "release_tag=other\n")
-        with self.assertRaises(SeedRejected):
+        with self.assertRaises(ValueError):
+            fetch_assets(self.out, self.lock,
+                         lambda *args: self.fail("network unexpectedly reached"))
+
+    def test_duplicate_digest_pin_refused_before_network(self):
+        digest = next(iter(NATIVES.values()))
+        self.lock.write_text(self.lock.read_text() + f"{digest}={'0'*64}\n")
+        with self.assertRaisesRegex(ValueError, "duplicate native lock key"):
             fetch_assets(self.out, self.lock,
                          lambda *args: self.fail("network unexpectedly reached"))
 
